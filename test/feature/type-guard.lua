@@ -1,5 +1,35 @@
 TEST_FRAME([[
 --!include type
+---@class PacketData
+---@class Packet
+---@field body PacketData
+---@field dynamic any
+---@param text string
+local function decode(text) end
+---@param packet Packet
+local function receive(packet)
+    local raw = packet.body
+    if type(<?raw?>) ~= 'string' then return end
+    decode(<?raw?>)
+end
+---@param packet Packet
+local function dynamic(packet)
+    local raw = packet.dynamic
+    if type(raw) ~= 'string' then return end
+    decode(<?raw?>)
+end
+]], function (marks, uri)
+    for i, expected in ipairs { 'PacketData', 'never', 'string' } do
+        local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
+        lt.assertEquals(hover.items[1].label, 'local raw: ' .. expected)
+    end
+    for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
+        assert(diagnostic.code ~= 'type-param-mismatch', diagnostic.message)
+    end
+end)
+
+TEST_FRAME([[
+--!include type
 --!include assert
 ---@alias Payload number | string | boolean | table | nil
 ---@param callback? fun(value: Payload - nil, tag?: string)
@@ -146,6 +176,44 @@ end
         end
     end
     lt.assertEquals(warnings, { other - 1 })
+end, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['type-need-check-nil'] = 'Any' },
+})
+
+TEST_FRAME([=[
+---@class Actor
+---@field act? fun(self: Actor)
+---@class Hero: Actor
+local Hero = {}
+function Hero:act() end
+---@class Pet: Actor
+---@generic T, C = any
+---@param obj T
+---@param name `C`
+---@return Is<T, C>
+local function hasClass(obj, name) end
+---@param x Hero | Pet
+local function inspect(x)
+    if hasClass(x, 'Hero') then
+        <?x?>:act()
+    else
+        <?x?>:act()
+    end
+end
+]=], function (marks, uri, scope)
+    scope:buildRoots({})
+    local globals <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
+    for i, expected in ipairs { 'Hero', 'Pet' } do
+        local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
+        lt.assertEquals(hover.items[1].label, '(parameter) x: ' .. expected)
+    end
+    local warnings = {}
+    for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
+        if diagnostic.code == 'type-need-check-nil' then
+            warnings[#warnings+1] = diagnostic.start
+        end
+    end
+    lt.assertEquals(warnings, { marks['?'][2][1] })
 end, {
     ['Lua.diagnostics.neededFileStatus'] = { ['type-need-check-nil'] = 'Any' },
 })

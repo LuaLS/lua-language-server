@@ -1,4 +1,5 @@
 local constructor = require 'vm.constructor-check'
+local fieldOverload = require 'vm.class-overload'
 
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, classBindings?: table<string, VM.ValuePack> }
 ---@alias VM.RecordField { name: string|number, value: VM.Value?, optional?: true, sources?: VM.Declarations, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
@@ -764,9 +765,10 @@ end
 ---@param seen table<any, any>
 ---@param depth integer
 ---@param returnSlot? boolean
+---@param receiver? VM.Type
 ---@return boolean?
 ---@return VM.FieldMismatch?
-local function compareRecordFields(source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth, returnSlot)
+local function compareRecordFields(source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth, returnSlot, receiver)
     local sourceKey = comparisonKey(source, seen)
     local targetKey = comparisonKey(target, seen)
     local targets = seen[sourceKey]
@@ -813,6 +815,10 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
                 return finish(false)
             end
             local expected = targetField.value
+            if receiver and ls.vm.isFunctionSignature(expected) then
+                ---@cast expected VM.Signature|VM.OverloadSet
+                expected = fieldOverload.forReceiver(expected, receiver)
+            end
             if targetField.optional then
                 local values = ls.vm.createUnion()
                 values:add(expected)
@@ -1307,7 +1313,8 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             emptyClassValue = next(source) == nil
         end
         return compareRecordFields(
-            source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth, returnSlot
+            source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth, returnSlot,
+            base and sourceType or nil
         )
     end
     if targetType?.fields then
@@ -1391,6 +1398,11 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
     end
     if not from and sourceType?.classes then
         from = ls.vm.primitiveBase(sourceType)
+        if from == 'userdata' and targetIndexer and ls.vm.asType(targetIndexer[1])?.type == 'integer' then
+            local item, found = ls.vm.classArrayElement(sourceType)
+            if not found then return false end
+            return compareTypes(item, targetIndexer[2], strict, seen, depth + 1)
+        end
         if from == 'table' then
             if seen.matchGeneric and ls.vm.isFunctionSignature(target) then return false end
             if not basicTypes[to] or not strict and to == 'function' then return nil end

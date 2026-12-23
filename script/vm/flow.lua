@@ -5,6 +5,7 @@ local sourceFlow = require 'vm.flow-sources'
 local collectCapturedWrites = require 'vm.flow-captured-writes'
 local comparisonFlow = require 'vm.flow-comparison'
 local linkedFlow = require 'vm.flow-linked'
+local indexGuard = require 'vm.index-guard'
 
 ---@alias VM.FlowKey string|number|boolean
 ---@alias VM.FlowFieldEffects true|{ keys?: table<VM.FlowKey, true>, numeric?: true, nonNil?: true }
@@ -217,12 +218,8 @@ local function comparisonSubjectOf(build, node, literal)
     if not node or ast.kind[node] ~= 'call' or ls.vm.hasSafeChain(ast, node) then
         return nil
     end
-    local callee = ast.first[node]
-    local argument = ast.next[callee]
-    if ast.kind[callee] == 'method' then
-        if argument then return nil end
-        argument = ast.first[callee]
-    elseif not argument or ast.next[argument] then
+    local argument, selector = indexGuard.arguments(ast, node)
+    if not argument or selector and (type(literal) ~= 'boolean' or ast.kind[selector] ~= 'string' or ast.next[selector]) then
         return nil
     end
     while ast.kind[argument] == 'paren' do argument = ast.first[argument] end

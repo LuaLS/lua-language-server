@@ -204,6 +204,71 @@ local function test(value)
 end
 ]], { 'any', 'number' })
 
+check([[
+---@overload fun(value: string): 'text'
+---@overload fun(value: table): 'object'
+local function kind(value) end
+---@class Message
+---@field body Hero
+---@field mixed Hero | string
+---@param msg Message
+local function handle(msg)
+    local body = msg.body
+    if kind(body) ~= 'text' then return end
+    return body
+end
+---@param msg Message
+local function chain(msg)
+    local first = msg['body']
+    local copy = (first)
+    if kind(copy) == 'text' then return copy end
+    return copy
+end
+---@param msg Message
+local function mixed(msg)
+    local body = msg.mixed
+    if kind(body) ~= 'text' then return body end
+    return body
+end
+---@param msg Message
+local function overwritten(msg)
+    local body = msg.body
+    body = 'new'
+    if kind(body) == 'object' then return body end
+end
+---@param msg Message
+local function assigned(msg)
+    local body
+    body = msg.body
+    if kind(body) == 'text' then return body end
+end
+local function inferred()
+    local msg = { body = 'text' }
+    local body = msg.body
+    if kind(body) == 'object' then return body end
+end
+]], { 'never', 'never', 'Hero', 'Hero', 'string', '"new"', 'never', '"text"' })
+
+check([[
+---@overload fun(value: string): 'text'
+---@overload fun(value: table): 'object'
+local function kind(value) end
+---@param msg { body: Hero }
+local function merged(msg)
+    local body = msg.body
+    if flag then body = msg.body end
+    if kind(body) == 'text' then return body end
+end
+---@param msg { body: Hero }
+local function reset(msg)
+    local body = msg.body
+    local old = body
+    body = 'new'
+    if kind(old) == 'text' then return old end
+    if kind(body) == 'object' then return body end
+end
+]], { 'Hero', 'never', '"new"' })
+
 local tagFunction = [[
 ---@overload fun(v: number): 'num'
 ---@overload fun(v: string): 'text'
@@ -463,3 +528,172 @@ local function test(unit)
     return unit
 end
 ]], { 'Hero', 'table', 'Unit', 'Unit' })
+
+do
+    local declarations = [=[
+---@alias(transparent) Matches<Value, Class> { [Class]: true, [Value - Class]: false }[Value]
+---@alias ByKind { hero: Hero, pet: Pet }
+---@generic T: Unit, K: 'hero' | 'pet'
+---@param self T
+---@param kind K
+---@return Matches<T, ByKind[K]>
+function Unit:is(kind) end
+---@generic T, C = any
+---@param obj T
+---@param name `C`
+---@return Matches<T, C>
+local function belongs(obj, name) end
+]=]
+    for _, call in ipairs { "x:is('hero')", "Unit.is(x, 'hero')", "belongs(x, 'Hero')" } do
+        check(declarations .. ([=[
+---@param x Knight | Pet
+local function test(x)
+    if {} then return x else return x end
+end
+---@param x Hero | Pet
+local function inverted(x)
+    if {} == false then return x end
+    return x
+end
+---@param x Unit
+local function open(x)
+    if not {} then return x end
+    return x
+end
+]=]) % { call, call, call }, { 'Knight', 'Pet', 'Pet', 'Hero', 'Unit', 'Hero' })
+    end
+    check(declarations .. [=[
+---@param x Unit | nil
+local function optional(x)
+    if belongs(x, 'Unit') then return x else return x end
+end
+---@param x any
+local function wide(x)
+    if belongs(x, 'Hero') then return x else return x end
+end
+---@param box { value: Hero | Pet }
+---@param other Hero | Pet
+local function field(box, other)
+    if belongs(box.value, 'Hero') then
+        box.value = other
+        return box.value
+    end
+    return box.value
+end
+]=], { 'Unit', 'nil', 'Hero', 'any', 'Hero | Pet', 'Pet' })
+    check(declarations .. [=[
+---@param x Hero | Pet
+---@param tag string
+---@param other Hero | Pet
+local function uncertain(x, tag, other)
+    if belongs(x, tag) then return x end
+    if belongs(x, 'Missing') then return x end
+    if x:is('bad') then return x end
+    if belongs(x, 'Hero', 1) then return x end
+    local ok = belongs(x, 'Hero')
+    if ok then return x end
+    if belongs(x, 'Hero') then
+        x = other
+        return x
+    end
+end
+]=], { 'Hero | Pet', 'Hero | Pet', 'Hero | Pet', 'Hero | Pet', 'Hero | Pet', 'Hero | Pet' })
+end
+
+check([=[
+---@alias ByKind { hero: Hero, pet: Pet }
+---@generic T: Unit, K: 'hero' | 'pet'
+---@param self T
+---@param kind K
+---@return { [ByKind[K]]: true, [Unit]: false }[T]
+function Unit:canUse(kind) end
+---@param x Hero | Pet
+local function test(x)
+    if x:canUse('hero') then return x else return x end
+end
+]=], { 'Hero', 'Hero | Pet' })
+
+check([=[
+---@generic T, C = any
+---@param x T
+---@param class `C`
+---@return { [C]: true, [Pet]: false }[T]
+local function incomplete(x, class) end
+---@param x Unit
+local function test(x)
+    if incomplete(x, 'Hero') then return x else return x end
+end
+]=], { 'Unit', 'Unit' })
+
+do
+    local vm = ls.vm.create()
+    local ast = parser.parse(types .. [[
+---@generic T, C = any
+---@param x T
+---@param name `C`
+---@return Check<T, C>
+local function matches(x, name) end
+---@param x Hero | Pet
+local function test(x)
+    if matches(x, 'Hero') then return x end
+end
+]])
+    vm:publish('main', ast)
+    local read
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'return' then read = ast.first[node] end
+    end
+    local function update(text, expected)
+        vm:publish('guard', parser.parse(text))
+        local value, complete = vm:evaluate('main', assert(read))
+        lt.assertEquals(complete, true)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
+    end
+    local indexed = '---@alias(transparent) Check<T, C> { [C]: true, [T - C]: false }[T]'
+    update(indexed, 'Hero')
+    update('---@alias Check<T, C> boolean', 'Hero | Pet')
+    update(indexed, 'Hero')
+    update('', 'Hero | Pet')
+    update(indexed, 'Hero')
+end
+
+check([=[
+---@generic T, C = any
+---@param x T
+---@param name `C` | table
+---@return { [C]: true, [T - C]: false }[T]
+local function checkMixed(x, name) end
+---@param x Hero | Pet
+local function test(x)
+    if checkMixed(x, 'Hero') then return x end
+end
+]=], { 'Hero | Pet' })
+
+do
+    local vm = ls.vm.create()
+    vm:publish('tools', parser.parse(assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools.lua'))))
+    local function result(input, name, expected)
+        local code = types .. ([[
+---@generic T, C = any
+---@param x T
+---@param name `C`
+---@return Is<T, C>
+local function belongs(x, name) end
+---@type {}
+local x
+---@type string
+local dynamic
+return belongs(x, {})
+]]) % { input, name }
+        vm:publish('main', parser.parse(code))
+        local value, complete = vm:getMainReturn('main')
+        lt.assertEquals(complete, true, code)
+        local expanded, ready = ls.vm.expandAliases(value)
+        lt.assertEquals(ready, true, code)
+        lt.assertEquals(ls.vm.viewValue(expanded), expected, code)
+    end
+    result('nil', "'Hero'", 'false')
+    result('Pet | nil', "'Hero'", 'false')
+    result('Hero | Pet', "'UnknownClass'", 'true | false')
+    result('Hero | Pet', 'dynamic', 'true | false')
+end

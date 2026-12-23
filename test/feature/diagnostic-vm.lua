@@ -190,6 +190,31 @@ end
 ]], { code, code, code }, nil, code, true)
 end
 
+expectDiagnostics([[
+---@param (readonly) source any[]
+---@param target? any[]
+local function query(source, target) end
+local source, out = {}, {}
+local before = out[1]
+Consume(<?before?>.id)
+query(source, out)
+local read = source[1]
+Consume(<?read?>.id)
+local first = out[1]
+Consume(first.id)
+for i = 1, 10 do
+    local item = out[i]
+    Consume(item.id)
+end
+out[1] = nil
+local removed = out[1]
+Consume(<?removed?>.id)
+local empty = {}
+UnknownFunction(empty)
+local missing = empty[1]
+Consume(<?missing?>.id)
+]], { 'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
 do
     local code = 'type-undefined-field'
     expectDiagnostics([[
@@ -4777,6 +4802,87 @@ print(c.age)
 ]], { 'type-undefined-field' }, nil, 'type-undefined-field')
 
 expectDiagnostics([[
+---@class ParentEvents
+---@field on fun(self: self, name: string)
+---@field on fun(self: self, name: string, extra: boolean)
+local Parent = {}
+
+---@class ChildEvents: ParentEvents
+---@field on fun(self: ChildEvents, name: 'load')
+local Child = {}
+
+function Child:on(...)
+    Parent.on(self, ...)
+end
+
+---@class OtherEvents
+local Other = {}
+Parent.on(<?Other?>, 'test')
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+---@class ParentHandler
+---@field handle fun(self: self, arg: string)
+---@field value string
+
+---@class ChildHandler: ParentHandler
+---@field value integer
+---@param parent ParentHandler
+local function use(parent) end
+---@type ChildHandler
+local child
+use(<?child?>)
+
+---@param callback fun(self: ParentHandler, arg: string)
+local function observe(callback) end
+---@type fun(self: ChildHandler, arg: string)
+local callback
+observe(<?callback?>)
+]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+--!include setmetatable
+local data = {}
+local function protect(t)
+    return setmetatable({}, { __index = t })
+end
+data.keys = { field = 1 }
+local proxy = protect(data)
+return proxy.keys.field, proxy.<?typo?>
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+--!include setmetatable
+local Methods = {}
+local mt = { __index = Methods }
+function Methods:read()
+    return self.values[1]
+end
+local obj = setmetatable({ values = { 1 } }, mt)
+return obj:read(), Methods.<?values?>
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+local Proto = {}
+local meta = { ['__index'] = Proto }
+function Proto:get()
+    return self.data
+end
+do
+    local Proto = {}
+    function Proto:get()
+        return self.<?data?>
+    end
+end
+---@class NamedProto
+local Named = {}
+local namedMeta = { __index = Named }
+function Named:get()
+    return self.<?data?>
+end
+]], { 'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
 ---@class Box<T>
 ---@field package items table
 local Box = {}
@@ -9000,6 +9106,22 @@ local function f()
 end
 f()
 ]], { 'type-missing-return-value' }, nil, 'type-missing-return-value', true)
+
+expectDiagnostics([[
+---@return integer, string ...
+local function f()
+    return 1, 'ok', <?false?>
+end
+f()
+]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+
+expectDiagnostics([[
+---@return integer, string ...
+local function f()
+    return 1
+end
+f()
+]], {}, nil, 'type-missing-return-value')
 
 expectDiagnostics([[
 ---@return ...: 1

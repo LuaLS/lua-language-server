@@ -428,6 +428,16 @@ local one, two = pass(1, 'abc')  -- 1, 'abc'
 
 `Pair` 固定返回两个值，先是 `1`，再是 `2`。`Ones` 返回零个或多个 `1`。`Pairs` 返回零个或多个元组，每个元组占一个位置。
 
+V3 的 `@return` 也可以把省略号放在最后一个类型后面。下面两种写法都表示先返回一个整数，再返回零个或多个字符串。
+
+```lua
+---@return integer, string ...   # V3
+local function readOld() return 0 end
+
+---@return integer, ...: string  # V4
+local function read() return 0 end
+```
+
 ```lua
 local sign, digits = text:match('^([+-]?)(%d+)$')
 if not sign then error('bad input') end
@@ -485,6 +495,7 @@ return patch
 
 | 工具类型 | 用途 |
 | --- | --- |
+| `Is<T, C>` | 描述对类的判断，让两个分支分别保留匹配和不匹配的成员 |
 | `Partial<T>`、`Required<T>` | 将字段统一变为可选或必填 |
 | `Readonly<T>` | 将字段变为只读 |
 | `Pick<T, K>`、`Omit<T, K>` | 按键选择或排除字段 |
@@ -505,6 +516,43 @@ end
 ```
 
 `first` 是 `string`。第一次调用可能取走最后一个元素，所以 `nextItem` 是 `string?`。检查长度与取值之间的其他调用也可能改变队列。只知道长度大于零时，无法保证第 2 项存在。对于允许空洞的 `T?[]`，第 1 项也可能是 `nil`。
+
+### 按类名或标签判断类型
+
+用 `Is<T, C>` 描述判断对象是否属于某个类的函数。假设 `Hero` 和 `Pet` 都继承 `Unit`，下面给已有的判断函数补上声明。反引号把类名字符串解析为类型。
+
+```lua
+---@generic T, C = any
+---@param obj T
+---@param name `C`
+---@return Is<T, C>
+function isInstanceOf(obj, name) end
+
+---@param unit Hero | Pet
+local function update(unit)
+    if isInstanceOf(unit, 'Hero') then
+        unit:attack() -- Hero
+    else
+        unit:follow() -- Pet
+    end
+end
+```
+
+传入固定类名时，LuaLS 在成功分支保留属于目标类的成员，在失败分支排除这些成员。若输入只有基类 `Unit`，判断成功时可以得到 `Hero`，失败时仍是 `Unit`。类名未知时，显式默认值 `any` 让函数仍能返回布尔值。动态字符串不会收窄对象。
+
+方法也可以接受自定义标签。用泛型索引把标签映射到类，接收者就是被判断的对象。
+
+```lua
+---@alias ByKind { hero: Hero, pet: Pet }
+
+---@generic T: Unit, K: 'hero' | 'pet'
+---@param self T
+---@param kind K
+---@return Is<T, ByKind[K]>
+function Unit:is(kind) end
+```
+
+直接传入字符串字面量即可。若判断还要求角色存活等额外条件，失败时仍可能是英雄。这类函数不适合用 `Is`，可以用只保证成功分支的布尔重载。
 
 ### 形参推断
 

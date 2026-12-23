@@ -412,6 +412,16 @@ A colon after `...` changes how the result type is used.
 
 `Pair` returns exactly two values, `1` followed by `2`. `Ones` returns zero or more copies of `1`. `Pairs` returns zero or more tuples. Each tuple takes one position.
 
+LuaLS also accepts the trailing dots used in V3. Both forms return one integer followed by zero or more strings.
+
+```lua
+---@return integer, string ...   # V3
+local function readOld() return 0 end
+
+---@return integer, ...: string  # V4
+local function read() return 0 end
+```
+
 ```lua
 local sign, digits = text:match('^([+-]?)(%d+)$')
 if not sign then error('bad input') end
@@ -469,6 +479,7 @@ return patch
 
 | Type | Effect |
 | --- | --- |
+| `Is<T, C>` | Keep matching members in the true branch of a class test and the remaining members in the false branch |
 | `Partial<T>`, `Required<T>` | Make each field optional or required |
 | `Readonly<T>` | Make the fields read-only |
 | `Pick<T, K>`, `Omit<T, K>` | Keep or drop fields by key |
@@ -489,6 +500,43 @@ end
 ```
 
 `first` is a `string`. The first call may empty the queue, so `nextItem` is a `string?`. A call between the check and the read can also change the queue. A positive length alone does not guarantee an item at position 2. For `T?[]`, even the first item can be `nil`.
+
+### Type tests by class name or tag
+
+Use `Is<T, C>` when a function tests whether an object belongs to a class. Suppose `Hero` and `Pet` both extend `Unit`. Add this signature to your existing test function. The backticks let LuaLS read a string as a type name.
+
+```lua
+---@generic T, C = any
+---@param obj T
+---@param name `C`
+---@return Is<T, C>
+function isInstanceOf(obj, name) end
+
+---@param unit Hero | Pet
+local function update(unit)
+    if isInstanceOf(unit, 'Hero') then
+        unit:attack() -- Hero
+    else
+        unit:follow() -- Pet
+    end
+end
+```
+
+With a literal class name, LuaLS keeps matching members in the true branch and excludes them in the false branch. If all you know is that the input is a `Unit`, success gives you a `Hero`. Failure still leaves a `Unit`. The explicit default `any` keeps the result boolean for an unknown class name. A dynamic string leaves the object type unchanged.
+
+A method can also take a custom tag. Map each tag to a class and test the receiver.
+
+```lua
+---@alias ByKind { hero: Hero, pet: Pet }
+
+---@generic T: Unit, K: 'hero' | 'pet'
+---@param self T
+---@param kind K
+---@return Is<T, ByKind[K]>
+function Unit:is(kind) end
+```
+
+Pass the tag as a string literal. If the method also checks whether the hero is alive, it can return false for a hero. In that case, use boolean overloads that only narrow the true branch.
 
 ### Parameter inference
 

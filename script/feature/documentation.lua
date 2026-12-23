@@ -314,4 +314,14 @@ function M.classView(name, views)
     return table.concat(lines, '\n')
 end
 
+--- 显示区分重载的字面量，其他类型由签名预览处理。
+---@param value? VM.Value
+---@return string?
+function M.overloadLiteral(value)
+    if value ~= nil and type(value) ~= 'table' then
+        return ls.vm.viewValue(value, true)
+    end
+    return nil
+end
+
 return M

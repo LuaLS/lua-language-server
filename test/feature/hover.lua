@@ -1125,7 +1125,7 @@ TEST_HOVER([[
 local function <?f?>(...) end
 ]], {
     'local f: function',
-    'function f(...: boolean)\n  -> number',
+    'function f(...: boolean)\n  -> ...: number',
 })
 
 TEST_HOVER([[
@@ -1133,7 +1133,7 @@ TEST_HOVER([[
 local function <?f?>() end
 ]], {
     'local f: function',
-    'function f()\n  -> string\n  2. integer',
+    'function f()\n  -> string\n  2. ...: integer',
 })
 
 TEST_FRAME([[

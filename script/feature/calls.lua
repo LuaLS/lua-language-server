@@ -86,15 +86,6 @@ local function displaySignature(vm, ast, callee, signature)
     return ls.vm.signatureForCall(vm, signature, kind == 'method' or kind == 'safe-method')
 end
 
----@param value? VM.Value
----@return string?
-local function viewLiteral(value)
-    if value ~= nil and type(value) ~= 'table' then
-        return ls.vm.viewValue(value, true)
-    end
-    return nil
-end
-
 --- 用渲染后的签名前缀和完整形参生成客户端的参数标签。
 ---@param scope Scope
 ---@param uri Uri
@@ -141,7 +132,7 @@ function M.helpWithLabels(scope, uri, ast, text, offset, parameterLabels)
             return nil
         end
         local items = {}
-        local viewOverload = #candidates > 1 and viewLiteral or nil
+        local viewOverload = #candidates > 1 and docs.overloadLiteral or nil
         local runs = viewOverload and {} or nil
         for i, candidate in ipairs(candidates) do
             local signature = displaySignature(scope.vm, ast, callee, ls.vm.signatureForDisplay(scope.vm, candidate))

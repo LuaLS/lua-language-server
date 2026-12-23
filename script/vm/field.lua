@@ -622,6 +622,9 @@ end
 ---@return boolean complete
 local function evaluateFieldWriteType(vm, uri, write)
     if write.declaredType then
+        if vm.graphs[uri]?.metaOverloads?[write.initializer] then
+            return vm:evaluateFieldWrite(uri, write.target)
+        end
         return ls.vm.evaluateType(vm, uri, write.declaredType)
     end
     local any = ls.vm.typeValue('any')
@@ -1127,6 +1130,11 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         end
         if next(base) then return nil, true, 'unknown' end
         local receiver = ast.first[nodeId]
+        local kind = ls.vm.asType(key)?.type
+        if (kind == 'integer' or kind == 'number' or kind == 'float')
+        and ls.vm.mayWriteArrayArgument(context, uri, ast, receiver) then
+            return ls.vm.typeValue('any'), true, 'unknown'
+        end
         if hasCapturedTableWriter(context, uri, ast, nodeId, key) then
             return nil, false, 'unknown'
         end
@@ -2096,6 +2104,10 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
             or ls.vm.mayWriteTableArgument(context, uri, ast, ast.first[nodeId])) then
             return ls.vm.typeValue('any'), true, 'unknown'
         end
+        if not covered and type(key) == 'number'
+        and ls.vm.mayWriteArrayArgument(context, uri, ast, ast.first[nodeId]) then
+            return ls.vm.typeValue('any'), true, 'unknown'
+        end
     end
     return value, complete, status
 end
@@ -2348,6 +2360,12 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
                 if write.key == key then
                     return value, resolved, status, skipNarrowing
                 end
+            end
+            local graph = assert(context.vm:getGraph(uri))
+            local owner = graph.definitions[receiver]
+            if graph.indexReceivers[owner] and not graph.reassignedLocals[owner]
+            and not graph.capturedWrites[owner] and not graph.declaredTypes[owner] then
+                return ls.vm.typeValue('any'), true, 'unknown'
             end
             local index, known = evaluateRawField(context, uri, ast, nodeId, base, '__index', false, { writes = writes })
             if known and rawequal(index, base) then

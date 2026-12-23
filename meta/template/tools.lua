@@ -3,6 +3,9 @@
 ---#DES('table<K, V>', false)
 ---@alias table<K, V> { [K]: V }
 
+---#DES('Is', false)
+---@alias(transparent) Is<T, C> { [C]: true, [T - C]: false }[T]
+
 ---#DES('Partial', false)
 --[[@@@ alias(transparent) Partial<T: table>
     local result = {}

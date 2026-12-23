@@ -845,9 +845,10 @@ local isInstanceMap = setmetatable({}, { __index = function (isInstanceMap, myNa
 end })
 
 ---检查一个对象是否是某个类的实例
----@param obj any
----@param targetName string
----@return boolean
+---@generic T, C = any
+---@param obj T
+---@param targetName `C`
+---@return Is<T, C>
 function M.isInstanceOf(obj, targetName)
     local myName = M.type(obj)
     if not myName then

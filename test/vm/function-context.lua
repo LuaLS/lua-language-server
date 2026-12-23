@@ -40,6 +40,25 @@ local function overwrite(x) x = 2 return x end
 return overwrite('s')
 ]], '2')
 
+local argument = publish [[
+local t = { old = 1 }
+local function consume(input)
+    return input
+end
+t.added = 2
+t.old = 3
+consume(t)
+t.later = 4
+]]
+for node, kind in ipairs(argument.kind) do
+    if kind == 'param' then
+        local value = vm:evaluateDeclaration(uri, node)
+        lt.assertEquals(value.added, 2)
+        lt.assertEquals(value.old, 3)
+        lt.assertEquals(value.later, nil)
+    end
+end
+
 local source = [[
 local function identity(x)
     print(x.id)

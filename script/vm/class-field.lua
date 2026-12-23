@@ -598,6 +598,7 @@ end
 
 ---@alias VM.ClassFieldSource 'declarations'|'writes'|'annotations'|'initialization'
 ---@alias VM.ClassFieldOptions {
+---    requireCoverage?: boolean,
 ---    completion?: VM.ClassCompletionPlan,
 ---    writing?: boolean,
 ---    prototype?: boolean,
@@ -1012,6 +1013,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             for source, nodes in pairs(selectedWrites) do
                 local graph = assert(vm:getBindings(source))
                 local ast = assert(vm.files[source])
+                local seenGroups
                 for _, node in ipairs(nodes) do
                     local write = graph.fieldWritesByNode[node]
                     local declared = write?.declaredType
@@ -1019,9 +1021,15 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                     local value, resolved
                     if annotated and not declared then goto continue end
                     if not annotated and write and ast.kind[write.initializer] == 'nil' then goto continue end
+                    local group = graph.metaOverloads?[write?.initializer]
+                    if group then
+                        if seenGroups?[group] then goto continue end
+                        seenGroups = seenGroups or {}
+                        seenGroups[group] = true
+                    end
                     if class then
                         value, resolved = ls.vm.evaluateNamedType(vm, source, ast.data[class])
-                    elseif declared then
+                    elseif declared and not group then
                         value, resolved = ls.vm.evaluateType(vm, source, declared, nil, selected.bindings)
                     else
                         value, resolved = vm:evaluateFieldWrite(source, node, selected.bindings)
@@ -1080,6 +1088,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
     local dynamicValues = ls.vm.createUnion()
     local dynamicKeys = { n = 0 }
     local dynamicFound = false
+    local covered = not options?.requireCoverage
     ---@type VM.IndexField[]
     local indexFields = {}
     ---@type table<VM.IndexField, { target: VM.ClassFieldTarget, rank: integer, optional?: boolean }>
@@ -1106,6 +1115,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                     end
                 end
                 for index = 1, keys.n do
+                    if not covered and ls.vm.isSubtype(key, keys[index]) then covered = true end
                     dynamicKeys.n = dynamicKeys.n + 1
                     dynamicKeys[dynamicKeys.n] = keys[index]
                 end
@@ -1176,7 +1186,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             end
         end
     end
-    if dynamicFound then
+    if dynamicFound and covered then
         return dynamicValues:result(), not queryStatus, 'found'
     end
     if not dynamicKey then
@@ -1423,6 +1433,20 @@ function ls.vm.getPublicRecordField(source, name)
     end
     local field, status = record(owner, source.classes, name, source.arguments, nil, nil, true, nil, true)
     return field, field ~= nil or status == 'missing'
+end
+
+--- 读取覆盖全部整数键的类索引，包括同一声明中更具体的数字下标。
+---@param class VM.Type
+---@return VM.Value?
+---@return boolean found
+function ls.vm.classArrayElement(class)
+    local vm = class.owner
+    if not vm or vm.valueGeneration ~= class.generation or not class.classes then return nil, false end
+    local value, ready, status = evaluateClassField(vm, class.classes, ls.vm.typeValue('integer'), false, class.arguments, {
+        source = 'declarations',
+        requireCoverage = true,
+    })
+    return value, ready and status == 'found'
 end
 
 return {

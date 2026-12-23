@@ -290,6 +290,33 @@ return value
 ]], '"number" | "absent"')
 
 expectReturnView([[
+---@alias Labels { [number | nil]: 'optional' }
+---@type Labels[nil]
+local value
+return value
+]], '"optional"')
+
+expectReturnView([[
+---@alias Labels { [number | nil]: 'optional', [nil]: 'absent' }
+---@type Labels[nil]
+local value
+return value
+]], '"absent"')
+
+expectReturnView([[
+---@alias Labels { [number | nil]: 'number', [string | nil]: 'text' }
+---@type Labels[nil]
+local value
+return value
+]], '"number" | "text"')
+
+expectReturnView([[
+---@type { [number | nil]: 'optional' }
+local values
+return values[nil]
+]], 'nil')
+
+expectReturnView([[
 ---@alias Labels { [number]: 'number' }
 ---@type Labels[nil]
 local value

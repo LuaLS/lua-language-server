@@ -14,6 +14,35 @@ local function expect(code, expected)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expect([[
+---@type table<string, fun(data: any): boolean, string>
+local handlers
+local _, message = handlers['register'](1)
+return message
+]], 'string')
+
+expect([[
+---@return fun(): string, integer
+local function iterator() end
+local _, score = iterator()()
+return score
+]], 'integer')
+
+local trailingDots = [[
+---@return integer, string ... # remaining values
+local function unpackData() end
+local first, _, third = unpackData()
+]]
+expect(trailingDots .. 'return first', 'integer')
+expect(trailingDots .. 'return third', 'string')
+
+expect([[
+---@return [1, 2] ...
+local function repeated() end
+local _, second = repeated()
+return second
+]], '[1, 2]')
+
 local arity = [[
 ---@overload fun(): boolean
 ---@overload fun(x: any): number

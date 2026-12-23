@@ -126,6 +126,15 @@ return function (TEST, expectRange)
 		node('cat-intersection', nil, name('T'), node('cat-table', nil,
 			node('cat-table-field', nil, key('n'), name('integer')))))))
 
+	do
+		local source = '---@return any ...'
+		local entry = node('cat-return-entry', 'variadic', key('...'), name('any'))
+		local ast = check(source, node('cat-return', nil, entry))
+		local resultId = ast.first[ast.first[ast.root]]
+		expectRange(ast, resultId, #'---@return ', #source)
+		expectRange(ast, ast.first[resultId], #source - 3, #source)
+		check('---@return ...: any', node('cat-return', nil, entry))
+	end
 	check('---@return string name', node('cat-return', nil,
 		node('cat-return-entry', nil, key('name'), name('string'))))
 	check('---@return table first, string? second', node('cat-return', nil,
@@ -144,6 +153,36 @@ return function (TEST, expectRange)
 	overload('fun(f: async fun(), ...any):false, string', func(
 		params(param('f', asyncFunc(params())), variadicAny),
 		results(result(node('cat-boolean', false)), result(name('string')))))
+
+	do
+		local pair = results(result(name('string')), result(node('cat-optional', nil, name('integer'))))
+		local callback = func(params(), pair)
+		checkType('table<string, fun(): boolean, err: string>', genericCall('table', name('string'),
+			func(params(), results(result(name('boolean')), result(key('err'), name('string'))))))
+		checkType('table<string, fun(): string, integer?>', genericCall('table', name('string'), callback))
+		checkType('Pair<(fun(): string), integer>',
+			genericCall('Pair', paren(func(params(), results(result(name('string'))))), name('integer')))
+		checkType('Pair<fun(): (string), integer>',
+			genericCall('Pair', func(params(), results(result(name('string')))), name('integer')))
+		check('---@return fun(): string, integer?', node('cat-return', nil, node('cat-return-entry', nil, callback)))
+		overload('fun(f: fun(): string, integer?, index?: integer)', func(params(
+			param('f', callback), node('cat-param', 'optional', key('index'), name('integer')))))
+		overload('fun(f: fun(): string, integer?, ...any)', func(params(param('f', callback), variadicAny)))
+		overload('fun(f: fun(): string, integer?, (readonly) arg: table)', func(params(
+			param('f', callback), node('cat-param', nil, key('arg'), name('table'), node('cat-attributes', nil, node('cat-attribute', 'readonly'))))))
+		checkType('{f: fun(): string, integer?, [string]: number}', node('cat-table', nil,
+			node('cat-table-field', nil, key('f'), callback),
+			node('cat-table-field', 'index', name('string'), name('number'))))
+		checkType([[
+{
+--- f: fun(): string, integer?,
+--- enabled: boolean,
+--- [string]: number
+---}]], node('cat-table', nil,
+			node('cat-table-field', nil, key('f'), callback),
+			node('cat-table-field', nil, key('enabled'), name('boolean')),
+			node('cat-table-field', 'index', name('string'), name('number'))))
+	end
 
 	local index = param('index', name('integer'))
 	overload('fun(f: async fun(...):..., index: integer)',

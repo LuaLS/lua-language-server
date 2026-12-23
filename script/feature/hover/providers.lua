@@ -45,11 +45,13 @@ end
 
 ---@param param Feature.Hover.Context
 ---@param signature VM.Signature
+---@param showLiteral boolean
 ---@return string
-local function viewHoverSignature(param, signature)
+local function viewHoverSignature(param, signature, showLiteral)
     signature = ls.vm.signatureForDisplay(param.vm, signature)
     local preview = param.preview
     local function viewUnion(value, render)
+        if showLiteral and type(value) ~= 'table' then return docs.overloadLiteral(value) end
         local union = ls.vm.asUnion(value)
         if not union or preview.types < 0 or union.n <= preview.types then return end
         if render then return preview:union(union, render) end
@@ -167,6 +169,7 @@ local function pushSignatures(items, value, param, target, candidate)
     else
         return
     end
+    local showLiteral = false
     if target and (overload or next(signatures[1].generics)) then
         ---@cast param Feature.Hover.Param
         local ast = param.snapshot
@@ -178,7 +181,11 @@ local function pushSignatures(items, value, param, target, candidate)
                     unwrapped = ast.first[unwrapped]
                 end
                 if unwrapped == target then
-                    signatures = callSignatures(param, callee, signatures, overload) or signatures
+                    local matched = callSignatures(param, callee, signatures, overload)
+                    if matched then
+                        signatures = matched
+                        showLiteral = overload and #matched == 1
+                    end
                     break
                 end
             end
@@ -192,7 +199,7 @@ local function pushSignatures(items, value, param, target, candidate)
         and not receiver.callSignatures then
             goto continue
         end
-        local label = viewHoverSignature(param, signature)
+        local label = viewHoverSignature(param, signature, showLiteral)
         local description = docs.signature(param.scope, signature, nil, runs)
         if labels then
             if labels[label] and (not description or seen[description]) then

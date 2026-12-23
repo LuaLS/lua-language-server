@@ -701,6 +701,17 @@ local function annotationIndex(vm, uri, base, key)
         if map and (map.indexer or map.indexers) then
             local value, complete, _, exact = ls.vm.findIndexField(map, nil)
             if exact then return value, complete end
+            if map.indexer and optionalIndexKeys(map.indexer[1]) then
+                return map.indexer[2], true
+            end
+            local results
+            for _, field in ipairs(map.indexers or {}) do
+                if optionalIndexKeys(field.key) then
+                    results = results or ls.vm.createUnion()
+                    results:add(field.value)
+                end
+            end
+            if results then return results:result(), true end
         end
     end
     local value, complete, status = ls.vm.evaluateTypeField(vm, base, key, uri)

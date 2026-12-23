@@ -185,3 +185,36 @@ check(typeFunction .. [[
 local function pass(arg) end
 return pass(false)
 ]], 'false')
+
+check([[
+---@generic C = boolean
+---@param name `C`
+---@return C
+local function lookup(name) end
+return lookup 'Undeclared'
+]], 'boolean')
+
+check([[
+---@generic C
+---@param name `C`
+---@return C
+local function lookup(name) end
+return lookup 'Undeclared'
+]], 'Undeclared')
+
+check([[
+---@class Existing
+---@generic C = boolean
+---@param name `C`
+---@return C
+local function lookup(name) end
+return lookup 'Existing'
+]], 'Existing')
+
+check([[
+---@generic C = boolean
+---@param name `C`
+---@return C
+local function lookup(name) end
+return lookup 'integer'
+]], 'integer')

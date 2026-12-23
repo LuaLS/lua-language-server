@@ -79,6 +79,10 @@
 - **WHEN** 调用通用事件
 - **THEN** VM SHALL 保留父类的泛型实参和实际接收者的 `self` 类型
 
+#### Scenario: 子类将自身传入基类方法
+- **WHEN** 已确认父子关系，父类的函数字段用 `self` 声明接收者，子类补充同名重载
+- **THEN** 结构比较 SHALL 用同一子类实例绑定父类方法的接收者。业务参数、返回值、普通字段和独立函数的兼容性检查 SHALL 保持有效
+
 #### Scenario: 不同文件为同一个类补充事件
 - **WHEN** 同一优先级的两个文件为同一个类声明不同事件的同名公开函数字段
 - **THEN** 两处签名 SHALL 均可选中，撤回其中一份声明后不再使用其签名
@@ -95,7 +99,8 @@
 
 #### Scenario: 工具类型按用途公开
 - **WHEN** 项目在注解中引用工具类型，且没有同名用户声明
-- **THEN** `Partial`、`Required`、`Readonly`、`Pick`、`Omit` SHALL 可直接使用
+- **THEN** `Is`、`Partial`、`Required`、`Readonly`、`Pick`、`Omit` SHALL 可直接使用
+- **AND** `Is<T, C>` SHALL 由全局工具库的透明别名声明。关闭标准库时，判断结果仍能用于[按类名或标签收窄对象](../snapshot-local-nil-narrowing/spec.md#requirement-从布尔索引映射反推对象类型)
 - **AND** 字段回退、原表成员查询和构造签名转发 SHALL 分别使用 `Lua.WithFallback`、`Lua.RawMember` 和 `Lua.Constructor`
 - **AND** 联合、交集和差集 SHALL 沿用原生类型运算，标准库 SHALL NOT 为已有差集运算另行声明同义工具类型 `Exclude`
 
@@ -149,6 +154,7 @@
 - **WHEN** 标准库声明库表类型及库专属的类和别名
 - **THEN** 这些类型 SHALL 使用 `Lua.` 前缀，例如 `Lua.StringLib`、`Lua.TableLib`、`Lua.MathLib`、`Lua.CoroutineLib` 和 `Lua.DebugLib`
 - **AND** 运行时库表名称、VM 基础类型名称及通用全局工具类型名称 SHALL 保持不变
+- **AND** 标准库 SHALL NOT 为已改名的 V3 专属类型自动注册旧名兼容别名，例如 `openmode`、`file*` 和 `osdate`
 
 #### Scenario: 用户分别扩展字符串和标准库表
 - **WHEN** 内置 `string` 的成员查找回退到 `Lua.StringLib`，项目为两者分别补充成员

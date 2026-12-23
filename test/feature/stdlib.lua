@@ -530,6 +530,23 @@ for index, version in ipairs(runtimes) do
     checkPatterns(vm, version)
     checkDebugInfo(vm, version, index)
     if index >= 3 and index <= 5 then
+        checkIteration(vm, [[
+---@class IntSequence<T>: userdata
+---@field [integer] T?
+---@class Ids: IntSequence<integer>
+---@type Ids
+local ids
+for k, v in ipairs(ids) do end
+---@type IntSequence<string>
+local labels
+for k, v in ipairs(labels) do end
+---@class MixedIds: userdata
+---@field [number] integer
+---@field [1] string
+---@type MixedIds
+local mixed
+for k, v in ipairs(mixed) do end
+]], { 'integer', 'integer', 'integer', 'string', 'integer', 'integer | string' })
         checkReturns(vm, version, "string.unpack('<!4xXi4I2c3d', '')", 'integer', 'string', 'number', 'integer')
         checkReturns(vm, version, "string.unpack('Xx', '')", 'integer')
         checkReturns(vm, version, "string.unpack('Xc2', '')", 'any', 'any', 'any', 'any')
@@ -708,6 +725,28 @@ local co
 local other = debug.getinfo(co, 1, '<??>')
 local data = io.read('<??>')
 local extra = io.stdin:read('*n','<??>')
+---@class Ids: userdata
+---@field [integer] integer?
+---@class SingleId: userdata
+---@field [1] integer
+---@class Labels: userdata
+---@field [string] string
+---@param values { [integer]: string }
+local function acceptStrings(values) end
+---@param ids Ids
+---@param single SingleId
+---@param labels Labels
+---@param opaque userdata
+local function inspect(ids, single, labels, opaque)
+    ipairs(ids)
+    ipairs(single)
+    ipairs(labels)
+    ipairs(opaque)
+    local rawIds = ids
+    rawget(rawIds, 1)
+    local wrongValue = ids
+    acceptStrings(wrongValue)
+end
 ]], function (marks, uri, scope)
         scope:buildRoots({})
         local root
@@ -749,13 +788,20 @@ local extra = io.stdin:read('*n','<??>')
         local tags = 'nil boolean number string table function thread userdata'
         checkOptions(3, index == 6 and tags .. ' cdata' or tags)
         if index == 5 then checkOptions(2, 'minormul majorminor minormajor pause stepmul stepsize') end
-        if index == 4 or index == 5 then
-            local issues = {}
-            for _, diag in ipairs(ls.feature.diagnostic(uri)) do
-                if diag.code == 'redundant-parameter' or diag.code == 'missing-parameter' then
-                    issues[#issues+1] = file.serverText:sub(diag.start + 1, diag.finish)
-                end
+        local issues, mismatches = {}, {}
+        local first = assert(file.serverText:find('local function inspect', 1, true))
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'redundant-parameter' or diag.code == 'missing-parameter' then
+                issues[#issues+1] = file.serverText:sub(diag.start + 1, diag.finish)
+            elseif diag.code == 'type-param-mismatch' and diag.start >= first then
+                mismatches[#mismatches+1] = file.serverText:sub(diag.start + 1, diag.finish)
             end
+        end
+        table.sort(mismatches)
+        local expected = { 'labels', 'opaque', 'rawIds', 'single', 'wrongValue' }
+        if index < 3 or index == 6 then table.insert(expected, 1, 'ids') end
+        lt.assertEquals(mismatches, expected, version)
+        if index == 4 or index == 5 then
             table.sort(issues)
             lt.assertEquals(issues, index == 5 and { '11', '144', '160', "collectgarbage('param')" } or {})
         end

@@ -1159,11 +1159,20 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
             for index = 1, members.n do
                 local member = members[index]
                 if name and type(member) == 'string' then
-                    local candidate, complete = ls.vm.evaluateNamedType(vm, uri, prefix .. member .. suffix)
+                    local typeName = prefix .. member .. suffix
+                    local candidate, complete = ls.vm.evaluateNamedType(vm, uri, typeName)
+                    if complete and scope == self.scope and self.signature.genericDefaults?[name]
+                    and not ls.vm.isBasicType(typeName) then
+                        local declared = ls.vm.asType(candidate)
+                        if not declared?.classes and not declared?.aliases then
+                            goto continue
+                        end
+                    end
                     if complete and not self:addCandidate(scope, name, candidate, side) then
                         return false
                     end
                 end
+                ::continue::
             end
             return true
         end
@@ -1419,6 +1428,12 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         end
         if array then
             return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), array[1], nil, side, typeName)
+        end
+        if abstract?.classes then
+            local item, found = ls.vm.classArrayElement(abstract)
+            if found then
+                return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), item, nil, side, typeName)
+            end
         end
         local indexer = abstract?.indexer
         if indexer then

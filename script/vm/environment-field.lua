@@ -527,7 +527,7 @@ local function evaluateGlobalWrite(context, targetUri, target, fieldKey, externa
     local graph = vm:getBindings(targetUri)
     local write = graph?.globalWrites?[target] or graph?.fieldWritesByNode[target] or graph?.confirmedGlobals?[target]
     local declared = graph?.declaredTypes?[target] or graph?.fieldWritesByNode[target]?.declaredType
-    if declared then
+    if declared and not graph?.metaOverloads?[write?.initializer] then
         return ls.vm.evaluateType(vm, targetUri, declared)
     end
     local class = external and graph and classInitializer.globalTableClass(vm.files[targetUri], graph, target)

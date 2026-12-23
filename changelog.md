@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* `NEW` Use `Is<T, C>` to narrow an object in both branches of a type test by class name or tag.
+* `NEW` Repeated function declarations in one `@meta` file now work as overloads for globals and table fields.
+* `NEW` In Lua 5.3–5.5, `ipairs` infers elements from userdata classes with an integer index.
+* `FIX` Restored V3 support for trailing `...` in `@return` annotations.
+* `FIX` Fixed missing return values in nested `fun` types. Wrap the function type in parentheses if the next type belongs to the outer list.
+* `FIX` Fixed type narrowing for local copies of annotated fields.
+* `FIX` Fixed false warnings for table arguments, proxy fields, inherited methods and output arrays.
 * `FIX` Fixed missing method completions for function aliases and missing instance fields in hovers.
 * `FIX` Fixed missing standard libraries in multi-root workspaces and a stack overflow during diagnostics.
 

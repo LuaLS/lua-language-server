@@ -2,6 +2,14 @@
 
 格式：断言 / 证据 / 代码 / 状态。
 
+## 同文件元数据函数重载（2026-12-23）
+
+- 断言：显式 `@meta` 文件中的同名全局函数、表字段和类方法可以提供多个可选择的签名，调用点的字面量决定回调参数和返回值。泛型类的同组方法只产生一组签名。
+- 证据：`test/vm/meta-overload.lua`、`test/feature/meta-overload.lua` 和 [ZL1 云端复测](../../../../docs/diagnostic-history.md#zl1-云端事件注册重载2026-12-23)。
+- 反例：撤回文件标记后只读最后一次写入。显式引用原函数签名的包装器保持原有异步契约，见 `test/feature/diagnostic-vm.lua` 中的 `coroutine.create`。
+- 代码：`script/vm/meta-overload.lua`、`script/vm/semantic.lua`、`script/vm/class-field.lua`。
+- 状态：限于同文件顶层的静态目标。
+
 ## DM44 客户端合并前后复测（2026-12-21）
 
 - 断言：在本次客户端原工程上，合入优化后首次全局诊断更快，空闲私有工作集更小，峰值私有工作集和累计 CPU 上升。

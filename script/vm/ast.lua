@@ -1,4 +1,5 @@
 local declarationIndex = require 'vm.declarations'
+local indexMetaOverloads = require 'vm.meta-overload'
 local mergeVisibility = require 'parser.visibility'
 local guide = require 'parser.guide'
 local snapshots = require 'parser.shared-snapshot'
@@ -44,6 +45,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field receiverAliases table<integer, integer>
 ---@field implicitMethodReceiver? integer
 ---@field implicitMethodReads table<integer, true>
+---@field indexReceivers table<integer, true>
 ---@field declaredTypes table<integer, integer?>
 ---@field classTypes table<integer, integer>
 ---@field tableClassBindings table<integer, integer>
@@ -643,6 +645,16 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
             end
         end
     end
+    local kind = ast.kind[nodeId]
+    if kind == 'table-name' or kind == 'table-index' then
+        local key = kind == 'table-name' and nodeId or ast.first[nodeId]
+        if ast.data[key] == '__index' and (kind == 'table-name' or ast.kind[key] == 'string') then
+            local value = kind == 'table-name' and ast.first[nodeId] or ast.next[key]
+            while ast.kind[value] == 'paren' do value = ast.first[value] end
+            local declaration = ast.kind[value] == 'read' and locals[ast.data[value]]
+            if declaration then graph.indexReceivers[declaration] = true end
+        end
+    end
     local annotations = ast.tableFieldAnnotations[nodeId]
     if annotations then
         local value = ast.first[nodeId]
@@ -971,6 +983,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         local kind = ast.kind[statement]
         if kind == 'goto' then
             graph.fieldScopeHasJumps[graph.fieldWriteScope] = true
+        elseif kind == 'cat-meta' and parent == ast.root then
+            graph.metaOverloads = {}
         end
         if kind == 'local' or kind == 'global' then
             local prefixConst = ast.kind[child] == 'prefix-attribute' and ast.data[child] == 'const'
@@ -1363,6 +1377,7 @@ function Graph:__init(ast, parent)
         self.receiverAliases      = parent.receiverAliases
         self.implicitMethodReceiver = parent.implicitMethodReceiver
         self.implicitMethodReads  = parent.implicitMethodReads
+        self.indexReceivers       = parent.indexReceivers
         self.declaredTypes        = parent.declaredTypes
         self.classTypes           = parent.classTypes
         self.tableClassBindings   = parent.tableClassBindings
@@ -1424,6 +1439,7 @@ function Graph:__init(ast, parent)
     self.definitions          = {}
     self.receiverAliases      = {}
     self.implicitMethodReads  = {}
+    self.indexReceivers       = {}
     self.environments         = {}
     self.environmentBindings  = {}
     self.implicitEnvironmentReads = {}
@@ -1485,6 +1501,9 @@ function Graph:__init(ast, parent)
         end
     end
     bindBlock(ast, ast.root, {}, self, 0, {})
+    if self.metaOverloads then
+        indexMetaOverloads(ast, self, self.metaOverloads)
+    end
     self.flowReady = false
     self.fieldWriteRoots = {}
     for target in pairs(self.fieldWritesByNode) do

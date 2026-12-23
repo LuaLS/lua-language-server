@@ -396,6 +396,27 @@ local function deferredSlot(vm, signature, position)
     return position > 0 and ls.vm.signatureParameterAt(signature, position)?.deferred == true
 end
 
+---@param signature VM.Signature
+---@param slot integer
+---@return boolean
+local function writesSlot(signature, slot)
+    if not signature.effects then return false end
+    for _, effect in ipairs(signature.effects) do
+        if effect.receiver == slot then return true end
+    end
+    return false
+end
+
+local function mayAddElements(vm, signature, position)
+    local slot = position
+    if ls.vm.hasImplicitReceiver(vm, signature) then slot = slot - 1 end
+    if slot <= 0 or writesSlot(signature, slot) then return false end
+    local entry = ls.vm.signatureParameterAt(signature, slot)
+    if not entry or entry.readonly or not entry.value then return false end
+    local item = ls.vm.filterNil(entry.value, false)
+    return ls.vm.asType(ls.vm.expandAliases(item))?.array ~= nil
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -407,10 +428,10 @@ end
 local function overloadEffect(context, uri, ast, callee, signatures, position, test)
     local incomplete = test == deferredSlot and position or nil
     local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, incomplete)
-    if not complete or not call or call.arguments.alternatives then return true end
+    if not complete or not call or call.arguments.alternatives then return test ~= mayAddElements end
     call.contextArgument = incomplete
     local matches = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
-    if not matches or #matches == 0 then return true end
+    if not matches or #matches == 0 then return test ~= mayAddElements end
     for _, match in ipairs(matches) do
         if test(context.vm, match, position) then return true end
     end
@@ -427,7 +448,7 @@ end
 ---@return boolean
 local function argumentEffect(vm, uri, ast, callee, position, value, test)
     local callable = ls.vm.resolveCallable(vm, value)
-    if not callable then return test ~= deferredSlot end
+    if not callable then return test ~= deferredSlot and test ~= mayAddElements end
     local signatures = callable.signatures
     if not signatures then return test(vm, callable, position) end
     local result
@@ -439,17 +460,6 @@ local function argumentEffect(vm, uri, ast, callee, position, value, test)
         result = current
     end
     return result == true
-end
-
----@param signature VM.Signature
----@param slot integer
----@return boolean
-local function writesSlot(signature, slot)
-    if not signature.effects then return false end
-    for _, effect in ipairs(signature.effects) do
-        if effect.receiver == slot then return true end
-    end
-    return false
 end
 
 local function canSkipWrite(vm, signature, position)
@@ -476,13 +486,13 @@ local function mayAddFields(vm, signature, position)
     return not writesSlot(signature, slot)
 end
 
---- 仅在局部空表缺少字段时检查可达调用是否可能补充未知字段。
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param receiver? integer
+---@param test fun(vm: VM, signature: VM.Signature, position: integer): boolean
 ---@return boolean
-function ls.vm.mayWriteTableArgument(context, uri, ast, receiver)
+local function mayWriteArgument(context, uri, ast, receiver, test)
     if ast.kind[receiver] ~= 'read' then return false end
     local vm = context.vm
     local plan = vm:getGraph(uri)?.tableArguments?[receiver]
@@ -491,15 +501,18 @@ function ls.vm.mayWriteTableArgument(context, uri, ast, receiver)
             if plan.mask & (1 << (index - 1)) == 0 then goto continue end
             local callee, position = step.callee, step.position
             local value, complete = ls.vm.evaluateNode(context, uri, callee)
-            if not complete then return true end
-            local expanded, resolved = ls.vm.expandAliases(value)
-            if not resolved then return true end
+            local expanded, resolved
+            if complete then expanded, resolved = ls.vm.expandAliases(value) end
+            if not resolved then
+                if test == mayAddFields then return true end
+                goto continue
+            end
             local union = ls.vm.asUnion(expanded)
             if union then
                 for member in union:each() do
-                    if member and argumentEffect(vm, uri, ast, callee, position, member, mayAddFields) then return true end
+                    if member and argumentEffect(vm, uri, ast, callee, position, member, test) then return true end
                 end
-            elseif argumentEffect(vm, uri, ast, callee, position, expanded, mayAddFields) then
+            elseif argumentEffect(vm, uri, ast, callee, position, expanded, test) then
                 return true
             end
             ::continue::
@@ -507,6 +520,26 @@ function ls.vm.mayWriteTableArgument(context, uri, ast, receiver)
         plan = plan.previous
     end
     return false
+end
+
+--- 仅在局部空表缺少字段时检查可达调用是否可能补充未知字段。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver? integer
+---@return boolean
+function ls.vm.mayWriteTableArgument(context, uri, ast, receiver)
+    return mayWriteArgument(context, uri, ast, receiver, mayAddFields)
+end
+
+--- 检查局部空表在读点前是否作为可写数组传入调用。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver? integer
+---@return boolean
+function ls.vm.mayWriteArrayArgument(context, uri, ast, receiver)
+    return mayWriteArgument(context, uri, ast, receiver, mayAddElements)
 end
 
 --- 按调用实际匹配的形参检查内联回调是否可能延迟执行。
@@ -648,12 +681,18 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
             node = ast.next[node]
         end
         if node then
+            while ast.kind[node] == 'paren' do node = ast.first[node] end
             local value, complete = vm:evaluate(uri, node)
             if complete and not (method and ls.vm.asType(value)?.type == 'any') then
                 local declaration = graph.definitions[node]
-                if declaration and graph.capturedTableWrites?[declaration]
-                and type(value) == 'table' and not getmetatable(value) then
-                    return ls.vm.createIndexTable(ls.vm.typeValue('any'), ls.vm.typeValue('any'))
+                if declaration and type(value) == 'table' and not getmetatable(value) then
+                    if graph.capturedTableWrites?[declaration] then
+                        return ls.vm.createIndexTable(ls.vm.typeValue('any'), ls.vm.typeValue('any'))
+                    end
+                    if (graph.fieldReadWrites[node] or graph.fieldWrites[1]) and vm.tableSources[value]?.uri == uri then
+                        local fields = vm:withEvaluation(ls.vm.constructionAtRead, uri, node, value)
+                        return fields or value
+                    end
                 end
                 return value
             end

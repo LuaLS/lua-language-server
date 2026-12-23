@@ -1,3 +1,5 @@
+local indexGuard = require 'vm.index-guard'
+
 ---@alias VM.Value number|boolean|string|table
 ---@alias VM.ValuePack {
 ---    n: integer,
@@ -252,19 +254,29 @@ end
 ---@param node integer
 ---@return boolean
 local function hasDeclaredInput(vm, uri, graph, node)
-    local binding = graph.definitions[node]
-    if binding then
+    local ast = assert(vm.files[uri])
+    for _ = 1, 12 do
+        while ast.kind[node] == 'paren' do node = ast.first[node] end
+        local kind = ast.kind[node]
+        if kind == 'field' or kind == 'index' then
+            local _, _, direction = ls.vm.getFieldExpectedValue(vm, uri, node)
+            return direction ~= nil
+        end
+        local binding = graph.definitions[node]
+        if not binding then return false end
         if graph.declaredTypes[binding] or graph.classTypes[binding] then return true end
         local slot = graph.parameters[binding]
-        if not slot then return false end
-        if slot.typeNode or slot.grouped then return true end
-        local annotation = graph.signatures[slot.functionNode]
-        return annotation ~= nil and ls.vm.hasOverloads(assert(vm.files[uri]), annotation)
-    end
-    local kind = assert(vm.files[uri]).kind[node]
-    if kind == 'field' or kind == 'index' then
-        local _, _, direction = ls.vm.getFieldExpectedValue(vm, uri, node)
-        return direction ~= nil
+        if slot then
+            if slot.typeNode or slot.grouped then return true end
+            local annotation = graph.signatures[slot.functionNode]
+            if annotation and ls.vm.hasOverloads(ast, annotation) then return true end
+        end
+        if kind ~= 'read' or graph.capturedWrites[binding] or graph.castReads[node] then return false end
+        local sources = graph.valueReads[node]
+        if sources == false or sources and #sources ~= 1 then return false end
+        local init = graph.declaredInitializers[sources?[1] or binding]
+        if type(init) ~= 'number' then return false end
+        node = init
     end
     return false
 end
@@ -308,7 +320,8 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
             if not ready or not fact.argument or not hasTruthAssertion(assertion, fact.argument) then goto continue end
         end
         local callee, complete = vm:evaluate(uri, assert(ast.first[fact.call]))
-        if complete and ls.vm.isOverloadSet(callee)
+        local _, selector = indexGuard.arguments(ast, fact.call)
+        if complete and (selector and ls.vm.isSignature(callee) or not selector and ls.vm.isOverloadSet(callee))
         and (not fact.guard or ls.vm.isTerminalCall(vm, uri, fact.guard)) then
             local input = value
             if graph.implicitMethodReads[nodeId] and type(value) == 'table' and vm.tableSources[value] then
@@ -330,7 +343,13 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
                 possible:add(false)
                 argument = possible:result()
             end
-            local constraint, matched = ls.vm.comparedCallParameter(callee, argument, fact.value, fact.equal, fact.booleanTest)
+            local constraint, matched
+            if selector then
+                ---@cast callee VM.Signature
+                constraint, matched = indexGuard.constraint(vm, uri, callee, argument, ast.data[selector], fact.value == fact.equal)
+            else
+                constraint, matched = ls.vm.comparedCallParameter(callee, argument, fact.value, fact.equal, fact.booleanTest)
+            end
             if matched and fact.shortCircuit then
                 local _, skipped = ls.vm.filterTruth(constraint, false)
                 if skipped ~= false then matched = false end
@@ -867,6 +886,30 @@ local function narrowDeclaredLocalAtRead(context, uri, graph, read, declaration,
     return merged:result()
 end
 
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param group integer[]
+---@param bindings? table<string, VM.ValuePack?>
+---@return VM.OverloadSet?
+---@return boolean
+local function evaluateMetaOverloads(vm, uri, ast, graph, group, bindings)
+    local signatures = {}
+    for _, fn in ipairs(group) do
+        local value, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, fn, bindings)
+        if not complete or not value then return nil, false end
+        if ls.vm.isOverloadSet(value) then
+            for _, member in ipairs(value.signatures) do
+                signatures[#signatures+1] = member
+            end
+        else
+            signatures[#signatures+1] = value
+        end
+    end
+    return ls.vm.createOverloadSet(signatures), true
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -884,6 +927,11 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     if kind == 'function' then
         -- 声明签名只用词法绑定。只有缺少返回注解且可推断时才需要函数体的控制流。
         local graph = assert(vm:getBindings(uri))
+        local group = graph.metaOverloads?[nodeId]
+        if group then
+            if group[1] ~= nodeId then return ls.vm.evaluateNode(context, uri, group[1]) end
+            return evaluateMetaOverloads(vm, uri, ast, graph, group)
+        end
         local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
         if complete and signature and not ls.vm.isOverloadSet(signature) then
             ---@cast signature VM.Signature
@@ -1468,7 +1516,12 @@ function M:evaluateFieldWrite(uri, nodeId, bindings)
         local ast = self.files[uri]
         local ok, value, complete
         if bindings and graph and ast and ast.kind[initializer] == 'function' then
-            ok, value, complete = pcall(ls.vm.evaluateFunction, self, uri, ast, graph, initializer, bindings)
+            local group = graph.metaOverloads?[initializer]
+            if group then
+                ok, value, complete = pcall(evaluateMetaOverloads, self, uri, ast, graph, group, bindings)
+            else
+                ok, value, complete = pcall(ls.vm.evaluateFunction, self, uri, ast, graph, initializer, bindings)
+            end
         else
             ok, value, complete = pcall(ls.vm.evaluateNode, context, uri, initializer, write.returnIndex)
         end

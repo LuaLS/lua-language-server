@@ -50,7 +50,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         return annotation
     end
     local tokens = lexer:parse(text)
-    ---@type fun(minimum: integer, inList?: boolean): integer?
+    ---@type fun(minimum: integer, outer?: string): integer?
     local expression
     local nesting = 0
 
@@ -158,19 +158,56 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         return add(kind, offset + position, offset + finish, name)
     end
 
+    ---@param ahead integer
+    ---@return boolean
+    local function hasNameSeparator(ahead)
+        local token = tokens:peek(ahead + 1)
+        return token == ':' or token == '?' and tokens:peek(ahead + 2) == ':'
+    end
+
+    ---@param outer string
+    ---@param item integer
+    ---@return boolean
+    local function endsInlineReturns(outer, item)
+        local mode = ast.data[item]
+        if mode == 'spread' or mode == 'variadic' then
+            return true
+        end
+        local ahead = 1
+        local token, kind = tokens:peek(ahead)
+        while nesting > 0 and kind == 'NL' do
+            ahead = ahead + 1
+            token, kind = tokens:peek(ahead)
+        end
+        local named = kind == 'Word' and hasNameSeparator(ahead)
+        if outer == 'cat-param' then
+            return named or token == '...' or token == '('
+        elseif outer == 'cat-table-field' then
+            return named or token == '['
+        elseif outer == 'cat-type-parameter' then
+            return named or token == '...' or tokens:peek(ahead + 1) == '='
+        elseif outer == 'cat-cast-item' then
+            return token == '+' or token == '-' or token == '?'
+        elseif outer == 'cat-return' or outer == 'cat-return-entry' then
+            return named and ast.kind[ast.first[item]] ~= 'cat-entry-name'
+        end
+        return false
+    end
+
     ---@param parent integer
     ---@param previous? integer
     ---@param finish integer
     ---@param parseItem? fun(): integer?
+    ---@param outer? string
     ---@return integer finish
     ---@return integer? last
-    local function list(parent, previous, finish, parseItem)
+    local function list(parent, previous, finish, parseItem, outer)
         while true do
             local item
             if parseItem then
                 item = parseItem()
             else
-                item = expression(1, true)
+                item = expression(1, ast.kind[parent])
             end
             if not item then
                 return finish, previous
@@ -179,6 +216,9 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             previous = item
             local _, itemFinish = guide.getRange(ast, item)
             finish = itemFinish
+            if outer and peek() == ',' and endsInlineReturns(outer, item) then
+                return finish, previous
+            end
             local separator = consume(',')
                            or ast.kind[parent] == 'cat-table' and consume(';')
             if not separator then
@@ -259,7 +299,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 pack = add('cat-param-pack', offset + packStart, finish, packName)
             end
         elseif tokenKind == 'Word'
-        and (requireName or tokens:peek(1) == ':' or tokens:peek(1) == '?' and tokens:peek(2) == ':') then
+        and (requireName or hasNameSeparator(0)) then
             key = identifier('cat-entry-name')
             if key then
                 local _, keyFinish = guide.getRange(ast, key)
@@ -279,7 +319,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         local separator = key and consume(':')
         local value
         if separator or not key or mode == 'variadic' or mode == 'spread' or bareType then
-            value = expression(1, true)
+            value = expression(1, kind)
             if value then
                 local _, valueFinish = guide.getRange(ast, value)
                 finish = valueFinish
@@ -293,7 +333,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         if kind == 'cat-type-parameter' then
             local equals = consume('=')
             if equals then
-                local default = expression(1, true)
+                local default = expression(1, kind)
                 finish = equals
                 if default then
                     local _, ending = guide.getRange(ast, default)
@@ -311,8 +351,11 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             end
         end
         if kind == 'cat-return-entry' and value then
-            local _, tokenKind = peek()
-            if tokenKind == 'Word' then
+            local suffix, suffixKind = peek()
+            if suffixKind == 'Word' or suffix == '...' and not key then
+                if suffix == '...' then
+                    mode = 'variadic'
+                end
                 key = identifier('cat-entry-name')
                 if key then
                     local _, keyFinish = guide.getRange(ast, key)
@@ -337,11 +380,11 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     ---@param start integer
     ---@param finish integer
     ---@param isAsync? boolean
-    ---@param inList? boolean
+    ---@param outer? string
     ---@param operator? boolean
     ---@param names? integer
     ---@return integer
-    local function functionType(start, finish, isAsync, inList, operator, names)
+    local function functionType(start, finish, isAsync, outer, operator, names)
         local nodeId = add('cat-function', start, finish, isAsync)
         local previous
 
@@ -378,29 +421,9 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             local function result() return entry('cat-return', false) end
             if opening then
                 nesting = nesting + 1
+                outer = nil
             end
-            if opening or not inList then
-                finish = list(returns, nil, opening or separator, result)
-            else
-                local child = result()
-                ast.first[returns] = child
-                local _, returnFinish = guide.getRange(ast, child or returns)
-                finish = returnFinish
-                local returnName = child and ast.first[child]
-                local commaToken = tokens:peek()
-                local _, nextKind = tokens:peek(1)
-                if returnName
-                and ast.kind[returnName] == 'cat-entry-name'
-                and not ast.data[child]
-                and commaToken == ','
-                and nextKind == 'Word'
-                and tokens:peek(2) == ':' then
-                    local comma = consume(',')
-                    if comma then
-                        finish = list(returns, child, comma, result)
-                    end
-                end
-            end
+            finish = list(returns, nil, opening or separator, result, outer)
             if opening then
                 finish = expect(')', 'expected-cat-close-paren', finish)
                 nesting = nesting - 1
@@ -412,9 +435,9 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         return nodeId
     end
 
-    ---@param inList? boolean
+    ---@param outer? string
     ---@return integer?
-    local function term(inList)
+    local function term(outer)
         local token, kind, position = peek()
         if not token then
             return nil
@@ -439,7 +462,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             else
                 tokens:next()
             end
-            return functionType(start, finish, isAsync, inList, nil, names)
+            return functionType(start, finish, isAsync, outer, nil, names)
         elseif token == '{' or token == '[' then
             tokens:next()
             nesting = nesting + 1
@@ -503,14 +526,14 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     end
 
     ---@param minimum integer
-    ---@param inList? boolean
+    ---@param outer? string
     ---@return integer?
-    function expression(minimum, inList)
+    function expression(minimum, outer)
         if minimum == 1 then
             operatorPeek()
             consume('|')
         end
-        local left = term(inList)
+        local left = term(outer)
         if not left then
             return nil
         end
@@ -579,7 +602,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             while select(2, tokens:peek()) == 'NL' do
                 tokens:next()
             end
-            local right = expression(info.level + 1, inList)
+            local right = expression(info.level + 1, outer)
             if right then
                 local _, rightFinish = guide.getRange(ast, right)
                 finish = rightFinish
@@ -703,7 +726,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 itemFinish = optional
                 value = add('cat-cast-optional', optional - 1, optional)
             else
-                value = expression(1, true)
+                value = expression(1, 'cat-cast-item')
                 if value then
                     local _, valueFinish = guide.getRange(ast, value)
                     itemFinish = valueFinish
@@ -808,7 +831,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         if name then
             addChild(name)
             ast.data[annotation] = ast.data[name]
-            addChild(functionType(finish, finish, nil, false, true))
+            addChild(functionType(finish, finish, nil, nil, true))
         end
     elseif tag == 'diagnostic' then
         parseDiagnostic()

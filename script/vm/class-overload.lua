@@ -105,4 +105,41 @@ function M.collect(methods, target, value, optional, aliasVisits)
     return methods
 end
 
+---@param signature VM.Signature
+---@param receiver VM.Type
+---@return VM.Signature
+local function bindSelf(signature, receiver)
+    local first = signature.parameters[1]
+    if first?.name ~= 'self' or not first.value or not rawequal(first.value, signature.outerBindings?.self?[1]) then
+        return signature
+    end
+    local bound = ls.util.tableMerge({}, signature)
+    bound.parameters = table.move(signature.parameters, 1, #signature.parameters, 1, {})
+    bound.parameters[1] = ls.util.tableMerge({}, first)
+    bound.parameters[1].value = ls.vm.instanceView(receiver)
+    bound.parameters[1].type = receiver.type
+    return bound
+end
+
+--- 比较子类与父类的函数字段时，让父类声明的 self 接收者指向同一实例。
+---@param value VM.Signature|VM.OverloadSet
+---@param receiver VM.Type
+---@return VM.Signature|VM.OverloadSet
+function M.forReceiver(value, receiver)
+    if ls.vm.isSignature(value) then
+        ---@cast value VM.Signature
+        return bindSelf(value, receiver)
+    end
+    ---@cast value VM.OverloadSet
+    local signatures
+    for index, signature in ipairs(value.signatures) do
+        local bound = bindSelf(signature, receiver)
+        if bound ~= signature then
+            signatures = signatures or table.move(value.signatures, 1, #value.signatures, 1, {})
+            signatures[index] = bound
+        end
+    end
+    return signatures and ls.vm.createOverloadSet(signatures) or value
+end
+
 return M

@@ -21,7 +21,7 @@ return value.x
     local vm = scope.vm
     local names = vm:getTypeCompletionNames(uri)
     for _, name in ipairs {
-        'table', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit',
+        'table', 'Is', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit',
         'Lua.NonEmptyArray', 'Lua.WithFallback', 'Lua.RawMember', 'Lua.Constructor', 'Lua.Module', 'Lua.ModName',
     } do
         assert(names[name], name)

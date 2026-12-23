@@ -9,7 +9,7 @@
     由 coder 自动补 `{ n: integer }`（`script/vm/coder/function.lua`）。
 - "返回一张带 `n` 的表"（如 `table.pack`）用表类型表达即可：`T & { n: integer }`
   （`test/node/pack.lua` 已钉住 `intersection{tuple, {n}}` 的行为）。因此 `table.pack` 的元声明无需改动。
-- **内联 `fun` 的返回值边界**（`parser/ast/cats/function.lua`）：默认把 `,` 让给上一层，**自己要多返回值就加括号**。
+- **旧版内联 `fun` 的返回值边界**（`parser/ast/cats/function.lua`，已由[当前设计](v4-design.md#内联函数的返回值边界)替代）：默认把 `,` 让给上一层，**自己要多返回值就加括号**。
   1. **spread 只能是最后一项**：裸 `...`（原先会退化成名为 `...` 的普通返回值）与 `:...R` 都让返回值列表就地结束，
      其后的 `,` 归外层。语义上 `return ...` 之后不可能再有返回值，这条不需要上下文判断。
   2. **列表项的类型值里，无括号返回值列表只取一项**：形参/返回值/表字段的类型值走 `parseCatListValue`

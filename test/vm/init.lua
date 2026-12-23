@@ -1,6 +1,7 @@
 test.require 'test.vm.evaluation'
 test.require 'test.vm.global-class'
 test.require 'test.vm.global-preference'
+test.require 'test.vm.meta-overload'
 test.require 'test.vm.operator'
 test.require 'test.vm.type-compatibility'
 test.require 'test.vm.type-value'

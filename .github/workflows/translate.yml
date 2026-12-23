@@ -2,9 +2,9 @@ name: issue-translator
 
 on:
   discussion:
-    types: [created]
+    types: [created, edited]
   discussion_comment:
-    types: [created]
+    types: [created, edited]
   issue_comment:
     types: [created]
   issues:
@@ -19,6 +19,9 @@ permissions:
 jobs:
   translate:
     if: github.event.sender.type == 'User'
+    concurrency:
+      group: translate-${{ github.event_name }}-${{ github.event.comment.id || github.event.discussion.id || github.event.issue.id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

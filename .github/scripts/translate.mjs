@@ -77,20 +77,67 @@ async function githubGraphQL(query, variables) {
     }
 }
 
-async function replyToDiscussion(discussion, comment, body) {
-    const input = { discussionId: discussion.node_id, body }
-    if (comment) {
+async function discussionSource(id) {
+    const data = await githubGraphQL(`
+        query($id: ID!) {
+            node(id: $id) {
+                ... on Discussion { id title body }
+                ... on DiscussionComment { id body replyTo { id } }
+            }
+        }
+    `, { id })
+    if (!data) return
+    if (!data.node?.id) return fail('Discussion or comment unavailable')
+    return data.node
+}
+
+async function findTranslation(threadId, marker, header) {
+    let before = null
+    do {
         const data = await githubGraphQL(`
-            query($id: ID!) {
+            query($id: ID!, $before: String) {
                 node(id: $id) {
-                    ... on DiscussionComment { id replyTo { id } }
+                    ... on Discussion { comments(last: 50, before: $before) { ...Page } }
+                    ... on DiscussionComment { replies(last: 50, before: $before) { ...Page } }
                 }
             }
-        `, { id: comment.node_id })
+            fragment Page on DiscussionCommentConnection {
+                nodes { id body author { __typename login } }
+                pageInfo { hasPreviousPage startCursor }
+            }
+        `, { id: threadId, before })
         if (!data) return
-        if (!data.node?.id) return fail('Discussion comment unavailable')
-        input.replyToId = data.node.replyTo?.id ?? data.node.id
+        const page = data.node?.comments ?? data.node?.replies
+        if (!page?.nodes || !page.pageInfo) return fail('Discussion thread unavailable')
+        for (const entry of page.nodes) {
+            if (entry?.author?.__typename !== 'Bot') continue
+            if (!['github-actions', 'github-actions[bot]'].includes(entry.author.login)) continue
+            if (entry.body.startsWith(marker + '\n') || entry.body.startsWith(header + '\n\n')) return entry
+        }
+        if (!page.pageInfo.hasPreviousPage) return null
+        before = page.pageInfo.startCursor
+    } while (before)
+    return fail('Missing discussion pagination cursor')
+}
+
+async function syncDiscussion(discussion, replyToId, item, header, text) {
+    const marker = '<!-- luals-translation:' + item.node_id + ' -->'
+    const existing = await findTranslation(replyToId ?? discussion.node_id, marker, header)
+    if (existing === undefined) return
+    if (!existing && !text) return console.log('Skipped: no translation needed')
+    const body = marker + '\n\n' + header + '\n\n' + (text || '*The original no longer needs translation.*')
+    if (existing) {
+        if (existing.body === body) return console.log('Translation unchanged')
+        const data = await githubGraphQL(`
+            mutation($input: UpdateDiscussionCommentInput!) {
+                updateDiscussionComment(input: $input) { comment { id } }
+            }
+        `, { input: { commentId: existing.id, body } })
+        if (!data) return
+        if (!data.updateDiscussionComment?.comment?.id) return fail('GitHub did not update the discussion comment')
+        return console.log('Updated English translation')
     }
+    const input = { discussionId: discussion.node_id, replyToId, body }
     const data = await githubGraphQL(`
         mutation($input: AddDiscussionCommentInput!) {
             addDiscussionComment(input: $input) { comment { id } }
@@ -101,14 +148,15 @@ async function replyToDiscussion(discussion, comment, body) {
     console.log('Posted English translation')
 }
 
-async function main() {
-    const { issue, discussion, comment, sender } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
-    const topic = discussion ?? issue
-    const item = comment ?? topic
-    if (sender.type !== 'User' || item.user.type !== 'User') return
-    const source = (comment ? comment.body : [topic.title, topic.body].filter(Boolean).join('\n\n')).trim()
-    if (source.length > maxInputLength) return console.log('Skipped: input too long')
-    if (/⟦\d+⟧/.test(source)) return console.log('Skipped: reserved placeholder in input')
+async function translateMarkdown(source) {
+    if (source.length > maxInputLength) {
+        console.log('Skipped: input too long')
+        return
+    }
+    if (/⟦\d+⟧/.test(source)) {
+        console.log('Skipped: reserved placeholder in input')
+        return
+    }
 
     const protectedParts = []
     const masked = source.replace(markdown, part => {
@@ -116,12 +164,15 @@ async function main() {
         protectedParts.push(part)
         return '⟦' + index + '⟧'
     })
-    if (masked.length > maxInputLength) return console.log('Skipped: masked input too long')
-    if (!/\p{L}/u.test(masked)) return console.log('Skipped: no prose')
+    if (masked.length > maxInputLength) {
+        console.log('Skipped: masked input too long')
+        return
+    }
+    if (!/\p{L}/u.test(masked)) return ''
 
     const result = await translate(masked)
     if (result === undefined) return
-    if (!result || result === masked) return console.log('Skipped: no translation needed')
+    if (!result || result === masked) return ''
     const placeholders = result.match(/⟦\d+⟧/g) ?? []
     if (placeholders.length !== protectedParts.length || placeholders.some((part, i) => part !== '⟦' + i + '⟧')) {
         return fail('Translation changed protected Markdown placeholders')
@@ -129,9 +180,26 @@ async function main() {
     if (markdown.test(result) || /\]\s*\(/.test(result)) {
         return fail('Translation introduced unexpected Markdown or a mention')
     }
-    const text = result.replace(/⟦(\d+)⟧/g, (_, index) => protectedParts[index])
-    const body = '**Sumneko Lua translate bot** · [Original](' + item.html_url + ')\n\n' + text
-    if (discussion) return replyToDiscussion(discussion, comment, body)
+    return result.replace(/⟦(\d+)⟧/g, (_, index) => protectedParts[index])
+}
+
+async function main() {
+    const { action, issue, discussion, comment, sender } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
+    const item = comment ?? discussion ?? issue
+    if (sender.type !== 'User' || item.user.type !== 'User') return
+    const current = discussion ? await discussionSource(item.node_id) : item
+    if (!current) return
+    const source = [current.title, current.body].filter(Boolean).join('\n\n').trim()
+    const text = await translateMarkdown(source)
+    if (text === undefined) return
+    if (!text && action !== 'edited') return console.log('Skipped: no translation needed')
+    const header = '**Sumneko Lua translate bot** · [Original](' + item.html_url + ')'
+    if (discussion) {
+        const replyToId = comment ? current.replyTo?.id ?? current.id : undefined
+        return syncDiscussion(discussion, replyToId, item, header, text)
+    }
+
+    const body = header + '\n\n' + text
 
     const url = 'https://api.github.com/repos/' + process.env.GITHUB_REPOSITORY + '/issues/' + issue.number + '/comments'
     const response = await post('GitHub', url, process.env.GITHUB_TOKEN, { body })

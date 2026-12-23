@@ -2,6 +2,7 @@ local guide = require 'parser.guide'
 local generic = require 'vm.generic'
 
 --- 当紧凑差集含未定义的操作数时，尝试查找同名的旧式连字符类型。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
@@ -85,6 +86,7 @@ local function optionalFieldValue(field)
     return values:result()
 end
 
+---@async
 ---@param left VM.RecordField[]
 ---@param right VM.RecordField[]
 ---@param seen? table<Uri, table<integer, true?>>
@@ -121,6 +123,7 @@ local function intersectRecords(left, right, seen, active)
     return ls.vm.createRecord(fields), true
 end
 
+---@async
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param never VM.Type
@@ -243,6 +246,7 @@ local function intersectTypeMember(left, right, never, seen, active)
     return never, true
 end
 
+---@async
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
@@ -277,6 +281,7 @@ local function intersectTypeValues(left, right, seen, active)
     return members:result(), true
 end
 
+---@async
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
@@ -296,6 +301,7 @@ intersectTypes = function (left, right, seen, active)
 end
 
 --- 求两个注解类型的交集；无法判定时保持未完成。
+---@async
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
@@ -305,11 +311,13 @@ function ls.vm.intersectTypes(left, right, seen)
     return intersectTypes(left, right, seen, {})
 end
 
+---@async
 local function keepMember(member, excluded)
     local kind = ls.vm.asType(member)?.type
     return kind == 'any' or kind == 'unknown' or ls.vm.isSubtype(member, excluded) ~= true
 end
 
+---@async
 ---@param left VM.Value?
 ---@param right VM.Value?
 ---@param seen? table<Uri, table<integer, true?>>
@@ -366,6 +374,7 @@ local function subtractTypes(left, right, seen)
 end
 
 --- 求两个注解类型的差集，保留无法确认应移除的成员。
+---@async
 ---@param left VM.Value?
 ---@param right VM.Value?
 ---@return VM.Value?
@@ -402,6 +411,7 @@ function ls.vm.indexTableFieldNodes(ast, nodeId)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
@@ -436,6 +446,7 @@ local function isIndexAlias(vm, uri, name)
 end
 
 --- 取得单索引表的键和值节点，有声明上下文时也匹配基础类型的索引别名。
+---@async
 ---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@param vm? VM
@@ -565,6 +576,7 @@ local function abstractTypeValue(value, seen)
     return abstract, true
 end
 
+---@async
 ---@param vm VM
 ---@param ast LuaParser.Ast
 ---@param uri Uri
@@ -678,6 +690,7 @@ local function optionalIndexKeys(key)
     return nil
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param base? VM.Value
@@ -720,6 +733,7 @@ local function annotationIndex(vm, uri, base, key)
 end
 
 --- 在声明文件中解析注解类型，按需代入泛型绑定。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer|false|nil
@@ -1060,6 +1074,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
 end
 
 --- 按文件可见性解析非参数化的注解类型名。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
@@ -1110,6 +1125,7 @@ function ls.vm.createCustomEnvironment()
     return { path = path }
 end
 
+---@async
 ---@param vm VM
 ---@param declarationUri Uri
 ---@param callUri? Uri
@@ -1133,6 +1149,7 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
     inputs.args = args
     local resolveModule = vm.resolveModule
     if callUri and resolveModule then
+        ---@async
         inputs.moduleReturn = function (name)
             if ls.vm.isCustomNode(name) then
                 name = ls.vm.unwrapCustomNode(name)
@@ -1154,17 +1171,20 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
         vm:observeFile(callUri, target.uri)
         return target.uri
     end
+    ---@async
     inputs.fileReturn = function (path)
         local uri = fileTarget(path)
         if not uri then return nil end
         local value, complete = vm:getModuleReturn(uri)
         return complete and wrap(value) or nil
     end
+    ---@async
     inputs.fileReturns = function (path)
         local uri = fileTarget(path)
         local sequences = uri and vm:getFileReturns(uri)
         return sequences and wrap(sequences) or nil
     end
+    ---@async
     inputs.type = function (name)
         if ls.vm.isCustomNode(name) then
             local complete
@@ -1215,6 +1235,7 @@ local function unresolvedAlias(mode)
     return nil, false
 end
 
+---@async
 ---@param value? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
 ---@param mode? 'display'|'navigation'
@@ -1327,6 +1348,7 @@ local function expandAliases(value, seen, mode)
 end
 
 --- 查找普通别名直接引用的类型，保留下一层的声明身份。
+---@async
 ---@param vm VM
 ---@param declaration VM.TypeDeclaration
 ---@param alias table
@@ -1349,6 +1371,7 @@ function ls.vm.aliasBase(vm, declaration, alias)
 end
 
 --- 展开当前查询需要的别名，保留完整的 nil 或 false。
+---@async
 ---@param value? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
 ---@return VM.Value? value
@@ -1357,6 +1380,7 @@ function ls.vm.expandAliases(value, seen)
     return expandAliases(value, seen)
 end
 
+---@async
 ---@param value? VM.Value
 ---@param mode 'display'|'navigation'
 ---@return VM.Value?
@@ -1372,6 +1396,7 @@ local function transparentValue(value, mode)
 end
 
 --- 展示时展开透明别名，无法确定的成员显示为 any。
+---@async
 ---@param value? VM.Value
 ---@return VM.Value?
 function ls.vm.displayValue(value)
@@ -1379,6 +1404,7 @@ function ls.vm.displayValue(value)
 end
 
 --- 跳转时沿透明别名查找类型，无法展开时保留原声明。
+---@async
 ---@param value? VM.Value
 ---@return VM.Value?
 function ls.vm.typeDefinitionValue(value)

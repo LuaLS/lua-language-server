@@ -155,6 +155,7 @@ local function publishCode(vm, code, options)
     return ast
 end
 
+---@async
 ---@param code string
 ---@param options? table
 ---@param enableCustomAliases? boolean
@@ -195,6 +196,7 @@ return value
 ]]
     vm:publish(uri, ast)
 
+    ---@async
     local function countAliases()
         local value, complete = vm:evaluate(uri, returnRead(ast))
         lt.assertEquals(complete, true)
@@ -249,6 +251,7 @@ return
     lt.assertEquals(ls.vm.asType(unresolved)?.aliases, nil)
 end
 
+---@async
 local function expectReturnView(code, expected, options, enableCustomAliases)
     local value, complete = evaluateReturn(code, options, enableCustomAliases)
     lt.assertEquals(complete, true, code)
@@ -402,6 +405,7 @@ do
     vm:publish('lookup.lua', snapshot.parse(dynamicTypeAlias .. [[
 ---@alias(local) OwnerOnly false
 ]]))
+    ---@async
     local function lookup(name, expected, complete)
         local ast = publishCode(vm, [[
 ---@alias(local) CallerOnly true
@@ -434,6 +438,7 @@ local value
 return value
 ]])
     local read = returnRead(ast)
+    ---@async
     local function expectLive(expected, complete)
         local alias, bound = vm:evaluate('test.lua', read)
         lt.assertEquals(bound, true)
@@ -565,6 +570,7 @@ local partial
 return partial.x
 ]=])
     local field = returnRead(ast)
+    ---@async
     local function publishClass(literal)
         local text = [[
 ---@class PartialBase
@@ -667,6 +673,7 @@ return lua.args[1]:every(lua.array)
 ]]
 ]=]
 
+---@async
 local function expectCustomArray(typeName, expected)
     expectReturnView(customArrays .. ('---@type {}\nlocal value\nreturn value' % { typeName }), expected, nil, true)
 end
@@ -749,6 +756,7 @@ return result
     local value, complete = evaluateReturn(code, nil, true)
     assert(complete)
     lt.assertEquals(ls.vm.valueType(value), 'Identity')
+    lt.assertEquals(ls.vm.viewBoundValue(value), 'Identity<UserId>')
     lt.assertEquals(ls.vm.viewValue(value), 'UserId')
     lt.assertEquals(ls.vm.viewValue((ls.vm.expandAliases(value))), 'integer')
     local disabled = evaluateReturn(code)
@@ -772,6 +780,7 @@ return result
 end
 
 do
+    ---@async
     local function check(aliases, name, expected)
         local value, complete = evaluateReturn(aliases .. '\n---@type ' .. name .. '\nlocal v\nreturn v')
         assert(complete)
@@ -834,6 +843,7 @@ do
 local value
 return value
 ]])
+    ---@async
     local function expectExpansion(expected, expectedComplete)
         local value, complete = vm:evaluate('test.lua', returnRead(ast))
         lt.assertEquals(complete, true)
@@ -867,6 +877,7 @@ return value(path.dirname('config/items.json') / 'image.png')
     expectExpansion('config/image.png', true)
 end
 
+---@async
 local function expectSignature(code, expected)
     local value, complete = evaluateReturn(code)
     lt.assertEquals(complete, true, code)
@@ -1360,6 +1371,7 @@ do
 local child
 return child.on
 ]]))
+    ---@async
     local function update(field, count)
         vm:publish('base', snapshot.parse([[
 ---@alias Listener fun(event: 'stop'): string
@@ -1529,6 +1541,7 @@ local value
 return value
 ]], { parameters = 0, returns = 2, generics = '' })
 
+---@async
 local function expectIncomplete(code, options)
     local value, complete = evaluateReturn(code, options)
     lt.assertEquals(complete, false, code)
@@ -1652,11 +1665,13 @@ do
     vm:publish('basic', snapshot.parse(basic))
     local tools = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools-lua.lua'))
     vm:publish('tools', snapshot.parse(tools))
+    ---@async
     local function checkResult(expected, expression)
         local value, ready = vm:getMainReturn('main')
         lt.assertEquals(ready, expected ~= nil, expression)
         if ready then lt.assertEquals(ls.vm.viewValue(value), expected, expression) end
     end
+    ---@async
     local function query(expression, expected, setup)
         local code = (setup or [[
 local t = setmetatable({ x = false }, { __index = { x = 'default', y = 1 } })
@@ -1793,6 +1808,7 @@ return cmd
     local command, ready = vm:getMainReturn('proto')
     lt.assertEquals(ready, true)
     lt.assertEquals(ls.vm.canCast(command, (ls.vm.evaluateNamedType(vm, 'proto', 'Command'))), true)
+    ---@async
     local function checkFactory(body, expected, overload)
         local code = [[
 ---@generic T
@@ -1839,6 +1855,7 @@ return setmetatable(original, E)
 ]], 'Entity')
     checkFactory(selfIndex, 'Entity', '---@overload fun(): Entity\n')
     checkFactory(selfIndex, 'Entity')
+    ---@async
     local function instance(expression, expected)
         local code = [[
 ---@class Vector
@@ -1888,6 +1905,7 @@ do
     local tools = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools.lua'))
     local vm = ls.vm.create(true)
     vm:publish('tools', snapshot.parse(tools))
+    ---@async
     ---@param expression string
     ---@return table<string, VM.RecordField>
     local function fields(expression)
@@ -1974,6 +1992,7 @@ do
 ---@return boolean
 local function on(event) end
 ]]
+    ---@async
     local function result(name)
         local vm = newVM()
         local ast = publishCode(vm, table.concat(lines, '\n') .. "return on('{}')" % { name })

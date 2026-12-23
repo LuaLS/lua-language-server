@@ -19,9 +19,13 @@ return skill
     local fs = scope.fs
     local name, reads = 'Fireball', 0
     local path = scope.uri / 'skills.json'
-    scope.fs = { readResource = function (target, root)
+    local pause, resume
+    scope.fs = { readResource = function (target, root) ---@async
         assert(target == path and root == scope.uri)
         reads = reads + 1
+        if pause then
+            ls.await.yield(function (wake) resume = wake end)
+        end
         return { allowed = true, bytes = name }
     end }
     local vm = scope.vm
@@ -29,6 +33,7 @@ return skill
     local function hover()
         return assert(ls.feature.hover(uri, 0)).value
     end
+    ---@async
     local function typeName()
         local value, complete = vm:getMainReturn(uri)
         assert(complete)
@@ -48,7 +53,17 @@ return skill
     name = 'IceBolt'
     resources.changed(scope, path)
     assert(old ~= vm.values)
-    lt.assertEquals(typeName(), name)
+    pause = true
+    local thread
+    local query = ls.task.create():executeSync(function () ---@async
+        thread = coroutine.running()
+        return vm:withEvaluation(typeName)
+    end)
+    assert(not query.resolved and resume and thread)
+    assert(vm.evaluations[thread])
+    resume()
+    lt.assertEquals(query:await(), name)
+    assert(not vm.evaluations[thread])
     lt.assertEquals(reads, 3)
     assert(hover():find(name, 1, true))
     scope.fs = fs

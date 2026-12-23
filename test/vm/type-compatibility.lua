@@ -142,6 +142,7 @@ lt.assertEquals(canCast(createType 'Record', number), false)
 local snapshot = require 'parser'
 local returnRead = require 'test.vm.return-read'
 
+---@async
 local function returnedValue(code)
     local vm = test.newIndexVM()
     local ast = snapshot.parse(code)
@@ -152,6 +153,7 @@ local function returnedValue(code)
     return value
 end
 
+---@async
 local function functionReturnValue(code)
     local vm = ls.vm.create()
     local ast = snapshot.parse(code)
@@ -164,7 +166,7 @@ local function functionReturnValue(code)
         end
     end
     local expression = ast.first[returnNode]
-    local actual, actualComplete = vm:withEvaluation(function (context)
+    local actual, actualComplete = vm:withEvaluation(function (context) ---@async
         local value, complete = ls.vm.evaluateNode(context, 'test.lua', expression)
         if not complete then
             return nil, false
@@ -175,6 +177,7 @@ local function functionReturnValue(code)
     return actual
 end
 
+---@async
 local function functionValue(code)
     local value = returnedValue(code)
     assert(ls.vm.isFunctionSignature(value))
@@ -305,6 +308,7 @@ lt.assertEquals(canCast(unionOf(classTarget, any), string), true)
 
 -- 合并类经回调参数递归引用自身，回边之后仍须比较第二处声明的字段。
 do
+    ---@async
     local function recursiveClass(fieldType)
         local vm = ls.vm.create()
         vm:publish('callback.lua', snapshot.parse [[
@@ -332,6 +336,7 @@ do
     lt.assertEquals(canCast(matching, left, comparisons), true)
 end
 do
+    ---@async
     local function tree(kind)
         return returnedValue([[
 ---@alias Branch<T> { left: Branch<T>, right: Branch<T>, value: T }
@@ -484,6 +489,7 @@ lt.assertEquals(
     ls.vm.viewValue(unionCallTable)
 )
 
+---@async
 local function signature(typeName)
     return functionValue([[
 ---@type {}
@@ -705,6 +711,7 @@ do
 ]]
     lt.assertEquals(#ast.errors, 0)
     vm:publish('classes', ast)
+    ---@async
     local function named(name)
         return (ls.vm.evaluateNamedType(vm, 'classes', name))
     end
@@ -787,6 +794,7 @@ function Hidden:RequestRemove(id) end
 ]]
     lt.assertEquals(#ast.errors, 0)
     vm:publish('members', ast)
+    ---@async
     local function check(from, to, expected)
         local source = ls.vm.evaluateNamedType(vm, 'members', from)
         local target = ls.vm.evaluateNamedType(vm, 'members', to)
@@ -818,6 +826,7 @@ do
 local id
 return id + 1
 ]])
+    ---@async
     local function base(parent, kind)
         vm:publish('base', parent and snapshot.parse('---@class MiddleId: ' .. parent) or nil)
         local id = ls.vm.evaluateNamedType(vm, 'child', 'CurrentId')

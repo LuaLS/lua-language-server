@@ -3,6 +3,7 @@ local guide = require 'parser.guide'
 local builtinVersion = require 'feature.diagnostic.builtin-version'
 
 --- 判断接收者能否按已知字段检查：类或注解记录，以及普通表值的具名字段读取。
+---@async
 ---@param value? VM.Value
 ---@param kind string
 ---@return boolean

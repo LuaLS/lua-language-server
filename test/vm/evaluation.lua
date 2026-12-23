@@ -33,6 +33,7 @@ local dict
     for id, kind in ipairs(ast.kind) do
         if kind == 'cat-generic' then application = id end
     end
+    ---@async
     local function check(expected)
         local bare = ls.vm.evaluateNamedType(vm, uri, 'table')
         lt.assertEquals(bare, ls.vm.typeValue('table'))
@@ -57,12 +58,14 @@ local dict
     check('integer')
 end
 
+---@async
 local function evaluateReturn(code, options)
     local vm = newVM()
     local ast = publishCode(vm, 'test.lua', code, options)
     return vm:evaluate('test.lua', returnRead(ast))
 end
 
+---@async
 local function evaluateExpandedReturn(code, options)
     local value, complete = evaluateReturn(code, options)
     if not complete then
@@ -71,6 +74,7 @@ local function evaluateExpandedReturn(code, options)
     return ls.vm.expandAliases(value)
 end
 
+---@async
 local function expectReturn(code, expected, options)
     local value, complete = evaluateExpandedReturn(code, options)
     lt.assertEquals(complete, true, code)
@@ -89,12 +93,14 @@ do
     expectReturn('local i = 1; do local i = 2; i += 3 end; return i', 1, options)
 end
 
+---@async
 local function expectIncomplete(code)
     local value, complete = evaluateExpandedReturn(code)
     lt.assertEquals(complete, false, code)
     lt.assertEquals(value, nil, code)
 end
 
+---@async
 local function expectReturnType(code, expected, options)
     local value, complete = evaluateExpandedReturn(code, options)
     lt.assertEquals(complete, true, code)
@@ -136,6 +142,7 @@ do
         loadData = saved
     ]])
     local ast = publishCode(vm, 'reader.lua', 'return loadData')
+    ---@async
     local function read()
         return vm:evaluate('reader.lua', returnRead(ast))
     end
@@ -1491,6 +1498,7 @@ local value
 return value[1]
 ]]
 
+---@async
 local function expectFalsy(value)
     assert(type(value) == 'table')
     lt.assertEquals(ls.vm.viewValue(value), 'false | nil')
@@ -1610,6 +1618,7 @@ do
     return value
     ]])
     local read = returnRead(ast)
+    ---@async
     local function expectType(expected)
         local value, complete = vm:evaluate('usage.lua', read)
         if complete then
@@ -1749,6 +1758,7 @@ do
     end
 end
 
+---@async
 local function expectFieldStatuses(code, results)
     local vm = newVM()
     local uri = 'test.lua'
@@ -1772,6 +1782,7 @@ end
 do
     local vm = newVM()
     local uri = 'callbacks.lua'
+    ---@async
     local function check(code, status, view)
         local ast = publishCode(vm, uri, code)
         local graph = assert(vm:getGraph(uri))
@@ -5560,6 +5571,7 @@ return first[2]
 ]], 2)
 
 do
+    ---@async
     local function check(signature, body, count, variadic)
         local vm = newVM()
         local ast = publishCode(vm, 'forward.lua', [[
@@ -5872,6 +5884,7 @@ do
     local first, second, third = values(true, 1, nil, false)
     return values, first, second, third
     ]])
+    ---@async
     local function evaluate(node)
         local value, complete = vm:evaluate('test.lua', node)
         lt.assertEquals(complete, true)
@@ -6567,6 +6580,7 @@ local function assertMembers(value, expected, code)
     end
 end
 
+---@async
 local function expectMembers(code, expected)
     local value, complete = evaluateExpandedReturn(code)
     lt.assertEquals(complete, true, code)

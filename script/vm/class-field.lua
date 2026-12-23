@@ -162,6 +162,7 @@ end
 
 ---@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, injectedOwner?: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type, group?: integer }
 
+---@async
 ---@param vm VM
 ---@param target VM.ClassFieldTarget
 ---@param key VM.Value
@@ -211,6 +212,7 @@ local function declaredIndex(vm, target, key)
     return nil, true, nil, nil, fields, optionalFields
 end
 
+---@async
 ---@param vm VM
 ---@param target VM.ClassFieldTarget
 ---@param key VM.Value
@@ -225,6 +227,7 @@ local function declaredDynamicFields(vm, target, key, queryStatus)
     local members = ls.vm.createUnion()
     local found = false
     local keys = { n = 0 }
+    ---@async
     ---@param fieldKey? VM.Value
     ---@param value? VM.Value
     ---@param optional? boolean
@@ -292,6 +295,7 @@ local function declaredDynamicFields(vm, target, key, queryStatus)
     return members:result(), true, found, keys
 end
 
+---@async
 ---@param vm VM
 ---@param uri? Uri
 ---@param value? VM.Value
@@ -316,6 +320,7 @@ local function basicTypeClasses(vm, uri, value, inherited)
     if inherited then return {} end
 end
 
+---@async
 ---@param vm VM
 ---@param declaration VM.TypeDeclaration
 ---@param value? VM.Value
@@ -370,6 +375,7 @@ local function classViewWriteVisibility(vm, source, node, mode)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
@@ -386,6 +392,7 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
     local numericKeys
     -- 无继承、索引签名和泛型实参时，写入的枚举顺序与字段查询顺序一致。
     local writeOwners = includeWrites == 'all' and not arguments and #classes > 1 and {} or nil
+    ---@async
     ---@param declarations VM.TypeDeclaration[]
     ---@param args? VM.ValuePack
     ---@param inherited? boolean
@@ -613,6 +620,7 @@ end
 ---    viewWrites?: VM.ClassViewWrites,
 ---}
 
+---@async
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param key? VM.Value
@@ -896,6 +904,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         end
         return result, true, 'found'
     end
+    ---@async
     local function findWrites()
         if unresolvedBase then return nil, false, 'unknown' end
         if declaredOnly or type(key) ~= 'string' then
@@ -1247,6 +1256,7 @@ local function instanceOverrides(instance)
     return own
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
@@ -1342,6 +1352,7 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
 end
 
 --- 记录字段的可选性单独保留，避免把可选标记直接并入字段值。
+---@async
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param name string|number
@@ -1422,6 +1433,7 @@ local function record(vm, classes, name, arguments, aliasVisits, source, both, p
 end
 
 --- 为结构比较按名读取公开成员，包括由赋值推断的字段和方法。
+---@async
 ---@param source VM.Type
 ---@param name string|number
 ---@return VM.RecordField?
@@ -1436,6 +1448,7 @@ function ls.vm.getPublicRecordField(source, name)
 end
 
 --- 读取覆盖全部整数键的类索引，包括同一声明中更具体的数字下标。
+---@async
 ---@param class VM.Type
 ---@return VM.Value?
 ---@return boolean found

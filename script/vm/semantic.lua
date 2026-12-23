@@ -35,6 +35,7 @@ local function firstReturn(ast, parent)
 end
 
 --- 求取文件主块的第一个返回值。
+---@async
 ---@param uri Uri
 ---@return VM.Value? value
 ---@return boolean complete
@@ -57,6 +58,7 @@ local moduleReturnGuard = {
     end,
 }
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -74,6 +76,7 @@ local function returnValue(context, uri, ast, node, asModule)
     return ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, node)
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -105,13 +108,14 @@ local function fileReturnPack(context, uri, ast, statement, single)
 end
 
 --- 按主块可达的返回路径求取文件的完整返回序列。
+---@async
 ---@param uri Uri
 ---@return VM.Value?
 function M:getFileReturns(uri)
     self.observedModules[uri] = self.observedModules[uri] or true
     local ast = self:getCurrentSnapshot(uri)
     if not ast or ast.errors[1] then return nil end
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local active = context.activeModules
         if active[uri] then return nil end
         active[uri] = true
@@ -133,6 +137,7 @@ function M:getFileReturns(uri)
 end
 
 --- 求取当前模块快照的首返回值，保留具名字段来源。
+---@async
 ---@param uri Uri
 ---@return VM.Value? value
 ---@return boolean complete
@@ -149,7 +154,7 @@ function M:getModuleReturn(uri)
     if observed and observed ~= true then
         return observed, true
     end
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local active = context.activeModules
         if active[uri] then
             return nil, false
@@ -168,6 +173,7 @@ function M:getModuleReturn(uri)
     end)
 end
 
+---@async
 ---@param value? VM.Value
 ---@param constraint? VM.Value
 ---@return VM.Value? member
@@ -232,6 +238,7 @@ local function intersectAssertionMember(value, constraint)
     return nil, false
 end
 
+---@async
 ---@param value? VM.Value
 ---@param constraint? VM.Value
 ---@return VM.Union
@@ -250,6 +257,7 @@ local function intersectAssertion(value, constraint)
     return members
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -303,6 +311,7 @@ local function hasTruthAssertion(callee, index)
     return #callee.signatures > 0
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -384,6 +393,7 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
 end
 
 --- 按保存标签的比较条件预览实参的类型变化。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param fact VM.FlowCallComparison
@@ -438,6 +448,7 @@ local function removeCastMember(value, name)
 end
 
 --- 对当前值执行语句式类型转换序列。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -475,6 +486,7 @@ function ls.vm.applyCastSequence(vm, uri, ast, value, sequence)
     return value, true
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -499,6 +511,7 @@ local function applyCastReads(vm, uri, graph, nodeId, value)
     return members:result(), true
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -543,6 +556,7 @@ local function narrowCallAssertions(vm, uri, graph, nodeId, value)
     return value
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param source integer
@@ -553,6 +567,7 @@ local function nonNilSource(vm, uri, source)
     return known and value ~= nil and select(2, ls.vm.filterNil(value, true)) == false
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param defaults integer[]
@@ -571,6 +586,7 @@ local function nonNilDefaults(vm, uri, defaults, effects)
     return true
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param read VM.FlowRead
@@ -583,6 +599,7 @@ local function nonNilWrite(vm, uri, read)
        and nonNilDefaults(vm, uri, proof.nonNilDefaults, proof.nonNilEffects)
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -689,6 +706,7 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     return fieldNarrowed, true
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -788,6 +806,7 @@ local function evaluateNamedVariadicValue(context, uri, ast, graph, functionNode
 end
 
 --- 求值一条可达局部赋值来源。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -806,6 +825,7 @@ function ls.vm.evaluateLocalSource(context, uri, graph, source)
     return nil, true
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -853,6 +873,7 @@ local function narrowDefaultAssignment(context, uri, graph, sources, declaration
     return nonNil
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -888,6 +909,7 @@ local function narrowDeclaredLocalAtRead(context, uri, graph, read, declaration,
     return merged:result()
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -912,6 +934,7 @@ local function evaluateMetaOverloads(vm, uri, ast, graph, group, bindings)
     return ls.vm.createOverloadSet(signatures), true
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -1228,6 +1251,7 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     return ls.vm.evaluateNode(context, uri, initializer)
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -1250,6 +1274,7 @@ local function evaluateWrittenRecord(context, uri, nodeId, fieldKey)
     return value, complete, skip
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -1279,6 +1304,7 @@ local function evaluateRead(context, uri, nodeId, fieldKey)
     return narrowRead(vm, uri, assert(vm:getGraph(uri)), nodeId, value)
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1293,6 +1319,7 @@ local function evaluateFieldRead(context, uri, ast, nodeId)
 end
 
 --- 在当前上下文中求指定节点的值，可选取指定返回槽位。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId? integer
@@ -1395,6 +1422,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
 end
 
 --- 对快照节点求值，并区分结果为 nil 与未能完成求值。
+---@async
 ---@param uri Uri
 ---@param nodeId? integer
 ---@return VM.Value? value
@@ -1404,13 +1432,14 @@ function M:evaluate(uri, nodeId)
 end
 
 --- 展示节点读点可确定的值及表字段。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@param singleQuoted? boolean
 ---@return string? view
 ---@return boolean complete
 function M:viewValue(uri, nodeId, singleQuoted)
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local ast = self.files[uri]
         if not ast or not ast.kind[nodeId] then
             return nil, false
@@ -1428,17 +1457,19 @@ function M:viewValue(uri, nodeId, singleQuoted)
 end
 
 --- 对调用节点的全部返回值求值。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@return VM.ValuePack? pack
 ---@return boolean complete
 function M:evaluateReturns(uri, nodeId)
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         return ls.vm.evaluateNode(context, uri, nodeId, 0)
     end)
 end
 
 --- 对声明节点（局部名、形参、循环变量）求值。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -1492,6 +1523,7 @@ function ls.vm.evaluateDeclaration(context, uri, nodeId)
 end
 
 --- 对声明节点求值，并区分结果为 nil 与未能完成求值。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@return VM.Value? value
@@ -1501,6 +1533,7 @@ function M:evaluateDeclaration(uri, nodeId)
 end
 
 --- 求字段写入目标写入的值。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@param bindings? table<string, VM.ValuePack?>
@@ -1519,7 +1552,7 @@ function M:evaluateFieldWrite(uri, nodeId, bindings)
     if type(initializer) ~= 'number' then
         return nil, false
     end
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local active = context.active[uri] or {}
         if active[nodeId] then
             return nil, false

@@ -41,6 +41,7 @@ function ls.vm.classAttribute(value, name)
     return false
 end
 
+---@async
 ---@param value VM.Type
 ---@return VM.Type[]?
 local function bases(value)
@@ -74,6 +75,7 @@ local function bases(value)
     return result
 end
 
+---@async
 ---@param source VM.Type
 ---@param target? VM.Type
 ---@param active table<Uri, table<integer, boolean>>
@@ -114,6 +116,7 @@ local function findBase(source, target, active)
 end
 
 --- 查找来源在目标类上绑定的实际类型参数。
+---@async
 ---@param source VM.Type
 ---@param target VM.Type
 ---@return VM.Type?
@@ -122,6 +125,7 @@ function ls.vm.classBase(source, target)
 end
 
 --- 沿继承链查找类的基础类型，没有显式基础类型时按表处理。
+---@async
 ---@param value? VM.Value
 ---@return string?
 function ls.vm.primitiveBase(value)

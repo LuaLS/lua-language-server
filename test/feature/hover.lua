@@ -17,6 +17,7 @@ local <?b?>
 ---@type Logger
 local <?base?>
 ]=], function (marks, uri)
+    ---@async
     local function labels(index)
         local items = assert(ls.feature.hover(uri, marks['?'][index][1])).items
         return { items[1].label, items[2].label }
@@ -669,6 +670,7 @@ return <?t?>
     local read = assert(scope:getDocument(uri):findSnapshotNode(last, 'read'))
     local value, complete = vm:evaluate(uri, read)
     assert(complete and type(value) == 'table')
+    ---@async
     local function verify()
         local _, ready = vm:withEvaluation(ls.vm.evaluateTableValue, uri, ast, value, nil, nil, read)
         lt.assertEquals(ready, false)

@@ -101,6 +101,7 @@ local function typeLocation(param, source, uri, target)
     }
 end
 
+---@async
 ---@param param Feature.Definition.Param
 ---@param name string
 ---@param source integer
@@ -148,6 +149,7 @@ local function classBaseDefinitions(param, classes, source)
     return results
 end
 
+---@async
 ---@param param Feature.Definition.Param
 ---@param typeNode? integer
 ---@param source integer
@@ -163,6 +165,7 @@ local function classBaseTypeDefinitions(param, typeNode, source)
     return classBaseDefinitions(param, classes, source)
 end
 
+---@async
 ---@param param Feature.Definition.Param
 ---@param value? VM.Value
 ---@param source integer
@@ -273,7 +276,7 @@ function ls.feature.definition(uri, offset)
     return ls.feature.helper.organizeResultsByRange(results, param.customOrder)
 end
 
----@param callback fun(param: Feature.Definition.Param, action: Feature.ProviderActions<Location>)
+---@param callback async fun(param: Feature.Definition.Param, action: Feature.ProviderActions<Location>)
 ---@param priority integer?
 ---@return fun() disposable
 function ls.feature.provider.definition(callback, priority)
@@ -285,7 +288,7 @@ end
 
 ls.feature.provider.definition(require 'feature.symbol-link'.definition)
 
-ls.feature.provider.definition(function (param, action)
+ls.feature.provider.definition(function (param, action) ---@async
     local node, callback = ls.feature.helper.customArgument(
         param.scope, param.uri, param.snapshot, param.sources, param.offset, 'definition'
     )
@@ -421,7 +424,7 @@ function ls.feature.declaration(uri, offset)
     return {}
 end
 
-ls.feature.provider.definition(function (param, action)
+ls.feature.provider.definition(function (param, action) ---@async
     local node = param.lexicalNode
     if not node or not classMemberKinds[param.snapshot.kind[node]] then
         return
@@ -434,7 +437,7 @@ ls.feature.provider.definition(function (param, action)
     ls.feature.helper.pushNavigationSources(param.vm, param.uri, node, implementations, action.push)
 end)
 
-ls.feature.provider.definition(function (param, action)
+ls.feature.provider.definition(function (param, action) ---@async
     local nodeId = param.lexicalNode
     if not nodeId then
         return
@@ -496,7 +499,7 @@ ls.feature.provider.definition(function (param, action)
     end
 end)
 
-ls.feature.provider.definition(function (param, action)
+ls.feature.provider.definition(function (param, action) ---@async
     local nodeId = param.lexicalNode
     if not nodeId then
         return
@@ -561,6 +564,7 @@ ls.feature.provider.definition(function (param, action)
     end
 end)
 
+---@async
 ---@param value? VM.Value
 ---@param includeTypeSources boolean
 ---@param callback fun(uri: Uri, node: integer)
@@ -665,6 +669,7 @@ end
 
 local expressionKinds = { 'read', 'name', 'field', 'safe-field', 'method', 'safe-method', 'param', 'vararg-param', 'table-name' }
 
+---@async
 ---@param param Feature.Definition.Param
 ---@param nodeId integer
 ---@return VM.Declarations?
@@ -687,7 +692,7 @@ local function tableAssignmentFieldDefinitions(param, nodeId)
 end
 
 --- 内置语义定义跳转：取光标处的值，定位创建该值的源码节点。
-ls.feature.provider.definition(function (param, action)
+ls.feature.provider.definition(function (param, action) ---@async
     local nodeId
     for _, kind in ipairs(expressionKinds) do
         nodeId = param.document:findSnapshotNode(param.offset, kind)

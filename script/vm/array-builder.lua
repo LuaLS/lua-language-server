@@ -1,3 +1,4 @@
+---@async
 local function selectedValue(context, uri, ast, step)
     local callee = ast.first[step.node]
     local fn, ready = ls.vm.evaluateNode(context, uri, callee)
@@ -72,6 +73,7 @@ local function widen(value, sources, literal, seen)
     return members:result()
 end
 
+---@async
 local function elementAt(context, uri, ast, node, direct)
     local value, complete = ls.vm.evaluateNode(context, uri, node)
     if not complete and ast.kind[node] == 'table' then
@@ -96,6 +98,7 @@ local function elementAt(context, uri, ast, node, direct)
 end
 
 --- 在读点合并可达的追加元素，声明预览单独查看整个构造过程。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param graph VM.Graph

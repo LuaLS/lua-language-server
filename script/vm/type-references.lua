@@ -50,13 +50,13 @@ local function hiddenNodes(ast, name)
 end
 
 --- 按可见声明和泛型作用域筛选引用。候选文件的只读视图仅在访问回调内有效。
----@async checkpoint
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
 ---@param includeDeclaration boolean
 ---@param visit fun(uri: Uri, ast: LuaParser.Ast, node: integer)
----@param checkpoint? fun(): boolean
+---@param checkpoint? async fun(): boolean
 ---@return boolean complete
 local function references(vm, uri, node, includeDeclaration, visit, checkpoint)
     local ast = assert(vm.files[uri])

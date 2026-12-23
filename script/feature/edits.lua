@@ -263,6 +263,7 @@ local function replacement(scope, uri, name, moves)
 end
 
 --- 只编辑由实参的定义回调确认指向旧模块的字符串。
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param ast LuaParser.Ast

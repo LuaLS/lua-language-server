@@ -155,6 +155,7 @@ local function check(param, callback)
             },
         }
     end
+    ---@async
     local function resolvedRule(node, kind)
         local definitions = vm:getDefinitions(uri, node)
         if not definitions then return nil end

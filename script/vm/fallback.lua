@@ -3,6 +3,7 @@
 ---@field fallback? VM.Type
 ---@field classOrigin? VM.Type
 
+---@async
 ---@param vm VM
 ---@param uri? Uri
 ---@param base? VM.Value
@@ -19,6 +20,7 @@ local function lookup(vm, uri, base, key)
 end
 
 --- 对只在原表字段为空时查询后备成员的类型求值。
+---@async
 ---@param vm VM
 ---@param uri? Uri
 ---@param base VM.Type
@@ -46,6 +48,7 @@ function ls.vm.readFallback(vm, uri, base, key)
 end
 
 --- 创建保留两层来源的后备类型，具名原型在结果中提供实例身份。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param original? VM.Value
@@ -66,6 +69,7 @@ function ls.vm.createFallback(vm, uri, original, fallback)
     end
     result.original, result.fallback = raw, base
     local fields, names = {}, {}
+    ---@async
     local function collect(typeValue)
         for _, field in ipairs(typeValue.fields or ls.vm.getNamedRecordFields(vm, typeValue) or {}) do
             local prior = names[field.name]

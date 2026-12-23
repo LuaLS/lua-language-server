@@ -7,6 +7,7 @@ function ls.vm.canCombinePacks(left, right)
 end
 
 --- 将元组联合按完整的值序列展开，数组只能提供最后一个变长项。
+---@async
 ---@param value? VM.Value
 ---@param last boolean
 ---@return VM.ValuePack?
@@ -74,6 +75,7 @@ function ls.vm.returnEntries(signature, grouped)
 end
 
 --- 展开签名中的确定序列，保留联合形参的每一个完整分支。
+---@async
 ---@param signature VM.Signature
 ---@return VM.Signature?
 ---@return boolean complete
@@ -163,6 +165,7 @@ function ls.vm.packPosition(graph, declaration)
     end
 end
 
+---@async
 local function alternativesOf(vm, uri, graph, origin, parameter)
     if not parameter then
         return vm.values[uri]?[origin]?.alternatives
@@ -183,6 +186,7 @@ local function alternativesOf(vm, uri, graph, origin, parameter)
     return alternatives
 end
 
+---@async
 local function allowed(vm, uri, pack, facts)
     if not facts then return true end
     for index, condition in pairs(facts) do
@@ -202,6 +206,7 @@ local function allowed(vm, uri, pack, facts)
 end
 
 --- 根据同组位置的条件选择可达路径，随后由当前读点继续收窄。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -229,6 +234,7 @@ function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
 end
 
 --- 将同源的稳定读点按表达式顺序投影到实参或返回值，独立来源不相乘。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast

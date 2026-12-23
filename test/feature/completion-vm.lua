@@ -11,6 +11,7 @@ local logger
 logger:<??>log('hello')
 logger.<??>log(logger, 'hello')
 ]=], function (marks, uri)
+    ---@async
     local function entries(index)
         local result = {}
         for _, item in ipairs(ls.feature.completion(uri, marks['?'][index][1])) do
@@ -269,7 +270,7 @@ table.sort(ids, fun<??>)
     local snippetItem = functionCandidates[ls.spec.CompletionItemKind.Snippet]
     assert(functionItem and functionItem.insertText == 'xpcall')
     assert(snippetItem and snippetItem.insertTextFormat == 2)
-    assert(snippetItem.insertText:find('${1:', 1, true))
+    assert(snippetItem.insertText?:find('${1:', 1, true))
     local charpattern
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][14][1])) do
         if item.label == 'charpattern' then
@@ -1881,6 +1882,7 @@ TEST_FRAME([[
 ---@alias SharedAlias SharedSee
 ]])
     assert(scope:awaitSnapshot(other))
+    ---@async
     local function has(name)
         for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
             if item.label == name then
@@ -3031,6 +3033,7 @@ UpdatedCompletionParent = {}
 function UpdatedCompletionParent:first() end
 ]])
     assert(scope:awaitSnapshot(parentUri))
+    ---@async
     local function getNames()
         local names = {}
         for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
@@ -4409,6 +4412,7 @@ local options = { x<??> = 1 }
     assert(found.x and not found.y)
 end)
 
+---@async
 local function checkCallbackLabel(uri, offset, expected)
     local labels = {}
     for _, item in ipairs(ls.feature.completion(uri, offset)) do
@@ -4929,6 +4933,7 @@ sink.on('stop', <??>)
 ---@field on fun(event: 'stop', callback: fun(value: string))
 ]])
     assert(scope:awaitSnapshot(other))
+    ---@async
     local function has(label)
         for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
             if item.kind == ls.spec.CompletionItemKind.Function and item.label == label then

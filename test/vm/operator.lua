@@ -9,6 +9,7 @@ local function publish(uri, code)
     return ast
 end
 
+---@async
 local function check(code, expected)
     local ast = publish('use.lua', code)
     local value, complete = vm:evaluate('use.lua', returnRead(ast))

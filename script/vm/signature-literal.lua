@@ -13,6 +13,7 @@ local function canSpecifyLiteral(parameter)
         or ls.vm.asType(expected)?.aliases ~= nil
 end
 
+---@async
 ---@param parameter? VM.SignatureEntry
 ---@param actual? VM.Value
 ---@return boolean? # 非字面量约束不作判定
@@ -46,6 +47,7 @@ local function matchesLiteral(parameter, actual)
     return matched
 end
 
+---@async
 ---@param signature VM.Signature
 ---@param arguments VM.ValuePack
 ---@param contextArgument? integer
@@ -68,6 +70,7 @@ local function matchFieldLiterals(signature, arguments, contextArgument)
 end
 
 --- 先用确定的字面量区分继承的函数字段，避免父类宽签名掩盖子类的实参错误。
+---@async
 ---@param signatures VM.Signature[]
 ---@param arguments VM.ValuePack
 ---@param contextArgument? integer
@@ -89,6 +92,7 @@ function ls.vm.selectFieldSignatures(signatures, arguments, contextArgument)
 end
 
 --- 按已知实参从左到右优先保留命中字面量或字面量联合的重载。
+---@async
 ---@param signatures VM.Signature[]
 ---@param arguments VM.ValuePack
 ---@return VM.Signature[]
@@ -129,6 +133,7 @@ local function hasLiteralParameter(signatures)
 end
 
 --- 仅在字面量能区分重载时，为参数检查选择整组调用签名。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -140,7 +145,7 @@ function ls.vm.literalCallParameters(vm, uri, ast, callee, overloads)
     if #signatures < 2 or not ast.next[callee] or not hasLiteralParameter(signatures) then
         return overloads
     end
-    return vm:withEvaluation(function (context)
+    return vm:withEvaluation(function (context) ---@async
         local call = ls.vm.evaluateCallArguments(context, uri, ast, callee)
         if not call or call.arguments.alternatives then
             return overloads

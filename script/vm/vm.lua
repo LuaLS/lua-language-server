@@ -8,6 +8,7 @@ local registry = require 'metaprogram.registry'
 local native = require 'luals.native'
 
 ---@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions, batch?: integer, shared?: boolean, uri?: Uri, patterns?: string }
+---@alias VM.ParseState { version: integer, configRevision: integer, prefix?: integer, session?: integer, edit?: VM.DiagnosticEdit }
 ---@alias VM.ParseWorker Async.Master|Scope.GraphBatch|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): (LuaParser.Ast?, LuaParser.PackedColumns?, VM.SnapshotDeclarations?) }
 ---@alias VM.Declarations table<Uri, integer[]>
 ---@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, returns?: integer[], iterationIndex?: VM.Type, iterationArray?: VM.Type }
@@ -15,6 +16,8 @@ local native = require 'luals.native'
 ---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, forwarding?: table<VM.Signature, true>, inferring: table<Uri, table<integer, true>> }
 
 ---@class VM
+---@field parseStates table<Uri, VM.ParseState?>
+---@field fileStates table<Uri, VM.ParseState?>
 ---@field files table<Uri, LuaParser.Ast?>
 ---@field indexAliases? table<string, table<Uri, boolean>>
 ---@field diagnosticGraphs? table<Uri, userdata>
@@ -334,15 +337,15 @@ end
 ---@param edit? VM.DiagnosticEdit
 function M:setParseState(uri, version, configRevision, prefix, session, edit)
     local state = self.parseStates[uri]
-    if state?.version == version and state?.configRevision == configRevision then
+    if not state or state.configRevision ~= configRevision then
+        prefix, edit = nil, nil
+    elseif state.version == version then
         -- 同文本重开不会推进文档版本。新会话已确认当前快照后，下一次编辑可从它开始。
         if state == self.fileStates[uri] and not self.parseRequests[uri] then
             state.session = session
         end
         return
-    end
-    if not state or state.configRevision ~= configRevision or version ~= state.version + 1
-    or state.session ~= session then
+    elseif version ~= state.version + 1 or state.session ~= session then
         prefix, edit = nil, nil
     elseif state ~= self.fileStates[uri] then
         edit = diagnosticEdit.compose(state.edit, edit)

@@ -2,6 +2,7 @@ local guide = require 'parser.guide'
 local reachability = require 'feature.diagnostic.reachability'
 
 --- 判断值是否显式包含 `nil` 成员。
+---@async
 ---@param value? VM.Value
 ---@return boolean
 local function explicitlyNilable(value)

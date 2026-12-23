@@ -2,6 +2,7 @@ local snapshot   = require 'parser'
 local returnRead = require 'test.vm.return-read'
 local newVM      = test.newIndexVM
 
+---@async
 local function expectFieldReturnType(code, expected, options)
     local vm = newVM()
     local ast = snapshot.parse(code, options)
@@ -128,6 +129,7 @@ return name
 ]]) % { update }, 'string | nil')
 end
 
+---@async
 local function expectFieldReads(code, expected, options)
     local vm = newVM()
     local ast = snapshot.parse(code, options)
@@ -1150,6 +1152,7 @@ if box.value then return end
 return box.value
 ]], 'false | nil')
 
+---@async
 local function expectReadTypes(code, expected, options, name)
     local vm = newVM()
     local ast = snapshot.parse(code, options)
@@ -1203,6 +1206,7 @@ return item.score
 ]], 'integer | nil')
 
 do
+    ---@async
     local function checkSetter(setter, expected)
         expectReadTypes([[
 ---@type fun()?
@@ -2091,6 +2095,7 @@ local function fail()
 end
 ]]
 
+---@async
 local function expectAfterCall(declaration, expected)
     expectReadTypes(maybeString .. declaration .. '\n' .. [[
 local function stop() end
@@ -2285,6 +2290,7 @@ local function check() end
 
 do
     local vm = newVM()
+    ---@async
     local function check(declaration, expected, reversed)
         vm:publish('declaration.lua', snapshot.parse(declaration .. '\nfunction fatal() end'))
         for _, name in ipairs { 'fatal', 'raise', 'reverse' } do
@@ -2485,6 +2491,7 @@ return value
 
 do
     local vm = newVM()
+    ---@async
     local function expectCaptured(body, expected)
         local code = '---@param value string?\nlocal function test(value)\n' .. body .. '\nend'
         local ast = snapshot.parse(code)
@@ -3061,6 +3068,7 @@ return value
 
 do
     local vm = newVM()
+    ---@async
     local function check(source, nullable)
         local ast = snapshot.parse(source)
         lt.assertEquals(#ast.errors, 0, source)
@@ -3105,6 +3113,7 @@ end
 
 do
     local vm = newVM()
+    ---@async
     local function check(source, expected, assumed)
         local ast = snapshot.parse(source)
         lt.assertEquals(#ast.errors, 0, source)
@@ -3245,6 +3254,7 @@ local Child = {}
 local receiver
 return receiver.choose
 ]])
+    ---@async
     local function optional(expected)
         local value, ready = vm:getMainReturn('main')
         lt.assertEquals(ready, true)

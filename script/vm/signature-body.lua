@@ -170,6 +170,7 @@ local function forwardsTruthy(vm, callee)
 end
 
 --- 只在实际重载证明断言成功且尾参数原样转发时补充签名。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param body VM.BodySignature
@@ -205,6 +206,7 @@ function ls.vm.inferBodySignature(context, uri, body, signature)
 end
 
 --- 从实参的记录类型或本次调用的表构造中读取确定字段。
+---@async
 ---@param vm VM
 ---@param value? VM.Value
 ---@param field string
@@ -227,6 +229,7 @@ end
 ---@alias VM.ReturnCases { flow: VM.ReturnFlow, packs: VM.ValuePack[] }
 
 --- 只求值返回分支依赖的实参，不要求其他实参已经可解。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast

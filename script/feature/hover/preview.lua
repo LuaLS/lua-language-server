@@ -43,6 +43,7 @@ function M:count(count, limit, offset)
 end
 
 --- 按当前层级的显示文本去重，保留空值，遇到首个放不下的新成员后停止渲染。
+---@async render
 ---@param union VM.Union
 ---@param render fun(member?: VM.Value): string
 ---@param offset? integer
@@ -100,6 +101,7 @@ end
 ---@alias Feature.Hover.TableRead { context: VM.Evaluation, uri: Uri, node: integer, seen: table<table, true>, partial?: table }
 
 --- 按字段结构展示普通表值；非普通表返回 nil。
+---@async
 ---@param value? VM.Value
 ---@param preview Feature.Hover.Preview
 ---@param read? Feature.Hover.TableRead
@@ -162,6 +164,7 @@ local function viewTableStructure(value, preview, read, nested)
 end
 
 --- 只展开当前读点可见的普通表字段，独立处理无法完整求值的成员。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
@@ -172,7 +175,7 @@ function M:viewRead(vm, uri, node, value, complete)
     if complete and (type(value) ~= 'table' or getmetatable(value) ~= nil or ls.vm.isFunctionSignature(value)) then
         return self:view(value, true)
     end
-    return vm:withEvaluation(function (context)
+    return vm:withEvaluation(function (context) ---@async
         local partial = not complete and ls.vm.previewTableInitializer(context, uri, node) or nil
         if not complete and not partial then return 'any' end
         return viewTableStructure(partial or value, self, {
@@ -181,6 +184,7 @@ function M:viewRead(vm, uri, node, value, complete)
     end)
 end
 
+---@async
 ---@param preview Feature.Hover.Preview
 ---@param abstract VM.Type
 ---@param seen table<table|string, true>
@@ -206,6 +210,7 @@ local function viewRecord(preview, abstract, seen, multiline, singleQuoted, offs
     for _, field in ipairs(fields) do
         seen[field] = true
     end
+    ---@async
     local function viewMember(member)
         return preview:compact(member, singleQuoted, offset, seen)
     end
@@ -235,6 +240,7 @@ local function viewRecord(preview, abstract, seen, multiline, singleQuoted, offs
 end
 
 --- 在内联类型中沿用所在预览的层级和递归边界。
+---@async
 ---@param value? VM.Value
 ---@param singleQuoted? boolean
 ---@param offset? integer
@@ -267,6 +273,7 @@ function M:compact(value, singleQuoted, offset, seen)
     seen = seen or {}
     if seen[value] then return abstract?.type or 'table' end
     seen[value] = true
+    ---@async
     local function render(member)
         return self:compact(member, singleQuoted, offset, seen)
     end
@@ -288,6 +295,7 @@ function M:compact(value, singleQuoted, offset, seen)
 end
 
 --- 按当前悬浮级别展示变量的类型与字段。
+---@async
 ---@param value? VM.Value
 ---@param complete boolean
 ---@param tableRead? boolean
@@ -300,7 +308,9 @@ function M:view(value, complete, tableRead)
     end
     local union = ls.vm.asUnion(value)
     if union then
-        return self:union(union, function (member) return self:view(member, true) end)
+        return self:union(union, function (member) ---@async
+            return self:view(member, true)
+        end)
     end
     local structured = viewTableStructure(value, self)
     if structured then return structured end

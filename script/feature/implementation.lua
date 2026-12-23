@@ -47,7 +47,7 @@ function ls.feature.implementation(uri, offset)
     return ls.feature.helper.organizeResultsByRange(results)
 end
 
----@param callback fun(param: Feature.Implementation.Param, action: Feature.ProviderActions<Location>)
+---@param callback async fun(param: Feature.Implementation.Param, action: Feature.ProviderActions<Location>)
 ---@param priority integer?
 ---@return fun() disposable
 function ls.feature.provider.implementation(callback, priority)
@@ -348,7 +348,7 @@ ls.feature.provider.implementation(function (param, action)
     end
 end)
 
-ls.feature.provider.implementation(function (param, action)
+ls.feature.provider.implementation(function (param, action) ---@async
     local nodeId = param.implementationNode
     if not nodeId then
         return

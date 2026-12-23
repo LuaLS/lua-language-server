@@ -812,7 +812,7 @@ do
         local restore <close> = ls.gc.node(function ()
             rawset(vm, 'getGlobalCompletionInfo', previous)
         end)
-        rawset(vm, 'getGlobalCompletionInfo', function (self, path, offset, name)
+        rawset(vm, 'getGlobalCompletionInfo', function (self, path, offset, name) ---@async
             local candidates = lookup(self, path, offset, name)
             reads = reads + 1
             if reads == 1 then

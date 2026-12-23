@@ -110,6 +110,7 @@ local function acceptsArity(parameters, defaults, arity)
 end
 
 --- 在声明文件内依次补全尾部实参，调用方负责标记正在求值的声明。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param names string[]
@@ -165,6 +166,7 @@ end
 ---@alias VM.TypeArgumentRange { min: integer, max: integer, constrained?: boolean }
 
 --- 取得可见类型声明允许的实参数量，未定义时返回 nil，无法确定时返回空列表。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
@@ -203,6 +205,7 @@ function ls.vm.typeArgumentRanges(vm, uri, name)
 end
 
 --- 解析泛型类声明及其形参名称。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
@@ -222,6 +225,7 @@ end
 ---@alias VM.GenericAliasDeclaration { declaration: VM.TypeDeclaration, parameters: string[], defaults?: table<integer, integer>, constraints?: table<integer, integer> }
 
 --- 解析泛型别名声明及其形参名称。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
@@ -274,6 +278,7 @@ local function unbound(value)
     return false
 end
 
+---@async
 local function mismatchAt(index, actual, expected, seen)
     local source, known = ls.vm.expandAliases(actual, seen)
     if not known or unbound(source) then return nil end
@@ -285,6 +290,7 @@ local function mismatchAt(index, actual, expected, seen)
     return nil
 end
 
+---@async
 ---@param vm VM
 ---@param candidate VM.GenericAliasDeclaration
 ---@param arguments VM.ValuePack
@@ -328,6 +334,7 @@ local function checkAlias(vm, candidate, arguments, seen, callUri, signature)
 end
 
 --- 按类型实参及默认值筛选同名别名，约束只参与匹配，保留实参原值。
+---@async
 ---@param vm VM
 ---@param candidates VM.GenericAliasDeclaration[]
 ---@param arguments VM.ValuePack
@@ -379,6 +386,7 @@ local function filterAliases(vm, candidates, arguments, seen, callUri)
     return result
 end
 
+---@async
 local function selectAliases(vm, candidates, arguments, seen, callUri)
     local selected, mismatch = filterAliases(vm, candidates, arguments, seen, callUri)
     if not selected then return nil, mismatch end
@@ -390,6 +398,7 @@ local function selectAliases(vm, candidates, arguments, seen, callUri)
 end
 
 --- 检查声明中可独立确定的默认类型，依赖实参的约束在实例化时检查。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param alias integer
@@ -420,6 +429,7 @@ function ls.vm.checkAliasDefaults(vm, uri, alias, report)
 end
 
 --- 检查已写全的别名实参，只有全部可用声明都不匹配时才返回差异。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param head integer
@@ -446,6 +456,7 @@ function ls.vm.aliasArgumentMismatch(vm, uri, head, arity)
 end
 
 --- 按已填写的实参解析当前别名参数的约束，供注解补全使用。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param head integer
@@ -519,6 +530,7 @@ local function genericClassIndexField(vm, declaration)
     return keyName, valueName
 end
 
+---@async
 ---@param vm VM
 ---@param name string
 ---@param declarations VM.TypeDeclaration[]
@@ -632,6 +644,7 @@ local function classBindings(vm, declaration, arguments)
 end
 
 --- 只补充未取得推断结果的函数泛型。默认表达式的节点按声明顺序生成。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param defaults table<string, integer>
@@ -673,19 +686,19 @@ local function applyFunctionDefaults(vm, uri, defaults, bindings, outer, seen, c
 end
 
 ---@class VM.AnnotationHelpers
----@field applyFunctionDefaults fun(vm: VM, uri: Uri, defaults: table<string, integer>, bindings: table<string, VM.ValuePack?>, outer?: table<string, VM.ValuePack?>, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): boolean
+---@field applyFunctionDefaults async fun(vm: VM, uri: Uri, defaults: table<string, integer>, bindings: table<string, VM.ValuePack?>, outer?: table<string, VM.ValuePack?>, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): boolean
 ---@field classBindings fun(vm: VM, declaration: VM.TypeDeclaration, arguments?: VM.ValuePack): table<string, VM.ValuePack>?
----@field bindTypeArguments fun(vm: VM, uri: Uri, names: string[], defaults: table<integer, integer>?, arguments: VM.ValuePack, seen: table<Uri, table<integer, true?>>, callUri?: Uri): table<string, VM.ValuePack>?, VM.ValuePack?
----@field instantiateClass fun(vm: VM, name: string, declarations: VM.TypeDeclaration[], arguments: VM.ValuePack, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): VM.Type?, boolean
+---@field bindTypeArguments async fun(vm: VM, uri: Uri, names: string[], defaults: table<integer, integer>?, arguments: VM.ValuePack, seen: table<Uri, table<integer, true?>>, callUri?: Uri): table<string, VM.ValuePack>?, VM.ValuePack?
+---@field instantiateClass async fun(vm: VM, name: string, declarations: VM.TypeDeclaration[], arguments: VM.ValuePack, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): VM.Type?, boolean
 ---@field declarationBody fun(ast: LuaParser.Ast, node: integer): integer?
 ---@field classBody fun(vm: VM, declaration: VM.TypeDeclaration): (LuaParser.Ast, integer?, Uri)
 ---@field genericAliasBody fun(ast: LuaParser.Ast, node: integer): integer?, integer?
----@field genericClassDeclaration fun(vm: VM, uri: Uri, name: string): VM.TypeDeclaration?, string[]?, table<integer, integer>?
+---@field genericClassDeclaration async fun(vm: VM, uri: Uri, name: string): VM.TypeDeclaration?, string[]?, table<integer, integer>?
 ---@field genericParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?, table<integer, integer>?
 ---@field genericClassIndexField fun(vm: VM, declaration: VM.TypeDeclaration): string?, string?
----@field filterAliases fun(vm: VM, candidates: VM.GenericAliasDeclaration[], arguments: VM.ValuePack, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): VM.GenericAliasDeclaration[]?, VM.AliasMismatch?
----@field selectAliases fun(vm: VM, candidates: VM.GenericAliasDeclaration[], arguments: VM.ValuePack, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): VM.TypeDeclaration[]?, VM.AliasMismatch?
----@field genericAliasDeclarations fun(vm: VM, uri: Uri, name: string, arity: integer, declarations?: VM.TypeDeclaration[]): VM.GenericAliasDeclaration[]?
+---@field filterAliases async fun(vm: VM, candidates: VM.GenericAliasDeclaration[], arguments: VM.ValuePack, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): VM.GenericAliasDeclaration[]?, VM.AliasMismatch?
+---@field selectAliases async fun(vm: VM, candidates: VM.GenericAliasDeclaration[], arguments: VM.ValuePack, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): VM.TypeDeclaration[]?, VM.AliasMismatch?
+---@field genericAliasDeclarations async fun(vm: VM, uri: Uri, name: string, arity: integer, declarations?: VM.TypeDeclaration[]): VM.GenericAliasDeclaration[]?
 ---@field genericAliasParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?, table<integer, integer>?
 return {
     applyFunctionDefaults = applyFunctionDefaults,

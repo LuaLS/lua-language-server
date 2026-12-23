@@ -124,6 +124,7 @@ local send
 send('chat', <??>'x')
 ]], function (marks, uri, scope)
     local ast = assert(scope:awaitSnapshot(uri))
+    ---@async
     local function active(index)
         local help = assert(ls.feature.calls.help(scope, uri, ast, scope:getDocument(uri).text, marks['?'][index][1]))
         return help.signatures[help.activeSignature+1]

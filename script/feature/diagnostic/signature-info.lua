@@ -108,6 +108,7 @@ local nonNilableTypes = {
 }
 
 --- 判断形参类型是否可能为 `nil`；未注解时按 `any` 处理。
+---@async
 ---@param entry VM.SignatureEntry
 ---@return boolean
 function M.nilable(entry)
@@ -123,6 +124,7 @@ function M.nilable(entry)
 end
 
 --- 返回签名要求的最少实参数量。
+---@async
 ---@param signature VM.Signature
 ---@return integer
 function M.minParameters(signature)
@@ -192,6 +194,7 @@ function M.returnSlots(signature)
 end
 
 --- 返回函数必须返回的数量，无法确定时为 `nil`。
+---@async
 ---@param signature VM.Signature
 ---@return integer?
 function M.requiredReturns(signature)
@@ -339,6 +342,7 @@ function M.returnValues(ast, statement)
 end
 
 --- 取得签名槽位的期望类型；`any`/`unknown` 返回 `nil`。
+---@async
 ---@param entry VM.SignatureEntry
 ---@return VM.Value? value
 ---@return string? view
@@ -358,6 +362,7 @@ function M.expectedOf(entry)
 end
 
 --- 取得参数或返回槽的期望类型，未实例化的泛型按声明约束检查。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param signature VM.Signature

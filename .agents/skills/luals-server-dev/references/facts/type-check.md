@@ -2,6 +2,18 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## ZL1 类配置字典与列格式缓存（2026-12-23）
+
+- 断言：`y3/tools/class.lua` 的 `getConfig` 接受字符串或宽泛表。表分支读取 `__name` 得到 any，合流后键仍为 `string | table`。配置字典的键声明为 string，返回处多出 nil。类工厂的声明基类为 `Class.Object`。
+- 对照：对原文件与仅修改第 75 行参数类型的单文件副本执行 `luals check`，原文件 1 条返回不匹配。保留 string 分支、分别将表分支换成 `Class.Object`、`Class.Base` 或只有字符串字段 `__name` 的结构，均为 0 条。
+- 对照：`y3/tools/serialization.lua` 的 `ColumnFormats` 在循环内填充。读取键为 7 个字符串的联合，结果包含 nil。原文件 3 条判空警告。只给缓存声明字符串索引、值含字符串字段 `spec` 与可空字符串整数槽位后，单文件检查 0 条。未改变循环或解码逻辑。
+- 范围：见[新增警告分类](../../../../docs/diagnostic-history.md#zl1-表身份修复后的-14-条新增警告)。单文件对照未覆盖外部调用方。
+- 两端同步后复查：`getConfig` 第 79 行的 `__name` 和第 91 行的键均为 string。两个解码分支的数字索引仍允许 nil，格式表本身不再含 nil。Insiders 只移除 8 条对应警告。
+- 云端计时器单文件对照：原版 `timer.lua` 第 302 行报告 1 条 `type-need-check-nil`。在临时副本中改为直接遍历已摘下的队列，或只声明临时数组元素为 `CloudTimer`，均消除这 1 条。独立加载缺少宿主声明，三个副本均另有 13 条未定义全局警告。
+- 客户端 `y3.proxy.new` 按第一个实参返回泛型 T，`anyGetter` 的返回类型为 any。`ui.lua` 第 47 行直接传入空表，`ui_prefab.lua` 第 41 行索引得到 nil。247 个 Lua 文件的副本只给 `M.comp_id` 加字符串到字符串的映射声明，检查结果 99 → 98，仅该处参数不匹配消失。
+- 客户端原文件补注解后，`ui_prefab.lua` 第 41 行悬浮显示字符串映射。Insiders 问题面板仅移除该条警告，同会话全量诊断为 98 条 Warning 和 7 条 Hint。
+- `develop/helper/attr.lua` 第 114 行的五个字符串字面量在第 117 行迭代时拓宽为 `string`。客户端副本只给 `attrTypes` 声明 `y3.Const.UnitAttrType[]`，98 → 97，仅第 121 行参数不匹配消失。把第二项改为 `基础加成X` 后，数组初始化处报告 `type-assign-mismatch`，指出第 2 项的实际值。
+
 ## 普通表与类的赋值相容性（2026-12-23）
 
 - 断言：已有普通表与 shape 来源默认可以按字段满足普通表类。严格模式要求类身份，目标为 shape 时仍按字段检查。

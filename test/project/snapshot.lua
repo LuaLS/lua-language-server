@@ -45,9 +45,10 @@ local function loadDirectory(scope, scanRoot)
     return uris, bytes, errors
 end
 
+---@async
 local function evaluateProject(vm, uris)
     local complete, total = 0, 0
-    vm:withEvaluation(function ()
+    vm:withEvaluation(function () ---@async
         for _, uri in ipairs(uris) do
             log.debug('求值开始：{}' % { uri })
             _G.LAST_URI = uri

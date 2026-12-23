@@ -2,6 +2,7 @@ local assignment = require 'feature.diagnostic.assignment'
 local meta = require 'feature.diagnostic.meta'
 local readonly = require 'feature.diagnostic.readonly-parameter'
 
+---@async
 ---@param actual? VM.Value
 ---@param expected? VM.Value
 ---@return string
@@ -13,6 +14,7 @@ local function assignmentMessage(actual, expected)
 end
 
 --- 比较一次赋值的实际值与声明类型。
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 ---@param valueNode integer

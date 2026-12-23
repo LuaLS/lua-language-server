@@ -219,7 +219,7 @@ do
     lt.assertEquals(vm:evaluate('a.lua', read), 1)
     local generation = vm.generation
     local pending = startParse(vm, 2, 1, #prefix)
-    vm:withEvaluation(function ()
+    vm:withEvaluation(function () ---@async
         finishParse(pending, snapshot.parse(prefix .. 'local probe = v'), true)
         vm:publish('b.lua', snapshot.parse('answer = 2'))
         lt.assertEquals(vm:evaluate('a.lua', read), 1)

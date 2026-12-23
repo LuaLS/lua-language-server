@@ -234,6 +234,7 @@ local function ordered()
 end
 ]])
 a = functions()
+---@async
 local function orderedWrites(graph)
     local ast = assert(vm.files[uri])
     local result = ast.first[graph.returnFlows[a].returns[1]]

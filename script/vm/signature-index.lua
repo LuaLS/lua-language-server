@@ -5,6 +5,7 @@ local keyTypeOrder = { number = 1, string = 2, boolean = 3 }
 local Inference = Class 'VM.SignatureInference'
 
 --- 从直接传入的表构造式按索引声明反推泛型。
+---@async
 ---@param scope VM.SignatureInferenceScope
 ---@param indexFields VM.IndexFieldNode[]
 ---@param actual? VM.Value
@@ -48,6 +49,7 @@ function Inference:inferIndexedTableLiteral(scope, indexFields, actual, side)
     table.sort(entries, comesBefore)
 
     local knownKeys, knownValues, genericFields = {}, {}, {}
+    ---@async
     ---@param left? VM.Value
     ---@param right? VM.Value
     ---@return boolean?
@@ -62,6 +64,7 @@ function Inference:inferIndexedTableLiteral(scope, indexFields, actual, side)
         end
         return false
     end
+    ---@async
     ---@param value? VM.Value
     ---@param candidates VM.Value[]
     ---@return boolean?

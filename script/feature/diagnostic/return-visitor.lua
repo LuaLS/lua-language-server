@@ -50,7 +50,7 @@ function M.missingExitCode(vm, uri, ast, node, flow)
     beforeQuery()
     local declared = false
     local allRequireValues = true
-    local found = info.each(vm:evaluate(uri, node), function (signature)
+    local found = info.each(vm:evaluate(uri, node), function (signature) ---@async
         if signature.canInferReturns then
             return
         end

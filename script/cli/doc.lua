@@ -37,6 +37,7 @@ local function signatureEntries(entries)
     return result
 end
 
+---@async
 local function describe(value, view)
     if ls.vm.isSignature(value) then
         ---@cast value VM.Signature
@@ -48,6 +49,7 @@ local function describe(value, view)
     return { type = 'type', view = view or ls.vm.viewValue(value, true) }
 end
 
+---@async
 local function description(scope, uri, node)
     local completion = require 'feature.completion.metadata'
     local metadata = completion.getGlobalCompletionMetadata { { uri = uri, node = node } }
@@ -66,6 +68,7 @@ local function description(scope, uri, node)
     return #lines > 0 and table.concat(lines, '\n') or nil, raw
 end
 
+---@async
 local function addFields(section, views)
     local names = {}
     for _, field in ipairs(section.fields) do
@@ -86,6 +89,7 @@ local function position(document, offset)
     return { line, column }
 end
 
+---@async
 ---@param sections table<string, CLI.Doc.Section>
 ---@param root Uri
 ---@param scope Scope
@@ -227,7 +231,7 @@ function M.run()
     path = fs.canonical(fs.path(path)):string()
     local root = ls.uri.encode(path)
     local sections = {}
-    local ok, err = project.each(path, function (scope, uri, document)
+    local ok, err = project.each(path, function (scope, uri, document) ---@async
         collect(sections, root, scope, uri, document)
     end)
     if not ok then return 2, err end

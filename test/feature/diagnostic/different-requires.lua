@@ -38,6 +38,7 @@ function loadByName(mode, path) end
         lt.assertEquals(results, expected)
     end
 
+    ---@async
     local function stage(text, includeOther, expected, expectedOther)
         otherFile:setServerText(text)
         assert(scope:awaitSnapshot(other))
@@ -184,6 +185,7 @@ return require 'sample'
     end
     assert(batch:finish(results))
     local original = assert(files[stable].fullResults)
+    ---@async
     local function edit(text, count, changed)
         local previous = assert(files[uri].fullResults)
         local doc = assert(scope:getDocument(other))

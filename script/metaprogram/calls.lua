@@ -4,6 +4,7 @@ local M = {}
 ---@alias Meta.WrapNode fun(uri: Uri, nodeId: integer, slot?: integer): table
 ---@alias Meta.WrapRange fun(uri: Uri, start: integer, finish: integer): table
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param id integer
@@ -114,6 +115,7 @@ local function wrapCall(param, id, node, source, graph, fn)
 
     local min, max
     --- 无法确定上界时，max 为 math.huge，请勿直接用作 for 循环上限。
+    ---@async
     ---@return integer min
     ---@return number max
     function call:argCount()

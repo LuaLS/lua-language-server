@@ -26,6 +26,7 @@ local function publish(uri, code)
     vm:publish(uri, snapshot.parse(code))
 end
 
+---@async
 local function expect(uri, expected)
     local value, complete = vm:getMainReturn(uri)
     lt.assertEquals(complete, true, uri)
@@ -113,6 +114,7 @@ local object = {}
 return object.content
 ]])
 expect(caller, 'integer')
+---@async
 local function field(uri, name)
     local value = ls.vm.evaluateNamedType(vm, uri, 'Model')
     local result, complete, status = ls.vm.evaluateTypeField(vm, value, name, uri)
@@ -154,6 +156,7 @@ expect(caller, 'boolean')
 publish(caller, "return ('text'):extra()")
 expect(caller, 'integer')
 
+---@async
 local function checkCompletion(kind, direct)
     local ast = assert(vm.files[caller])
     for node, current in ipairs(ast.kind) do

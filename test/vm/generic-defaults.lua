@@ -2,6 +2,7 @@ local snapshot = require 'parser'
 local vm = ls.vm.create(true)
 local uri = 'defaults.lua'
 
+---@async
 local function evaluate(code)
     local ast = snapshot.parse(code)
     lt.assertEquals(#ast.errors, 0, code)
@@ -13,6 +14,7 @@ local function evaluate(code)
     return ls.vm.expandAliases(value)
 end
 
+---@async
 local function check(code, expected)
     local value, ready = evaluate(code)
     assert(ready, code)

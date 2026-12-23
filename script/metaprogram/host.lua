@@ -92,6 +92,7 @@ function M.inputs(entry)
 end
 
 --- 为宿主回调生成局部签名，避免向用户块暴露额外的全局名字。
+---@async
 ---@param inner VM
 ---@return table<string, VM.Value>
 local function signatures(inner)
@@ -113,6 +114,7 @@ local definition
 end
 
 --- 按当前块的位置解析宿主输入，显式访问与裸名使用同一签名。
+---@async
 ---@param inner VM
 ---@param state table
 ---@return fun(uri: Uri, offset: integer, name: string): VM.Value?

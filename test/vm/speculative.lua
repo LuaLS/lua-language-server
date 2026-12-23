@@ -1,6 +1,7 @@
 local parse = require 'parser'.parse
 local vm = ls.vm.create()
 
+---@async
 local function check(source, expected)
     local ast = parse(source)
     lt.assertEquals(ast.errors, {}, source)
@@ -15,6 +16,7 @@ local function check(source, expected)
     return value
 end
 
+---@async
 local function annotated(text, expected)
     return check('---@type ' .. text .. '\nlocal value\nreturn value', expected)
 end
@@ -176,6 +178,7 @@ local function f(s)
 end
 ]])
 vm:publish('hint', reader)
+---@async
 local function readReceiver()
     for node, kind in ipairs(reader.kind) do
         if kind == 'return' then

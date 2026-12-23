@@ -1,5 +1,6 @@
 local M = {}
 
+---@async
 ---@param value? VM.Value
 ---@param declared? VM.Value
 ---@return VM.Value?
@@ -43,6 +44,7 @@ local function stableGlobal(vm, name)
     if defined then return members end
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -106,6 +108,7 @@ local function candidates(vm, uri, graph, node, key, declared)
 end
 
 --- 在声明的读写契约内，按实例的可见赋值细化普通存储字段。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer

@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param node integer
 ---@return string? code

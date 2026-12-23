@@ -169,6 +169,7 @@ local function typeNameGeneric(ast, nodeId, generics)
     return nil, '', ''
 end
 
+---@async
 ---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@return boolean
@@ -194,6 +195,7 @@ local function isFixedSignatureType(ast, nodeId)
         or kind == 'cat-subtract'
 end
 
+---@async
 ---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@param generics table<string, true|integer>
@@ -302,6 +304,7 @@ local function usesGeneric(ast, nodeId, generics)
     return false
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -352,6 +355,7 @@ local function typeNameParameter(vm, uri, ast, nodeId, generics, bindings, seen)
 end
 
 --- 检查签名中的类型表达式是否引用指定泛型，排除内层声明的同名参数。
+---@async
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param name string
@@ -360,6 +364,7 @@ function ls.vm.signatureUsesGeneric(ast, nodeId, name)
     return usesGeneric(ast, nodeId, { [name] = true })
 end
 
+---@async
 ---@param scope VM.SignatureInferenceScope
 ---@param nodeId integer
 ---@return boolean
@@ -388,6 +393,7 @@ local function parameterAttribute(ast, entry, name)
 end
 
 --- 判断函数体内的形参是否受只读约束，重载按实现的形参位置对齐。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -427,6 +433,7 @@ function ls.vm.isReadonlyParameter(vm, uri, ast, graph, binding, varargIndex)
     return true
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -556,6 +563,7 @@ local function asyncNames(ast, node)
     return names
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -631,6 +639,7 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGen
 end
 
 --- 从类型注解构造函数签名，可代入外层泛型。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
@@ -645,6 +654,7 @@ function ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings, outerGeneri
     return annotatedSignature(vm, uri, assert(vm.files[uri]), nodeId, seen, bindings, outerGenerics, outerGenericPacks, outerDefaults)
 end
 
+---@async
 ---@param ast LuaParser.Ast
 ---@param entry? integer
 ---@param typeNode? integer
@@ -721,6 +731,7 @@ function ls.vm.collectSignatureGenerics(ast, annotation)
     return generics, packs, defaults
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param typeNode integer|false|nil
@@ -777,6 +788,7 @@ local function containsGeneric(ast, typeNode, generics)
 end
 
 --- 构造声明式签名的类型槽位：纯泛型名按名字绑定，复合泛型延迟到实例化。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -798,6 +810,7 @@ local function signatureTypeEntry(vm, uri, ast, typeNode, generics, keepSourceTy
     return { type = name, value = value, sourceType = sourceType }, complete
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1051,6 +1064,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
 end
 
 --- 仅供签名提示使用，在唯一声明的元组形参求值失败时保留注解原文。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param callee integer
@@ -1095,6 +1109,7 @@ function ls.vm.unresolvedTupleSignature(vm, uri, callee, viewTuple)
 end
 
 --- 从函数声明注解构造基础签名。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1132,6 +1147,7 @@ function ls.vm.unresolvedCallbackReturns(signature)
     return { ls.vm.typeValue('any'), n = 1, variadic = true }
 end
 
+---@async
 ---@param scope VM.SignatureInferenceScope
 ---@param nodeId integer
 ---@param actual? VM.Value
@@ -1524,6 +1540,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
     return self:inferCompoundArgument(scope, assert(branch), actual, tableLiteral, side, typeName)
 end
 
+---@async
 ---@param actual? VM.Value
 ---@param constraint? VM.Value
 ---@return VM.Value? candidate
@@ -1571,6 +1588,7 @@ local function constrainedCandidate(actual, constraint)
     return actual, ls.vm.canCast(actual, constraint)
 end
 
+---@async
 ---@param name string
 ---@param candidates VM.ValuePack
 ---@return boolean complete
@@ -1620,6 +1638,7 @@ function Inference:bindPack(name, candidates)
     return true
 end
 
+---@async
 ---@param scope VM.SignatureInferenceScope
 ---@param name string
 ---@param actual? VM.Value
@@ -1678,6 +1697,7 @@ function Inference:addCandidate(scope, name, actual, side)
     return true
 end
 
+---@async
 ---@param arguments VM.ValuePack
 ---@param tableLiterals table<integer, true?>
 ---@param incompleteArgument? integer 补全位置，不参与类型推断
@@ -1783,6 +1803,7 @@ function Inference:inferTypeArguments(arguments, tableLiterals, incompleteArgume
     return self.bindings, self.packs
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1817,6 +1838,7 @@ local function tupleArgument(context, uri, ast, node, value)
 end
 
 --- 在类型表达式中使用实参表的结构类型，并保留外层泛型。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1836,7 +1858,17 @@ local function expressionBindings(context, uri, ast, signature, bindings, call, 
             context, uri, ast, binding[1], call.tableValueNodes, seen
         )
         if not complete then
-            return nil
+            local signatureAst = context.vm.files[signature.uri]
+            if not signatureAst then return nil end
+            local generic = { [name] = true }
+            for _, entry in ipairs(signature.parameters) do
+                if containsGeneric(signatureAst, entry.expression, generic) then return nil end
+            end
+            for _, entry in ipairs(signature.returns) do
+                if containsGeneric(signatureAst, entry.expression, generic) then return nil end
+            end
+            value = binding[1]
+            seen = {}
         end
         local node = spread and call.tableValueNodes?[binding[1]]
         if node and ast.kind[node] == 'read' and (ls.vm.asType(binding[1])?.tuple or ls.vm.asUnion(binding[1])) then
@@ -1849,6 +1881,7 @@ local function expressionBindings(context, uri, ast, signature, bindings, call, 
 end
 
 --- 补全只实例化当前形参，不求返回值，也不改写共享声明。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1874,6 +1907,7 @@ function ls.vm.inferExpectedParameter(context, uri, ast, signature, entry, call,
     return ls.vm.evaluateType(context.vm, assert(signature.uri), assert(entry.expression), nil, types)
 end
 
+---@async
 ---@param vm VM
 ---@param signature VM.Signature
 ---@param bindings table<string, VM.ValuePack?>
@@ -1919,14 +1953,16 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         narrowArguments = signature.narrowArguments,
         effects = signature.effects,
     }
-    for _, key in ipairs { 'parameters', 'returns' } do
-        local slots = instance[key]
-        for index, entry in ipairs(signature[key]) do
+    for group = 1, 2 do
+        local isReturn = group == 2
+        local slots = isReturn and instance.returns or instance.parameters
+        local entries = isReturn and signature.returns or signature.parameters
+        for index, entry in ipairs(entries) do
             if entry.generic or entry.expression then
                 local value, pack
                 if entry.expression then
                     local complete
-                    value, complete = ls.vm.evaluateType(vm, uri, entry.expression, nil, typeBindings, key == 'returns' and callUri or nil)
+                    value, complete = ls.vm.evaluateType(vm, uri, entry.expression, nil, typeBindings, isReturn and callUri or nil)
                     if not complete then
                         return nil
                     end
@@ -2024,6 +2060,7 @@ local function getReturnPack(signature, arguments)
     return results
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2170,6 +2207,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
 end
 
 --- 根据已匹配的函数签名求取调用返回值。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2189,6 +2227,7 @@ function ls.vm.isSignature(value)
     return type(value) == 'table' and value[signatureKind] == true
 end
 
+---@async
 ---@param value? VM.Value
 ---@return boolean
 function ls.vm.isAsyncCallback(value)
@@ -2218,6 +2257,7 @@ function ls.vm.isAsyncCallback(value)
     return false
 end
 
+---@async
 ---@param signature VM.Signature
 ---@param graph VM.Graph
 ---@param ast LuaParser.Ast
@@ -2246,6 +2286,7 @@ local function bindAsync(signature, graph, ast, node, annotation)
 end
 
 --- 从函数声明构造签名，不读取函数体。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2373,6 +2414,7 @@ function ls.vm.fixedParameterCount(ast, functionNode)
 end
 
 --- 求函数 `...` 的元素值，或固定参数重载的指定位置；无注解时按 any 处理。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2466,6 +2508,7 @@ function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode, index)
 end
 
 --- 求 `...` 表达式展开的元素值或指定重载槽位。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2484,6 +2527,7 @@ function ls.vm.evaluateVarargs(context, uri, ast, nodeId, index)
 end
 
 --- 按函数入口可达的返回位置推断返回类型；已有返回注解时跳过。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2626,6 +2670,7 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
 end
 
 --- 仅将完整的推断结果写入语义签名。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2637,6 +2682,7 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
 end
 
 --- 为交互展示补齐无法完整推断的返回槽，不修改原签名。
+---@async
 ---@param vm VM
 ---@param signature VM.Signature
 ---@return VM.Signature
@@ -2651,6 +2697,7 @@ function ls.vm.signatureForDisplay(vm, signature)
     return ls.vm.contextSignature(vm, copy)
 end
 
+---@async
 ---@param vm VM
 ---@param signature VM.Signature
 ---@param entry VM.SignatureEntry
@@ -2694,6 +2741,7 @@ local function parameterInput(vm, signature, entry)
 end
 
 --- 以实现的形参顺序合并对外签名的输入，保留各签名独立的调用约束。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -2732,6 +2780,7 @@ function ls.vm.overloadInput(vm, uri, graph, fn, index)
 end
 
 --- 取得形参在所属函数签名上的声明类型；无确定注解时保持未求值状态。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2768,6 +2817,7 @@ function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
     return parameterInput(vm, signature, entry)
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2811,6 +2861,7 @@ local function evaluateCallTarget(context, uri, ast, nodeId, signature)
     return results, resolved
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2843,6 +2894,7 @@ local function evaluateCallTargets(context, uri, ast, nodeId, signature, shortCi
 end
 
 --- 根据可选调用目标合并正常返回与短路路径。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2864,6 +2916,7 @@ function ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
 end
 
 --- 根据被调函数的签名求取调用返回值。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2889,7 +2942,7 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
     return evaluateCallTargets(context, uri, ast, nodeId, ls.vm.accessValue(signature))
 end
 
----@alias VM.SignatureUnionView fun(value?: VM.Value, render?: fun(member?: VM.Value): string): string?
+---@alias VM.SignatureUnionView async fun(value?: VM.Value, render?: async fun(member?: VM.Value): string): string?
 
 local function parameterLabel(name, readonly, deferred)
     if readonly and deferred then return '(readonly, deferred) ' .. name end
@@ -2899,6 +2952,7 @@ local function parameterLabel(name, readonly, deferred)
 end
 
 --- 展示函数名、泛型和形参，供补全标题和完整签名复用。
+---@async
 ---@param signature VM.Signature
 ---@param singleQuoted? boolean
 ---@param viewConstraint? fun(node: integer): string?
@@ -2985,11 +3039,13 @@ function ls.vm.viewSignatureHead(signature, singleQuoted, viewConstraint, viewUn
     return start .. table.concat(parameters, ', ') .. ')', start, parameters
 end
 
+---@async
 ---@param alternatives VM.ValuePack[]
 ---@param singleQuoted? boolean
 ---@param viewUnion? VM.SignatureUnionView
 ---@return string
 local function viewReturnGroup(alternatives, singleQuoted, viewUnion)
+    ---@async
     local function render(value)
         local tuple = ls.vm.asType(value)?.tuple
         if not tuple then return 'nil' end
@@ -3014,6 +3070,7 @@ local function viewReturnGroup(alternatives, singleQuoted, viewUnion)
 end
 
 --- 同时生成签名、首个形参前的文本和各形参的完整展示文本。
+---@async
 ---@param signature VM.Signature
 ---@param singleQuoted? boolean
 ---@param showEmptyTable? boolean
@@ -3059,6 +3116,7 @@ function ls.vm.viewSignatureParts(signature, singleQuoted, showEmptyTable, viewC
 end
 
 --- 展示函数签名，参数按声明顺序排列，返回注解另起一行。
+---@async
 ---@param signature VM.Signature
 ---@param singleQuoted? boolean
 ---@param showEmptyTable? boolean

@@ -36,6 +36,7 @@ function M.classBases(ast, classNode)
 end
 
 --- 判断类型名是否已定义为基础类型、文件类型或已声明的类/别名。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param types table<string, true>

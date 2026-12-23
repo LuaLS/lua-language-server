@@ -15,6 +15,7 @@ function M.arguments(ast, call)
     return first, first and ast.next[first]
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param signature VM.Signature
@@ -51,6 +52,7 @@ local function bindArguments(vm, uri, signature, argument, label)
     return bindings, subject.type
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param callUri Uri
@@ -106,6 +108,7 @@ local function indexMap(vm, uri, callUri, node, root, bindings)
 end
 
 --- 用固定标签实例化布尔索引表，从判断结果反查第一个实参的类型。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param signature VM.Signature

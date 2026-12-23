@@ -236,7 +236,7 @@ function M.compact(ast, detached)
     for _, name in ipairs(coldColumns) do
         local column = ast[name]
         local buffer = buffers[column]
-        if buffer and not buffer.cold and not next(column) then
+        if buffer and not buffer.cold and type(column) == 'table' and not next(column) then
             local packed = native.packColdData(buffer.data, name == 'positions' and buffer.count or nil)
             if packed then
                 buffer.data = packed

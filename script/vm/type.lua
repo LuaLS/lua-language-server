@@ -58,6 +58,7 @@ function ls.vm.createArray(element)
 end
 
 --- 已知数组非空时，参数匹配仍按原数组的元素类型检查。
+---@async
 ---@param value? VM.Value
 ---@param proven? boolean
 ---@return VM.Value?
@@ -95,6 +96,7 @@ function ls.vm.createMultiIndexTable(fields)
 end
 
 --- 比较两个类型的宽窄；没有明确优先关系时返回 nil。
+---@async
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@return boolean?
@@ -128,6 +130,7 @@ function ls.vm.isMoreSpecific(left, right)
 end
 
 --- 按具体键查找索引声明，精确匹配优先于类型匹配。
+---@async
 ---@param abstract VM.Type
 ---@param key? VM.Value
 ---@param prefer? fun(left: VM.IndexField, right: VM.IndexField): boolean 宽窄不明确时的优先关系
@@ -588,6 +591,7 @@ local function basicKind(value, abstract)
     end
 end
 
+---@async
 ---@param value? VM.Value
 ---@param abstract? VM.Type
 ---@param asSource? boolean
@@ -631,9 +635,11 @@ local function recordFields(value, abstract, asSource)
 end
 
 --- 查询普通表明确声明的任意键 never 兜底。
+---@async
 ---@param abstract? VM.Type
 ---@return boolean
 function ls.vm.hasNeverFallback(abstract)
+    ---@async
     local function matches(key, value)
         return ls.vm.asType(ls.vm.expandAliases(key))?.type == 'any'
            and ls.vm.asType(ls.vm.expandAliases(value))?.type == 'never'
@@ -697,6 +703,7 @@ end
 
 --- 同一次结构比较可能沿多个字段反复展开同一个类。
 --- 只在本轮递归标记中复用完整字段，泛型实例仍独立求值。
+---@async
 ---@param value? VM.Value
 ---@param abstract? VM.Type
 ---@param seen table<any, any>
@@ -734,6 +741,7 @@ local function comparisonFields(value, abstract, seen, asSource, required)
     return token[direction]
 end
 
+---@async
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@param key number
@@ -755,6 +763,7 @@ local function numericSourceField(source, target, key)
     return { name = key, value = value }, true
 end
 
+---@async
 ---@param source? VM.Value
 ---@param sourceFields VM.RecordField[]
 ---@param target? VM.Value
@@ -894,6 +903,7 @@ local function missesRequiredFieldDueToDynamicStringKey(source, targetFields)
     return false
 end
 
+---@async
 ---@param sourceType? VM.Type
 ---@param targetFields VM.RecordField[]
 ---@return boolean
@@ -936,6 +946,7 @@ local function missesRequiredFieldDueToIndexKeyDomain(sourceType, targetFields)
     return false
 end
 
+---@async
 ---@param source? VM.Value
 ---@param sourceType? VM.Type
 ---@param index integer
@@ -980,6 +991,7 @@ local CAST_DEPTH_LIMIT = 64
 local BRANCH_STEP_LIMIT = 4096
 
 --- 判断源基础类型能否转到目标类型；尚未支持或规则未定时返回 nil。
+---@async
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@param strict boolean
@@ -1111,6 +1123,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
     if (targetIndexer or targetType?.indexers) and targetType and ls.vm.hasNeverFallback(targetType) then
         local named = targetType.fields or {}
         local sourceFields = sourceType?.fields or comparisonFields(source, sourceType, seen, true)
+        ---@async
         local function forbidden(key, value)
             if value == nil or ls.vm.asType(value)?.type == 'nil' then return false end
             for _, field in ipairs(named) do
@@ -1454,6 +1467,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
     return from == to or (to == 'number' and (from == 'integer' or from == 'float'))
 end
 
+---@async
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@param strict boolean
@@ -1494,6 +1508,7 @@ compareTypes = function (source, target, strict, seen, depth)
 end
 
 --- 判断源类型能否转到目标类型，必要时展开别名。
+---@async
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@param seen? table<any, any>
@@ -1504,6 +1519,7 @@ function ls.vm.canCast(source, target, seen, depth)
 end
 
 --- 按类型包含关系判断源类型，必要时展开别名。
+---@async
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@param seen? table<any, any>
@@ -1514,6 +1530,7 @@ function ls.vm.isSubtype(source, target, seen, depth)
 end
 
 --- 按表达式区分表构造式与已有值的类型检查。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer

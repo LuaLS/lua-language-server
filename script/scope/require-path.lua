@@ -215,6 +215,7 @@ function Scope:searchFiles(modname, suri)
         end
         modules[modname] = candidates
     end
+    ---@type Uri[], string[]
     local results, hitSearchers = {}, {}
     for i, uri in ipairs(candidates.uris) do
         if uri ~= suri then
@@ -240,8 +241,7 @@ function Scope:searchFiles(modname, suri)
             sortedResults[i]  = results[idx]
             sortedSearchers[i] = hitSearchers[idx]
         end
-        results      = sortedResults
-        hitSearchers = sortedSearchers
+        return sortedResults, sortedSearchers
     end
 
     return results, hitSearchers

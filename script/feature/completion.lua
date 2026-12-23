@@ -254,7 +254,7 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
     return items
 end
 
----@param callback fun(param: Feature.Completion.Param, action: Feature.ProviderActions<CompletionItem>)
+---@param callback async fun(param: Feature.Completion.Param, action: Feature.ProviderActions<CompletionItem>)
 ---@param priority integer?
 ---@return fun() disposable
 function ls.feature.provider.completion(callback, priority)
@@ -264,7 +264,7 @@ function ls.feature.provider.completion(callback, priority)
     end
 end
 
-ls.feature.provider.completion(function (param, action)
+ls.feature.provider.completion(function (param, action) ---@async
     local ast = param.snapshot
     local sources = param.sourcesAtCursor
     local node, callback = ls.feature.helper.customArgument(
@@ -423,7 +423,7 @@ end)
 local completeArgument = require 'feature.completion.string'
 ls.feature.provider.completion(completeArgument)
 -- 连续输入只在实参起点复用旧调用，其他上下文由完整快照处理。
-stableProviders.queue:insert(function (param, action)
+stableProviders.queue:insert(function (param, action) ---@async
     local view = param.view
     if not view or view.trigger then
         return
@@ -441,7 +441,7 @@ stableProviders.queue:insert(function (param, action)
 end)
 
 --- 补全调用实参表的声明字段。
-ls.feature.provider.completion(function (param, action)
+ls.feature.provider.completion(function (param, action) ---@async
     if param.inComment or param.inString then
         return
     end
@@ -574,6 +574,7 @@ stableProvider(require 'feature.completion.postfix', 25)
 ---@field numeric? table<number, true>
 
 --- 同一输入序列只枚举一次成员。候选的前缀、编辑范围和可消费的详情按每次请求生成。
+---@async
 ---@param param Feature.Completion.Param
 ---@param receiver integer
 ---@param trigger string
@@ -601,7 +602,7 @@ local function members(param, receiver, trigger)
 end
 
 --- 补全接收者字段和方法。
-stableProvider(function (param, action)
+stableProvider(function (param, action) ---@async
     if param.inComment or param.inString then
         return
     end
@@ -771,7 +772,7 @@ stableProvider(function (param, action)
 end)
 
 --- 补全可见局部名称。
-stableProvider(function (param, action)
+stableProvider(function (param, action) ---@async
     if param.inComment or param.inString or param.scanner:getFieldTriggerBack() then
         return
     end

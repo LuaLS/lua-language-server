@@ -17,6 +17,7 @@ function M.position(handle, request)
     and pos.epoch == request.vm.metaEpoch then return pos end
 end
 
+---@async
 local function sources(vm, uri, id, result, seen)
     local ast = vm.files[uri]
     if not ast or not id then return end
@@ -75,6 +76,7 @@ function M.create(param, request)
             generation = vm.generation, epoch = vm.metaEpoch }
         return token
     end
+    ---@async
     local function evaluate(item)
         if not ls.vm.isCall(vm.files[item.uri].kind[item.id]) then
             return vm:withEvaluation(ls.vm.evaluateNode, item.uri, item.id, 1)
@@ -85,6 +87,7 @@ function M.create(param, request)
         if item.slot and item.slot > pack.n and not pack.variadic then return nil, false end
         return ls.vm.selectPackValue(pack, item.slot or 1), true
     end
+    ---@async
     local function resolve(item)
         check(request)
         if not item.done then
@@ -93,6 +96,7 @@ function M.create(param, request)
         end
         return item.value, item.complete
     end
+    ---@async
     local function expand(items)
         local result = {}
         for _, item in ipairs(items) do
@@ -116,6 +120,7 @@ function M.create(param, request)
         local start, finish = guide.getRange(ast, id)
         local node = {}
         members[node] = items
+        ---@async
         local function each()
             check(request)
             local current = expand(items)
@@ -128,6 +133,7 @@ function M.create(param, request)
             end
         end
         node.each = each
+        ---@async
         node.every = function (_, callback)
             local all = {}
             for candidate in each() do
@@ -142,12 +148,14 @@ function M.create(param, request)
             return textAt(param, uri)?:sub(start+1, finish)
         end
         --- 取得当前表达式已知的值类型，无法求值时返回空值。
+        ---@async
         ---@return string?
         node.valueType = function ()
             local value, complete = resolve(first)
             if not complete then return nil end
             return ls.vm.valueType(value)
         end
+        ---@async
         node.viewLiteral = function ()
             local value = resolve(first)
             local union = ls.vm.asUnion(value)
@@ -155,6 +163,7 @@ function M.create(param, request)
             if type(value) ~= 'table' then return value end
             return nil
         end
+        ---@async
         node.asString = function ()
             local filtered = {}
             for _, item in ipairs(expand(items)) do
@@ -163,6 +172,7 @@ function M.create(param, request)
             end
             return wrap(filtered)
         end
+        ---@async
         node.literalSource = function ()
             check(request)
             local result, seen = {}, {}

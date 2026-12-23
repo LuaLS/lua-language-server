@@ -30,12 +30,41 @@ local function deletesElement(ast, key, value)
     return ast.kind[value] == 'nil'
 end
 
-local function eligible(ast, graph, owner, binding)
-    local init = graph.declaredInitializers[binding]
-    return ast.kind[init] == 'table' and not ast.first[init]
-       and graph.localOwners[binding] == owner and not graph.reassignedLocals[binding]
+local function stableLocal(graph, owner, binding)
+    return graph.localOwners[binding] == owner and not graph.reassignedLocals[binding]
        and not graph.declaredTypes[binding] and not graph.classTypes[binding]
        and not graph.capturedWrites[binding] and not graph.castTargets[binding]
+end
+
+local function argumentBinding(ast, graph, owner, node)
+    for depth = 1, 12 do
+        while ast.kind[node] == 'paren' do node = ast.first[node] end
+        if ast.kind[node] ~= 'read' then return nil end
+        local binding = graph.definitions[node]
+        if not binding then return nil end
+        local init = graph.declaredInitializers[binding]
+        local kind = ast.kind[init]
+        if kind ~= 'table' and kind ~= 'read' and kind ~= 'paren' then return nil end
+        if not stableLocal(graph, owner, binding) then return nil end
+        if kind == 'table' then
+            local first = ast.first[init]
+            if depth == 1 and not first or ast.kind[first] == 'table-item' then return binding end
+            return nil
+        end
+        node = init
+    end
+end
+
+local function argumentRead(ast, graph, node)
+    local kind = ast.kind[node]
+    if kind == 'read' then
+        local init = graph.declaredInitializers[graph.definitions[node]]
+        if ast.first[init] then return node end
+    elseif kind == 'field' or kind == 'safe-field' or kind == 'method' or kind == 'safe-method' then
+        local receiver = ast.first[node]
+        local init = graph.declaredInitializers[graph.definitions[receiver]]
+        if not ast.first[init] then return receiver end
+    end
 end
 
 ---@param graph VM.Graph
@@ -61,9 +90,7 @@ local function propagate(graph, entry, bindings, bits, fields)
             elseif mask ~= 0 and event.kind == 'read' then
                 local node = event.node
                 if fields then
-                    local kind = fields.kind[node]
-                    node = (kind == 'field' or kind == 'safe-field' or kind == 'method' or kind == 'safe-method')
-                       and fields.first[node] or nil
+                    node = argumentRead(fields, graph, node)
                 end
                 local visible = mask & (bindings[graph.definitions[node]] or 0)
                 if visible ~= 0 then masks[node] = visible end
@@ -81,7 +108,7 @@ local function propagate(graph, entry, bindings, bits, fields)
     return masks
 end
 
---- 收集同一作用域内直接传给函数的未注解空表。
+--- 收集同一作用域内直接传给函数的未注解空表和列表。
 ---@param build VM.FlowBuild
 ---@param owner integer
 ---@param point VM.FlowPoint
@@ -95,10 +122,8 @@ function M.recordArguments(build, owner, point)
         local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
         local arg, slot = ast.next[callee], method and 2 or 1
         while arg do
-            local node = arg
-            while ast.kind[node] == 'paren' do node = ast.first[node] end
-            local binding = ast.kind[node] == 'read' and graph.definitions[node]
-            if binding and eligible(ast, graph, owner, binding) then
+            local binding = argumentBinding(ast, graph, owner, arg)
+            if binding then
                 local batches = build.tableArguments or {}
                 local batch = batches[#batches]
                 if not batch or #batch.steps == 64 then
@@ -142,7 +167,8 @@ function M.collect(build, owner, entry, reached)
     local plans = {}
     local function record(binding, event, node, slot)
         if plans[binding] == false then return end
-        if not node or not eligible(ast, graph, owner, binding) then
+        local init = graph.declaredInitializers[binding]
+        if not node or ast.kind[init] ~= 'table' or ast.first[init] or not stableLocal(graph, owner, binding) then
             plans[binding] = false
             return
         end

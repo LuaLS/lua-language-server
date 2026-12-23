@@ -266,7 +266,8 @@ function ls.vm.applyRootFieldCallWrites(ast, graph, blocks, calls)
     ---@type VM.FieldWrite[]
     local transferredWrites = {}
     for _, point in ipairs(root.reached) do
-        local events = point.events or {}
+        local events = point.events
+        if not events then goto nextPoint end
         for index = #events, 1, -1 do
             local event = events[index]
             local node = event.kind == 'call' and event.node
@@ -318,6 +319,7 @@ function ls.vm.applyRootFieldCallWrites(ast, graph, blocks, calls)
             end
             ::continue::
         end
+        ::nextPoint::
     end
     if #transferredWrites > 0 then
         graph.rootFieldCallWrites = transferredWrites

@@ -1,6 +1,7 @@
 local parse = require 'parser'.parse
 local vm = ls.vm.create(true)
 
+---@async
 local function expect(code, expected)
     local ast = parse(code)
     lt.assertEquals(ast.errors, {}, code)
@@ -89,6 +90,7 @@ expect(selectTypes .. 'return a', 'false')
 expect(selectTypes .. 'return b', 'nil')
 expect(selectTypes .. 'return d', '"last"')
 
+---@async
 local function query(input, expression, expected, result)
     expect([=[
 --[[@@@ alias(transparent) Query<T>

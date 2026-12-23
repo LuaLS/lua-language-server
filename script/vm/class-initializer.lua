@@ -92,6 +92,7 @@ function M.fields(vm, declaration)
 end
 
 --- 按类查询顺序读取初始化字段，不求值同表的其他字段。
+---@async
 ---@param vm VM
 ---@param targets (VM.ClassFieldTarget|false)[]
 ---@param key string
@@ -236,6 +237,7 @@ local function instanceWrite(vm, uri, node, key)
 end
 
 --- 从隐式实例写入提取对外的非空成员，当前方法内可达的写入保留原值。
+---@async
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param write VM.FieldWrite
@@ -327,6 +329,7 @@ function M.prototypeWrite(vm, declaration, writes)
 end
 
 --- 只有能排除空值的原型写入才能保证实例读取非空。
+---@async
 ---@param value? VM.Value
 ---@return boolean
 function M.hasDefault(value)
@@ -335,6 +338,7 @@ function M.hasDefault(value)
     return kind ~= 'unknown' and kind ~= 'never' and select(2, ls.vm.filterNil(value, true)) == false
 end
 
+---@async
 ---@param value? VM.Value
 ---@param default VM.Value
 ---@return VM.Value?
@@ -350,6 +354,7 @@ local function withDefault(value, default)
 end
 
 --- 按当前实例的可达写入读取字段，清空后恢复确定存在的原型初值。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
@@ -393,6 +398,7 @@ function M.applyClear(vm, uri, node, key, value, default)
 end
 
 --- 仅由隐式接收者写入空值的字段，优先读取具体实例的赋值。
+---@async
 ---@param vm VM
 ---@param writes VM.Declarations
 ---@param key string

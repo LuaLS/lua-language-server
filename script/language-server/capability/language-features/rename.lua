@@ -2,6 +2,7 @@ local class = require 'class'
 local workspaceEdit = require 'language-server.workspace-edit'
 ls.capability.registerCapability.renameProvider = { prepareProvider = true }
 
+---@async
 local function declarationKeys(scope, uri, offset)
     local vm = scope.vm
     local ast = vm:getCurrentSnapshot(uri)

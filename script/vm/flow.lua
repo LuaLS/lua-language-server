@@ -2642,6 +2642,7 @@ local VM = Class 'VM'
 ---@type fun(vm: VM, uri: Uri, flow: VM.ReturnFlow, proofs: VM.ReturnExitProofs, depth: integer): boolean
 local terminatesFallthrough
 
+---@async
 ---@param vm VM
 ---@param signature VM.Signature
 ---@param proofs VM.ReturnExitProofs
@@ -2659,6 +2660,7 @@ local function noReturnFunction(vm, signature, proofs, depth)
     return flow ~= nil and #flow.returns == 0 and terminatesFallthrough(vm, uri, flow, proofs, depth - 1)
 end
 
+---@async
 ---@param vm VM
 ---@param value? VM.Value
 ---@param proofs VM.ReturnExitProofs
@@ -2681,6 +2683,7 @@ local function noReturnSignature(vm, value, proofs, depth)
     return false
 end
 
+---@async
 terminatesFallthrough = function (vm, uri, flow, proofs, depth)
     if not flow.fallsThrough then
         return true
@@ -2707,6 +2710,7 @@ terminatesFallthrough = function (vm, uri, flow, proofs, depth)
 end
 
 --- 复核守卫调用的所有签名是否都不返回。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param call integer
@@ -2718,6 +2722,7 @@ function ls.vm.isTerminalCall(vm, uri, call)
 end
 
 --- 判断函数是否可能落空，使用调用点的签名复核落空路径。
+---@async
 ---@param uri Uri
 ---@param node integer
 ---@return boolean
@@ -2822,6 +2827,7 @@ local function filterExpandedValue(value, fact)
     return retained:result(), true
 end
 
+---@async
 ---@param value? VM.Value
 ---@param fact integer
 ---@return VM.Value? narrowed
@@ -2839,6 +2845,7 @@ local function filterValue(value, fact)
 end
 
 --- 检查候选位置能否满足同组读点的真假及字面量条件。
+---@async
 ---@param value? VM.Value
 ---@param condition VM.PackCondition
 ---@return boolean
@@ -2863,6 +2870,7 @@ function ls.vm.matchesPackCondition(value, condition)
 end
 
 --- 使用已证实不返回的调用排除读点的可空路径。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -2885,6 +2893,7 @@ function ls.vm.narrowTerminalGuards(vm, uri, graph, nodeId, value)
 end
 
 --- 筛出可作为指定真假结果的操作数成员。
+---@async
 ---@param value? VM.Value
 ---@param wantTruthy boolean
 ---@return VM.Value? narrowed
@@ -2894,6 +2903,7 @@ function ls.vm.filterTruth(value, wantTruthy)
 end
 
 --- 按是否为 nil 筛选空值合并表达式的左值。
+---@async
 ---@param value? VM.Value
 ---@param wantNil boolean
 ---@return VM.Value? value
@@ -2916,6 +2926,7 @@ function ls.vm.isGuardedFieldRead(graph, node)
 end
 
 --- 按读点仍有效的流事实收窄类型，冲突时保留原值。
+---@async
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param value? VM.Value

@@ -60,6 +60,7 @@ local function findTableArgument(ast, nodeId)
     end
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param tableNode integer
@@ -81,6 +82,7 @@ local function getTableArgumentCompletionNames(context, uri, tableNode, offset)
         return names, optional, false
     end
     local recordOnly = values.n > 0
+    ---@async
     local function collect(value)
         local expanded, resolved = ls.vm.expandAliases(value)
         if not resolved then
@@ -129,6 +131,7 @@ local function getTableArgumentCompletionNames(context, uri, tableNode, offset)
 end
 
 --- 查询调用实参表的具名字段候选。
+---@async
 ---@param uri Uri
 ---@param tableNode integer
 ---@param offset integer
@@ -139,6 +142,7 @@ function M:getTableArgumentCompletionNames(uri, tableNode, offset)
 end
 
 --- 查询调用实参表的字段候选及可选标记。
+---@async
 ---@param uri Uri
 ---@param tableNode integer
 ---@param offset integer
@@ -150,11 +154,12 @@ function M:getTableArgumentCompletionFields(uri, tableNode, offset)
 end
 
 --- 查询作为调用实参的表构造键所对应的字段定义。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@return VM.Declarations?
 function M:getTableArgumentFieldDefinitions(uri, nodeId)
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local ast = self.files[uri]
         if not ast or ast.kind[nodeId] ~= 'table-name' then
             return
@@ -173,6 +178,7 @@ function M:getTableArgumentFieldDefinitions(uri, nodeId)
         end
         local definitions
         local seen = {}
+        ---@async
         ---@param value? VM.Value
         local function collect(value)
             if value == nil then

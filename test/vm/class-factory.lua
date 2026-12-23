@@ -32,6 +32,7 @@ publish('read.lua', [[
 local value
 return value.y
 ]])
+---@async
 local function count(name, expected)
     lt.assertEquals(#vm:getTypeDeclarations('read.lua', name), expected, name)
 end
@@ -56,7 +57,7 @@ return item.get
     local call = assert(graph.declaredInitializers[binding])
     local callee = vm.files[uri].first[call]
     -- 解析工厂自身时，嵌套的类型查询暂时不能再次求值同一节点。
-    vm:withEvaluation(function (context)
+    vm:withEvaluation(function (context) ---@async
         context.active[uri] = { [callee] = true }
         assert(not vm:getFactoryClass(uri, binding))
         local _, ready = vm:getMainReturn('read-retry.lua')
@@ -71,6 +72,7 @@ end
 
 count('ignored', 0)
 assert(vm:getTypeCompletionNames('read.lua').Example)
+---@async
 local function expect(uri, expected)
     local value, complete = vm:getMainReturn(uri)
     lt.assertEquals(complete, true, uri)
@@ -106,6 +108,7 @@ local Other = {}
 local Override = MakeClass 'Override'
 return Item.inherited
 ]])
+    ---@async
     local function check(name, expected, inherits)
         local value = assert(ls.vm.asType(ls.vm.evaluateNamedType(vm, 'make-use.lua', name)))
         local field, complete = ls.vm.evaluateTypeField(vm, value, 'inherited', 'make-use.lua')
@@ -250,6 +253,7 @@ return store.values[1]
     expect('child-store.lua', 'nil')
 end
 
+---@async
 local function check(name, expected, owner)
     local value = ls.vm.evaluateNamedType(vm, 'read.lua', 'Example')
     local field, complete, status = ls.vm.evaluateTypeField(vm, value, name, 'read.lua')
@@ -270,6 +274,7 @@ do
     lt.assertEquals(ls.vm.canCast(value, instance), true)
     lt.assertEquals(ls.vm.canCast(instance, value), true)
     lt.assertEquals(ls.vm.sameTypeMember(instance, value), true)
+    ---@async
     local function checkUnion(first, second)
         local union = ls.vm.createUnion()
         union:add(first)
@@ -413,6 +418,7 @@ M.x = nil
 local N = Define 'Second'
 return M
 ]])
+---@async
 local function getter(name)
     local class = ls.vm.evaluateNamedType(vm, 'source.lua', name)
     local map, complete = ls.vm.evaluateTypeField(vm, class, '__getter', 'source.lua')

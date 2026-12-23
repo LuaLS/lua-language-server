@@ -15,7 +15,7 @@ local function missingReturnValueProvider(param, callback)
         beforeQuery()
         local required
         local uncertain = false
-        local found = info.each(vm:evaluate(uri, node), function (signature)
+        local found = info.each(vm:evaluate(uri, node), function (signature) ---@async
             local count = info.requiredReturns(signature)
             if count == nil then
                 uncertain = true

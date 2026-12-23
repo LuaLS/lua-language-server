@@ -26,9 +26,9 @@ local providers = ls.feature.helper.providers()
 ---@type fun(param: Feature.References.Param): integer?
 local findReferenceNode
 
----@async checkpoint
+---@async
 ---@param param Feature.References.Param
----@param checkpoint? fun(): boolean
+---@param checkpoint? async fun(): boolean
 ---@return boolean complete
 local function collectTypeReferences(param, checkpoint)
     local ast = param.snapshot
@@ -77,12 +77,12 @@ local function collectGlobalReferences(param, checkpoint)
     end)
 end
 
----@async checkpoint
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param offset integer
 ---@param includeDeclaration? boolean
----@param checkpoint? fun(): boolean
+---@param checkpoint? async fun(): boolean
 ---@return Location[]
 local function collect(scope, uri, offset, includeDeclaration, checkpoint)
     local snapshot, document = scope.vm:getCurrentSnapshot(uri), scope.documents[uri]
@@ -135,6 +135,7 @@ function ls.feature.references(uri, offset, includeDeclaration)
 end
 
 --- 在指定项目的语义上下文中收集引用。
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param offset integer
@@ -144,7 +145,7 @@ function ls.feature.referencesInScope(scope, uri, offset, includeDeclaration)
     return collect(scope, uri, offset, includeDeclaration)
 end
 
----@param callback fun(param: Feature.References.Param, action: Feature.ProviderActions<Location>)
+---@param callback async fun(param: Feature.References.Param, action: Feature.ProviderActions<Location>)
 ---@param priority integer?
 ---@return fun() disposable
 function ls.feature.provider.references(callback, priority)
@@ -341,7 +342,7 @@ ls.feature.provider.references(function (param, action)
     end
 end)
 
-ls.feature.provider.references(function (param, action)
+ls.feature.provider.references(function (param, action) ---@async
     local nodeId = param.referenceNode
     local ast = param.snapshot
     local kind = nodeId and ast.kind[nodeId]
@@ -556,7 +557,7 @@ ls.feature.provider.references(function (param, action)
 
 end)
 
-ls.feature.provider.references(function (param, action)
+ls.feature.provider.references(function (param, action) ---@async
     local nodeId = param.referenceNode
     local ast = param.snapshot
     if not nodeId or ast.kind[nodeId] ~= 'function' then
@@ -564,6 +565,7 @@ ls.feature.provider.references(function (param, action)
     end
     local push = localLocations(param, nodeId, action)
     do
+        ---@async
         ---@param value? VM.Value
         ---@return boolean
         local function matches(value)

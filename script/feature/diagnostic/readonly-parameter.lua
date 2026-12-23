@@ -52,6 +52,7 @@ function M.check(param, graph, callback)
     if not enabled then return end
     local targets = writeTargets.getAsync(ast, checkpoint)
     local checked, blocked = {}, {}
+    ---@async
     local function parameter(node)
         local binding, index = origin(ast, graph, node)
         if not binding then return nil end
@@ -64,6 +65,7 @@ function M.check(param, graph, callback)
         end
         if checked[binding] then return ast.data[binding] end
     end
+    ---@async
     local function report(node, name)
         local message = ~'Cannot modify read-only parameter `{}`.' % { name }
         callback(assignment.mismatch(ast, 'assign-type-mismatch', node, message))
@@ -80,6 +82,7 @@ function M.check(param, graph, callback)
             end
         end
     end
+    ---@async
     local function checkArgument(callee, arg, slot)
         local name = parameter(arg)
         if name and ls.vm.writesArgument(vm, uri, ast, callee, slot) then

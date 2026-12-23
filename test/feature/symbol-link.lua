@@ -25,6 +25,7 @@ Game.close = function () end
 ]]
     local file <close> = ls.file.setServerText(uri, source)
     assert(scope:awaitSnapshot(uri))
+    ---@async
     local function check(name, path, target)
         local start = assert(code:find('lua://' .. name .. ')', 1, true)) + 5
         local finish = start + #name
@@ -52,6 +53,7 @@ Game.close = function () end
     check('Game.open', uri, 'open')
     check('Game.close', uri, 'close')
     lt.assertEquals(#ls.feature.definition(caller, assert(code:find('登录', 1, true))), 0)
+    ---@async
     local function hover()
         return assert(ls.feature.hover(caller, #code - 2)).value
     end
@@ -60,6 +62,27 @@ Game.close = function () end
     assert(view:find('[内部](' .. caller .. '#1)', 1, true), view)
     assert(view:find('[手册](https://example.com/)', 1, true), view)
     assert(view:find('[其他](lua://Missing)', 1, true), view)
+    do
+        local vm = scope.vm
+        local original = rawget(vm, 'getTypeDeclarations')
+        local lookup = vm.getTypeDeclarations
+        local restore <close> = ls.gc.node(function ()
+            rawset(vm, 'getTypeDeclarations', original)
+        end)
+        local waited = false
+        rawset(vm, 'getTypeDeclarations', function (...) ---@async
+            if not waited then
+                assert(coroutine.isyieldable())
+                ls.await.sleep(0)
+                waited = true
+            end
+            return lookup(...)
+        end)
+        local links = '前[登录](lua://Player.login)[空](lua://)[其他](lua://Missing)[玩家](lua://Player)后'
+        local rendered = require 'feature.symbol-link'.render(scope, caller, assert(vm.files[caller]).root, links)
+        assert(waited)
+        lt.assertEquals(rendered, '前[登录](' .. uri .. '#4)[空](lua://)[其他](lua://Missing)[玩家](' .. uri .. '#1)后')
+    end
     file:setServerText('\n' .. source)
     assert(scope:awaitSnapshot(uri))
     assert(hover():find('[登录](' .. uri .. '#5)', 1, true))

@@ -123,6 +123,7 @@ local function undefinedDocNameProvider(param, callback)
         return isGenericVisible(blocks, generics, blockScope.ownerOf(blocks, start, finish), name, start)
     end
 
+    ---@async
     local function reportMismatch(argument, name, mismatch)
         local first, last = guide.getRange(ast, argument)
         callback {

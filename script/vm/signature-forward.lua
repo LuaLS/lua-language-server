@@ -44,6 +44,7 @@ local function forwardedCall(call, first)
     return { arguments = tail, tableLiterals = literals, literalBases = bases, tableValueNodes = call.tableValueNodes }
 end
 
+---@async
 local function specialize(context, uri, ast, callee, signature, call, forwarding)
     local offset = ls.vm.hasImplicitReceiver(context.vm, signature) and 1 or 0
     local callback = call.arguments[forwarding.callback + offset]
@@ -105,6 +106,7 @@ local function specialize(context, uri, ast, callee, signature, call, forwarding
 end
 
 --- 按本次转发实参选择回调签名，重用其形参和返回序列。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -143,6 +145,7 @@ function ls.vm.forwardedPosition(callable, position, index)
 end
 
 --- 为当前调用的诊断取出实际转发的回调形参，后续检查共用同一结果。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -160,7 +163,7 @@ function ls.vm.callSiteParameters(vm, uri, ast, callee, callable)
         end
         if not found then return callable end
     end
-    return vm:withEvaluation(function (context)
+    return vm:withEvaluation(function (context) ---@async
         local call = ls.vm.evaluateCallArguments(context, uri, ast, callee)
         if not call then return callable end
         if not signatures then

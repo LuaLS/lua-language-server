@@ -101,6 +101,7 @@ end
 ---@async
 local function annotations(scope, origin, name, task)
     local selected = scope.vm:getTypeDeclarations(origin, name)
+    ---@async
     local function sameBinding(uri)
         local declarations = scope.vm:getTypeDeclarations(uri, name)
         if #declarations ~= #selected then
@@ -134,6 +135,7 @@ local function annotations(scope, origin, name, task)
     return results
 end
 
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param ast LuaParser.Ast

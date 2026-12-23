@@ -91,6 +91,7 @@ local function firstLocalName(ast)
     return ast.first[declaration]
 end
 
+---@async
 local function expectType(vm, uri, node, expected)
     local value, complete = vm:evaluate(uri, node)
     lt.assertEquals(complete, true)
@@ -183,6 +184,7 @@ do
     local _, read = publishCode(vm, 'nested.lua', table.concat(lines, '\n'))
     local evaluateField = ls.vm.evaluateField
     local calls = 0
+    ---@async
     ---@diagnostic disable-next-line: duplicate-set-field
     ls.vm.evaluateField = function (context, source, ast, node, queryStatus)
         calls = calls + 1
@@ -283,6 +285,7 @@ do
     define('source.lua', 'First')
     vm:publish('fields.lua', snapshot.parse('Shared.x = 1'))
     local _, read = publishCode(vm, 'read.lua', 'return Shared')
+    ---@async
     local function className(uri, node)
         local source, class = vm:getClassTypeDeclaration(uri, node)
         return source and vm.files[source].data[class]
@@ -514,6 +517,7 @@ end
 
 -- 建图后读取共享环境，不能仅为排查 cast 而求值无关的写入接收者。
 do
+    ---@async
     local function check(code, expected)
         local vm = newVM()
         vm:publish('other.lua', snapshot.parse('Other = {}'))
@@ -585,6 +589,7 @@ function Library.run(x) end
     lt.assertEquals(records.run[1].sources, fullRecords.run[1].sources)
     lt.assertEquals(records.run[1].value, fullRecords.run[1].value)
 
+    ---@async
     local function fallback(code, requireFlow)
         local _, node = publishCode(vm, uri, code .. '\nreturn Library')
         assert(not vm:getStableCompletionReceiver(uri, #code + 1, 'Library'), code)
@@ -684,6 +689,7 @@ do
     vm:publish('method.lua', snapshot.parse('function api:setup() self.value = 5 end'))
     vm:publish('env.lua', snapshot.parse('local _ENV = {}\napi.invisible = 6'))
     for source in pairs(vm.files) do assert(vm:getBindings(source)) end
+    ---@async
     local function compare()
         local all = vm:getClassCompletionWrites(shared, {})
         for _, name in ipairs { 'extra', 'localField', 'value', 'setup', 'invisible', 'other' } do
@@ -718,6 +724,7 @@ local ext = {}
 function Remote.external() end
 function Remote.another() end
 ]])
+    ---@async
     local function check(reassigned)
         local value = assert(ls.vm.evaluateNamedType(vm, 'api.lua', 'API'))
         local index = vm:indexClassCompletionWrites(value.classes)
@@ -782,6 +789,7 @@ function Remote.extra(text) end
 local Remote = {}
 function Remote.shadow() end
 ]])
+    ---@async
     local function check()
         local value = assert(ls.vm.evaluateNamedType(vm, uri, 'RemoteAPI'))
         local index = vm:indexClassCompletionWrites(value.classes)
@@ -834,6 +842,7 @@ local b = {}
 function b.open(y) end
 function b.close() end
 ]])
+    ---@async
     local function check(extra)
         local value = assert(ls.vm.evaluateNamedType(vm, 'a.lua', 'Service'))
         local records = {}
@@ -973,11 +982,11 @@ do
     local original = expectType(vm, 'test.lua', read, '3')
 
     local expectedFailure = {}
-    local ok, failure = pcall(function ()
-        vm:withEvaluation(function (context)
+    local ok, failure = pcall(function () ---@async
+        vm:withEvaluation(function (context) ---@async
             vm:publish('test.lua', nil)
             assert(vm.files['test.lua'] == ast, 'deletion must wait for evaluation to end')
-            vm:withEvaluation(function (nested)
+            vm:withEvaluation(function (nested) ---@async
                 assert(nested == context, 'nested evaluation did not reuse the context')
                 local locations = assert(vm:getDeclarations('value'))
                 lt.assertEquals(locations['test.lua'][1], firstLocalName(ast))
@@ -1205,6 +1214,7 @@ do
     vm:publish('library', snapshot.parse('---@alias Selected string'))
     vm:publish('local', snapshot.parse('return 1'))
     local _, read = publishCode(vm, 'caller', '---@type Selected\nlocal selected\nreturn selected')
+    ---@async
     local function check(expected, source)
         local decls = vm:getTypeDeclarations('caller', 'Selected')
         lt.assertEquals(#decls, 1)

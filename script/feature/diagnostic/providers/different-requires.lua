@@ -103,6 +103,7 @@ local function getIndex(scope)
     return index
 end
 
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param loads Feature.ModuleLoad[]
@@ -137,7 +138,7 @@ end
 local function collect(scope, index, uri, ast, calls, getCallable)
     if index.files[uri] then return index.files[uri] end
     local loads = {}
-    typed.each(scope.vm, uri, ast, index.aliases, function (_, _, argument)
+    typed.each(scope.vm, uri, ast, index.aliases, function (_, _, argument) ---@async
         if argument then record(scope, uri, loads, argument) end
     end, getCallable, calls)
     store(scope.vm, index, uri, loads)

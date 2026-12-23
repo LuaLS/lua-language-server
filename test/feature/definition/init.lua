@@ -92,6 +92,7 @@ Channel = make()
     local b <close> = ls.file.setServerText(second, '---@type Output\nChannel = other()')
     assert(scope:awaitSnapshot(first))
     assert(scope:awaitSnapshot(second))
+    ---@async
     local function label(index)
         return assert(ls.feature.hover(uri, marks['?'][index][1])).items[1].label
     end
@@ -140,6 +141,7 @@ App.service = create()
     local partFile <close> = ls.file.setServerText(part, partText)
     assert(scope:awaitSnapshot(root))
     assert(scope:awaitSnapshot(part))
+    ---@async
     local function check(index, source, text, token, label)
         local offset = marks['?'][index][1]
         local definitions = ls.feature.definition(uri, offset)
@@ -243,6 +245,7 @@ TEST_FRAME('', function (_, uri, scope)
 local t = { extra = 8 }
 local alias = t
 ]]
+    ---@async
     local function check(body, expression, expected, header)
         file:setServerText((header or prefix) .. body)
         local code = "local result = require 'contract'\nreturn " .. expression
@@ -296,6 +299,7 @@ api.codec = codec
     check('t.x = nil\nreturn t.x', 'result', 'integer')
     check('t.x = 3\nreturn alias.x', 'result', 'integer')
     check('return t', 'result', 'ExportContract')
+    ---@async
     local function hover(code, name)
         user:setServerText(code)
         assert(scope:awaitSnapshot(caller))
@@ -318,6 +322,9 @@ return t
     assert(fieldView[2].label:find('start: function', 1, true))
     assert(fieldView[2].label:find('pending: any', 1, true))
     assert(not fieldView[2].label:find('hidden', 1, true))
+    ---@async
+    ---@param code string
+    ---@return table<string, CompletionItem>
     local function fields(code)
         user:setServerText(code)
         assert(scope:awaitSnapshot(caller))
@@ -486,6 +493,7 @@ return t.x, t.missing
         assert(scope:awaitSnapshot(uri))
     end
 
+    ---@async
     local function check(caller, target, start)
         local text = assert(scope:getDocument(caller)).text
         local offset = assert(text:find('t.x', 1, true)) + 1
@@ -566,6 +574,7 @@ function lazyrequire(name) end
 ]]
     local loaderFile <close> = ls.file.setServerText(loader, loaderCode)
     assert(scope:awaitSnapshot(loader))
+    ---@async
     local function checkLoader(code, uri, file, expectedTarget, expectedValue)
         file:setServerText(code)
         assert(scope:awaitSnapshot(uri))
@@ -593,6 +602,7 @@ function lazyrequire(name) end
     end
     loaderFile:setServerText('---@alias Lua.ModName integer\n---@alias Lua.Module<T> boolean\n' .. loaderCode)
     assert(scope:awaitSnapshot(loader))
+    ---@async
     local function typeSource(name)
         local text = assert(scope:getDocument(loader)).text
         local start = assert(text:find('generic', 1, true))
@@ -879,6 +889,7 @@ end
     lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Module)
     lt.assertEquals(items[1].detail, 'sample/init.lua')
     lt.assertEquals(items[1].textEdit, { start = partial, finish = partial + 5, newText = 'sample' })
+    ---@async
     local function expectBuiltinHover(offset)
         local result = assert(ls.feature.hover(caller, offset))
         lt.assertEquals(#result.items, 1)
@@ -977,6 +988,7 @@ return { { label = path.basename('lib/choice') } }
     lt.assertEquals(ls.feature.definition(caller, offset)[1].uri, target)
     lt.assertEquals(ls.path.basename('lib/check'), 'check')
 
+    ---@async
     local function expectLocal(initializer, writes, expectedTarget)
         local text = [=[
 --[[@@@ alias(local) LocalDestination string

@@ -51,6 +51,7 @@ end
 local classKey = {}
 
 --- 沿写入路径取下层节点；遇到基础表值的叶节点时展开为子节点。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node table
@@ -179,6 +180,7 @@ local function collectFieldWrites(plan, owners, uri, entries, source, name, firs
     end
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param source Uri
@@ -384,6 +386,7 @@ local function fieldLevels(plan, fieldKey)
     return { members[fieldKey] }
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param plan VM.SharedFieldPlan
@@ -561,6 +564,7 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey)
     return build(tree), true
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param targetUri Uri
 ---@param target integer
@@ -644,6 +648,7 @@ local function sharedFieldCache(vm, uri, name, offset)
     return cache
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param target integer
@@ -671,6 +676,7 @@ local function evaluateLaterGlobalWrite(context, uri, target, fieldKey)
 end
 
 --- 读取共享环境中在该位置可见的字段值。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -699,6 +705,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
             return cached, true
         end
     end
+    ---@async
     local function readTable(writes)
         local plan = cache?.plan or planFieldWrites(vm, uri, name, writes, offset)
         if cache then
@@ -776,6 +783,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
     return value, true
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param target integer
@@ -800,6 +808,7 @@ local function mayUseSharedEnvironment(context, uri, target)
 end
 
 --- 先匹配写入的名称，再求接收者，避免为无关字段展开整张全局表。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -819,6 +828,7 @@ local function writesEnvironmentName(context, uri, ast, target, name)
 end
 
 --- 应用共享环境裸名读点可达的类型转换。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast

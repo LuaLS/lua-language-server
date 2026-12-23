@@ -35,6 +35,7 @@ local function entryCallee(ast, graph, fn)
     return callee
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -261,6 +262,7 @@ function ls.vm.inferPassthrough(ast, graph, fn, signature)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -296,6 +298,7 @@ local function inputType(vm, uri, ast, graph, node)
     return name
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -329,6 +332,7 @@ local function parameterValue(entry)
     return ls.vm.typeValue(entry.type)
 end
 
+---@async
 ---@param value? VM.Value
 ---@return VM.Signature?
 local function fixedSignature(value)
@@ -342,6 +346,7 @@ local function fixedSignature(value)
     return value
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -370,6 +375,7 @@ local function methodInput(vm, uri, ast, graph, fn, index)
     return parameterValue(signature.parameters[index])
 end
 
+---@async
 ---@param vm VM
 ---@param signatures VM.Signature[]
 ---@param arguments VM.ValuePack
@@ -416,6 +422,7 @@ local function writesSlot(signature, slot)
     return false
 end
 
+---@async
 local function mayAddElements(vm, signature, position)
     local slot = position
     if ls.vm.hasImplicitReceiver(vm, signature) then slot = slot - 1 end
@@ -426,13 +433,14 @@ local function mayAddElements(vm, signature, position)
     return ls.vm.asType(ls.vm.expandAliases(item))?.array ~= nil
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param callee integer
 ---@param signatures VM.Signature[]
 ---@param position integer
----@param test fun(vm: VM, signature: VM.Signature, position: integer): boolean
+---@param test async fun(vm: VM, signature: VM.Signature, position: integer): boolean
 ---@return boolean
 local function overloadEffect(context, uri, ast, callee, signatures, position, test)
     local incomplete = test == deferredSlot and position or nil
@@ -447,13 +455,14 @@ local function overloadEffect(context, uri, ast, callee, signatures, position, t
     return false
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param callee integer
 ---@param position integer
 ---@param value? VM.Value
----@param test fun(vm: VM, signature: VM.Signature, position: integer): boolean
+---@param test async fun(vm: VM, signature: VM.Signature, position: integer): boolean
 ---@return boolean
 local function argumentEffect(vm, uri, ast, callee, position, value, test)
     local callable = ls.vm.resolveCallable(vm, value)
@@ -477,6 +486,7 @@ local function canSkipWrite(vm, signature, position)
 end
 
 --- 只有所有匹配签名都承诺写入该实参时才认定调用违反只读约束。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -495,11 +505,12 @@ local function mayAddFields(vm, signature, position)
     return not writesSlot(signature, slot)
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param receiver? integer
----@param test fun(vm: VM, signature: VM.Signature, position: integer): boolean
+---@param test async fun(vm: VM, signature: VM.Signature, position: integer): boolean
 ---@return boolean
 local function mayWriteArgument(context, uri, ast, receiver, test)
     if ast.kind[receiver] ~= 'read' then return false end
@@ -513,7 +524,7 @@ local function mayWriteArgument(context, uri, ast, receiver, test)
             local expanded, resolved
             if complete then expanded, resolved = ls.vm.expandAliases(value) end
             if not resolved then
-                if test == mayAddFields then return true end
+                if test ~= mayAddElements then return true end
                 goto continue
             end
             local union = ls.vm.asUnion(expanded)
@@ -531,7 +542,24 @@ local function mayWriteArgument(context, uri, ast, receiver, test)
     return false
 end
 
+local function mutableSlot(vm, signature, position)
+    if ls.vm.hasImplicitReceiver(vm, signature) then position = position - 1 end
+    return position <= 0 or not ls.vm.signatureParameterAt(signature, position)?.readonly
+end
+
+--- 检查局部列表在迭代前是否传给可能改写元素的调用。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver integer
+---@return boolean
+function ls.vm.mayChangeList(context, uri, ast, receiver)
+    return mayWriteArgument(context, uri, ast, receiver, mutableSlot)
+end
+
 --- 仅在局部空表缺少字段时检查可达调用是否可能补充未知字段。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -542,6 +570,7 @@ function ls.vm.mayWriteTableArgument(context, uri, ast, receiver)
 end
 
 --- 检查局部空表在读点前是否作为可写数组传入调用。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -552,6 +581,7 @@ function ls.vm.mayWriteArrayArgument(context, uri, ast, receiver)
 end
 
 --- 按调用实际匹配的形参检查内联回调是否可能延迟执行。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param site VM.UniqueCall
@@ -572,6 +602,7 @@ function ls.vm.isDeferredCallback(vm, uri, site)
     return false
 end
 
+---@async
 ---@param value? VM.Value
 ---@return VM.Signature?
 local function callbackBranch(value)
@@ -600,6 +631,7 @@ local function callbackBranch(value)
     return signature
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -649,6 +681,7 @@ local function callbackSignature(context, uri, ast, callee, callable, position)
 end
 
 --- 从已声明的方法签名或调用上下文中查询未标注形参的入口值。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -744,6 +777,7 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
 end
 
 --- 为展示复制具有唯一上下文的签名，调用继续使用原始签名。
+---@async
 ---@param vm VM
 ---@param signature VM.Signature
 ---@return VM.Signature

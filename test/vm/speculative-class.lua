@@ -16,7 +16,7 @@ local function reader(body, input, suffix, uri)
         if kind == 'return' then result = ast.first[node] end
     end
     local target = assert(result)
-    return function (expected)
+    return function (expected) ---@async
         local value, complete = vm:evaluate(uri, target)
         assert(complete, body)
         lt.assertEquals(ls.vm.viewValue(value), expected, body)

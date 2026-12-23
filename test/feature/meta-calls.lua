@@ -19,6 +19,7 @@ local function setup(code, library)
         local text = file == uri and code or library
         return { code = text:sub(start + 1, finish), start = start, finish = finish }
     end
+    ---@async
     local function node(file, id, slot)
         local result = range(file, guide.getRange(vm.files[file], id))
         result.value, result.complete = vm:withEvaluation(ls.vm.evaluateNode, file, id, slot)
@@ -28,7 +29,7 @@ local function setup(code, library)
         uri = uri,
         scope = { vm = vm },
         ast = ast,
-        getCallable = function (id)
+        getCallable = function (id) ---@async
             return ls.vm.resolveCallable(vm, vm:evaluate(uri, id))
         end,
     }

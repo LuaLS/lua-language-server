@@ -9,6 +9,7 @@ local function publish(code)
     return ast
 end
 
+---@async
 local function expect(code, expected)
     publish(code)
     local value, complete = vm:getMainReturn(uri)
@@ -153,6 +154,7 @@ for _, body in ipairs {
     lt.assertEquals(guarded.passthrough, nil, body)
 end
 
+---@async
 local function expectInput(code, expected)
     local tree = publish(code)
     local checks = 0
@@ -696,6 +698,7 @@ return cache[42]
     for node, kind in ipairs(tree.kind) do
         if kind == 'param' then parameter = node end
     end
+    ---@async
     local function check(source, expected)
         vm:publish(library, source and parse(source))
         local value, ready = vm:evaluateDeclaration(uri, assert(parameter))

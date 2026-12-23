@@ -86,6 +86,7 @@ function ls.vm.operatorInfo(ast, node)
     return info
 end
 
+---@async
 ---@param vm VM
 ---@param source Uri
 ---@param info VM.Operator
@@ -133,6 +134,7 @@ local function bind(vm, source, info, left)
     return signature
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param declarations VM.Declarations
@@ -172,6 +174,7 @@ local function match(context, uri, declarations, arguments)
 end
 
 --- 运算时从类表初始化值恢复其声明类型，不改变普通读取的表身份。
+---@async
 ---@param vm VM
 ---@param operand? VM.Value
 ---@return VM.Value?
@@ -190,6 +193,7 @@ function ls.vm.operatorOperand(vm, operand)
 end
 
 --- 按原顺序解析自定义运算符，仅在没有适用签名时反向匹配。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param symbol string

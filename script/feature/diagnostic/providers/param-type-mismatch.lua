@@ -2,6 +2,7 @@ local assignment = require 'feature.diagnostic.assignment'
 local info = require 'feature.diagnostic.signature-info'
 
 --- 判断签名是否接受该实参。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param signature VM.Signature
@@ -155,7 +156,7 @@ end
 
 ---@async
 local function groupedMismatch(vm, uri, ast, callee, slots, signatures, method, comparisons)
-    local call = vm:withEvaluation(function (context)
+    local call = vm:withEvaluation(function (context) ---@async
         return ls.vm.evaluateCallArguments(context, uri, ast, callee)
     end)
     if not call then return nil end

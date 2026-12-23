@@ -129,6 +129,7 @@ function M:result()
 end
 
 --- 分离可选链的接收者，保留短路时的空值及其推测标记。
+---@async
 ---@param value? VM.Value
 ---@return VM.Value? nonNil
 ---@return boolean hasValue
@@ -168,6 +169,7 @@ function ls.vm.splitOptional(value)
 end
 
 --- 分离可能的 nil 与非 nil 成员。
+---@async
 ---@param value? VM.Value
 ---@return VM.Value? nonNil
 ---@return boolean hasValue

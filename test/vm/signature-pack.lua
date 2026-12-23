@@ -1,6 +1,7 @@
 local parse = require 'parser'.parse
 local vm = test.newIndexVM()
 
+---@async
 local function expect(code, expected)
     local ast = parse(code)
     lt.assertEquals(#ast.errors, 0, code)

@@ -66,6 +66,7 @@ return SharedSymbol
     assert(scope:awaitSnapshot(reader))
     assert(scope:awaitSnapshot(isolated))
 
+    ---@async
     local function check(origin, offset, includeDeclaration, readerRanges)
         local sourceRanges = {}
         if includeDeclaration then
@@ -146,6 +147,7 @@ return second.<?x?>
         [reader] = { readerMarks['!'][1], readerMarks['?'][1] },
     }
 
+    ---@async
     local function check(origin, offset)
         local results = ls.feature.references(origin, offset, false)
         local actual = {}
@@ -185,6 +187,7 @@ return third.<?x?>
         [reader] = { readerMarks['!'][1], readerMarks['?'][1] },
     }
 
+    ---@async
     local function check(origin, offset)
         local results = ls.feature.references(origin, offset, false)
         local actual = {}
@@ -219,6 +222,7 @@ return alias.<?x?>
     local readerFile <close> = ls.file.setServerText(reader, text)
     assert(scope:awaitSnapshot(reader))
 
+    ---@async
     local function check(origin, offset, expected, includeDeclaration)
         local results = ls.feature.references(origin, offset, includeDeclaration)
         local actual = {}
@@ -262,6 +266,7 @@ return child.<?value?>
     local readerFile <close> = ls.file.setServerText(reader, text)
     assert(scope:awaitSnapshot(reader))
 
+    ---@async
     local function check(origin, offset, expected)
         local results = ls.feature.references(origin, offset, true)
         local actual = {}
@@ -330,6 +335,7 @@ local FuturePlayer = 1
 local function take(player) end
 ]]))
     local at = marks['?'][1][1]
+    ---@async
     local function count(n)
         lt.assertEquals(#ls.feature.references(uri, at, false), n)
     end

@@ -1,3 +1,4 @@
+---@async
 ---@param key VM.Value
 ---@param fieldKey? VM.Value
 ---@return boolean?

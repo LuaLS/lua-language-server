@@ -101,6 +101,7 @@ function ls.feature.helper.collectSources(ast, offset)
 end
 
 --- 查询赋值目标为表构造提供的声明类型。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -178,7 +179,7 @@ end
 ---@field completeModules fun(prefix: string): Feature.CustomModule[]
 ---@field findFiles fun(path: string): Feature.CustomModule[]
 ---@field completeFiles fun(prefix: string): Feature.CustomModule[]
----@alias Feature.CustomCallback fun(context: Feature.CustomContext): any
+---@alias Feature.CustomCallback async fun(context: Feature.CustomContext): any
 ---@class Feature.CustomAlias
 ---@field definition? Feature.CustomCallback
 ---@field hover? Feature.CustomCallback
@@ -229,6 +230,7 @@ end
 ---@param vm VM
 ---@param declaration VM.TypeDeclaration
 local function customEditor(body, event, vm, declaration)
+    ---@async
     ---@param context Feature.CustomContext
     ---@return table?
     local function provide(context)
@@ -293,6 +295,7 @@ end
 ---@param vm VM
 ---@param declaration VM.TypeDeclaration
 local function customDefinition(body, vm, declaration)
+    ---@async
     ---@param context Feature.CustomContext
     ---@return table?
     local function provide(context)
@@ -345,6 +348,7 @@ local function customDefinition(body, vm, declaration)
     return provide
 end
 
+---@async
 ---@param vm VM
 ---@param value? VM.Value
 ---@param event 'definition'|'hover'|'completion'
@@ -389,6 +393,7 @@ local function aliasCallback(vm, value, event, seen)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param signature VM.Signature
 ---@param index integer
@@ -413,6 +418,7 @@ local function argumentCallback(vm, signature, index, event)
     return aliasCallback(vm, value, event)
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -480,6 +486,7 @@ local function unwrapParens(ast, node)
 end
 
 --- 获取光标处字符串实参对应的可信别名回调。
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -501,7 +508,7 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
             local argument = ast.next[callee]
             while argument do
                 if unwrapParens(ast, argument) == node then
-                    return scope.vm:withEvaluation(function (context)
+                    return scope.vm:withEvaluation(function (context) ---@async
                         local value, complete = ls.vm.evaluateNode(context, uri, callee)
                         if not complete then
                             return nil
@@ -545,6 +552,7 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
 end
 
 --- 获取局部变量名或字面量初值的显式类型注解所绑定的悬浮回调。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -610,6 +618,7 @@ function ls.feature.helper.customLocalHover(vm, uri, ast, sources, offset)
 end
 
 --- 获取局部变量读点的确定字符串值及其声明类型绑定的自定义定义回调。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
@@ -639,7 +648,7 @@ function ls.feature.helper.customLocalDefinition(vm, uri, node)
         return nil, callback, aliasUri, aliasNode
     end
     local readSources = sources
-    local text = vm:withEvaluation(function (context)
+    local text = vm:withEvaluation(function (context) ---@async
         local known
         for _, source in ipairs(readSources) do
             local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
@@ -806,7 +815,7 @@ end
 
 ---@class Feature.Provider<P>
 ---@field queue PriorityQueue
----@field runner fun(param: P): any[]
+---@field runner async fun(param: P): any[]
 
 ---@class Feature.ProviderActions<R>
 ---@field push fun(item: R)
@@ -847,7 +856,7 @@ function ls.feature.helper.providers()
 
     return {
         queue = queue,
-        runner = function (param)
+        runner = function (param) ---@async
             local results = {}
             local skipPriorty = -1
             for provider, priority in queue:pairs() do

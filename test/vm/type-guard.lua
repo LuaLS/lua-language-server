@@ -21,6 +21,7 @@ function Unit:kind() end
 local function isHero(value) end
 ]]
 
+---@async
 local function check(source, expected)
     local vm = ls.vm.create()
     local ast = parser.parse(types .. source)
@@ -55,6 +56,7 @@ local function normal(message, condition) end
 ---@param x table | string | nil
 local function run(x)
 ]]
+    ---@async
     local function after(code, expected)
         check(guard .. code .. '\nreturn x\nend', { expected })
     end
@@ -71,6 +73,7 @@ local function run(x)
     after("check(nil, kind(x) == 'object') x = nil", original)
     after("check(nil, kind(x) == 'object') local function clear() x = nil end", original)
     after("local check = normal check(nil, kind(x) == 'object')", original)
+    ---@async
     local function fieldAfter(code, expected)
         check(guard .. [[
     local box = { value = x }
@@ -643,6 +646,7 @@ end
     for node, kind in ipairs(ast.kind) do
         if kind == 'return' then read = ast.first[node] end
     end
+    ---@async
     local function update(text, expected)
         vm:publish('guard', parser.parse(text))
         local value, complete = vm:evaluate('main', assert(read))
@@ -672,6 +676,7 @@ end
 do
     local vm = ls.vm.create()
     vm:publish('tools', parser.parse(assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools.lua'))))
+    ---@async
     local function result(input, name, expected)
         local code = types .. ([[
 ---@generic T, C = any

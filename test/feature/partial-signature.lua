@@ -309,6 +309,7 @@ local saved = host.<?bind?>
 ]], function (marks, uri, scope)
     local doc = assert(scope:getDocument(uri))
     local ast = assert(doc.ast)
+    ---@async
     local function help(call)
         local _, finish = doc.text:find(call, 1, true)
         return assert(ls.feature.calls.help(scope, uri, ast, doc.text, assert(finish) - 1))

@@ -14,6 +14,7 @@ local consumer = publish('use', [[
 local box
 return box.env.external, box.env.id, box.env.sub.ok, box.env.self.id, box.unknown
 ]])
+---@async
 local function check(index, status, view)
     local node = assert(returnRead(consumer))
     for _ = 2, index do node = assert(consumer.next[node]) end

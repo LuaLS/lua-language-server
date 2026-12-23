@@ -108,6 +108,7 @@ local function matches(vm, ast, graph, callee, signature, proof)
 end
 
 --- 依据调用点实际绑定的签名确认首个返回值来自同一张表的同一个键。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param proof VM.ReadProof

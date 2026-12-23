@@ -293,6 +293,7 @@ function M.editor(vm)
         state.editor = { vm = inner }
         local host = require('metaprogram.host').resolver(inner, state)
         local guide = require 'parser.guide'
+        ---@async
         inner.resolveEnvironment = function (context, uri, node, name)
             local target = name ~= 'api' and M.lookup(vm, uri, name)
             if target and target.exports then

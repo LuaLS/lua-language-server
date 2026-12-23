@@ -16,6 +16,7 @@ local getClassFieldValues = classField.getClassFieldValues
 
 ---@alias VM.FieldStatus 'found'|'missing'|'unknown'
 
+---@async evaluate
 ---@param union VM.Union
 ---@param queryStatus? boolean
 ---@param evaluate fun(key?: VM.Value): VM.Value?, boolean, VM.FieldStatus
@@ -44,6 +45,7 @@ local function evaluateFieldKeyUnion(union, queryStatus, evaluate)
     return values:result(), true, 'unknown'
 end
 
+---@async
 ---@param abstract VM.Type
 ---@param key? VM.Value
 ---@param queryStatus? boolean
@@ -53,7 +55,7 @@ end
 local function evaluateIndexTableField(abstract, key, queryStatus)
     local union = ls.vm.asUnion(key)
     if union then
-        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+        return evaluateFieldKeyUnion(union, queryStatus, function (member) ---@async
             return evaluateIndexTableField(abstract, member, queryStatus)
         end)
     end
@@ -136,6 +138,7 @@ local function evaluateTupleField(slots, key, queryStatus)
     return nil, not queryStatus, 'missing'
 end
 
+---@async
 ---@param array VM.ValuePack
 ---@param key? VM.Value
 ---@param queryStatus? boolean
@@ -145,7 +148,7 @@ end
 local function evaluateArrayField(array, key, queryStatus)
     local union = ls.vm.asUnion(key)
     if union then
-        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+        return evaluateFieldKeyUnion(union, queryStatus, function (member) ---@async
             return evaluateArrayField(array, member, queryStatus)
         end)
     end
@@ -171,6 +174,7 @@ local function evaluateArrayField(array, key, queryStatus)
     return nil, false, 'unknown'
 end
 
+---@async
 ---@param fields VM.RecordField[]
 ---@param key? VM.Value
 ---@param queryStatus? boolean
@@ -180,7 +184,7 @@ end
 local function evaluateRecordField(fields, key, queryStatus)
     local union = ls.vm.asUnion(key)
     if union then
-        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+        return evaluateFieldKeyUnion(union, queryStatus, function (member) ---@async
             return evaluateRecordField(fields, member, queryStatus)
         end)
     end
@@ -229,6 +233,7 @@ local function evaluateRecordField(fields, key, queryStatus)
     return nil, true, 'missing'
 end
 
+---@async
 ---@param tuple VM.ValuePack
 ---@param fields VM.RecordField[]
 ---@param key? VM.Value
@@ -239,7 +244,7 @@ end
 local function evaluateTupleRecordField(tuple, fields, key, queryStatus)
     local union = ls.vm.asUnion(key)
     if union then
-        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+        return evaluateFieldKeyUnion(union, queryStatus, function (member) ---@async
             return evaluateTupleRecordField(tuple, fields, member, queryStatus)
         end)
     end
@@ -265,6 +270,7 @@ local function evaluateTupleRecordField(tuple, fields, key, queryStatus)
     return values:result(), true, 'found'
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -283,6 +289,7 @@ local function evaluateFieldKey(context, uri, ast, receiver)
     return ls.vm.expandAliases(key)
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -306,6 +313,7 @@ local function isMissingDefaultGlobalKey(context, uri, ast, node)
     return not vm:hasSharedEnvironmentDeclaration(uri, ast.data[node])
 end
 
+---@async
 ---@param value? VM.Value
 ---@return VM.FieldStatus
 local function rawFieldStatus(value)
@@ -400,6 +408,7 @@ end
 
 ---@alias VM.ReachableFieldWrite { key: VM.Value, write: VM.FieldWrite, initializer: integer|false, returnIndex?: integer, finish: integer, loop?: integer, conditional?: true, unknownBase?: true, rank?: integer, coveredBy?: table<VM.FieldWrite, true> }
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -423,6 +432,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
         scope = graph.fieldScopeParents[scope]
     end
     local writes = {}
+    ---@async
     ---@param write VM.FieldWrite
     ---@param conditional? boolean
     ---@param rank? integer 离读点的流点距离，越小表示执行越晚
@@ -617,6 +627,7 @@ local function returnedTablePoints(context, uri, ast, nodeId, base)
     return source.uri, returns
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param write VM.FieldWrite
@@ -646,6 +657,7 @@ local function insideScope(graph, scope, ancestor)
     return false
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -692,6 +704,7 @@ local function isPreviousIterationClear(ast, node, write)
     return write.finish > offset and guide.getRange(ast, write.loop) <= offset
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -782,6 +795,7 @@ end
 ---    initializers?: table<any, integer>,
 ---}
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -800,7 +814,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
     local atReturn = options?.atReturn
     local union = ls.vm.asUnion(key)
     if union then
-        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+        return evaluateFieldKeyUnion(union, queryStatus, function (member) ---@async
             return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus, { includeNilWrites = includeNilWrites, atReturn = atReturn })
         end)
     end
@@ -809,6 +823,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
     if not writes then
         return nil, false, 'unknown'
     end
+    ---@async
     ---@param left? VM.Value
     ---@param right? VM.Value
     ---@return boolean?
@@ -825,6 +840,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         end
         return false
     end
+    ---@async
     ---@param candidate? VM.Value
     ---@param stable? VM.ReachableFieldWrite
     ---@return VM.Value? value
@@ -1030,17 +1046,20 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             return value, complete, status
         end
     end
-    local candidates, seen = {}, {}
+    local keyOrder = { number = 1, string = 2, boolean = 3 }
+    local candidates, sortLabels = {}, {}
     local elements = 0
+    ---@async
     local function collect(candidate)
-        if type(candidate) == 'number' then
+        local kind = type(candidate)
+        if kind == 'number' then
             elements = elements + 1
             if elements > ARRAY_ELEMENT_LIMIT and canMatch(key, candidate) ~= false then
                 return false
             end
         end
         candidates[#candidates+1] = candidate
-        seen[candidate] = true
+        sortLabels[candidate] = keyOrder[kind] and '' or ls.vm.viewBoundValue(candidate)
         return true
     end
     for candidate in pairs(base) do
@@ -1048,11 +1067,10 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
     end
     for _, write in ipairs(writes) do
         if not dynamicRawKey(write.key) and not ls.vm.asUnion(write.key)
-        and not seen[write.key] and not collect(write.key) then
+        and not sortLabels[write.key] and not collect(write.key) then
             return nil, false, 'unknown'
         end
     end
-    local keyOrder = { number = 1, string = 2, boolean = 3 }
     table.sort(candidates, function (left, right)
         local leftKind, rightKind = type(left), type(right)
         if leftKind ~= rightKind then
@@ -1064,7 +1082,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         if leftKind == 'boolean' then
             return left == false and right == true
         end
-        return ls.vm.viewBoundValue(left) < ls.vm.viewBoundValue(right)
+        return sortLabels[left] < sortLabels[right]
     end)
     local values = ls.vm.createUnion()
     for _, candidate in ipairs(candidates) do
@@ -1180,6 +1198,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
     return values:result(), true, 'unknown'
 end
 
+---@async
 ---@param vm VM
 ---@param class VM.Type
 ---@param record? VM.Type
@@ -1199,6 +1218,7 @@ local function attachExportRecord(vm, class, record)
 end
 
 --- 收集迭代开始前的确定写入，保留已删除的键。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1229,6 +1249,7 @@ function ls.vm.iterationWrites(context, uri, ast, node, base)
 end
 
 --- 解包前按实际表读点应用数值键的可达写入，不修改共享类型。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1291,6 +1312,7 @@ local function groupFixedWrites(writes)
 end
 
 --- 按首次赋值读点合并局部表的固定键写入，保留错误值的位置。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param node integer
@@ -1320,6 +1342,7 @@ function ls.vm.constructionAtRead(context, uri, node, base)
     return fields, written
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param origin Uri
 ---@param returns integer[]
@@ -1358,6 +1381,7 @@ local function previewReturnedFields(context, origin, returns, base, fields)
 end
 
 --- 收集普通表在读点可预览的字段，不将部分结果作为求值或类型检查的依据。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param node integer
@@ -1406,6 +1430,7 @@ function ls.vm.tablePreviewFields(context, uri, node, base, partial)
     return fields, optional
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1505,6 +1530,7 @@ local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
         end
         if last > count then return nil, false end
     end
+    ---@async
     local function readValue(key, definitions)
         if not nodeId or not keys[key] then
             return rawget(value, key), true, rawget(value, key) ~= nil
@@ -1606,6 +1632,7 @@ local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
 end
 
 --- 将当前读点的普通表值及可确定字段写入抽象为记录或固定元组。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1621,6 +1648,7 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
     return evaluateTableValue(context, uri, ast, value, nodes, seen, readPoint, includeNilWrites, callOrigin)
 end
 
+---@async
 ---@param abstract VM.Type
 ---@param key? VM.Value
 ---@param queryStatus? boolean
@@ -1650,6 +1678,7 @@ local function evaluateIndexRecordField(abstract, key, queryStatus)
     return values:result(), true, 'found'
 end
 
+---@async
 ---@param vm VM
 ---@param abstract VM.Type
 ---@param key? VM.Value
@@ -1667,7 +1696,7 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus, uri, node)
     if record then
         local union = ls.vm.asUnion(key)
         if union then
-            return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateFieldKeyUnion(union, queryStatus, function (member) ---@async
                 return evaluateAbstractField(vm, abstract, member, queryStatus, uri)
             end)
         end
@@ -1720,6 +1749,7 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus, uri, node)
     return nil, false, 'unknown'
 end
 
+---@async
 ---@param vm VM
 ---@param uri? Uri
 ---@param base? VM.Value
@@ -1740,6 +1770,7 @@ local function evaluateValueField(vm, uri, base, key, queryStatus)
     return nil, false, 'unknown'
 end
 
+---@async
 ---@param abstract VM.Type
 ---@param key? VM.Value
 ---@return VM.Value?
@@ -1785,6 +1816,7 @@ local function declaredEntry(abstract, key)
 end
 
 --- 查询字段写入目标的声明类型。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
@@ -1792,7 +1824,7 @@ end
 ---@return boolean complete
 ---@return 'readonly'|'field'|'set'|'element'|nil direction
 function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
-    return vm:withEvaluation(function (context)
+    return vm:withEvaluation(function (context) ---@async
         local ast = assert(vm.files[uri])
         local receiver = assert(ast.first[nodeId])
         local base, complete = ls.vm.evaluateNode(context, uri, receiver)
@@ -1839,6 +1871,7 @@ function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
 end
 
 --- 查询类型值中的静态字段类型。
+---@async
 ---@param vm VM
 ---@param base? VM.Value
 ---@param key? VM.Value
@@ -1900,6 +1933,7 @@ local function forwardClassMember(context, uri, ast, node, class, key)
     return member
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2147,6 +2181,7 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
 end
 
 --- 查询重绑环境的裸字段读点。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2160,6 +2195,7 @@ function ls.vm.evaluateEnvironmentMember(context, uri, ast, nodeId, base, queryS
     return evaluateFieldMember(context, uri, ast, nodeId, base, ast.data[nodeId], queryStatus)
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2209,6 +2245,7 @@ local function globalReceiverClasses(context, uri, ast, receiver)
     return vm:getBoundClasses(uri, source, node)
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2249,6 +2286,7 @@ local function localReceiverClass(context, uri, ast, receiver, base)
 end
 
 --- 只在模块边界公开原表的类身份，局部别名和写入仍共享具体表。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2281,6 +2319,7 @@ function ls.vm.evaluateModuleValue(context, uri, ast, value, result)
 end
 
 --- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -2488,6 +2527,7 @@ local function readsOwnFallback(vm, uri, ast, node)
     return false
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -2544,6 +2584,7 @@ local function hasUntrackedUse(ast, graph, origin, result)
 end
 
 --- 读取类型受类声明保护，导出检查则只接受可证明的实际缺失。
+---@async
 ---@param uri Uri
 ---@param result integer
 ---@return string[]?
@@ -2558,7 +2599,7 @@ function M:getMissingExportFields(uri, result)
     if ast.kind[receiver] ~= 'read' then
         return nil
     end
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local base, complete = ls.vm.evaluateNode(context, uri, receiver)
         if not complete or type(base) ~= 'table' then
             return nil
@@ -2597,6 +2638,7 @@ function M:getMissingExportFields(uri, result)
 end
 
 --- 查询类字段是否有显式声明，不包括类绑定写入。
+---@async
 ---@param value? VM.Value
 ---@param key VM.Value
 ---@return VM.FieldStatus
@@ -2614,6 +2656,7 @@ function M:getDeclaredClassFieldStatus(value, key)
     return status
 end
 
+---@async
 ---@param vm VM
 ---@param graph VM.Graph
 ---@param uri Uri
@@ -2630,6 +2673,7 @@ local function writeReceiverClass(vm, graph, uri, receiver)
 end
 
 --- 返回依赖跨方法非空假定的实例字段名称节点。
+---@async
 ---@param uri Uri
 ---@param write VM.FieldWrite
 ---@return integer?
@@ -2653,6 +2697,7 @@ function M:getAssumedFieldName(uri, write)
 end
 
 --- 按接收者契约检查写入，不将实例自身的历史写入当作声明。
+---@async
 ---@param uri Uri
 ---@param target integer
 ---@param key string|number|boolean
@@ -2700,6 +2745,7 @@ function M:getFieldWriteStatus(uri, target, key)
 end
 
 --- 按类继承顺序查询嵌套路径上的类绑定写入。
+---@async
 ---@param value? VM.Value
 ---@param path (string|number|boolean)[]
 ---@return VM.Declarations?
@@ -2766,6 +2812,7 @@ function M:getClassNestedFieldDefinitions(value, path)
     end
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param classes VM.TypeDeclaration[]
 ---@param fieldName string
@@ -2811,6 +2858,7 @@ local function classInitializerFieldDefinitions(context, classes, fieldName)
 end
 
 ---查询指定类及其继承链的具名字段定义来源。
+---@async
 ---@param uri Uri
 ---@param className string
 ---@param fieldName string
@@ -2820,7 +2868,7 @@ function M:getClassFieldDefinitions(uri, className, fieldName)
     if not isClass then
         return nil
     end
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local definitions
         evaluateClassField(self, classes, fieldName, true, nil, {
             onDefinitions = function (locations)
@@ -2835,6 +2883,7 @@ function M:getClassFieldDefinitions(uri, className, fieldName)
 end
 
 --- 对同名全局变量的多个直接赋值，只有各处声明一致才有共同的展示类型。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
@@ -2868,6 +2917,7 @@ local function commonGlobalType(vm, uri, nodeId)
 end
 
 --- 表构造内的具名字段在声明处和使用处共享同一注解。
+---@async
 ---@param uri Uri
 ---@param field integer
 ---@return VM.Value?
@@ -2877,6 +2927,7 @@ function M:evaluateTableFieldForNavigation(uri, field)
 end
 
 --- 类预览允许逐个展示初始化项，无法求值的成员不影响同表其他字段。
+---@async
 ---@param uri Uri
 ---@param binding integer
 ---@return table?
@@ -2904,6 +2955,7 @@ function M:getGlobalClassInitializer(uri, binding)
 end
 
 --- 为键求值未完成的局部索引读取提供声明预览，不发布为语义结果。
+---@async
 ---@param uri Uri
 ---@param declaration integer
 ---@return VM.Value?
@@ -2926,6 +2978,7 @@ function M:getIndexReadPreview(uri, declaration)
     return members:result()
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param receiver? integer
@@ -2950,6 +3003,7 @@ end
 
 --- 导航允许从唯一的静态写入取得展示值。共享表的其他文件仍可能补写成员，
 --- 因而不能把该初始化值当作完整的读点值存入流分析缓存。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@param forHover? boolean
@@ -3024,12 +3078,13 @@ function M:evaluateForNavigation(uri, nodeId, forHover)
 end
 
 --- 查询固定键的普通表或记录字段来源；无法确认时交回静态定义查询。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@param navigation? boolean 交互式查询可沿共享表的静态来源继续查找
 ---@return VM.Declarations?
 function M:getFieldDefinitions(uri, nodeId, navigation)
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local ast = assert(self.files[uri])
         local receiver = ast.first[nodeId]
         local base, complete
@@ -3145,12 +3200,13 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
 end
 
 --- 分别查询具名类字段的注解声明与原型方法，不改变字段求值的优先级。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@return VM.Declarations? declarations
 ---@return VM.Declarations? implementations
 function M:getClassFieldNavigation(uri, nodeId)
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local ast = assert(self.files[uri])
         local receiver = ast.first[nodeId]
         local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
@@ -3196,6 +3252,7 @@ function M:getClassFieldNavigation(uri, nodeId)
 end
 
 --- 查询已知键的命中状态；未支持或证据不足时返回 unknown。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@return VM.FieldStatus
@@ -3204,6 +3261,7 @@ function M:getFieldStatus(uri, nodeId)
 end
 
 --- 列出类型可解析的补全字段及类绑定写入。
+---@async
 ---@param vm VM
 ---@param value? VM.Value
 ---@param uri? Uri
@@ -3258,6 +3316,7 @@ local function typeFieldCompletionNames(vm, value, uri, records, receiver, previ
 end
 
 --- 列出类型上可解析的字段及类绑定写入。
+---@async
 ---@param vm VM
 ---@param value? VM.Value
 ---@param uri? Uri
@@ -3268,11 +3327,12 @@ function ls.vm.getTypeFieldCompletionNames(vm, value, uri, records)
 end
 
 --- 查询重绑环境中裸名的声明状态，不以 nil 值代替声明来源。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@return VM.FieldStatus
 function M:getEnvironmentNameDeclarationStatus(uri, nodeId)
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local ast = assert(self.files[uri])
         local graph = assert(self:getGraph(uri))
         local name = ast.data[nodeId]
@@ -3382,6 +3442,7 @@ function M:getEnvironmentNameDeclarationStatus(uri, nodeId)
 end
 
 --- 读取可完整枚举的具名记录或类字段，保留类型与定义来源。
+---@async
 ---@param vm VM
 ---@param value? VM.Value
 ---@param aliasVisits? table<Uri, table<integer, true?>>
@@ -3409,7 +3470,7 @@ function ls.vm.getNamedRecordFields(vm, value, aliasVisits, includeNumbers)
     end
     local fields = {}
     for index = 1, #names + (numericKeys and #numericKeys or 0) do
-        local name = names[index] or numericKeys[index - #names]
+        local name = names[index] or numericKeys?[index - #names]
         local field = classField.record(vm, classes, name, abstract.arguments, aliasVisits, nil, true, abstract.prototype)
         if not field then
             return nil
@@ -3424,6 +3485,7 @@ function ls.vm.getNamedRecordFields(vm, value, aliasVisits, includeNumbers)
 end
 
 --- 取得类字段的值，供调用方排序后按需展示。
+---@async
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
 ---@param includeWrites? VM.ClassViewWrites
@@ -3435,6 +3497,7 @@ function M:getClassFieldValues(classes, arguments, includeWrites, classBinding, 
 end
 
 --- 取得实例自身的具名字段与类提供的公开成员。
+---@async
 ---@param instance VM.Type
 ---@return { name: string, value?: VM.Value, view?: string }[]?
 function M:getInstanceFieldValues(instance)
@@ -3443,6 +3506,7 @@ function M:getInstanceFieldValues(instance)
 end
 
 --- 查询类实例的具名字段与展示，供悬浮使用；无法完整枚举时返回 nil。
+---@async
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
 ---@param includeWrites? VM.ClassViewWrites
@@ -3577,6 +3641,7 @@ function M:getStableCompletionReceiver(uri, offset, name)
     return nil
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param receiverId integer
@@ -3593,6 +3658,7 @@ local function evaluateCompletionReceiver(context, uri, receiverId)
     return ls.vm.evaluateNode(context, uri, receiverId)
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param receiverId integer
@@ -3613,12 +3679,14 @@ local function completionClass(vm, uri, receiverId)
     return nil
 end
 
+---@async
 ---@param vm VM
 ---@param keys table<number, true>
 ---@param value? VM.Value
 ---@param classValue? VM.Value
 local function collectNumericKeys(vm, keys, value, classValue)
     local visited = {}
+    ---@async
     local function collect(member)
         local expanded, resolved = ls.vm.expandAliases(member)
         if not resolved then
@@ -3687,6 +3755,7 @@ local function collectNumericKeys(vm, keys, value, classValue)
     end
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param receiverId integer
@@ -4080,6 +4149,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys, pr
 end
 
 --- 查询接收者已知字段名及具名字段信息，供补全使用。
+---@async
 ---@param uri Uri
 ---@param receiverId integer
 ---@param numericKeys? table<number, true> # 点号补全同时收集数字键，共用接收者和类声明。
@@ -4090,6 +4160,7 @@ function M:getFieldCompletionNames(uri, receiverId, numericKeys)
 end
 
 --- 为补全列表收集字段，明确的函数实现仅取形参，详情按写入位置求值。
+---@async
 ---@param uri Uri
 ---@param receiverId integer
 ---@param numericKeys? table<number, true>
@@ -4101,11 +4172,12 @@ function M:getFieldCompletionList(uri, receiverId, numericKeys, name)
 end
 
 --- 查询接收者静态数字索引候选。
+---@async
 ---@param uri Uri
 ---@param receiverId integer
 ---@return table<number, true>
 function M:getNumericFieldCompletionKeys(uri, receiverId)
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local keys = {}
         local value, complete = evaluateCompletionReceiver(context, uri, receiverId)
         collectNumericKeys(self, keys, complete and value, completionClass(self, uri, receiverId))
@@ -4149,14 +4221,14 @@ end
 --- 在本次补全内按需扫描一次写入，各字段仍按原顺序独立求值。
 ---@param uri Uri
 ---@param receiverId integer
----@return fun(name: string): boolean?
+---@return async fun(name: string): boolean?
 function M:fieldCompletionPredicate(uri, receiverId)
     local byName
-    return function (name)
+    return function (name) ---@async
         byName = byName or fieldInitializers(self, uri, receiverId)
         local list = byName[name]
         if not list then return nil end
-        return self:withEvaluation(function (context)
+        return self:withEvaluation(function (context) ---@async
             for _, initializer in ipairs(list) do
                 local value, complete = ls.vm.evaluateNode(context, uri, initializer)
                 if complete then
@@ -4169,6 +4241,7 @@ function M:fieldCompletionPredicate(uri, receiverId)
 end
 
 --- 查询补全字段是否为函数；未判定时返回 nil。
+---@async
 ---@param uri Uri
 ---@param receiverId integer
 ---@param name string

@@ -4,6 +4,7 @@ local uri = 'instance.lua'
 local library <close> = assert(io.open('meta/template/tools-lua.lua', 'rb'))
 vm:publish('tools-lua.lua', parser.parse(assert(library:read('a'))))
 
+---@async
 local function evaluate(code)
     local ast = parser.parse(code)
     lt.assertEquals(#ast.errors, 0, code)
@@ -15,6 +16,7 @@ local function evaluate(code)
     return ls.vm.expandAliases(result)
 end
 
+---@async
 local function constructor(declarations, parameters)
     return evaluate(declarations .. '\n---@type Lua.Constructor<' .. parameters .. '>\nlocal make\nreturn make')
 end
@@ -50,6 +52,7 @@ function Node:__init(onDel) end
     lt.assertEquals(node.returns[1].type, 'Node')
 end
 
+---@async
 local function incomplete(declarations, parameters)
     local value, complete = constructor(declarations, parameters)
     assert(not complete, declarations .. ' ' .. ls.vm.viewValue(value))
@@ -63,6 +66,7 @@ incomplete('---@class Empty\n---@field init MissingMethod', "Empty, 'init', fun(
 incomplete('---@alias Loop Loop\n---@class Empty\n---@field init Loop', "Empty, 'init', fun(): Empty")
 incomplete('', "UnknownClass, 'init', fun(): integer")
 
+---@async
 local function intersection(expression)
     local instance, complete = evaluate([[
 ---@class Thing

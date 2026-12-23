@@ -8,6 +8,7 @@ local function publish(vm, uri, code)
     return ast
 end
 
+---@async
 local function read(vm, expression)
     local uri = expression .. '.lua'
     local ast = vm.files[uri] or publish(vm, uri, 'return ' .. expression)
@@ -135,6 +136,7 @@ end
 do
     local vm = ls.vm.create()
     local uri = 'entry.lua'
+    ---@async
     local function check(code, expected)
         local ast = publish(vm, uri, code)
         local actual = {}
@@ -204,6 +206,7 @@ local Player = {}
 engine.players = players
 engine.original = players
 ]])
+    ---@async
     local function check(current)
         lt.assertEquals(read(vm, 'engine.players'), 'Players')
         lt.assertEquals(read(vm, 'engine.players.find()'), 'Player')

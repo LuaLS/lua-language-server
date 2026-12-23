@@ -3,6 +3,7 @@ local info = require 'feature.diagnostic.signature-info'
 local returnVisitor = require 'feature.diagnostic.return-visitor'
 
 --- 判断签名是否接受该返回槽的值。
+---@async
 ---@param signature VM.Signature
 ---@param index integer
 ---@param actual VM.Value?
@@ -63,7 +64,7 @@ local function returnSlots(vm, uri, ast, statement, checkpoint)
         elseif kind == 'varargs' then
             slots[#slots+1] = { node = expression, complete = false }
         else
-            local value, complete = vm:withEvaluation(function (context)
+            local value, complete = vm:withEvaluation(function (context) ---@async
                 local value, complete = ls.vm.evaluateNode(context, uri, expression)
                 if not complete then
                     return nil, false

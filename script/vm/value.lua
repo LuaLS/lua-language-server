@@ -48,7 +48,6 @@ function ls.vm.valueType(value)
 end
 
 local viewValue
-local preserveAliases = {}
 
 ---@param entries string[]
 ---@param multiline? boolean
@@ -68,12 +67,14 @@ local function viewFields(entries, multiline)
 end
 
 --- 展示联合或结构化表值，递归时传递当前路径上的已展示表。
+---@async expand
 ---@param value table
 ---@param seen table<table|string, true>
+---@param expand? fun(value: VM.Value): VM.Value?
 ---@param singleQuoted? boolean
 ---@param multiline? boolean
 ---@return string
-local function viewTableValue(value, seen, singleQuoted, multiline)
+local function viewTableValue(value, seen, expand, singleQuoted, multiline)
     if ls.vm.isFunctionSignature(value) then
         return 'function'
     end
@@ -85,11 +86,11 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
             local structured = ls.vm.isSpeculative(member) or abstract?.array or abstract?.tuple or abstract?.indexer
                             or abstract?.indexers or abstract?.fields or abstract?.arguments or abstract?.aliases
                             or abstract?.type == 'imaginary'
-            local name = structured and viewValue(member, seen, singleQuoted, multiline)
+            local name = structured and viewValue(member, seen, expand, singleQuoted, multiline)
                       or type(member) == 'table' and ls.vm.valueType(member)
-                      or viewValue(member, seen, singleQuoted, multiline)
+                      or viewValue(member, seen, expand, singleQuoted, multiline)
             -- 不同的表对象或透明别名可以有相同的展示文本，内部类型名仍保留各成员。
-            if seen[preserveAliases] or not shown[name] then
+            if not expand or not shown[name] then
                 shown[name] = true
                 names[#names+1] = name
             end
@@ -103,7 +104,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
             return 'imaginary'
         end
         ---@cast imag number
-        local text = viewValue(imag, seen, singleQuoted, multiline)
+        local text = viewValue(imag, seen, expand, singleQuoted, multiline)
         if imag >= 0 then
             return '0+' .. text .. 'i'
         end
@@ -113,7 +114,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
     if arguments and arguments.n > 0 then
         local entries = {}
         for index = 1, arguments.n do
-            entries[index] = viewValue(arguments[index], seen, singleQuoted, multiline)
+            entries[index] = viewValue(arguments[index], seen, expand, singleQuoted, multiline)
         end
         return '{}<{}>' % { assert(abstract).type, table.concat(entries, ', ') }
     end
@@ -122,7 +123,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
     end
     local array = abstract?.array
     if array then
-        return '{}[]' % { viewValue(array[1], seen, singleQuoted, multiline, true) }
+        return '{}[]' % { viewValue(array[1], seen, expand, singleQuoted, multiline, true) }
     end
     local indexer = abstract?.indexer
     local indexers = abstract?.indexers
@@ -131,37 +132,37 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
         local entries = {}
         if indexer then
             entries[#entries+1] = '[{}]: {}' % {
-                viewValue(indexer[1], seen, singleQuoted, multiline),
-                viewValue(indexer[2], seen, singleQuoted, multiline),
+                viewValue(indexer[1], seen, expand, singleQuoted, multiline),
+                viewValue(indexer[2], seen, expand, singleQuoted, multiline),
             }
         end
         for _, field in ipairs(indexers or {}) do
             entries[#entries+1] = '[{}]: {}' % {
-                viewValue(field.key, seen, singleQuoted, multiline),
-                viewValue(field.value, seen, singleQuoted, multiline),
+                viewValue(field.key, seen, expand, singleQuoted, multiline),
+                viewValue(field.value, seen, expand, singleQuoted, multiline),
             }
         end
         for _, field in ipairs(fields) do
             entries[#entries+1] = '{}{}: {}' % {
                 ls.vm.viewFieldName(field.name, singleQuoted),
                 field.optional and '?' or '',
-                viewValue(field.value, seen, singleQuoted, multiline),
+                viewValue(field.value, seen, expand, singleQuoted, multiline),
             }
         end
         return viewFields(entries, multiline)
     end
     if indexer then
         return '{ [{}]: {} }' % {
-            viewValue(indexer[1], seen, singleQuoted, multiline),
-            viewValue(indexer[2], seen, singleQuoted, multiline),
+            viewValue(indexer[1], seen, expand, singleQuoted, multiline),
+            viewValue(indexer[2], seen, expand, singleQuoted, multiline),
         }
     end
     if indexers then
         local entries = {}
         for index, field in ipairs(indexers) do
             entries[index] = '[{}]: {}' % {
-                viewValue(field.key, seen, singleQuoted, multiline),
-                viewValue(field.value, seen, singleQuoted, multiline),
+                viewValue(field.key, seen, expand, singleQuoted, multiline),
+                viewValue(field.value, seen, expand, singleQuoted, multiline),
             }
         end
         return viewFields(entries, multiline)
@@ -173,7 +174,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
             for index = 1, tuple.n do
                 entries[#entries+1] = '[{}]: {}' % {
                     index,
-                    viewValue(tuple[index], seen, singleQuoted, multiline),
+                    viewValue(tuple[index], seen, expand, singleQuoted, multiline),
                 }
             end
         end
@@ -181,14 +182,14 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
             entries[#entries+1] = '{}{}: {}' % {
                 ls.vm.viewFieldName(field.name, singleQuoted),
                 field.optional and '?' or '',
-                viewValue(field.value, seen, singleQuoted, multiline),
+                viewValue(field.value, seen, expand, singleQuoted, multiline),
             }
         end
         local record = #entries > 0 and viewFields(entries, multiline) or '{}'
         if tuple and not multiline then
             local slots = {}
             for index = 1, tuple.n do
-                slots[index] = viewValue(tuple[index], seen, singleQuoted, multiline)
+                slots[index] = viewValue(tuple[index], seen, expand, singleQuoted, multiline)
             end
             return '[{}] & {}' % { table.concat(slots, ', '), record }
         end
@@ -200,14 +201,14 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
             for index = 1, tuple.n do
                 entries[index] = '[{}]: {}' % {
                     index,
-                    viewValue(tuple[index], seen, singleQuoted, multiline),
+                    viewValue(tuple[index], seen, expand, singleQuoted, multiline),
                 }
             end
             return #entries > 0 and viewFields(entries, multiline) or '{}'
         end
         local slots = {}
         for index = 1, tuple.n do
-            slots[index] = viewValue(tuple[index], seen, singleQuoted, multiline)
+            slots[index] = viewValue(tuple[index], seen, expand, singleQuoted, multiline)
         end
         return '[{}]' % { table.concat(slots, ', ') }
     end
@@ -255,16 +256,18 @@ function ls.vm.viewFieldName(name, singleQuoted)
 end
 
 --- 展示快照值，保留联合成员的顺序；自引用位置展示为类型名。
+---@async expand
 ---@param value? VM.Value
 ---@param seen? table<table|string, true>
+---@param expand? fun(value: VM.Value): VM.Value?
 ---@param singleQuoted? boolean
 ---@param multiline? boolean
 ---@param arrayElement? boolean
 ---@return string
-function viewValue(value, seen, singleQuoted, multiline, arrayElement)
+function viewValue(value, seen, expand, singleQuoted, multiline, arrayElement)
     if type(value) == 'table' then
         if ls.vm.isSpeculative(value) then
-            return viewValue(ls.vm.speculativeBase(value), seen, singleQuoted, multiline, true) .. '~'
+            return viewValue(ls.vm.speculativeBase(value), seen, expand, singleQuoted, multiline, true) .. '~'
         end
         if seen?[value] then
             local abstract = ls.vm.asType(value)
@@ -275,18 +278,18 @@ function viewValue(value, seen, singleQuoted, multiline, arrayElement)
         end
         seen = seen or {}
         local alias = ls.vm.asType(value)
-        if alias and alias.aliases and not seen[preserveAliases] and not seen[alias.type] then
-            local expanded = ls.vm.displayValue(value)
+        if expand and alias and alias.aliases and not seen[alias.type] then
+            local expanded = expand(value)
             if not rawequal(value, expanded) then
                 -- 递归记录每次展开都会生成新对象，沿当前展示路径保留别名边界。
                 seen[alias.type] = true
-                local text = viewValue(expanded, seen, singleQuoted, multiline, arrayElement)
+                local text = viewValue(expanded, seen, expand, singleQuoted, multiline, arrayElement)
                 seen[alias.type] = nil
                 return text
             end
         end
         seen[value] = true
-        local text = viewTableValue(value, seen, singleQuoted, multiline)
+        local text = viewTableValue(value, seen, expand, singleQuoted, multiline)
         seen[value] = nil
         if arrayElement and ls.vm.asUnion(value) then
             return '(' .. text .. ')'
@@ -310,16 +313,17 @@ end
 ---@param value? VM.Value
 ---@return string
 function ls.vm.viewBoundValue(value)
-    return viewValue(value, { [preserveAliases] = true })
+    return viewValue(value)
 end
 
 --- 展示快照值，保留联合成员的顺序。
+---@async
 ---@param value? VM.Value
 ---@param singleQuoted? boolean
 ---@param multiline? boolean
 ---@return string
 function ls.vm.viewValue(value, singleQuoted, multiline)
-    return viewValue(value, nil, singleQuoted, multiline)
+    return viewValue(value, nil, ls.vm.displayValue, singleQuoted, multiline)
 end
 
 --- 判断名称是否为 VM 内置注解类型。

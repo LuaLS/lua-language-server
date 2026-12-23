@@ -10,6 +10,7 @@ local M = {}
 
 ---@alias VM.LiteralBase 'integer' | 'string'
 
+---@async
 ---@param target? VM.Value
 ---@param base VM.LiteralBase
 ---@return boolean
@@ -61,6 +62,7 @@ local function directLiteral(ast, node, value, graph)
 end
 
 --- 识别构造派生类的字面量来源，保留短路表达式中仍须检查的左侧真值。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -98,6 +100,7 @@ function M.literalSource(vm, uri, ast, node, value)
 end
 
 --- 仅当左侧真值唯一确定派生类时，用它构造右侧的字面量兜底。
+---@async
 ---@param ast LuaParser.Ast
 ---@param node integer
 ---@param value? VM.Value
@@ -115,6 +118,7 @@ function M.acceptsFallback(ast, node, value, target, graph)
 end
 
 --- 判断目标类型中是否有继承对应基础类型的类。
+---@async
 ---@param target? VM.Value
 ---@param base VM.LiteralBase
 ---@return boolean
@@ -129,6 +133,7 @@ function M.acceptsLiteral(target, base)
     return false
 end
 
+---@async
 ---@param target? VM.Value
 ---@return 'class'|'shape'|nil
 local function tableClass(target)
@@ -137,6 +142,7 @@ local function tableClass(target)
     return ls.vm.classAttribute(class, 'shape') and 'shape' or 'class'
 end
 
+---@async
 ---@param target? VM.Value
 ---@return 'class'|'shape'|nil
 local function tableTarget(target)
@@ -154,6 +160,7 @@ local function tableTarget(target)
 end
 
 --- 读取局部表在当前位置的字段，只有首次登记到具体类时允许分步构造。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
@@ -225,7 +232,8 @@ local function fieldValue(seen, source, key)
 end
 
 --- 按构造式中字段值的实际位置检查类型，只为失败的字段记录路径。
----@param compare function
+---@async
+---@param compare async fun(source: VM.Value?, target: VM.Value?, strict: boolean, seen?: table, depth?: integer): boolean?, VM.FieldMismatch?
 ---@param source? VM.Value
 ---@param key any
 ---@param value? VM.Value
@@ -259,7 +267,8 @@ function M.field(compare, source, key, value, expected, strict, seen, depth)
 end
 
 --- 检查构造表的数组元素或索引字段，按源码顺序选择失败位置。
----@param compare function
+---@async
+---@param compare async fun(source: VM.Value?, target: VM.Value?, strict: boolean, seen?: table, depth?: integer): boolean?, VM.FieldMismatch?
 ---@param source table
 ---@param target VM.Type
 ---@param strict boolean

@@ -5,10 +5,12 @@
 * `NEW` Use `Is<T, C>` to narrow an object in both branches of a type test by class name or tag.
 * `NEW` Repeated function declarations in one `@meta` file now work as overloads for globals and table fields.
 * `NEW` In Lua 5.3–5.5, `ipairs` infers elements from userdata classes with an integer index.
+* `CHG` Iterating over a fixed list of literals now keeps up to 32 distinct values as a union.
 * `CHG` An `or` expression now keeps the integer- or string-based class of its left side when the fallback is a matching literal or literal constant.
 * `CHG` String literals and `<const>` locals initialized with them can now be used for string-based classes.
 * `CHG` Plain tables and shapes can now match a class by field. Enable `Lua.type.strictClassCheck` to require class identity for existing values.
 * `CHG` A plain `userdata` value can now be used where a class derived from `userdata` is expected.
+* `FIX` Fixed documentation links that could fail to resolve while a metaprogram was waiting for data.
 * `FIX` Updating one module field in another file no longer hides the types of other fields.
 * `FIX` Writing to an unrelated table no longer turns known fields and method results into `any`.
 * `FIX` Anonymous functions assigned to fields now infer parameter types from the field declaration.

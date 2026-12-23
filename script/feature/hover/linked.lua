@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 
+---@async
 ---@param param Feature.Hover.Param
 ---@param binding integer
 ---@return VM.Value?
@@ -24,6 +25,7 @@ local function sourceText(param, source)
     return ~'Narrowed by the check of `{}`.' % { ast.data[source] }
 end
 
+---@async
 ---@param param Feature.Hover.Param
 ---@param fact VM.FlowCallComparison
 ---@return integer? binding
@@ -36,6 +38,7 @@ local function tagValue(param, fact)
     return binding, text
 end
 
+---@async
 ---@param param Feature.Hover.Param
 ---@param facts VM.FlowCallComparison[]
 ---@return integer?
@@ -62,7 +65,7 @@ end
 ---@param read VM.FlowRead
 ---@param name string
 ---@return string?
-return function (param, read, name)
+return function (param, read, name) ---@async
     local ast = param.snapshot
     local lines = {}
     local source = read.impliedBy

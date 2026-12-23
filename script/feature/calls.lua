@@ -6,6 +6,7 @@ local async = require 'feature.async'
 local M = {}
 ls.feature.calls = M
 
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -16,7 +17,7 @@ ls.feature.calls = M
 ---@return integer
 ---@return boolean? candidate
 local function signatures(scope, uri, ast, callee, allowCandidate, incompleteArgument)
-    return scope.vm:withEvaluation(function (context)
+    return scope.vm:withEvaluation(function (context) ---@async
         local value, complete = ls.vm.evaluateNode(context, uri, callee)
         local fallback = allowCandidate and not complete
         if fallback then
@@ -87,6 +88,7 @@ local function displaySignature(vm, ast, callee, signature)
 end
 
 --- 用渲染后的签名前缀和完整形参生成客户端的参数标签。
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -163,6 +165,7 @@ function M.helpWithLabels(scope, uri, ast, text, offset, parameterLabels)
 end
 
 --- 按最内层调用及实参范围定位活动参数，末尾未闭合的调用也参与查询。
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param ast LuaParser.Ast

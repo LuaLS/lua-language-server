@@ -18,6 +18,7 @@ TEST_FRAME('', function (_, caller, scope)
     local one <close> = open(first, 11)
     local two <close> = open(second, 22)
     local three <close> = open(fallback, 33)
+    ---@async
     local function check(code, expected, id)
         local offset = assert(code:find('config/game.lua', 1, true)) + 9
         assert(ls.file.get(caller)):setServerText(code)
@@ -81,6 +82,7 @@ return read('config/game.lua').id
         lt.assertEquals(ast.errors, {}, text)
         return ast
     end
+    ---@async
     local function checkReturns(ast, expected, variadic)
         local statement = ast.first[ast.root]
         while statement and ast.kind[statement] ~= 'return' do

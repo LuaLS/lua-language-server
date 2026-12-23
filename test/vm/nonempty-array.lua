@@ -13,6 +13,7 @@ for _, name in ipairs { 'tools-lua', 'table' } do
     publish(path, assert(ls.fs.read(ls.env.ROOT_URI / path)))
 end
 
+---@async
 local function check(source, expected)
     local ast = publish('main', source)
     local actual = {}

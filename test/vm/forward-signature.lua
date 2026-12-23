@@ -7,6 +7,7 @@ return lua.signature(lua.member(lua.args.T, lua.args.K), { omitReceiver = true, 
 ]]
 ]=]
 
+---@async
 local function evaluate(code)
     local ast = snapshot.parse(alias .. code)
     lt.assertEquals(#ast.errors, 0, code)
@@ -16,6 +17,7 @@ local function evaluate(code)
     return ls.vm.expandAliases(value)
 end
 
+---@async
 local function signature(code)
     local value, ready = evaluate(code)
     assert(ready and ls.vm.isSignature(value), code)
@@ -137,6 +139,7 @@ local original = signature(inherited .. 'return make')
 lt.assertEquals(original.uri, library)
 lt.assertEquals(original.parameters[1].name, 'arg')
 lt.assertEquals(ls.vm.viewValue((evaluate(inherited .. "return make('ok')"))), 'Derived')
+---@async
 local function constrainedType()
     local factory = signature(inherited .. 'return make')
     local constraint = ls.vm.evaluateType(vm, factory.uri, factory.generics.V)

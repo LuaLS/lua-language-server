@@ -1812,6 +1812,7 @@ local function sharedClassName(vm, source, target)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
@@ -1962,6 +1963,7 @@ function VM:findStaticFunction(uri, nodeId)
 end
 
 --- 交互查询只接受静态路径上唯一的函数声明，不把导航来源用作调用值。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@return VM.Signature|VM.OverloadSet|nil
@@ -2040,6 +2042,7 @@ function VM:getGlobalFieldSource(uri, nodeId)
 end
 
 --- 查询读点或共享全局绑定上的类注解声明。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@return Uri? source
@@ -2095,6 +2098,7 @@ function VM:getClassTypeDeclaration(uri, nodeId)
 end
 
 --- 求隐式词法环境在指定读点的值。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -2132,6 +2136,7 @@ function ls.vm.evaluateImplicitEnvironment(context, uri, nodeId)
 end
 
 --- 查询读取点的实际词法环境。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -2209,6 +2214,7 @@ local function mayAliasEnvironment(graph, ast, declaration)
     return false
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
@@ -2318,7 +2324,8 @@ end
 ---@return table<Uri, true>
 local function classWriteSources(vm, owner)
     local index = vm.classWriteSources or {}
-    if index[owner] then return index[owner] end
+    local cached = index[owner]
+    if cached then return cached end
     local graph = assert(vm:getBindings(owner))
     local ast = assert(vm.files[owner])
     local sources = { [owner] = true }
@@ -2348,6 +2355,7 @@ end
 
 ---@alias VM.ClassWriteBindings table<string, { uri: Uri, target: integer, finish?: integer }>
 
+---@async
 ---@param self VM
 ---@param source Uri
 ---@param ast LuaParser.Ast
@@ -2392,6 +2400,7 @@ end
 ---@alias VM.ClassWriteIndex table<VM.TypeDeclaration, table<string, VM.Declarations>>
 
 --- 在一次合并类补全中按实际绑定分发写入，保留各声明的全部同名来源。
+---@async
 ---@param classes VM.TypeDeclaration[]
 ---@return VM.ClassWriteIndex
 function VM:indexClassCompletionWrites(classes)
@@ -2451,6 +2460,7 @@ function VM:indexClassCompletionWrites(classes)
     return index
 end
 
+---@async
 ---@param self VM
 ---@param class VM.TypeDeclaration
 ---@param name string
@@ -2511,6 +2521,7 @@ local function classFieldWrites(self, class, name, includeGlobalPaths, prototype
 end
 
 --- 查询由指定类绑定贡献的具名写入位置，不把类型标注当作贡献入口。
+---@async
 ---@param class VM.TypeDeclaration
 ---@param name string
 ---@param includeGlobalPaths? boolean
@@ -2521,6 +2532,7 @@ function VM:getClassFieldWrites(class, name, includeGlobalPaths, prototype)
 end
 
 --- 从类的声明文件及同名全局对象的扩展中收集补全和预览的写入。
+---@async
 ---@param class VM.TypeDeclaration
 ---@param seen table<string, boolean>
 ---@param includeGlobalPaths? boolean
@@ -2556,6 +2568,7 @@ function VM:getSharedEnvironmentDirectWrite(uri, nodeId)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param offset? integer
@@ -2630,6 +2643,7 @@ local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
 end
 
 --- 查询函数可沿用的唯一全局赋值，排除顶层读点和赋值自身。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@param name string
@@ -2659,6 +2673,7 @@ function VM:getLaterGlobalWrite(uri, nodeId, name, offset)
 end
 
 --- 判断全局名是否有共享环境中的声明来源，不受当前读点限制。
+---@async
 ---@param uri Uri
 ---@param name string
 ---@return boolean
@@ -2667,6 +2682,7 @@ function VM:hasSharedEnvironmentDeclaration(uri, name)
     return writes ~= nil and next(writes) ~= nil
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
@@ -2691,6 +2707,7 @@ local function collectSharedEnvironmentWrites(vm, uri, nodeId, name, offset)
 end
 
 --- 核对环境别名的直接赋值，查声明时允许晚写，查值时遵守读点顺序。
+---@async
 ---@param uri Uri
 ---@param receiver integer
 ---@param node integer
@@ -2716,6 +2733,7 @@ function VM:hasEnvironmentMemberValue(uri, receiver, node, name, queryStatus)
 end
 
 --- 查询各文件在读取点可见的最近共享环境写入。结果只读，可能在同一代内共享。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@param name string
@@ -2753,6 +2771,7 @@ function VM:getSharedEnvironmentWrites(uri, nodeId, name, offset)
 end
 
 --- 查询指定读取点可见的共享环境字段名。
+---@async
 ---@param uri Uri
 ---@param offset integer
 ---@param prefix string
@@ -2791,6 +2810,7 @@ function VM:getSharedEnvironmentFieldCompletionNames(uri, offset, prefix, accept
 end
 
 --- 判断全局名是否由唯一可见写入绑定到共享环境。
+---@async
 ---@param uri Uri
 ---@param offset integer
 ---@param name string
@@ -2826,6 +2846,7 @@ function VM:isSharedEnvironmentGlobal(uri, offset, name)
 end
 
 ---查询读取点可见的共享环境字段写入位置。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@param name string
@@ -2859,6 +2880,7 @@ function VM:getSharedEnvironmentFieldDefinitions(uri, nodeId, name, path)
 end
 
 --- 查询读取节点的词法声明或共享环境写入位置。
+---@async
 ---@param uri Uri
 ---@param nodeId integer
 ---@return VM.Declarations?
@@ -3346,12 +3368,13 @@ end
 ---@alias VM.GlobalCompletionCandidate { uri: Uri, node: integer, value?: VM.Value, class?: VM.CompletionClass }
 
 --- 获取指定位置可见的全局声明值与来源。
+---@async
 ---@param uri Uri
 ---@param offset integer
 ---@param name string
 ---@return VM.GlobalCompletionCandidate[]
 function VM:getGlobalCompletionInfo(uri, offset, name)
-    return self:withEvaluation(function (context)
+    return self:withEvaluation(function (context) ---@async
         local candidates = {}
         local preferred = globalPreference.get(self, uri, name)
         for source, nodes in pairs(self:getDeclarations('global:' .. name) or {}) do
@@ -3399,6 +3422,7 @@ function VM:getGlobalCompletionInfo(uri, offset, name)
 end
 
 --- 获取指定位置可见的全局函数签名。
+---@async
 ---@param uri Uri
 ---@param offset integer
 ---@param name string

@@ -9,6 +9,7 @@ local function publish(text)
     return ast
 end
 
+---@async
 local function expect(text, expected)
     publish(text)
     local value, complete = vm:getMainReturn(uri)
@@ -192,6 +193,7 @@ for _, shadow in ipairs {
 end
 expect(contract .. wrapper .. calls .. 'return x', 'table')
 
+---@async
 local function signature(text)
     publish(text .. '\nreturn get')
     local fn = vm:getMainReturn(uri)
@@ -272,6 +274,7 @@ local function make(value)
     return function () use(value) end, function () use(value) end
 end
 ]]
+---@async
 local function firstParameter(text)
     local ast = publish(text)
     for id, kind in ipairs(ast.kind) do
@@ -292,6 +295,7 @@ function formatName(value)
     return normalize(value)
 end
 ]]
+---@async
 local function lastParameter(text)
     local ast = publish(text)
     for id = #ast.kind, 1, -1 do

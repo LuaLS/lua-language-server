@@ -76,6 +76,7 @@ local function edit(line, start, finish, text)
     } }, version, 'utf-16')
 end
 
+---@async
 local function checkCurrent()
     local current = assert(document.ast)
     assert(current ~= ast and current.kind == ast.kind)

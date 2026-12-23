@@ -37,6 +37,7 @@ function Inference:genericArgumentScope(scope, uri, parameters, defaults, argume
     return target
 end
 
+---@async
 ---@param scope VM.SignatureInferenceScope
 ---@param nodeId integer
 ---@param actual? VM.Value

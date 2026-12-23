@@ -3,6 +3,7 @@ local M = {}
 ---@alias VM.FieldOverloads { signatures: VM.Signature[], first: VM.Value, depth: integer, groups: table<integer, integer|false>, optional?: boolean, merged?: true }
 
 --- 按接收者实例和当前基类的泛型绑定求出一组函数字段。
+---@async
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
@@ -36,6 +37,7 @@ function M.evaluate(vm, classes, arguments, target, nodes, aliasVisits)
 end
 
 --- 确认较近的类是否在顶层无条件实现了继承的可选方法。
+---@async
 ---@param vm VM
 ---@param target VM.ClassFieldTarget
 ---@param key string
@@ -66,6 +68,7 @@ function M.implemented(vm, target, key)
 end
 
 --- 按继承层次追加同名函数字段，记录本组贡献所在的优先级。
+---@async
 ---@param methods? VM.FieldOverloads
 ---@param target VM.ClassFieldTarget
 ---@param value? VM.Value

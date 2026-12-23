@@ -85,6 +85,7 @@ function ls.vm.unwrapCustomNode(node)
     return value, true
 end
 
+---@async
 ---@param node Custom.Node
 ---@return VM.Value?
 ---@return boolean
@@ -96,6 +97,7 @@ local function resolve(node)
 end
 
 --- 取得展开别名后的值类型，未完成求值时返回空值。
+---@async
 ---@param self Custom.Node
 ---@return string?
 function customMethods.valueType(self)
@@ -105,6 +107,7 @@ function customMethods.valueType(self)
 end
 
 --- 读取节点表示的字面量。
+---@async
 ---@param self Custom.Node
 ---@return string|number|boolean|nil
 function customMethods.literal(self)
@@ -117,6 +120,7 @@ function customMethods.literal(self)
 end
 
 --- 读取固定元组的槽位数，包括显式空值。
+---@async
 ---@param self Custom.Node
 ---@return integer?
 function customMethods.len(self)
@@ -128,6 +132,7 @@ function customMethods.len(self)
 end
 
 --- 按普通字段读取规则取得字段或下标的类型。
+---@async
 ---@param self Custom.Node
 ---@param key string|integer|Custom.Node
 ---@return Custom.Node?
@@ -160,6 +165,7 @@ function customMethods.get(self, key)
 end
 
 --- 取得字段回退前的原始类型。
+---@async
 ---@param self Custom.Node
 ---@return Custom.Node?
 function customMethods.raw(self)
@@ -176,6 +182,7 @@ function customMethods.raw(self)
 end
 
 --- 为当前类型构造带有字段回退的副本。
+---@async
 ---@param self Custom.Node
 ---@param base? Custom.Node
 ---@return Custom.Node?
@@ -195,6 +202,7 @@ function customMethods.fallback(self, base)
 end
 
 --- 转发函数签名，可替换返回类型和省略接收者。
+---@async
 ---@param self Custom.Node
 ---@param options? { omitReceiver?: boolean, returns: Custom.Node[] }
 ---@return Custom.Node?
@@ -225,6 +233,7 @@ function customMethods.signature(self, options)
 end
 
 --- 以节点为元素构造数组，不对联合分配。
+---@async
 ---@param node Custom.Node
 ---@return Custom.Node
 function ls.vm.customArray(node)
@@ -237,6 +246,7 @@ function ls.vm.customArray(node)
 end
 
 --- 逐成员映射联合；非联合只映射一次。
+---@async
 ---@param self Custom.Node
 ---@param callback fun(node: Custom.Node): Custom.Node
 ---@return Custom.Node
@@ -269,6 +279,7 @@ function customMethods.maybe(self)
 end
 
 --- 将整个节点作为数组元素。
+---@async
 ---@param self Custom.Node
 ---@return Custom.Node
 function customMethods.array(self)
@@ -297,6 +308,7 @@ function customMethods.chain(self)
 end
 
 --- 展开各分支的联合，不拆交集。
+---@async
 ---@param self Custom.Chain
 ---@return Custom.Chain
 function chainMethods.every(self)
@@ -320,6 +332,7 @@ function chainMethods.every(self)
 end
 
 --- 将当前各分支分别构造成数组。
+---@async
 ---@param self Custom.Chain
 ---@return Custom.Chain
 function chainMethods.array(self)
@@ -443,6 +456,7 @@ function ls.vm.commitCustomNode(node)
 end
 
 --- 枚举已解析的具名字段，保留声明来源。
+---@async
 ---@param self Custom.Node
 ---@return fun(): Custom.Field?
 function customMethods.fields(self)
@@ -496,6 +510,7 @@ function fieldMethods.readonly(self)
 end
 
 --- 判断字段名是否属于给定的键类型。
+---@async
 ---@param self Custom.Field
 ---@param key Custom.Node
 ---@return boolean
@@ -506,6 +521,7 @@ function fieldMethods.matchesKey(self, key)
     return ls.vm.isSubtype(field.name, expected)
 end
 
+---@async
 ---@param node Custom.Node
 ---@param callback fun(field: Custom.Field): Custom.Field
 ---@return Custom.Node
@@ -539,6 +555,7 @@ local function mapFields(node, callback)
 end
 
 --- 变换各分支的具名字段，不能完整枚举时保持未完成。
+---@async
 ---@param self Custom.Chain
 ---@param callback fun(field: Custom.Field): Custom.Field
 ---@return Custom.Chain
@@ -611,7 +628,7 @@ function ls.vm.customTypeInputs(context)
             return wrap(ls.vm.createRecord(fields))
         end,
         literal = customMethods.literal,
-        member = function (base, key)
+        member = function (base, key) ---@async
             if ls.vm.isCustomNode(key) then key = customMethods.literal(key) end
             if type(key) ~= 'string' or not ls.vm.isCustomNode(base) then return nil end
             return customMethods.get(base, key)
@@ -646,6 +663,7 @@ function CustomNode:__bor(other)
 end
 
 --- 按 VM 注解规则求交集。
+---@async
 ---@param self Custom.Node
 ---@param other Custom.Node
 ---@return Custom.Node
@@ -664,6 +682,7 @@ function CustomNode:__band(other)
 end
 
 --- 按 VM 注解规则求差集。
+---@async
 ---@param self Custom.Node
 ---@param other Custom.Node
 ---@return Custom.Node

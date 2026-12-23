@@ -29,7 +29,9 @@ lt.assertEquals(defaultProvider, nil)
 ---@type table<string, LanguageServer>
 local servers = {}
 local published = 0
-for _, encoding in ipairs { 'utf-8', 'utf-16' } do
+---@type Encoder.Encoding[]
+local encodings = { 'utf-8', 'utf-16' }
+for _, encoding in ipairs(encodings) do
     local server, provider = initialize({ diagnostic = {} }, encoding)
     lt.assertEquals(provider, {
         interFileDependencies = true,

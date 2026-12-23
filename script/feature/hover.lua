@@ -66,7 +66,7 @@ local function findHoverNode(ast, offset, sources)
             local symbol = nodeId
             if kind == 'cat-alias' then
                 symbol = generic.declarationBody(ast, nodeId)
-                if ast.kind[symbol] ~= 'cat-entry-name' then goto continue end
+                if not symbol or ast.kind[symbol] ~= 'cat-entry-name' then goto continue end
             end
             local start, finish = guide.getRange(ast, symbol)
             if kind == 'class' then finish = start + #ast.data[nodeId] end
@@ -185,7 +185,7 @@ function ls.feature.hover(uri, offset)
     return (ls.feature.helper.hoverAtLevel(uri, offset))
 end
 
----@param callback fun(param: Feature.Hover.Param, action: Feature.ProviderActions<Feature.Hover.Item>)
+---@param callback async fun(param: Feature.Hover.Param, action: Feature.ProviderActions<Feature.Hover.Item>)
 ---@param priority integer?
 ---@return fun() disposable
 function ls.feature.provider.hover(callback, priority)

@@ -11,7 +11,7 @@ local M = {}
 ---@param value VM.OverloadSet
 ---@return VM.Signature[]
 local function candidates(vm, uri, ast, callee, value)
-    return vm:withEvaluation(function (context)
+    return vm:withEvaluation(function (context) ---@async
         local args = ls.vm.evaluateCallArguments(context, uri, ast, callee)
         if args then
             return ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, value.signatures, args) or value.signatures

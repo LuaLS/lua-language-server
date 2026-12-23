@@ -43,6 +43,7 @@ local function findEnclosing(ast, nodeId, kinds)
     return found
 end
 
+---@async
 ---@param param Feature.Hover.Context
 ---@param signature VM.Signature
 ---@param showLiteral boolean
@@ -50,6 +51,7 @@ end
 local function viewHoverSignature(param, signature, showLiteral)
     signature = ls.vm.signatureForDisplay(param.vm, signature)
     local preview = param.preview
+    ---@async
     local function viewUnion(value, render)
         if showLiteral and type(value) ~= 'table' then return docs.overloadLiteral(value) end
         local union = ls.vm.asUnion(value)
@@ -102,6 +104,7 @@ local function viewHoverSignature(param, signature, showLiteral)
 end
 
 --- 调用处只展示匹配的重载。无法确定实参时保留声明签名。
+---@async
 ---@param param Feature.Hover.Param
 ---@param callee integer
 ---@param signatures VM.Signature[]
@@ -109,7 +112,7 @@ end
 ---@return VM.Signature[]?
 local function callSignatures(param, callee, signatures, overload)
     local ast = param.snapshot
-    return param.vm:withEvaluation(function (context)
+    return param.vm:withEvaluation(function (context) ---@async
         local call, complete = ls.vm.evaluateCallArguments(context, param.uri, ast, callee)
         if not complete or not call then
             return nil
@@ -149,6 +152,7 @@ local function callSignatures(param, callee, signatures, overload)
 end
 
 --- 追加函数签名的展示行。
+---@async
 ---@param items Feature.Hover.Item[]
 ---@param value? VM.Value
 ---@param param Feature.Hover.Context
@@ -217,6 +221,7 @@ local function pushSignatures(items, value, param, target, candidate)
 end
 
 --- 取得字段接收者的前缀；接收者来自共享环境时记为全局。
+---@async
 ---@param graph VM.Graph
 ---@param ast LuaParser.Ast
 ---@param vm VM
@@ -346,6 +351,7 @@ local function findNestedGlobalWrite(ast, graph, nodeId, root, path)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param root integer
@@ -355,7 +361,7 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 local function evaluateGlobalFieldPath(vm, uri, root, name, path, offset)
-    return vm:withEvaluation(function (context)
+    return vm:withEvaluation(function (context) ---@async
         local value, complete = ls.vm.evaluateEnvironmentField(context, uri, root, name, offset)
         for _, key in ipairs(path) do
             if not complete then
@@ -371,6 +377,7 @@ local function evaluateGlobalFieldPath(vm, uri, root, name, path, offset)
     end)
 end
 
+---@async
 ---@param items Feature.Hover.Item[]
 ---@param preview Feature.Hover.Preview
 ---@param name string
@@ -394,6 +401,7 @@ local function appendClass(items, preview, name, fields)
 end
 
 --- 追加类或别名的结构展示行。
+---@async
 ---@param items Feature.Hover.Item[]
 ---@param param Feature.Hover.Context
 ---@param value? VM.Value
@@ -421,6 +429,7 @@ local function pushClassView(items, param, value, instance, title)
 end
 
 --- 追加注解在局部声明上的类结构，合并初始化表的字面量字段。
+---@async
 ---@param items Feature.Hover.Item[]
 ---@param param Feature.Hover.Context
 ---@param uri Uri
@@ -453,6 +462,7 @@ local function pushDeclaredClassView(items, param, uri, source, classNode, value
     appendClass(items, param.preview, className, views)
 end
 
+---@async
 ---@param items Feature.Hover.Item[]
 ---@param param Feature.Hover.Context
 ---@param uri Uri
@@ -469,6 +479,7 @@ local function pushGlobalClass(items, param, uri, source, classNode, binding)
 end
 
 --- 追加别名的展开展示行。
+---@async
 ---@param items Feature.Hover.Item[]
 ---@param value? VM.Value
 ---@param preview Feature.Hover.Preview
@@ -510,6 +521,7 @@ local function pushAliasView(items, value, preview, direct, title)
 end
 
 --- 为选中的语义候选生成与悬浮相同的类型行、签名和类预览。
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param info Feature.Completion.Metadata
@@ -601,6 +613,7 @@ local function literalItems(param, nodeId)
     return items
 end
 
+---@async
 ---@param param Feature.Hover.Param
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]?
@@ -624,7 +637,7 @@ local function globalReceiverItems(param, nodeId)
     local fieldNode = findEnclosing(ast, nodeId, fieldKinds)
     local write = fieldNode and graph.globalFieldWritesByNode?[fieldNode]
     if write and not findEnclosing(ast, nodeId, declarationKinds) then
-        local value, complete = vm:withEvaluation(function (context)
+        local value, complete = vm:withEvaluation(function (context) ---@async
             return ls.vm.evaluateEnvironmentField(context, uri, nodeId, ast.data[nodeId], write.finish)
         end)
         return { { label = 'global {}: {}' % { ast.data[nodeId], param.preview:view(value, complete) } } }
@@ -632,6 +645,7 @@ local function globalReceiverItems(param, nodeId)
     return nil
 end
 
+---@async
 ---@param param Feature.Hover.Param
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]
@@ -705,7 +719,7 @@ local function annotationItems(param, nodeId)
         end
         if not items[1] then
             local title = name
-            if text and target.kind[group] == 'cat-generics' then
+            if text and group and target.kind[group] == 'cat-generics' then
                 local start, finish = guide.getRange(target, group)
                 title = title .. text:sub(start + 1, finish)
             end
@@ -724,6 +738,7 @@ local function annotationItems(param, nodeId)
     return items
 end
 
+---@async
 ---@param param Feature.Hover.Param
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]
@@ -737,6 +752,7 @@ local function functionItems(param, nodeId)
     return items
 end
 
+---@async
 ---@param param Feature.Hover.Param
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]
@@ -799,6 +815,7 @@ local function fieldItems(param, nodeId)
     end
 end
 
+---@async
 ---@param param Feature.Hover.Param
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]
@@ -925,9 +942,9 @@ local function nameItems(param, nodeId)
 end
 
 ---@param kinds table<string, true>
----@param collect fun(param: Feature.Hover.Param, nodeId: integer): Feature.Hover.Item[]
+---@param collect async fun(param: Feature.Hover.Param, nodeId: integer): Feature.Hover.Item[]
 local function registerHover(kinds, collect)
-    ls.feature.provider.hover(function (param, action)
+    ls.feature.provider.hover(function (param, action) ---@async
         local nodeId = param.hoverNode
         if not nodeId or not kinds[param.snapshot.kind[nodeId]] then
             return
@@ -952,7 +969,7 @@ registerHover({
 }, nameItems)
 
 --- 追加自定义实参或局部初值悬浮。
-ls.feature.provider.hover(function (param, action)
+ls.feature.provider.hover(function (param, action) ---@async
     local node, callback = ls.feature.helper.customArgument(
         param.scope, param.uri, param.snapshot, param.sources, param.offset, 'hover'
     )

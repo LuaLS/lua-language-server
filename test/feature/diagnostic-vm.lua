@@ -477,6 +477,7 @@ io.open(<?42?>)
     ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
     assert(scope:awaitSnapshot(uri), '解析更新后的诊断用例失败')
     local ast = assert(scope.vm.files[uri])
+    ---@async
     local function assertCallSignature(name)
         for node, kind in ipairs(ast.kind) do
             if kind == 'call' then

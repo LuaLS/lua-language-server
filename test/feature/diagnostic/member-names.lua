@@ -78,6 +78,7 @@ function SharedClass:_method() end
 ]])
     local caller = parse('---@type SharedClass\nlocal obj\nreturn obj')
     local read = require 'test.vm.return-read'(caller)
+    ---@async
     local function check(scope, hidden)
         local vm = scope.vm
         local names = vm:getFieldCompletionNames(uri, read)

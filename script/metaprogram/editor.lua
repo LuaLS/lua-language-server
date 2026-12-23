@@ -164,6 +164,7 @@ local function addParameters(block, result)
     end
 end
 
+---@async
 local function visible(vm, entry, offset, receiver, includeLegacy)
     local block, uri = entry.block, entry.uri
     local bodyOffset = offset - block.bodyStart
@@ -254,6 +255,7 @@ local function visible(vm, entry, offset, receiver, includeLegacy)
     return result
 end
 
+---@async
 local function typeSymbols(inner, uri)
     local result = {}
     for name in pairs(inner:getTypeCompletionNames(uri)) do
@@ -272,6 +274,7 @@ local function typeSymbols(inner, uri)
     return result
 end
 
+---@async
 local function typedSymbols(vm, entry, receiver, first, member)
     local inner, base = context(vm, entry)
     local uri = entry.uri
@@ -312,6 +315,7 @@ local function typedSymbols(vm, entry, receiver, first, member)
     return nil
 end
 
+---@async
 local function target(param, hover)
     local offset = param.offset
     local entry = active(param.vm, param.uri, offset)
@@ -328,6 +332,7 @@ local function target(param, hover)
 end
 
 --- 在块内仅补全该入口可见的元编程名字。
+---@async
 ---@param param Feature.Completion.Param
 ---@param action table
 function M.complete(param, action)
@@ -345,6 +350,7 @@ function M.complete(param, action)
 end
 
 --- 返回当前元编程名字的签名及其在原始文档中的范围。
+---@async
 ---@param param table
 ---@return table?
 ---@return integer?

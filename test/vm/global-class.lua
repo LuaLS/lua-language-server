@@ -117,6 +117,7 @@ do
     for _, key in ipairs { 'engine', 'engine.id', 'engine.version', 'engine.extra', 'engine.run()' } do
         reads[key] = returnRead(publishCode(vm, key .. '.lua', 'return ' .. key))
     end
+    ---@async
     local function expect(key, expected)
         local value, complete = vm:evaluate(key .. '.lua', reads[key])
         if expected then
@@ -259,7 +260,9 @@ _G.Other = make() ---@type Manager
 ]])
     local ast = publishCode(vm, 'read.lua', 'return UI.hero, Other.hero')
     local first = returnRead(ast)
+    ---@async
     local function expect(expected, other)
+        ---@async
         local function view(node)
             local value, complete = vm:evaluate('read.lua', node)
             lt.assertEquals(complete, true)
@@ -307,6 +310,7 @@ function M:clear()
     self.data = nil
 end
 ]])
+    ---@async
     local function expect(code, expected)
         local ast = publishCode(vm, 'read.lua', code)
         local value, complete = vm:evaluate('read.lua', returnRead(ast))
@@ -350,6 +354,7 @@ function other:installOther()
 end
 ]])
     local use = publishCode(vm, 'use.lua', '---@type Host\nlocal instance\nreturn instance')
+    ---@async
     local function names()
         local value = vm:evaluate('use.lua', returnRead(use))
         return ls.vm.getTypeFieldCompletionNames(vm, value, 'use.lua')
@@ -383,6 +388,7 @@ function host:install()
 end
 ]])
     local use = publishCode(vm, 'view.lua', '---@type SharedHost\nlocal instance\nreturn instance')
+    ---@async
     local function writes()
         local value = assert(ls.vm.asType(vm:evaluate('view.lua', returnRead(use))))
         local class = assert(value.classes)[1]

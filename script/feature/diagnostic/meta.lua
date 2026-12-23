@@ -10,6 +10,7 @@ function M.isFile(scope, uri)
 end
 
 --- 只接受当前作用域中写入共享环境的同名 meta 声明。
+---@async
 ---@param scope Scope
 ---@param name string
 ---@return boolean

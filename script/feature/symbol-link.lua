@@ -25,6 +25,7 @@ local function atCursor(param)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
@@ -88,6 +89,7 @@ local function visitMembers(vm, uri, offset, owner, locals, visit)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
@@ -158,6 +160,7 @@ local function range(ast, id)
 end
 
 --- 从文档注释中的链接目标跳转到可见定义。
+---@async
 ---@param param Feature.Definition.Param
 ---@param action Feature.ProviderActions<Location>
 function M.definition(param, action)
@@ -178,6 +181,7 @@ function M.definition(param, action)
 end
 
 --- 仅替换链接的符号名，保留显示文本和括号。
+---@async
 ---@param param Feature.Completion.Param
 ---@param action Feature.ProviderActions<CompletionItem>
 function M.completion(param, action)
@@ -228,6 +232,7 @@ function M.completion(param, action)
 end
 
 --- 将有唯一目标的文档符号链接转换为本地文件和行号。
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param node integer
@@ -235,7 +240,8 @@ end
 ---@return string
 function M.render(scope, uri, node, text)
     if not text:find('](lua://', 1, true) then return text end
-    return (text:gsub(target .. '%)', function (label, _, name)
+    ---@async
+    local function link(name)
         if name == '' then return nil end
         local matches = resolve(scope.vm, uri, node, name)
         if not matches then return nil end
@@ -247,8 +253,20 @@ function M.render(scope, uri, node, text)
         if not ast or not document or document.ast ~= ast then return nil end
         local start = range(ast, nodes[1])
         local line = document.positionConverter:offsetToPosition(start)
-        return '[' .. label .. '](' .. source .. '#' .. (line + 1) .. ')'
-    end))
+        return source .. '#' .. (line + 1)
+    end
+    local parts, cursor = {}, 1
+    for _, first, name, after in text:gmatch(target) do
+        local replacement = text:sub(after, after) == ')' and link(name)
+        if replacement then
+            parts[#parts+1] = text:sub(cursor, first - #'lua://' - 1)
+            parts[#parts+1] = replacement
+            cursor = after
+        end
+    end
+    if cursor == 1 then return text end
+    parts[#parts+1] = text:sub(cursor)
+    return table.concat(parts)
 end
 
 return M

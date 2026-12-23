@@ -42,6 +42,7 @@ local function collect(result, source, nodes, priority, view)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param name string
@@ -102,6 +103,7 @@ local function applyFactoryBase(vm, classes)
     owner.defaultBase = base
 end
 
+---@async
 ---@param vm VM
 ---@param name string
 ---@param view? Uri
@@ -132,6 +134,7 @@ local function globalClasses(vm, name, view)
 end
 
 --- 按已绑定的类节点查成员，读取处的同名别名或局部类不能改变原绑定。
+---@async
 ---@param uri Uri
 ---@param source Uri
 ---@param node integer
@@ -148,6 +151,7 @@ function VM:getBoundClasses(uri, source, node)
 end
 
 --- 按引用文件选择类型声明。局部声明独占名称，全局类保留可见扩展，别名只联合命中层。
+---@async
 ---@param uri? Uri
 ---@param name string
 ---@param applied? boolean # 基础类型带实参时查找工具别名，裸引用只查扩展类
@@ -209,6 +213,7 @@ function VM:getTypeDeclarations(uri, name, applied)
 end
 
 --- 收集当前位置可见的类和别名名称。
+---@async
 ---@param uri Uri
 ---@return table<string, true>
 function VM:getTypeCompletionNames(uri)
@@ -246,6 +251,7 @@ function VM:getTypeCompletionNames(uri)
 end
 
 --- 在实际类及其继承链中查找声明，保留泛型父类的实参。
+---@async
 ---@param actual VM.Type
 ---@param target VM.TypeDeclaration
 ---@param visited? table<Uri, table<integer, boolean>>

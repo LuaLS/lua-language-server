@@ -3,6 +3,7 @@ local time = require 'bee.time'
 local info = require 'feature.diagnostic.signature-info'
 local M = {}
 
+---@async
 ---@param vm VM
 ---@param types table<Uri, table<integer, boolean>>
 ---@param signature VM.Signature
@@ -24,6 +25,7 @@ local function matches(vm, types, signature, position)
     return false
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -31,7 +33,7 @@ end
 ---@param overloads VM.OverloadSet
 ---@return VM.Signature[]?
 local function selectOverloads(vm, uri, ast, callee, overloads)
-    return vm:withEvaluation(function (context)
+    return vm:withEvaluation(function (context) ---@async
         local args = ls.vm.evaluateCallArguments(context, uri, ast, callee)
         if args then
             return ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, overloads.signatures, args)
@@ -64,7 +66,7 @@ end
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param types table<Uri, table<integer, boolean>>
----@param callback fun(id: integer, position: integer, argument: integer?, signature: VM.Signature)
+---@param callback async fun(id: integer, position: integer, argument: integer?, signature: VM.Signature)
 ---@param getCallable? async fun(node: integer): VM.Value?
 ---@param calls? integer[]
 function M.each(vm, uri, ast, types, callback, getCallable, calls)

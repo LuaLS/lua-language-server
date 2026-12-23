@@ -37,6 +37,7 @@ function value() return 1 end
     end
 end
 
+---@async
 local function expectReadViews(code, expected, options)
     local vm = newVM()
     local ast = publishCode(vm, code, options)
@@ -135,16 +136,14 @@ value:x
 end
 
 do
-    local points = { {}, {}, {}, {}, {} }
-    for _, point in ipairs(points) do
-        point.events = {}
-    end
-    local entry, first, loop, exit, read = table.unpack(points)
     local earlier = { finish = 1 }
     local later = { finish = 2 }
-    first.events = { { kind = 'field-write', write = earlier } }
-    exit.events = { { kind = 'field-write', write = later } }
-    read.events = { { kind = 'read', node = 1 } }
+    local entry = { events = {} }
+    local first = { events = { { kind = 'field-write', write = earlier } } }
+    local loop  = { events = {} }
+    local exit  = { events = { { kind = 'field-write', write = later } } }
+    local read  = { events = { { kind = 'read', node = 1 } } }
+    local points = { entry, first, loop, exit, read }
     local predecessors = {
         [first] = { entry },
         [loop] = { first, loop },
@@ -416,7 +415,8 @@ do
         { kind = 'read', node = 5 },
     } }
     ls.vm.readFieldWrites(build, point, { point }, {}, {})
-    local earlier, later = graph.fieldReadWrites[3], graph.fieldReadWrites[5]
+    local earlier = assert(build.graph.fieldReadWrites[3])
+    local later = assert(build.graph.fieldReadWrites[5])
     lt.assertEquals(#earlier, 1)
     lt.assertEquals(#later, 2)
     assert(earlier[1] == later[1])

@@ -166,6 +166,7 @@ local function pushTypeLiterals(param, action, constraints, start, finish)
     return literals
 end
 
+---@async
 local function completeTypeArgument(param, action)
     if not param.lineLeft:find('<', 1, true) then return false end
     local ast = param.snapshot
@@ -184,7 +185,7 @@ local function completeTypeArgument(param, action)
 end
 
 --- 补全 LuaDoc 中的类名和别名。
-ls.feature.provider.completion(function (param, action)
+ls.feature.provider.completion(function (param, action) ---@async
     if not param.inLuaDoc then
         return
     end
@@ -244,7 +245,7 @@ ls.feature.provider.completion(function (param, action)
 end)
 
 --- 补全 cast 注解的变量与字段目标。
-ls.feature.provider.completion(function (param, action)
+ls.feature.provider.completion(function (param, action) ---@async
     if not param.inLuaDoc then
         return
     end

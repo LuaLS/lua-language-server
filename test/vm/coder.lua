@@ -28,6 +28,7 @@ local function findReads(ast, name)
 end
 
 --- 逐条求值源码中指定名称的读取，同名按出现顺序递增。
+---@async
 ---@param code string
 ---@param expected { name: string, view: string }[]
 ---@param options? LuaParser.CompileOptions
@@ -49,6 +50,7 @@ local function expectReadViews(code, expected, options)
 end
 
 --- 断言指定名称的读取求值不完成。
+---@async
 ---@param code string
 ---@param name string
 local function expectIncompleteRead(code, name)

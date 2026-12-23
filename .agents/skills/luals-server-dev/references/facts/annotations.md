@@ -54,10 +54,12 @@
 
 ## 泛型迭代器的状态表（2026-12-18）
 
-- 断言：未注解表在索引表迭代器中保留小表的字符串键名，标量值按基础类型合并。数组迭代只接收正整数下标。读点前的删除、替换和新写入改变后一个循环的推断，不影响之前的循环。
+- 断言：未注解表在索引表迭代器中保留小表的字符串键名，具名字段的标量值按基础类型合并。数组迭代只接收正整数下标。读点前的删除、替换和新写入改变后一个循环的推断，不影响之前的循环。
+- 固定列表：字符串、数字、布尔字面量按出现顺序去重。32 个不同值加重复项保留联合，33 个不同字符串回退到 `string`。单独的 `false` 仍是字面量。只读调用保留联合，动态下标写入、直接追加或经局部别名追加后不沿用早先的联合。
+- 实测：ZL1 客户端 `y3/develop/helper/attr.lua` 第 117、121 行悬浮都显示五个属性名的联合。第 121 行参数警告消失，`y3/develop/watcher.lua` 第 11 行新增一条私有字段警告。
 - 反例：空表和不确定的分支写入不提供确定的键值类型。显式索引表注解优先。1024 个字符串键整体宽化为 `string`。
 - 证据：`test/feature/stdlib.lua`。使用标准库和自定义迭代器，按声明顺序和反序读取循环变量。
-- 代码：`script/vm/table.lua`、`script/vm/field.lua`、`script/vm/signature-overload.lua`。
+- 代码：`script/vm/table.lua`、`script/vm/field.lua`、`script/vm/flow-append.lua`、`script/vm/signature-context.lua`、`script/vm/signature.lua`、`script/vm/signature-overload.lua`。
 - 状态：成立。
 
 ## 直接赋给字段的匿名回调

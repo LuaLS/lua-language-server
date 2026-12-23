@@ -1,5 +1,6 @@
 local parser = require 'parser'
 
+---@async
 local function checkRead(code, expected)
     local ast = parser.parse(code)
     lt.assertEquals(#ast.errors, 0, code)
@@ -18,6 +19,7 @@ local function checkRead(code, expected)
     lt.assertEquals(views, expected, code)
 end
 
+---@async
 local function check(typ, body, expected)
     local code = [[
 ---@class Object
@@ -50,6 +52,7 @@ check('string', 'cache.fixed = 42; cache[a] = 3', { '3' })
 check('integer', 'cache[1] = 42; cache[a] = 3', { '3' })
 check('string', 'cache[a] = 42; cache = {}; cache[a] = 3', { '3' })
 
+---@async
 local function checkReceiver(write, expected)
     checkRead([[
 local target = { id = 1 }
@@ -70,3 +73,26 @@ checkReceiver('local alias = other; if flag then alias = target end; alias.id = 
 checkReceiver('other.id = 2', { '1' })
 checkReceiver('other[key] = 2', { '1' })
 checkReceiver('local alias = target; alias = other; alias.id = 2', { '1' })
+
+-- 复杂键的显示文本必须在可让出的 Lua 上下文中计算。
+do
+    local view = ls.vm.viewBoundValue
+    local restore <close> = ls.gc.node(function ()
+        rawset(ls.vm, 'viewBoundValue', view)
+    end)
+    local calls = 0
+    rawset(ls.vm, 'viewBoundValue', function (value) ---@async
+        assert(coroutine.isyieldable())
+        calls = calls + 1
+        return view(value)
+    end)
+    checkRead([[
+---@param key table
+local function read(key)
+    local left, right = {}, {}
+    local values = { [left] = 1, [right] = 2 }
+    return values[key]
+end
+]], { '1', '2' })
+    assert(calls >= 2)
+end

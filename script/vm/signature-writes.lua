@@ -218,6 +218,7 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
 end
 
 --- 仅接受调用处实际函数签名声明的写入。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -287,6 +288,7 @@ function ls.vm.callResultOrigin(ast, graph, read)
 end
 
 --- 在签名写入后的局部读点，用原表的可达写入重新构造匿名记录。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -352,6 +354,7 @@ local function globalWriteGraph(vm, source, ast, calls, name)
 end
 
 --- 从静态字符串参数中按需核对当前共享环境的真实写入。
+---@async
 ---@param vm VM
 ---@param name string
 ---@param uri Uri

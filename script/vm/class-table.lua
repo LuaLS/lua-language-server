@@ -27,6 +27,7 @@ local function collectWrites(ast, graph, binding, published)
     if later then return writes end
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -114,6 +115,7 @@ local function build(vm, uri, ast, graph, base, writes)
 end
 
 --- 汇总局部表挂到类字段后继续写入的成员，保留构造方法内各读点的原值。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast

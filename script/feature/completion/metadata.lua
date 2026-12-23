@@ -73,6 +73,7 @@ local function labelDescription(info)
     return description
 end
 
+---@async
 ---@param values VM.Value[]
 ---@return string?
 local function formatDetail(values)
@@ -108,6 +109,7 @@ end
 ---@param sources VM.Declarations
 ---@param markdown? boolean
 ---@return string?
+---@async
 local function formatDocumentation(scope, sources, markdown)
     local documentationSet = {}
     for uri, nodes in pairs(sources) do
@@ -132,6 +134,7 @@ local function formatDocumentation(scope, sources, markdown)
     return #documentation > 0 and table.concat(documentation, '\n\n') or nil
 end
 
+---@async
 ---@param vm VM
 ---@param value VM.Value
 ---@return VM.Value
@@ -148,6 +151,7 @@ local function resolveFunction(vm, value)
 end
 
 --- 同一名称的普通候选和片段共享来源。消费后释放值或位置，空结果也不重复求取。
+---@async
 ---@param scope Scope
 ---@param info Feature.Completion.Metadata
 ---@param detail boolean
@@ -239,6 +243,7 @@ local function receiver(document, snapshot, objEnd)
 end
 
 --- 光标位于已有字段的赋值左侧时，使用该处悬浮所见的写入值。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -272,6 +277,7 @@ local function addFieldSources(sources, field)
 end
 
 --- 汇总字段候选的类型与文档。
+---@async
 ---@param fields VM.RecordField[]?
 ---@param vm VM
 ---@return Feature.Completion.Metadata
@@ -291,6 +297,7 @@ local function getFieldCompletionMetadata(fields, vm)
     end
     local values, sources = {}, {}
     local signatures, seen = {}, {}
+    ---@async
     ---@param signature VM.Signature
     local function addSignature(signature)
         if seen[signature] then return end
@@ -335,6 +342,7 @@ local function getFieldCompletionMetadata(fields, vm)
 end
 
 --- 在共享环境中返回遮蔽全局候选的局部名，私有环境返回空值。
+---@async
 ---@param document Document
 ---@param snapshot LuaParser.Ast
 ---@param start integer
@@ -371,6 +379,7 @@ local function globalLocals(document, snapshot, start, offset, anchor)
 end
 
 --- 汇总全局候选的类型与文档。
+---@async
 ---@param candidates VM.GlobalCompletionCandidate[]
 ---@param name? string
 ---@return Feature.Completion.Metadata
@@ -393,6 +402,7 @@ local function getGlobalCompletionMetadata(candidates, name)
 end
 
 --- 连续输入期间发布新快照后，只重新查询选中的全局名。
+---@async
 ---@param document Document
 ---@param snapshot LuaParser.Ast
 ---@param start integer
@@ -456,6 +466,7 @@ local function getLocalCompletionMetadata(uri, sourceStatement, values)
 end
 
 --- 从当前声明构造局部候选及其调用签名。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
@@ -495,6 +506,7 @@ end
 ---@field records? table<string, VM.RecordField[]>
 ---@field items table<Feature.Completion.Metadata, Feature.Completion.Metadata>
 
+---@async
 ---@param cache Feature.Completion.Refresh
 ---@param document Document
 ---@param snapshot LuaParser.Ast
@@ -523,6 +535,7 @@ local function refreshMember(cache, document, snapshot, offset, name, single)
 end
 
 --- 快照更新后按原候选的名称重查当前值。同一批次共享字段来源和已生成的详情。
+---@async
 ---@param cache Feature.Completion.Refresh
 ---@param document Document
 ---@param snapshot LuaParser.Ast

@@ -51,6 +51,7 @@ local function mayDeclareClass(vm, uri, ast, graph, callee)
         or vm.fileDeclarations[uri]?['factory:declaration'] ~= nil
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param binding integer
@@ -97,6 +98,7 @@ local function resolve(vm, uri, binding)
 end
 
 --- 仅在查询候选名称时验证局部变量的初始化调用，不在快照发布时求值。
+---@async
 ---@param uri Uri
 ---@param binding integer
 ---@param name? string # 通过已绑定的工厂调用查询时无需按名称过滤。

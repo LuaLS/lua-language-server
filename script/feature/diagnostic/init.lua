@@ -251,7 +251,7 @@ local function checkBlocks(param, accept, opened)
         comparisons = comparisons(param.scope.config, uri),
         uri = uri, document = param.document, text = param.text,
         ast = ast, nodes = indexNodes(ast), errors = ast.errors, positionConverter = param.positionConverter,
-        getCallable = function (node)
+        getCallable = function (node) ---@async
             local value = inner:evaluate(uri, node)
             if ls.vm.isSpeculative(value) then return nil end
             return ls.vm.resolveCallable(inner, value)

@@ -79,6 +79,7 @@ function ls.vm.indexLookupCallbacks(ast, graph, access, binding, initializer)
     end
 end
 
+---@async
 ---@param vm VM
 ---@param signature VM.Signature
 ---@param site VM.LookupCallback
@@ -111,6 +112,7 @@ local function callbackGeneric(vm, signature, site, index)
     return param.type
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -149,6 +151,7 @@ local function returnsIndex(context, uri, ast, site, signature, call, generic)
 end
 
 --- 用返回字典的唯一键读取反推与索引共用泛型的回调参数。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast

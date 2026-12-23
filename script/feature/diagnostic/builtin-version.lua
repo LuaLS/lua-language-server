@@ -151,6 +151,7 @@ function M.global(scope, name)
 end
 
 --- 只为能追溯到当前内置库的字段补充版本信息。
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param receiver integer
 ---@param name string

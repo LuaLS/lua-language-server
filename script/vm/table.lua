@@ -1,4 +1,5 @@
 --- 求值表构造式。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -81,6 +82,7 @@ local function evaluateTable(context, uri, ast, nodeId, fieldKey, preview)
 end
 
 --- 求值表构造式。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -93,6 +95,7 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId, fieldKey)
 end
 
 --- 保留追加的表构造式中已知的字段，未知字段值按 any 处理。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -103,6 +106,7 @@ function ls.vm.appendedTable(context, uri, ast, node)
 end
 
 --- 仅为悬浮还原未完成求值的局部表构造式。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param node integer
@@ -140,7 +144,62 @@ local function iterationUnion(types, names, typed)
     if members.n > 0 then return members:result() end
 end
 
+---@param ast LuaParser.Ast
+---@param node integer
+---@param base table
+---@return VM.Value?
+local function literalListElements(ast, node, base)
+    local field = ast.first[node]
+    local index = 0
+    local members
+    while field do
+        if ast.kind[field] ~= 'table-item' then return nil end
+        local child = ast.first[field]
+        while ast.kind[child] == 'paren' do child = ast.first[child] end
+        local kind = ast.kind[child]
+        if kind == 'unary' and ast.data[child] == '-' then
+            kind = ast.kind[ast.first[child]]
+            if kind ~= 'integer' and kind ~= 'float' then return nil end
+        elseif kind ~= 'string' and kind ~= 'integer' and kind ~= 'float' and kind ~= 'boolean' then
+            return nil
+        end
+        index = index + 1
+        local value = base[index]
+        if value == nil or type(value) == 'table' then return nil end
+        members = members or ls.vm.createUnion()
+        members:add(value)
+        if members.n > 32 then return nil end
+        field = ast.next[field]
+    end
+    return members?:result()
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@param initializer integer
+---@return integer?
+local function listRead(ast, graph, node, initializer)
+    local call = ls.vm.isCall(ast.kind[node])
+    local arg = node
+    if call then arg = ast.next[ast.first[node]] end
+    while arg do
+        local read = arg
+        while ast.kind[read] == 'paren' do read = ast.first[read] end
+        if read == initializer then return read end
+        local binding = ast.kind[read] == 'read' and graph.definitions[read]
+        if binding and graph.declaredInitializers[binding] == initializer
+        and graph.localOwners[binding] == graph.readOwners[read]
+        and not graph.reassignedLocals[binding] and not graph.capturedWrites[binding] then
+            return read
+        end
+        if not call then break end
+        arg = ast.next[arg]
+    end
+end
+
 --- 按迭代器的状态形参汇总普通表的键和元素类型。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -157,10 +216,26 @@ function ls.vm.iterationTable(context, uri, ast, node, base, iterator)
     if not parameter or not signatureAst then return nil end
     local array = signatureAst.kind[parameter] == 'cat-array'
     if not array and not ls.vm.indexTableNodes(signatureAst, parameter, context.vm, iterator.uri) then return nil end
-    local changes, complete = ls.vm.iterationWrites(context, uri, ast, node, base)
-    if not complete then return nil end
+    local list = source.uri == uri and ast.kind[ast.first[source.node]] == 'table-item'
+    local read
+    if list then
+        read = listRead(ast, assert(context.vm:getGraph(uri)), node, source.node)
+    end
+    local changes, complete = ls.vm.iterationWrites(context, uri, ast, read or node, base)
+    if not complete and not read then return nil end
     local cache = array and 'iterationArray' or 'iterationIndex'
-    if not changes and source[cache] then return source[cache] end
+    local stable = complete and not changes and source.uri == uri
+               and (not list or read and not ls.vm.mayChangeList(context, uri, ast, read))
+    if stable and source[cache] then return source[cache] end
+    if stable and read then
+        local elements = literalListElements(ast, source.node, base)
+        if elements ~= nil then
+            local state = array and ls.vm.createArray(elements)
+                       or ls.vm.createIndexTable(ls.vm.typeValue('integer'), elements)
+            source[cache] = state
+            return state
+        end
+    end
     ---@type table<string, true>, table<string, true>, string[]
     local keys, values, names = {}, {}, {}
     local typed
@@ -206,11 +281,12 @@ function ls.vm.iterationTable(context, uri, ast, node, base, iterator)
     local value = iterationUnion(values, nil, typed)
     if not value then return nil end
     local state = array and ls.vm.createArray(value) or ls.vm.createIndexTable(iterationUnion(keys, names), value)
-    if not changes then source[cache] = state end
+    if stable then source[cache] = state end
     return state
 end
 
 --- 将已知表构造的键或值收集为普通字面量联合。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -284,6 +360,7 @@ function ls.vm.getTableArrayElements(value)
 end
 
 --- 按字段注解或初始化表达式求单个表成员，不依赖同表其他成员。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param field integer

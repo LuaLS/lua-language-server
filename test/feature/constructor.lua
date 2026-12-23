@@ -212,6 +212,7 @@ function Button:register(cb) end
         assert(#defs > 0, token)
         lt.assertEquals(defs[1].uri, name == 'gc' and gc or uri)
     end
+    ---@async
     local function help(token)
         local result = assert(ls.feature.calls.help(scope, uri, ast, text, at(token)), token)
         lt.assertEquals(#result.signatures, 1, token)

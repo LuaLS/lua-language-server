@@ -18,6 +18,7 @@ for index, version in ipairs(runtimes) do
         vm:publish(name, library)
     end
 
+    ---@async
     local function check(expression, expected, variadic)
         local label = version .. ' ' .. expression
         local ast = parse([[
@@ -86,6 +87,7 @@ return exp
     lt.assertEquals(complete, true, version)
     lt.assertEquals(ls.vm.viewValue(exponent), 'string', version)
 
+    ---@async
     local function converted(pattern, expected, guarded)
         local source = [[
 ---@type string

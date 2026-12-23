@@ -1,6 +1,7 @@
 local guide = require 'parser.guide'
 local M = {}
 
+---@async
 ---@param value? VM.Value
 ---@return string?
 local function callbackView(value)
@@ -21,6 +22,7 @@ local function callbackView(value)
 end
 
 --- 在类型不匹配消息中展开可辨认的回调签名，保留可空分支。
+---@async
 ---@param value? VM.Value
 ---@param fallback? string
 ---@return string
@@ -29,6 +31,7 @@ function M.typeView(value, fallback)
 end
 
 --- 追加构造式中失败的字段路径，定位到最内层的错误值或禁止写入的键。
+---@async
 ---@param ast LuaParser.Ast
 ---@param code string
 ---@param node integer

@@ -43,7 +43,7 @@ local function hasSignatureDoc(ast, annotation)
     return false
 end
 
-ls.feature.provider.completion(function (param, action)
+ls.feature.provider.completion(function (param, action) ---@async
     if not param.inComment or not param.inLuaDoc then
         return
     end

@@ -646,6 +646,7 @@ error('alias failure')
     local inner = registry.editor(vm).vm
     assert(not inner.files[uri].metaBlocks)
     assert(not registry.lookup(vm, uri, 'hidden'))
+    ---@async
     local function check(source)
         local ast = assert(vm.files[uri])
         local id = assert(next(ast.customOffsets))

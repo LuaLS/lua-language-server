@@ -16,6 +16,7 @@ local overloadSetKind = {}
 ---@type VM.AnnotationHelpers
 local annotation = require 'vm.annotation'
 
+---@async
 ---@param signatures VM.Signature[]
 ---@param vm VM
 ---@param uri Uri
@@ -56,6 +57,7 @@ local function appendOverload(signatures, vm, uri, node, bindings, generics, gen
 end
 
 --- 从类声明及其父类继承链收集可调用重载集合。
+---@async
 ---@param vm VM
 ---@param value? VM.Value
 ---@return VM.OverloadSet? overloads
@@ -196,6 +198,7 @@ function ls.vm.isFunctionSignature(value)
 end
 
 --- 解析直接函数、函数别名或类声明提供的调用签名。
+---@async
 ---@param vm VM
 ---@param value? VM.Value
 ---@return VM.Signature|VM.OverloadSet|nil
@@ -279,6 +282,7 @@ function ls.vm.signatureForCall(vm, signature, colon)
 end
 
 --- 未标注的首参 self 使用声明类，显式类型（包括 any）保持原样。
+---@async
 ---@param vm VM
 ---@param signature VM.Signature
 ---@param uri Uri
@@ -306,6 +310,7 @@ function ls.vm.bindReceiverType(vm, signature, uri, classNode)
 end
 
 --- 只沿方法声明的词法接收者查类，不能从调用处的同名变量猜测 self。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -331,6 +336,7 @@ function ls.vm.bindMethodReceiver(vm, uri, graph, nodeId, signature)
 end
 
 --- 从 LuaCats 注解组构造独立的重载签名集合。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -431,7 +437,7 @@ local function entryValue(entry)
     return ls.vm.typeValue(entry.type)
 end
 
----@alias VM.CheckExpression fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value, proven?: boolean): boolean?, boolean?
+---@alias VM.CheckExpression async fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value, proven?: boolean): boolean?, boolean?
 ---@alias VM.ArgumentMatch table<integer, true|'nonempty'>
 ---@alias VM.SignaturePack { n: integer, [integer]: VM.Value?, variadic?: boolean }
 
@@ -536,6 +542,7 @@ function ls.vm.uniqueLiteralParameter(callee, tag)
 end
 
 --- 从单实参的字面量返回重载中取得比较允许的参数类型。
+---@async
 ---@param callee? VM.Value
 ---@param argument? VM.Value
 ---@param literal VM.FlowKey
@@ -577,6 +584,7 @@ function ls.vm.comparedCallParameter(callee, argument, literal, equal, booleanTe
 end
 
 --- 获取比较补全所需的完整字面量返回集合，不受当前实参限制。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
@@ -645,6 +653,7 @@ function ls.vm.selectPackValue(pack, index)
     return values:result()
 end
 
+---@async
 ---@param source VM.SignaturePack
 ---@param target VM.SignaturePack
 ---@param strict boolean
@@ -689,6 +698,7 @@ local function packCanCast(source, target, strict, seen, depth)
     return complete or nil
 end
 
+---@async
 ---@param source VM.Signature
 ---@param target VM.Signature
 ---@param strict boolean
@@ -732,6 +742,7 @@ local function signatureList(value)
 end
 
 --- 判断源签名集合能否覆盖目标的每个签名，可选择按类型包含关系判断。
+---@async
 ---@param source VM.Signature|VM.OverloadSet
 ---@param target VM.Signature|VM.OverloadSet
 ---@param strict? boolean
@@ -841,6 +852,7 @@ function ls.vm.appendCallTail(arguments, tail)
 end
 
 --- 形成调用的规范化实参，并登记每个表值的来源节点。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -924,8 +936,9 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
     }, true
 end
 
+---@async
 ---@param signature VM.Signature
----@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
+---@param resolveGeneric? async fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@param checkExpression? VM.CheckExpression
 ---@return integer min
 ---@return integer? max
@@ -980,10 +993,11 @@ local function differentLiteral(signature, arguments, contextArgument)
     return false
 end
 
+---@async
 ---@param signature VM.Signature
 ---@param arguments VM.ValuePack
 ---@param checkExpression? VM.CheckExpression
----@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
+---@param resolveGeneric? async fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@param strict? boolean
 ---@param contextArgument? integer
 ---@param nonEmpty? table<integer, true>
@@ -1070,6 +1084,7 @@ local function matchesArguments(signature, arguments, checkExpression, resolveGe
     return true, special
 end
 
+---@async
 ---@param left VM.SignatureEntry?
 ---@param right VM.SignatureEntry?
 ---@return boolean?
@@ -1080,6 +1095,7 @@ local function isMoreExact(left, right)
     return ls.vm.isMoreSpecific(entryValue(left), entryValue(right))
 end
 
+---@async
 ---@param left VM.Signature
 ---@param right VM.Signature
 ---@param arguments VM.ValuePack
@@ -1194,10 +1210,11 @@ local function arityDistance(signature, argumentCount)
     return math.abs(count - argumentCount)
 end
 
+---@async
 ---@param signatures VM.Signature[]
 ---@param arguments VM.ValuePack
 ---@param checkExpression? VM.CheckExpression
----@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
+---@param resolveGeneric? async fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@param strict? boolean
 ---@param incompleteTail? boolean
 ---@param contextArgument? integer
@@ -1270,6 +1287,7 @@ local function selectOverloadSignatures(signatures, arguments, checkExpression, 
 end
 
 --- 按实参与原型宽窄筛选签名。
+---@async
 ---@param signatures VM.Signature[]
 ---@param arguments VM.ValuePack
 ---@return VM.Signature[]?
@@ -1320,6 +1338,7 @@ local function hasUnknownRecordField(actual, expected, seen)
 end
 
 --- 按调用实参与可确定的复合泛型形参结构筛选签名。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1329,6 +1348,7 @@ end
 ---@param strict? boolean
 ---@return VM.Signature[]?
 function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call, strict)
+    ---@async
     ---@param signature VM.Signature
     ---@param parameter VM.SignatureEntry
     ---@return VM.Value?
@@ -1341,6 +1361,7 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
         return ls.vm.evaluateType(context.vm, assert(signature.uri), constraint, nil, signature.outerBindings)
     end
 
+    ---@async
     ---@param signature VM.Signature
     ---@param parameter VM.SignatureEntry
     ---@param actual? VM.Value
@@ -1412,6 +1433,7 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
 end
 
 --- 查询调用实参对应的签名参数值。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1440,6 +1462,7 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
     ---@type VM.Signature[][]
     local groups = {}
     local failed = false
+    ---@async
     ---@param value? VM.Value
     local function collect(value)
         if not value or failed then
@@ -1577,6 +1600,7 @@ function ls.vm.mergeReturnPacks(packs)
     return merged
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1638,6 +1662,7 @@ local function evaluateCallableValue(context, uri, ast, callee, callable, call)
     return ls.vm.mergeReturnPacks(packs), true
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1680,6 +1705,7 @@ local function isIntegerLoopControl(value)
     return type(value) == 'number' and math.type(value) == 'integer'
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1702,6 +1728,7 @@ local function evaluateNumericLoopVariable(context, uri, ast, controls)
 end
 
 --- 按循环控制表达式或迭代器签名求循环变量值，不执行函数体。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1818,7 +1845,7 @@ function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
 end
 
 ---@class VM.SignatureOverloadAPI
----@field evaluateCallParameterValues fun(context: VM.Evaluation, uri: Uri, ast: LuaParser.Ast, callNode: integer, argumentIndex: integer, incompleteArgument?: integer, completionCallable?: VM.Value): VM.ValuePack?, boolean
+---@field evaluateCallParameterValues async fun(context: VM.Evaluation, uri: Uri, ast: LuaParser.Ast, callNode: integer, argumentIndex: integer, incompleteArgument?: integer, completionCallable?: VM.Value): VM.ValuePack?, boolean
 return {
     evaluateCallParameterValues = evaluateCallParameterValues,
 }

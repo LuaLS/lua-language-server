@@ -10,6 +10,7 @@ local function publish(uri, code)
     lt.assertEquals(#ast.errors, 0, code)
     vm:publish(uri, ast)
 end
+---@async
 local function expect(code, expected, checkEffects)
     publish('main', code)
     if checkEffects then
@@ -359,6 +360,7 @@ if not fetch(t, 'item') then return end
 return t.item
 ]]
     local returnRead = require 'test.vm.return-read'
+    ---@async
     local function checkRead(expected)
         local ast = vm.files.main
         local node = returnRead(ast)

@@ -103,7 +103,7 @@ end
 ---@param param Feature.Completion.Param
 ---@param action Feature.ProviderActions<CompletionItem>
 ---@param callAnchor? integer 连续输入时，旧快照中实参前的分隔符位置
-return function (param, action, callAnchor)
+return function (param, action, callAnchor) ---@async
     if param.inComment then
         return
     end
@@ -160,6 +160,7 @@ return function (param, action, callAnchor)
     while isIdentChar(param.document.text:sub(codeFinish + 1, codeFinish + 1)) do
         codeFinish = codeFinish + 1
     end
+    ---@async
     local function collect(value, fromFieldOverload, documentationByValue)
         local expanded, resolved = ls.vm.expandAliases(value)
         if not resolved then
@@ -260,6 +261,7 @@ return function (param, action, callAnchor)
         end
     end
     local sources = param.sources
+    ---@async
     local function targetValue(target)
         local graph = param.vm:getBindings(param.uri)
         local declaration = target and (graph?.definitions[target] or target)
@@ -272,12 +274,14 @@ return function (param, action, callAnchor)
         end
         return nil, false
     end
+    ---@async
     local function collectTarget(target)
         local value, complete = targetValue(target)
         if complete then
             collect(value)
         end
     end
+    ---@async
     local function collectCompared(node)
         local value, complete = ls.vm.comparedCallResults(param.vm, param.uri, node)
         if not complete then

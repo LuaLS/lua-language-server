@@ -24,6 +24,7 @@ for _, version in ipairs(runtimes) do
     lt.assertEquals(library.errors, {}, version)
     vm:publish('io', library)
 
+    ---@async
     local function check(code, ...)
         local ast = parse(code, options)
         local label = version .. ' ' .. code

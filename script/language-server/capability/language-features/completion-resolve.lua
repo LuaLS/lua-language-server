@@ -147,6 +147,7 @@ local function formatDocumentation(batch, item)
 end
 
 --- 保留 provider 自带的 data。编辑、排序和插入内容在首次响应中确定。
+---@async
 ---@param batch Completion.Batch
 ---@param item LSP.CompletionItem
 ---@param index integer

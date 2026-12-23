@@ -204,6 +204,7 @@ end
 ---@param node integer
 ---@param raw string
 ---@return string?
+---@async
 function M.description(scope, uri, node, raw)
     local lines = {}
     for line in raw:gmatch('[^\r\n]+') do
@@ -222,6 +223,7 @@ end
 ---@param uri Uri
 ---@param node integer
 ---@return string?
+---@async
 function M.typeDescription(scope, uri, node)
     local ast = scope.vm.files[uri]
     local doc = scope.documents[uri]
@@ -250,6 +252,7 @@ end
 ---@param node integer
 ---@param runs? Feature.CommentRuns
 ---@return string?
+---@async
 function M.markdown(scope, uri, node, runs)
     local raw = readComments(scope, uri, node, runs)
     if not raw or raw == '' then return nil end
@@ -263,6 +266,7 @@ end
 ---@param runs? Feature.CommentRuns
 ---@return string?
 ---@return table<string, string>?
+---@async
 function M.signature(scope, signature, withParameters, runs)
     local uri, node = signature.uri, signature.node
     if not uri or not node then return nil end
@@ -315,6 +319,7 @@ function M.classView(name, views)
 end
 
 --- 显示区分重载的字面量，其他类型由签名预览处理。
+---@async
 ---@param value? VM.Value
 ---@return string?
 function M.overloadLiteral(value)

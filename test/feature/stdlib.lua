@@ -73,6 +73,7 @@ local members = {
     ]],
 }
 
+---@async
 local function checkMembers(vm, version, index)
     local expected, actual = {}, {}
     for mask, names in pairs(members) do
@@ -106,6 +107,7 @@ local function checkMembers(vm, version, index)
     for name in pairs(actual) do assert(expected[name], version .. ' unexpected ' .. name) end
 end
 
+---@async
 local function checkReturns(vm, version, expression, ...)
     local ast = parse('local a,b,c,d=' .. expression .. ' return a,b,c,d', { version = version, jit = version == 'LuaJIT' })
     vm:publish('sample', ast)
@@ -126,6 +128,7 @@ local function checkReturns(vm, version, expression, ...)
     lt.assertEquals(slots, expected, version .. ' ' .. expression)
 end
 
+---@async
 local function checkIteration(vm, code, expected)
     local ast = parse(code)
     assert(#ast.errors == 0)
@@ -135,7 +138,7 @@ local function checkIteration(vm, code, expected)
     for id in ipairs(ast.kind) do
         if graph.loopVariables[id] then
             local value, ready = vm:evaluateDeclaration('iteration', id)
-            assert(ready)
+            assert(ready, 'iteration slot {} ({})' % { #actual + 1, ast.data[id] })
             actual[#actual+1] = ls.vm.viewValue(value)
         end
     end
@@ -151,6 +154,7 @@ local function checkIteration(vm, code, expected)
     end
 end
 
+---@async
 local function checkPatternReads(vm, text, expected)
     local ast = parse(text)
     lt.assertEquals(ast.errors, {}, text)
@@ -166,6 +170,7 @@ local function checkPatternReads(vm, text, expected)
     lt.assertEquals(actual, expected, text)
 end
 
+---@async
 local function checkPatterns(vm, version)
     checkIteration(vm, [[
 for digits in string.gmatch('12', '%d+') do end
@@ -247,7 +252,9 @@ if start then return finish, word end
 ]], { 'boolean', 'integer | nil', 'integer', 'string | nil' })
 end
 
+---@async
 local function checkSlices(vm, version, unpackName)
+    ---@async
     local function check(code, expected, variadic)
         code = code:gsub('UNPACK', unpackName)
         local ast = parse(code, { version = version, jit = version == 'LuaJIT' })
@@ -392,6 +399,7 @@ return data
     end
 end
 
+---@async
 local function checkDebugInfo(vm, version, index)
     local options = {
         S = 'source short_src what linedefined lastlinedefined',
@@ -406,6 +414,7 @@ local function checkDebugInfo(vm, version, index)
     local defaults = 'Sfnlu'
     if index >= 2 and index <= 5 then defaults = defaults .. 't' end
     if index == 4 or index == 5 then defaults = defaults .. 'r' end
+    ---@async
     local function check(args, flags, nullable, dynamic)
         local code = [[
 ---@type thread
@@ -565,7 +574,49 @@ for k, v in pairs(t) do end
 local t = { 'a', 'b' }
 for k, v in pairs(t) do end
 for i, v in ipairs(t) do end
-]], { 'integer', 'string', 'integer', 'string' })
+]], { 'integer', '"a" | "b"', 'integer', '"a" | "b"' })
+        checkIteration(vm, [[
+---@type fun<V>(state: V[], i?: integer): (integer, V)
+local step
+local list = { 'b', 2, false, 'b', -1, 0.5 }
+for i, v in step, list do end
+for i, v in ipairs({ false, false }) do end
+]], { 'integer', '"b" | 2 | false | -1 | 0.5', 'integer', 'false' })
+        checkIteration(vm, [[
+---@type string[]
+local declared = { 'a', 'b' }
+for i, v in ipairs(declared) do end
+local first = 'a'
+for i, v in ipairs({ first, 'b' }) do end
+local list = { 'a', 'b' }
+for i, v in ipairs(list) do end
+list[1] = 'c'
+for i, v in ipairs(list) do end
+]], { 'integer', 'string', 'integer', 'string', 'integer', '"a" | "b"', 'integer', 'string' })
+        checkIteration(vm, [[
+local list = { 'a', 'b' }
+for i, v in ipairs(list) do end
+table.insert(list, 'c')
+for i, v in ipairs(list) do end
+]], { 'integer', '"a" | "b"', 'integer', 'string' })
+        checkIteration(vm, [[
+---@param (readonly) values string[]
+local function inspect(values) end
+local list = { 'red', 'blue' }
+inspect(list)
+for i, v in ipairs(list) do end
+local alias = list
+table.insert(alias, 'green')
+for i, v in ipairs(list) do end
+]], { 'integer', '"red" | "blue"', 'integer', 'string' })
+        checkIteration(vm, [[
+local function visit(k)
+    local list = { 'a', 'b' }
+    for i, v in ipairs(list) do end
+    list[k] = 'c'
+    for i, v in ipairs(list) do end
+end
+]], { 'integer', '"a" | "b"', 'integer', 'string' })
         checkIteration(vm, [[
 local t = { 'a', 2, flag = true }
 for i, v in ipairs(t) do end
@@ -614,7 +665,12 @@ for k, v in pairs(t) do end
             { table.concat(names, ' | '), 'integer' })
         checkIteration(vm, 'for k, v in pairs({' .. table.concat(fields, ',') .. '}) do end',
             { 'string', 'integer' })
+        checkIteration(vm, 'for i, v in ipairs({' .. table.concat(names, ',') .. ',"k1"}) do end',
+            { 'integer', table.concat(names, ' | ') })
+        checkIteration(vm, 'for i, v in ipairs({' .. table.concat(names, ',') .. ',"k33"}) do end',
+            { 'integer', 'string' })
     end
+    ---@async
     local function check(expression, ...)
         checkReturns(vm, version, expression, ...)
     end
@@ -834,6 +890,7 @@ do
     local vm = scope.vm
     vm:flushPublications()
     local sample = scope.uri / 'sample.lua'
+    ---@async
     local function checkJit(code, expected)
         local ast = parse(code, { version = 'LuaJIT', jit = true })
         lt.assertEquals(ast.errors, {}, code)

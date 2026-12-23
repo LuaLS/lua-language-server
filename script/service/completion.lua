@@ -3,6 +3,7 @@ local metadata = require 'feature.completion.metadata'
 local view = require 'scope.completion-view'
 local M = {}
 
+---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param items CompletionItem[]

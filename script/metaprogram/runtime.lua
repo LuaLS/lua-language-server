@@ -138,6 +138,7 @@ function M.run(vm, entry, uri, input, setup)
 end
 
 --- 将 Custom Alias 各段作为独立入口执行。
+---@async
 ---@param vm VM
 ---@param source Uri
 ---@param id integer

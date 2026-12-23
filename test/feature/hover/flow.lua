@@ -338,6 +338,7 @@ local function f(x)
     if <?flag?> then use(x) end
 end
 ]], function (marks, uri)
+    ---@async
     local function hover(index)
         return assert(ls.feature.hover(uri, marks['?'][index][1])).items[1]
     end
@@ -400,6 +401,7 @@ local function f(mt)
     use(<?mt?>)
 end
 ]], function (marks, uri, scope)
+    ---@async
     local function hover(index)
         return assert(ls.feature.hover(uri, marks['?'][index][1])).items[1]
     end

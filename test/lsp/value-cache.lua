@@ -94,6 +94,7 @@ root.uriSet[other.uri] = true
 other:setServerText("local result = require 'edit'\nreturn result")
 assert(scope:awaitSnapshot(other.uri))
 loadSource('local v = 1\n')
+---@async
 local function imported()
     local value, complete = vm:getMainReturn(other.uri)
     assert(complete)

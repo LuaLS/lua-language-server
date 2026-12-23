@@ -26,6 +26,7 @@ local function publish(vm, uri, source)
     return ast
 end
 
+---@async
 local function check(vm, uri, ast, expected)
     local values = {}
     for node, kind in ipairs(ast.kind) do
@@ -99,6 +100,7 @@ A = make()
 B = make()
 ]])
     local ast = publish(vm, 'read', 'return A.resident, B.resident, A.pet')
+    ---@async
     local function expect(first)
         check(vm, 'read', ast, { first, 'Animal', 'Animal' })
     end

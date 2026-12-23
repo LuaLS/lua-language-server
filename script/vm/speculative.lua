@@ -73,6 +73,7 @@ local function contains(value, target)
 end
 
 --- 普通成员访问和调用沿用联合中已知的非空类型。
+---@async
 ---@param value? VM.Value
 ---@return VM.Value?
 function ls.vm.accessValue(value)
@@ -89,6 +90,7 @@ function ls.vm.accessValue(value)
 end
 
 --- 在声明保留推测空值时，合并读点可达的明确空值写入。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -128,6 +130,7 @@ for name in pairs(ls.vm.basicTypeNames()) do
     end
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param receiver VM.Value
@@ -149,6 +152,7 @@ end
 
 local maxMethodWrites = 32
 
+---@async
 ---@param vm VM
 ---@param source Uri
 ---@param target integer
@@ -172,6 +176,7 @@ end
 ---@type VM.ClassFieldOptions
 local publicMethods = { viewWrites = 'all', hideNonPublic = true }
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param candidate VM.Type
@@ -187,6 +192,7 @@ local function providesPublicMethods(vm, uri, candidate, methods)
     return true
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param source Uri
@@ -221,6 +227,7 @@ local function lookupMethod(vm, key)
     return { key = key, writes = writes, count = count or math.huge }
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param methods VM.ReceiverMethods
@@ -258,6 +265,7 @@ local function findReceiverClass(vm, uri, methods)
     return result
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param methods VM.ReceiverMethods
@@ -278,6 +286,7 @@ local function userReceiver(vm, uri, methods)
 end
 
 --- 先检查可见基础类型，再根据所用方法推测唯一的用户类。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param method VM.ReceiverMethods

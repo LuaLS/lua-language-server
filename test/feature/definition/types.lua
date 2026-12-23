@@ -174,6 +174,7 @@ function prototype.nested.<!run!>() end
 ]], '!')
     local file <close> = ls.file.setServerText(source, text)
     assert(scope:awaitSnapshot(source))
+    ---@async
     local function check(expected)
         local results = ls.feature.definition(uri, marks['?'][1][1])
         lt.assertEquals(#results, expected and 1 or 0)
@@ -461,6 +462,7 @@ return instance.<?value?>
 ]], '!')
     local file <close> = ls.file.setServerText(source, text)
     assert(scope:awaitSnapshot(source))
+    ---@async
     local function check(expected)
         local results = ls.feature.definition(uri, marks['?'][1][1])
         lt.assertEquals(#results, expected and 1 or 0)
@@ -1360,6 +1362,7 @@ print(<?value?>)
     local text, sourceMarks = test.catch('---@alias ExternalRecord <!{}!>\n', '!')
     local file <close> = ls.file.setServerText(source, text)
     assert(scope:awaitSnapshot(source))
+    ---@async
     local function check(expected)
         local results = ls.feature.definition(uri, marks['?'][1][1])
         local byUri = {}

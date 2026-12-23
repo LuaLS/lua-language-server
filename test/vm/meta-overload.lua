@@ -9,6 +9,7 @@ local function publish(uri, code)
     return ast
 end
 
+---@async
 local function valueOf(expression)
     local ast = publish('main.lua', 'return ' .. expression)
     local value, complete = vm:evaluate('main.lua', returnRead(ast))
@@ -16,10 +17,12 @@ local function valueOf(expression)
     return value
 end
 
+---@async
 local function expect(expression, expected)
     lt.assertEquals(ls.vm.viewValue(valueOf(expression)), expected, expression)
 end
 
+---@async
 local function overloads(expression, count)
     local value = valueOf(expression)
     lt.assertEquals(ls.vm.isOverloadSet(value), true, expression)

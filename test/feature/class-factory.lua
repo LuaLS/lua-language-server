@@ -52,6 +52,9 @@ return M
         lt.assertEquals(refs[1].uri, name == 'tag' and factory or source)
     end
     ---@async
+    ---@param path Uri
+    ---@param offset integer
+    ---@return table<string, true>
     local function completions(path, offset)
         local names = {}
         for _, item in ipairs(ls.feature.completion(path, offset)) do

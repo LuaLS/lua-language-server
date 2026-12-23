@@ -3,6 +3,7 @@ local guide = require 'parser.guide'
 local builtinVersion = require 'feature.diagnostic.builtin-version'
 local globalScope = require 'feature.diagnostic.global-scope'
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph

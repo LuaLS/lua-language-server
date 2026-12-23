@@ -26,6 +26,7 @@ local binaryOperators = {
     end,
 }
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -76,6 +77,7 @@ local function numeric(name)
     return name == 'integer' or name == 'float' or name == 'number'
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param operator string
@@ -175,6 +177,7 @@ local function operate(context, uri, operator, left, right, unary)
 end
 
 --- 求值括号及一元、二元表达式。
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast

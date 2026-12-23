@@ -3,6 +3,7 @@ local classField = require 'vm.class-field'
 ---@class VM
 local VM = Class 'VM'
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param receiver integer
@@ -29,6 +30,7 @@ local function resolve(context, uri, receiver)
     return nil, false
 end
 
+---@async
 ---@param vm VM
 ---@param actual? VM.Type
 ---@param target VM.TypeDeclaration
@@ -49,6 +51,7 @@ local function belongs(vm, actual, target, derived)
     return false
 end
 
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param receiver integer
@@ -67,6 +70,7 @@ local function visible(context, uri, receiver, key, writing)
                 viewWrites = 'methods',
                 writing = writing,
                 prototype = actual.prototype,
+                ---@async
                 canAccess = function (owner, source, permission)
                     if source == uri and permission:find('package', 1, true) then
                         return true
@@ -102,6 +106,7 @@ local function visible(context, uri, receiver, key, writing)
 end
 
 --- 根据接收者、方法归属和实际成员的声明来源检查读写与补全权限。
+---@async
 ---@param uri Uri
 ---@param receiver integer
 ---@param key string

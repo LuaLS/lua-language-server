@@ -272,6 +272,7 @@ function M.fieldCalls(field, state, comparisons, nonNilOnly)
     return calls
 end
 
+---@async
 ---@param value? VM.Value
 ---@param literal VM.FlowKey
 ---@param equal boolean
@@ -321,6 +322,7 @@ end
 M.filter = filterComparison
 
 --- 按读点仍有效的字面量比较限制收窄类型。
+---@async
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param value? VM.Value
@@ -362,6 +364,7 @@ function ls.vm.narrowComparisons(graph, nodeId, value)
 end
 
 --- 按读点仍有效的字段比较与字段真值事实筛选联合成员。
+---@async
 ---@param vm VM
 ---@param graph VM.Graph
 ---@param nodeId integer
@@ -388,6 +391,7 @@ function ls.vm.narrowFieldComparisons(vm, graph, nodeId, value)
     else
         list[1] = expanded
     end
+    ---@async
     ---@param member VM.Value
     ---@param key VM.FlowKey
     ---@return VM.Value? fieldValue

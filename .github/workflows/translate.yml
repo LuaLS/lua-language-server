@@ -7,15 +7,24 @@ on:
     types: [opened]
 
 permissions:
+  contents: read
   issues: write
   pull-requests: write
 
 jobs:
   translate:
+    if: github.event.sender.type == 'User'
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
-      - uses: dromara/issues-translate-action@v2.8
+      - uses: actions/checkout@v4
         with:
-          BOT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IS_MODIFY_TITLE: false
-          CUSTOM_BOT_NOTE: Sumneko Lua translate bot
+          persist-credentials: false
+          sparse-checkout: .github/scripts/translate.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Translate with DeepSeek
+        run: node .github/scripts/translate.mjs
+        env:
+          DEEPSEEK_CHAT_TOKEN: ${{ secrets.DEEPSEEK_CHAT_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}

@@ -134,6 +134,6 @@ Software that the language server (or the development of it) uses:
 * [json.lua](https://github.com/actboy168/json.lua)
 * [yyjson](https://github.com/ibireme/yyjson)
 * [EmmyLuaCodeStyle](https://github.com/CppCXY/EmmyLuaCodeStyle)
-* [Issues Translator](https://github.com/dromara/issues-translate-action) for GitHub issues and comments
+* [DeepSeek API](https://api-docs.deepseek.com/) for translating GitHub issues and comments
 * [DeepSeek Code Review](https://github.com/hustcer/deepseek-review) for pull requests
 * [inspect.lua](https://github.com/kikito/inspect.lua)

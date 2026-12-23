@@ -65,11 +65,48 @@ async function translate(source) {
     return fail('Missing translation in DeepSeek response')
 }
 
+async function githubGraphQL(query, variables) {
+    const response = await post('GitHub', 'https://api.github.com/graphql', process.env.GITHUB_TOKEN, { query, variables })
+    if (!response) return
+    try {
+        const { data, errors } = await response.json()
+        if (errors?.length || !data) return fail('GitHub GraphQL request failed')
+        return data
+    } catch {
+        return fail('Invalid GitHub GraphQL response')
+    }
+}
+
+async function replyToDiscussion(discussion, comment, body) {
+    const input = { discussionId: discussion.node_id, body }
+    if (comment) {
+        const data = await githubGraphQL(`
+            query($id: ID!) {
+                node(id: $id) {
+                    ... on DiscussionComment { id replyTo { id } }
+                }
+            }
+        `, { id: comment.node_id })
+        if (!data) return
+        if (!data.node?.id) return fail('Discussion comment unavailable')
+        input.replyToId = data.node.replyTo?.id ?? data.node.id
+    }
+    const data = await githubGraphQL(`
+        mutation($input: AddDiscussionCommentInput!) {
+            addDiscussionComment(input: $input) { comment { id } }
+        }
+    `, { input })
+    if (!data) return
+    if (!data.addDiscussionComment?.comment?.id) return fail('GitHub did not create the discussion comment')
+    console.log('Posted English translation')
+}
+
 async function main() {
-    const { issue, comment, sender } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
-    const item = comment ?? issue
+    const { issue, discussion, comment, sender } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
+    const topic = discussion ?? issue
+    const item = comment ?? topic
     if (sender.type !== 'User' || item.user.type !== 'User') return
-    const source = (comment ? comment.body : [issue.title, issue.body].filter(Boolean).join('\n\n')).trim()
+    const source = (comment ? comment.body : [topic.title, topic.body].filter(Boolean).join('\n\n')).trim()
     if (source.length > maxInputLength) return console.log('Skipped: input too long')
     if (/⟦\d+⟧/.test(source)) return console.log('Skipped: reserved placeholder in input')
 
@@ -93,8 +130,10 @@ async function main() {
         return fail('Translation introduced unexpected Markdown or a mention')
     }
     const text = result.replace(/⟦(\d+)⟧/g, (_, index) => protectedParts[index])
-    const url = 'https://api.github.com/repos/' + process.env.GITHUB_REPOSITORY + '/issues/' + issue.number + '/comments'
     const body = '**Sumneko Lua translate bot** · [Original](' + item.html_url + ')\n\n' + text
+    if (discussion) return replyToDiscussion(discussion, comment, body)
+
+    const url = 'https://api.github.com/repos/' + process.env.GITHUB_REPOSITORY + '/issues/' + issue.number + '/comments'
     const response = await post('GitHub', url, process.env.GITHUB_TOKEN, { body })
     if (response) console.log('Posted English translation')
 }

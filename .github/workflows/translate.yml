@@ -1,6 +1,10 @@
 name: issue-translator
 
 on:
+  discussion:
+    types: [created]
+  discussion_comment:
+    types: [created]
   issue_comment:
     types: [created]
   issues:
@@ -8,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  discussions: write
   issues: write
   pull-requests: write
 

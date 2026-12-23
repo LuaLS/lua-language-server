@@ -113,6 +113,7 @@
 - [x] [未闭合调用与重载说明](../../openspec/specs/snapshot-hover/spec.md#scenario-未闭合调用的逗号后请求参数提示)。[签名回归](../../test/feature/partial-signature.lua)核对隐式接收者、实参数量、多行调用、符号链接和参数说明。[stdio 回归](../../test/lsp/stdio-restoration.mjs)核对声明编辑后活动签名和高亮。
 - [x] [合并类的函数列表与延迟详情](../../openspec/specs/snapshot-hover/spec.md#scenario-合并类的函数列表与延迟详情)。[VM 回归](../../test/vm/cache.lua)比较逐字段查询与批量索引，覆盖局部遮蔽、继承及写入撤回。[协议回归](../../test/lsp/completion.lua)核对片段、跨快照详情与声明移除。 新增同文件初始化前后、全局重赋值、继承同名字段和调用片段开关的回归。保留全量成员缓存，见 [DM44 对照](../skills/luals-server-dev/references/facts/view.md)。
 - [x] [事件重载的补全去重](../../openspec/specs/snapshot-hover/spec.md#scenario-事件重载仅字面量不同)。覆盖形参名显示开关、三种片段模式、不同参数列表和事件字面量补全。
+- [x] [元编程生成的实例方法](../skills/luals-server-dev/references/facts/view.md#元编程生成的实例方法2026-12-23)。验证函数别名的点号和冒号补全、调用片段、延迟详情及类后备实例的字段隔离。
 - [x] [切换补全候选](../../openspec/specs/snapshot-hover/spec.md#scenario-在同一列表内切换候选)时跨快照重查成员、局部名和全局函数。核对空闲发布后选回原项、声明撤回和编辑范围。
 - [x] [全局名首批补全详情](../../openspec/specs/snapshot-hover/spec.md#scenario-客户端在输入全局名时沿用第一批候选)。覆盖快照在列表生成前、继续输入前和继续输入后发布，以及声明更新、撤回和文件关闭。
 - [x] [类字段预览中的透明别名](../skills/luals-server-dev/references/facts/view.md#类字段预览中的透明别名2026-12-21)。DM44 悬浮、逐级展开和补全详情均显示 `Ability`、`AES`、`Config`。核对未解析模块、普通别名和递归记录。

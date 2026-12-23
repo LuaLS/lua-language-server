@@ -1,5 +1,30 @@
 ---@diagnostic disable: await-in-sync
 
+TEST_FRAME([=[
+---@alias Log fun(self: table, msg: string)
+---@alias Level string
+--[[@@@ alias(transparent) Logger
+    return lua.table { log = lua.type('Log'), level = lua.type('Level') }
+]]
+---@type Logger
+local logger
+logger:<??>log('hello')
+logger.<??>log(logger, 'hello')
+]=], function (marks, uri)
+    local function entries(index)
+        local result = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][index][1])) do
+            if item.filterText == 'log' then
+                lt.assertEquals(item.detail, 'function (self: table, msg: string)')
+            end
+            result[item.label] = item.insertText or item.label
+        end
+        return result
+    end
+    lt.assertEquals(entries(1), { ['log(msg)'] = 'log(${1:msg})' })
+    lt.assertEquals(entries(2), { ['log(self, msg)'] = 'log(${1:self}, ${2:msg})', level = 'level' })
+end, { ['Lua.completion.callSnippet'] = 'Replace', ['Lua.completion.showParams'] = true })
+
 for _, show in ipairs { true, false } do
     TEST_FRAME([[
 local t = {}

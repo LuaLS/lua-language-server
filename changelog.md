@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* `FIX` Fixed missing method completions for function aliases and missing instance fields in hovers.
+
 ## 4.0.1 (Preview)
 `2026-12-22`
 

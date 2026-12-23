@@ -3,6 +3,14 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 元编程生成的实例方法（2026-12-23）
+
+- 断言：函数别名字段参与方法补全，冒号片段省略接收者。带类后备的实例悬浮保留类名，按实例合并具名字段和公开成员。
+- 证据：`test/feature/completion-vm.lua`、`test/feature/hover.lua`。使用 [Discussion 3522](https://github.com/LuaLS/lua-language-server/discussions/3522) 的日志等级场景，经 stdio LSP 验证，两个实例分别提供四个和两个方法。补全详情和参数提示都保留变参。
+- 反例：空列表和仅知数组类型的等级参数不会产生具体方法。实例的同名字段不改变类声明，也不能让私有字段出现在预览中。
+- 代码：`script/feature/completion/metadata.lua`、`script/feature/hover/providers.lua`、`script/vm/class-field.lua`、`script/vm/field.lua`。
+- 状态：成立。
+
 ## 追加数组的声明与读点（2026-12-22）
 
 - 断言：未注解的局部空表在声明处预览整个构造过程，读取只合并可达的追加点。记录中未知的成员显示为 `any`，位置型表保留元组下标。

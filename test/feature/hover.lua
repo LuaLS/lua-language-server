@@ -1,5 +1,31 @@
 ---@diagnostic disable: await-in-sync
 
+TEST_FRAME([=[
+---@class Logger
+---@field levels string[]
+---@field tag string
+---@field private secret boolean
+---@alias Log fun(self: Logger, msg: string)
+--[[@@@ alias(transparent) LoggerOf<K>
+    local fields = { [K:literal()] = lua.type('Log'), tag = lua.type('integer'), secret = lua.type('boolean') }
+    return lua.table(fields):fallback(lua.type('Logger'))
+]]
+---@type LoggerOf<'info'>
+local <?a?>
+---@type LoggerOf<'warn'>
+local <?b?>
+---@type Logger
+local <?base?>
+]=], function (marks, uri)
+    local function labels(index)
+        local items = assert(ls.feature.hover(uri, marks['?'][index][1])).items
+        return { items[1].label, items[2].label }
+    end
+    lt.assertEquals(labels(1), { 'local a: Logger', '(class) Logger {\n    info: Log,\n    levels: string[],\n    tag: integer,\n}' })
+    lt.assertEquals(labels(2), { 'local b: Logger', '(class) Logger {\n    levels: string[],\n    tag: integer,\n    warn: Log,\n}' })
+    lt.assertEquals(labels(3), { 'local base: Logger', '(class) Logger {\n    levels: string[],\n    tag: string,\n}' })
+end)
+
 TEST_FRAME([[
 --!include print
 --!include setmetatable

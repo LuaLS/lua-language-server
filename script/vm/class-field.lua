@@ -1222,14 +1222,30 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
     return nil, false, unresolvedBase and 'unknown' or 'missing'
 end
 
+---@param instance? VM.Type
+---@return table<string, VM.RecordField>?
+local function instanceOverrides(instance)
+    local fields = instance?.original?.fields
+    if not fields or #fields == 0 then return nil end
+    local own = {}
+    for _, field in ipairs(fields) do
+        if type(field.name) == 'string' then own[field.name] = field end
+    end
+    for _, field in ipairs(instance.fields or {}) do
+        if own[field.name] then own[field.name] = field end
+    end
+    return own
+end
+
 ---@param context VM.Evaluation
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
 ---@param includeWrites? VM.ClassViewWrites
 ---@param classBinding? 'local'|'global'
 ---@param hideNonPublic? boolean
+---@param instance? VM.Type
 ---@return { name: string, value?: VM.Value, view?: string }[]?
-local function getClassFieldValues(context, classes, arguments, includeWrites, classBinding, hideNonPublic)
+local function getClassFieldValues(context, classes, arguments, includeWrites, classBinding, hideNonPublic, instance)
     local vm = context.vm
     local inheritedView = classBinding == 'global'
     if classBinding == 'local' then
@@ -1253,7 +1269,12 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
         return nil
     end
     local views = {}
+    local own = instanceOverrides(instance)
     for _, name in ipairs(names) do
+        local override
+        if own then
+            override, own[name] = own[name], nil
+        end
         local privateField = false
         for _, target in ipairs(inheritedView and {} or withFactoryFields(vm, classes)) do
             local ast = vm.files[target.uri]
@@ -1291,6 +1312,9 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
         if hidden or includeWrites and status == 'missing' then
             goto NEXT_CLASS_FIELD_VIEW
         end
+        if override then
+            value, complete = override.value, true
+        end
         -- 已定位到的实例成员即使暂时无法求值，也不应丢掉其余可见成员。
         if not complete and includeWrites ~= 'global-and-methods'
         and not (includeWrites == 'all' and status == 'found') then
@@ -1298,6 +1322,11 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
         end
         views[#views+1] = { name = name, value = value, view = not complete and 'any' or nil }
         ::NEXT_CLASS_FIELD_VIEW::
+    end
+    if own then
+        for name, field in pairs(own) do
+            views[#views+1] = { name = name, value = field.value }
+        end
     end
     return views
 end

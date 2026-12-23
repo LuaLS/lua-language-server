@@ -314,6 +314,12 @@ local function getFieldCompletionMetadata(fields, vm)
         if field.value ~= nil then
             local value = ls.vm.displayValue(field.value)
             if #fields > 1 then value = resolveFunction(vm, value) end
+            if ls.vm.asType(value)?.aliases then
+                local expanded, complete = ls.vm.expandAliases(value)
+                if complete and ls.vm.isFunctionSignature(expanded) then
+                    value = expanded
+                end
+            end
             values[#values+1] = value
             if ls.vm.isSignature(value) then
                 addSignature(value)

@@ -404,7 +404,12 @@ local function pushClassView(items, param, value, instance, title)
         if not instance then items[#items+1] = { label = '(class) ' .. name } end
         return
     end
-    local fields = vm:getClassFieldValues(classes, abstract?.arguments, instance and 'all' or nil, nil, instance)
+    local fields
+    if instance then
+        fields = vm:getInstanceFieldValues(abstract)
+    else
+        fields = vm:getClassFieldValues(classes, abstract.arguments)
+    end
     appendClass(items, param.preview, name, fields or {})
 end
 

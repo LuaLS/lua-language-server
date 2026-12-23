@@ -3381,6 +3381,14 @@ function M:getClassFieldValues(classes, arguments, includeWrites, classBinding, 
     return self:withEvaluation(getClassFieldValues, classes, arguments, includeWrites, classBinding, hideNonPublic)
 end
 
+--- 取得实例自身的具名字段与类提供的公开成员。
+---@param instance VM.Type
+---@return { name: string, value?: VM.Value, view?: string }[]?
+function M:getInstanceFieldValues(instance)
+    if not instance.classes then return nil end
+    return self:withEvaluation(getClassFieldValues, instance.classes, instance.arguments, 'all', nil, true, instance)
+end
+
 --- 查询类实例的具名字段与展示，供悬浮使用；无法完整枚举时返回 nil。
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack

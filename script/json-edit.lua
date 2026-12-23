@@ -108,6 +108,7 @@ local function get_word()
     return string_match(statusBuf, "^[^ \t\r\n%]},]*", statusPos)
 end
 
+---@return true? # Whether a comment was consumed.
 local function skip_comment(b)
     if b ~= 47 --[[ '/' ]] then
         return
@@ -457,6 +458,7 @@ local function query(ast, path)
     return query_(ast, split_path(path), 1)
 end
 
+---@return integer? position
 local function del_first_empty_line(str)
     local pos = str:match("()[ \t]*$")
     if pos then
@@ -467,6 +469,7 @@ local function del_first_empty_line(str)
     end
 end
 
+---@return integer? position
 local function del_last_empty_line(str)
     local pos = str:match("^[ \t]*()")
     if pos then

@@ -91,7 +91,7 @@ function vm.bindDocs(source)
 end
 
 ---@param source parser.object | vm.variable
----@param key string|vm.global|vm.ANY|vm.ANYDOC
+---@param key string|number|boolean|vm.global|vm.ANY|vm.ANYDOC
 ---@param pushResult fun(res: parser.object, markDoc?: boolean)
 local function searchFieldByLocalID(source, key, pushResult)
     local fields
@@ -159,7 +159,7 @@ end
 
 ---@param suri uri
 ---@param source parser.object
----@param key string|vm.global|vm.ANY|vm.ANYDOC
+---@param key string|number|boolean|vm.global|vm.ANY|vm.ANYDOC
 ---@param pushResult fun(res: parser.object, markDoc?: boolean)
 local function searchFieldByGlobalID(suri, source, key, pushResult)
     local node = vm.getGlobalNode(source)
@@ -168,13 +168,12 @@ local function searchFieldByGlobalID(suri, source, key, pushResult)
     end
     if node.cate == 'variable' then
         if key ~= vm.ANY and key ~= vm.ANYDOC then
-            if type(key) ~= 'string' then
-                return
-            end
-            local globalVar = vm.getGlobal('variable', node.name, key)
-            if globalVar then
-                for _, set in ipairs(globalVar:getSets(suri)) do
-                    pushResult(set)
+            if type(key) == 'string' or type(key) == 'number' or type(key) == 'boolean' then
+                local globalVar = vm.getGlobal('variable', node.name, key)
+                if globalVar then
+                    for _, set in ipairs(globalVar:getSets(suri)) do
+                        pushResult(set)
+                    end
                 end
             end
         else
@@ -402,7 +401,8 @@ searchFieldSwitch = util.switch()
     : case 'table'
     : call(function (_suri, source, key, pushResult)
         if type(key) == 'string'
-        or type(key) == 'number' then
+        or type(key) == 'number'
+        or type(key) == 'boolean' then
             searchLiteralFieldFromTable(source, key, pushResult)
         elseif key == vm.ANY then
             for _, field in ipairs(source) do
@@ -536,13 +536,12 @@ searchFieldSwitch = util.switch()
     : call(function (suri, node, key, pushResult)
         if node.cate == 'variable' then
             if key ~= vm.ANY and key ~= vm.ANYDOC then
-                if type(key) ~= 'string' then
-                    return
-                end
-                local globalVar = vm.getGlobal('variable', node.name, key)
-                if globalVar then
-                    for _, set in ipairs(globalVar:getSets(suri)) do
-                        pushResult(set)
+                if type(key) == 'string' or type(key) == 'number' or type(key) == 'boolean' then
+                    local globalVar = vm.getGlobal('variable', node.name, key)
+                    if globalVar then
+                        for _, set in ipairs(globalVar:getSets(suri)) do
+                            pushResult(set)
+                        end
                     end
                 end
             else
@@ -991,7 +990,7 @@ function vm.bindAs(source)
 end
 
 ---@param source parser.object | vm.variable
----@param key string|vm.global|vm.ANY|vm.ANYDOC
+---@param key string|number|boolean|vm.global|vm.ANY|vm.ANYDOC
 ---@return parser.object[] docedResults
 ---@return parser.object[] commonResults
 function vm.getNodesOfParentNode(source, key)
@@ -1052,7 +1051,7 @@ end
 
 -- 遍历所有字段（按照优先级）
 ---@param source parser.object | vm.variable
----@param key string|vm.global|vm.ANY|vm.ANYDOC
+---@param key string|number|boolean|vm.global|vm.ANY|vm.ANYDOC
 ---@param pushResult fun(source: parser.object)
 function vm.compileByParentNode(source, key, pushResult)
     local docedResults, commonResults = vm.getNodesOfParentNode(source, key)
@@ -1071,7 +1070,7 @@ end
 
 -- 遍历所有字段（无视优先级）
 ---@param source parser.object | vm.variable
----@param key string|vm.global|vm.ANY|vm.ANYDOC
+---@param key string|number|boolean|vm.global|vm.ANY|vm.ANYDOC
 ---@param pushResult fun(source: parser.object)
 function vm.compileByParentNodeAll(source, key, pushResult)
     local docedResults, commonResults = vm.getNodesOfParentNode(source, key)
@@ -1114,7 +1113,7 @@ function vm.selectNode(list, index)
         return vm.compileNode(list), exp
     end
 
-    ---@type vm.node?
+    ---@type vm.node
     local result
     if exp.type == 'call' then
         result = getReturn(exp.node, index, exp.args)
@@ -1341,8 +1340,8 @@ function vm.compileCallArg(arg, call, index)
 end
 
 ---@class parser.object
----@field package _iterator? table
----@field package _iterArgs? table
+---@field package _iterator? parser.partial
+---@field package _iterArgs? [parser.partial, parser.partial]
 ---@field package _iterVars? table<parser.object, vm.node>
 
 ---@param source parser.object
@@ -1355,30 +1354,34 @@ local function compileForVars(source, target)
     --  for k, v in pairs(t) do
     --> for k, v in iterator, status, initValue do
     --> local k, v = iterator(status, initValue)
-    if not source._iterator then
-        source._iterator = {
+    local iterator = source._iterator
+    local arguments = source._iterArgs
+    if not iterator or not arguments then
+        iterator = {
             type = 'dummyfunc',
             parent = source,
         }
-        source._iterArgs = {{},{}}
+        arguments = {{},{}}
+        source._iterator = iterator
+        source._iterArgs = arguments
         source._iterVars = {}
     end
     -- iterator
-    if not vm.getNode(source._iterator) then
-        selectNode(source._iterator,    source.exps, 1)
+    if not vm.getNode(iterator) then
+        selectNode(iterator, source.exps, 1)
     end
     -- status
-    if not vm.getNode(source._iterArgs[1]) then
-        selectNode(source._iterArgs[1], source.exps, 2)
+    if not vm.getNode(arguments[1]) then
+        selectNode(arguments[1], source.exps, 2)
     end
     -- initValue
-    if not vm.getNode(source._iterArgs[2]) then
-        selectNode(source._iterArgs[2], source.exps, 3)
+    if not vm.getNode(arguments[2]) then
+        selectNode(arguments[2], source.exps, 3)
     end
     if source.keys then
         for i, loc in ipairs(source.keys) do
             if loc == target then
-                local node = getReturn(source._iterator, i, source._iterArgs)
+                local node = getReturn(iterator, i, arguments)
                 node:removeOptional()
                 vm.setNode(loc, node)
                 return true
@@ -1390,6 +1393,7 @@ end
 
 ---@param func parser.object
 ---@param source parser.object
+---@return true? # 是否找到可用的参数类型。
 local function compileFunctionParam(func, source)
     local aindex
     for index, arg in ipairs(func.args) do
@@ -1832,6 +1836,7 @@ local function bindReturnOfFunction(source, mfunc, index, args)
                             if genericMap and mfunc.bindDocs then
                                 for _, doc in ipairs(mfunc.bindDocs) do
                                     if doc.type == 'doc.return' then
+                                        ---@cast doc parser.doc.return
                                         for _, rtn in ipairs(doc.returns) do
                                             if rtn.returnIndex == index then
                                                 -- Only clone if the return type only references class-level generics
@@ -2048,7 +2053,7 @@ local compilerSwitch = util.switch()
         if vm.bindDocs(source) then
             return
         end
-        ---@type (string|vm.node)?
+        ---@type (string|number|boolean|vm.node)?
         local key = guide.getKeyName(source)
         if key == nil and source.index then
             key = vm.compileNode(source.index)
@@ -2073,7 +2078,7 @@ local compilerSwitch = util.switch()
                 end
             end
         else
-            ---@cast key string
+            ---@cast key -vm.node
             vm.compileByParentNode(source.node, key, function (src)
                 setNodeCheckSafe(source, vm.compileNode(src))
                 if src == source and source.value and source.value.type ~= 'nil' then

@@ -14,6 +14,7 @@ end)
 
 -- Compare two lists of declarations
 local equal_lists = typed("array, array -> boolean", function (l1, l2)
+    ---@cast equal_declarations -nil
     if #l1 ~= #l2 then
         return false
     end
@@ -30,6 +31,7 @@ equal_declarations = function (t1, t2)
     if type(t1) == "string" or type(t2) == "nil" then
         return t1 == t2
     end
+    ---@cast t1 -nil
     if not equal_declarations(t1.type, t2.type) then
         return false
     end
@@ -114,6 +116,8 @@ local convert_value = typed("TypeList, table -> CType?, string?", function (lst,
         end
     end
 
+    ---@cast ret_pointer -nil
+    ---@cast get_type -nil
     local typ, err = get_type(lst, src, ret_pointer)
     if not typ then
         return nil, err
@@ -126,6 +130,7 @@ local convert_value = typed("TypeList, table -> CType?, string?", function (lst,
     }), nil
 end)
 
+---@return true?
 local function convert_fields(field_src, fields)
     if field_src.ids then
         for _, id in ipairs(field_src.ids) do
@@ -146,6 +151,9 @@ local function convert_fields(field_src, fields)
 end
 
 -- Interpret field data from `field_src` and add it to `fields`.
+---@param field_src table
+---@return true? success
+---@return string? err
 local function add_to_fields(lst, field_src, fields)
     if type(field_src) == "table" and not field_src.ids then
         assert(field_src.type.type == "union")
@@ -282,6 +290,7 @@ local function binop(val, fn)
     end
 end
 
+---@param val string|table
 calculate = function (val)
     if type(val) == "string" then
         return tonumber(val)
@@ -351,6 +360,7 @@ local qualifiers = {
     ["register"] = true,
 }
 
+---@param ret_pointer string[]
 get_type = function (lst, spec, ret_pointer)
     local tarr = {}
     if type(spec.type) == "string" then
@@ -436,6 +446,7 @@ local register_decl_item = function (lst, id, spec)
         return false, name
     end
     assert(name)
+    ---@cast ret_pointer -nil
     local ret_type, err = get_type(lst, spec, ret_pointer)
     if not ret_type then
         return false, err
@@ -500,6 +511,7 @@ local register_typedef_item = typed("TypeList, table, table -> boolean, string?"
     if not ok then
         return false, name or "failed"
     end
+    ---@cast ret_pointer -nil
     local def, err = get_type(lst, spec, ret_pointer)
     if not def then
         return false, err or "failed"
@@ -533,6 +545,9 @@ local function register_enum(lst, item)
     return get_enum(lst, item.spec)
 end
 
+---@generic T
+---@param array T[]
+---@return table<T, true?>
 local function to_set(array)
     local set = {}
     for _, v in ipairs(array) do
@@ -545,6 +560,7 @@ ctypes.register_types = typed("{Decl} -> TypeList?, string?", function (parsed)
     local lst = typed.table("TypeList", {})
     for _, item in ipairs(parsed) do
         typed.check(item.spec, "table")
+        ---@type table<string|table, true?>
         local spec_set = to_set(item.spec)
         if spec_set.extern and item.ids then
             local ok, err = register_decls(lst, item.ids, item.spec)

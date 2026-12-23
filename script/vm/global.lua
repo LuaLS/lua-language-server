@@ -29,6 +29,38 @@ mt.__index = mt
 mt.type = 'global'
 mt.name = ''
 
+---@param name string
+---@param key string|number|boolean
+---@return string
+function vm.getGlobalFieldID(name, key)
+    local field
+    if type(key) == 'string' then
+        field = key:gsub('%z', '\0\0')
+    elseif type(key) == 'number' then
+        local integer = math.tointeger(key)
+        field = '\0n' .. (integer and tostring(integer) or ('%a'):format(key))
+    else
+        field = '\0b' .. tostring(key)
+    end
+    return name .. vm.ID_SPLITE .. field
+end
+
+local function decodeFieldID(field)
+    if field:sub(1, 2) == '\0n' then
+        return tostring(tonumber(field:sub(3)))
+    end
+    if field:sub(1, 2) == '\0b' then
+        return field:sub(3)
+    end
+    return (field:gsub('\0\0', '\0'))
+end
+
+local function decodeFieldPath(path, separator)
+    return (path:gsub(vm.ID_SPLITE .. '([^' .. vm.ID_SPLITE .. ']*)', function (field)
+        return separator .. decodeFieldID(field)
+    end))
+end
+
 ---@param uri    uri
 ---@param source parser.object
 function mt:addSet(uri, source)
@@ -108,7 +140,7 @@ end
 
 ---@return string
 function mt:getCodeName()
-    return (self.name:gsub(vm.ID_SPLITE, '.'))
+    return decodeFieldPath(self.name, '.')
 end
 
 ---@return string
@@ -118,12 +150,14 @@ end
 
 ---@return string
 function mt:getKeyName()
-    return self.name:match('[^' .. vm.ID_SPLITE .. ']+$')
+    local key = self.name:match('[^' .. vm.ID_SPLITE .. ']+$')
+    return key and decodeFieldID(key)
 end
 
 ---@return string?
 function mt:getFieldName()
-    return self.name:match(vm.ID_SPLITE .. '(.-)$')
+    local field = self.name:match('(' .. vm.ID_SPLITE .. '.*)$')
+    return field and decodeFieldPath(field, vm.ID_SPLITE):sub(2)
 end
 
 ---@return boolean
@@ -174,6 +208,28 @@ end
 ---@field package _globalNode vm.global|false
 ---@field package _enums?     parser.object[]
 
+---@param source parser.object
+---@param keyName string|number|boolean?
+---@return string?
+local function getGlobalFieldName(source, keyName)
+    if keyName == nil then
+        return nil
+    end
+    if source.node._globalNode then
+        local parentName = source.node._globalNode:getName()
+        if parentName == '_G' then
+            if type(keyName) == 'string' then
+                return keyName
+            end
+            return nil
+        end
+        return vm.getGlobalFieldID(parentName, keyName)
+    elseif source.node.special == '_G' and type(keyName) == 'string' then
+        return keyName
+    end
+end
+
+---@type fun(source: parser.object)
 local compileObject
 local compilerGlobalSwitch = util.switch()
     : case 'local'
@@ -200,7 +256,7 @@ local compilerGlobalSwitch = util.switch()
     : case 'setglobal'
     : call(function (source)
         local uri    = guide.getUri(source)
-        local name   = guide.getKeyName(source)
+        local name   = source[1]
         if not name then
             return
         end
@@ -211,7 +267,7 @@ local compilerGlobalSwitch = util.switch()
     : case 'getglobal'
     : call(function (source)
         local uri    = guide.getUri(source)
-        local name   = guide.getKeyName(source)
+        local name   = source[1]
         if not name then
             return
         end
@@ -227,23 +283,8 @@ local compilerGlobalSwitch = util.switch()
     : case 'setfield'
     : case 'setmethod'
     : case 'setindex'
-    ---@param source parser.object
     : call(function (source)
-        local name
-        local keyName = guide.getKeyName(source)
-        if not keyName then
-            return
-        end
-        if source.node._globalNode then
-            local parentName = source.node._globalNode:getName()
-            if parentName == '_G' then
-                name = keyName
-            else
-                name = ('%s%s%s'):format(parentName, vm.ID_SPLITE, keyName)
-            end
-        elseif source.node.special == '_G' then
-            name = keyName
-        end
+        local name = getGlobalFieldName(source, guide.getKeyName(source))
         if not name then
             return
         end
@@ -255,22 +296,10 @@ local compilerGlobalSwitch = util.switch()
     : case 'getfield'
     : case 'getmethod'
     : case 'getindex'
-    ---@param source parser.object
     : call(function (source)
-        local name
-        local keyName = guide.getKeyName(source)
-        if not keyName then
+        local name = getGlobalFieldName(source, guide.getKeyName(source))
+        if not name then
             return
-        end
-        if source.node._globalNode then
-            local parentName = source.node._globalNode:getName()
-            if parentName == '_G' then
-                name = keyName
-            else
-                name = ('%s%s%s'):format(parentName, vm.ID_SPLITE, keyName)
-            end
-        elseif source.node.special == '_G' then
-            name = keyName
         end
         local uri    = guide.getUri(source)
         local globalVar = vm.declareGlobal('variable', name, uri)
@@ -293,7 +322,7 @@ local compilerGlobalSwitch = util.switch()
             local key   = source.args[2]
             if g and key and g.special == '_G' then
                 local name = guide.getKeyName(key)
-                if name then
+                if type(name) == 'string' then
                     local uri    = guide.getUri(source)
                     local globalVar = vm.declareGlobal('variable', name, uri)
                     if source.node.special == 'rawset' then
@@ -316,7 +345,7 @@ local compilerGlobalSwitch = util.switch()
     ---@param source parser.object
     : call(function (source)
         local uri  = guide.getUri(source)
-        local name = guide.getKeyName(source)
+        local name = source.class[1]
         if not name then
             return
         end
@@ -342,7 +371,7 @@ local compilerGlobalSwitch = util.switch()
     : case 'doc.alias'
     : call(function (source)
         local uri  = guide.getUri(source)
-        local name = guide.getKeyName(source)
+        local name = source.alias[1]
         if not name then
             return
         end
@@ -361,7 +390,7 @@ local compilerGlobalSwitch = util.switch()
     : case 'doc.enum'
     : call(function (source)
         local uri  = guide.getUri(source)
-        local name = guide.getKeyName(source)
+        local name = source.enum[1]
         if not name then
             return
         end
@@ -453,14 +482,13 @@ end
 
 ---@param cate   vm.global.cate
 ---@param name   string
----@param field? string
+---@param field? string|number|boolean
 ---@return vm.global?
 function vm.getGlobal(cate, name, field)
-    local key = cate .. '|' .. name
-    if field then
-        key = key .. vm.ID_SPLITE .. field
+    if field ~= nil then
+        name = vm.getGlobalFieldID(name, field)
     end
-    return allGlobals[key]
+    return allGlobals[cate .. '|' .. name]
 end
 
 ---@param cate   vm.global.cate
@@ -584,6 +612,7 @@ local function checkIsUndefinedGlobal(src)
     if not key then
         return false
     end
+    ---@cast key string
 
     local node = src.node
     if not node then

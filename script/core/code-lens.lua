@@ -133,6 +133,7 @@ local function getCodeLens(uri)
     if not suc then
         return nil
     end
+    ---@cast codeLens codeLens
     state._codeLens = codeLens
 
     codeLens:collectReferences()

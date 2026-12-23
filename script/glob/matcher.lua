@@ -11,6 +11,10 @@ local function whatHappened()
     end)
 end
 
+---@class glob.patternMatcher
+---@field needDirectory? true
+---@field state { neg?: true }
+---@field matcher userdata
 local mt = {}
 mt.__index = mt
 mt.__name = 'matcher'
@@ -146,7 +150,7 @@ function mt:isNegative()
 end
 
 function mt:__call(path)
-    return self.matcher:match(path)
+    return m.match(self.matcher, path)
 end
 
 return function (state, options)
@@ -154,9 +158,10 @@ return function (state, options)
         options = options,
         state   = state,
     }, mt)
-    self.matcher = self:pattern(state)
-    if not self.matcher then
+    local matcher = self:pattern(state)
+    if not matcher then
         return nil
     end
+    self.matcher = matcher
     return self
 end

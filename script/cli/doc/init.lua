@@ -28,10 +28,11 @@ local function findDocJson()
 end
 
 ---@return string # path of 'doc.json'
----@return string # path to be documented
+---@return string? # path to be documented, if present
 local function getPathDocUpdate()
     local doc_json_path = findDocJson()
     local ok, doc_path = pcall(
+        ---@return string?
         function ()
             local json = require('json')
             local json_file = io.open(doc_json_path:string(), 'r'):read('*all')
@@ -103,14 +104,16 @@ require 'provider.markdown'
 
 ---Gets config file's doc gen overrides.
 ---@return table dirty_module clone of the export module modified by user buildscript
-local function injectBuildScript()
-    local sub_path = config.get(ws.rootUri, 'Lua.docScriptPath')
+---@param rootUri uri
+local function injectBuildScript(rootUri)
+    local sub_path = config.get(rootUri, 'Lua.docScriptPath')
     local module = reinstantiateModule( ( require 'cli.doc.export' ) )
     --if default, then no build script modifications
     if sub_path == '' then
         return module
     end
-    local resolved_path = fs.absolute(fs.path(DOC)):string() .. sub_path
+    local relative_path = sub_path:gsub('^[/\\]+', '')
+    local resolved_path = fs.absolute(fs.path(furi.decode(rootUri)) / relative_path):string()
     local f <close> = io.open(resolved_path, 'r')
     if not f then
         error('could not open config file at '..tostring(resolved_path))
@@ -155,7 +158,7 @@ function doc.makeDoc(outputPath)
 
     local prog <close> = progress.create(ws.rootUri, lang.script('CLI_DOC_WORKING'), 0)
 
-    local dirty_export = injectBuildScript()
+    local dirty_export = injectBuildScript(ws.rootUri)
 
     local globals = dirty_export.gatherGlobals()
 
@@ -224,7 +227,7 @@ function doc.runCLI()
 
         --ready--
 
-        local dirty_export = injectBuildScript()
+        local dirty_export = injectBuildScript(rootUri)
 
         local globals = dirty_export.gatherGlobals()
 

@@ -84,6 +84,7 @@ local constName <const>      = 'm'
 ---@class ffi.builder
 local builder                = { switch_ast = utility.switch() }
 
+---@return table? # 未找到对应的类型 AST 时没有返回值。
 function builder:getTypeAst(name)
     for _, asts in ipairs(self.globalAsts) do
         if asts[name] then

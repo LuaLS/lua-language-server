@@ -148,6 +148,7 @@ end
 local diagList
 local diagCosts = {}
 local diagCount = {}
+---@return string[]
 local function buildDiagList()
     if not diagList then
         diagList = {}
@@ -169,6 +170,7 @@ end
 ---@param response async fun(result: any)
 ---@param checked? async fun(name: string)
 ---@param ignoreFileOpenState? boolean
+---@return nil # 诊断结果只通过 response 发布。
 return function (uri, isScopeDiag, response, checked, ignoreFileOpenState)
     local ast = files.getState(uri)
     if not ast then

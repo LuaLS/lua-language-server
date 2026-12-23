@@ -46,7 +46,7 @@ return function (uri, callback)
         if source.declare then
             return
         end
-        local name = guide.getKeyName(source)
+        local name = source[1]
         if not name or definedGlobal[name] then
             return
         end

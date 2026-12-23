@@ -82,7 +82,7 @@ local function checkTrustLoad(scp)
         lang.script('PLUGIN_TRUST_YES'),
         lang.script('PLUGIN_TRUST_NO'),
     })
-    if not index then
+    if index ~= 1 then
         return false
     end
     lines[#lines+1] = pluginPath
@@ -98,6 +98,10 @@ local function initPlugin(uri)
         scp:set('pluginInterfaces', interfaces)
 
         if not scp.uri then
+            return
+        end
+        local trusted = client.getWorkspaceTrust()
+        if trusted == false then
             return
         end
         ---@type string[]|string
@@ -127,22 +131,16 @@ local function initPlugin(uri)
                 return
             end
 
-            --Adding the plugins path to package.path allows for requires in files
-            --to find files relative to itself.
-            local oldPath = package.path
-            local path = fs.path(pluginPath):parent_path() / '?.lua'
-            if not package.path:find(path:string(), 1, true) then
-                package.path = package.path .. ';' .. path:string()
-            end
-
             local pluginLua = util.loadFile(pluginPath)
             if not pluginLua then
                 log.warn('plugin not found:', pluginPath)
-                package.path = oldPath
                 return
             end
 
             scp:set('pluginPath', pluginPath)
+            if trusted == nil and not checkTrustLoad(scp) then
+                return
+            end
 
             local interface = setmetatable({}, { __index = _ENV })
             local f, err = load(pluginLua, '@' .. pluginPath, "t", interface)
@@ -151,8 +149,10 @@ local function initPlugin(uri)
                 m.showError(scp, err)
                 return
             end
-            if not client.getOption('trustByClient') and not checkTrustLoad(scp) then
-                return
+            -- Allow approved plugins to require files relative to their directory.
+            local path = fs.path(pluginPath):parent_path() / '?.lua'
+            if not package.path:find(path:string(), 1, true) then
+                package.path = package.path .. ';' .. path:string()
             end
             local suc, err = xpcall(f, log.error, f, uri, myArgs)
             if not suc then

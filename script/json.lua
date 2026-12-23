@@ -79,9 +79,6 @@ else
 end
 
 -- json.encode --
-local statusVisited
-local statusBuilder
-
 local encode_map = {}
 
 local encode_escape_map = {
@@ -109,9 +106,17 @@ for i = 0, 31 do
     end
 end
 
-local function encode(v)
-    local res = encode_map[type(v)](v)
-    statusBuilder[#statusBuilder+1] = res
+---@param builder string[]
+---@param visited table<table, true?>
+local function encode(v, builder, visited)
+    local res = encode_map[type(v)](v, builder, visited)
+    builder[#builder+1] = res
+end
+
+function json.encode(v)
+    local builder = {}
+    encode(v, builder, {})
+    return table_concat(builder)
 end
 
 encode_map["nil"] = function ()
@@ -122,9 +127,13 @@ local function encode_string(v)
     return string_gsub(v, '[%z\1-\31\\"]', encode_escape_map)
 end
 
-function encode_map.string(v)
-    statusBuilder[#statusBuilder+1] = '"'
-    statusBuilder[#statusBuilder+1] = encode_string(v)
+---@param builder? string[]
+function encode_map.string(v, builder)
+    if not builder then
+        return '"' .. encode_string(v) .. '"'
+    end
+    builder[#builder+1] = '"'
+    builder[#builder+1] = encode_string(v)
     return '"'
 end
 
@@ -161,7 +170,12 @@ function encode_map.boolean(v)
     end
 end
 
-function encode_map.table(t)
+---@param builder? string[]
+---@param visited? table<table, true?>
+function encode_map.table(t, builder, visited)
+    if not builder or not visited then
+        return json.encode(t)
+    end
     local first_val = next(t)
     if first_val == nil then
         if getmetatable(t) == objectMt then
@@ -170,10 +184,10 @@ function encode_map.table(t)
             return "[]"
         end
     end
-    if statusVisited[t] then
+    if visited[t] then
         error("circular reference")
     end
-    statusVisited[t] = true
+    visited[t] = true
     if type(first_val) == 'string' then
         local keys = {}
         for k in next, t do
@@ -185,19 +199,19 @@ function encode_map.table(t)
         table_sort(keys)
         do
             local k = keys[1]
-            statusBuilder[#statusBuilder+1] = '{"'
-            statusBuilder[#statusBuilder+1] = encode_string(k)
-            statusBuilder[#statusBuilder+1] = '":'
-            encode(t[k])
+            builder[#builder+1] = '{"'
+            builder[#builder+1] = encode_string(k)
+            builder[#builder+1] = '":'
+            encode(t[k], builder, visited)
         end
         for i = 2, #keys do
             local k = keys[i]
-            statusBuilder[#statusBuilder+1] = ',"'
-            statusBuilder[#statusBuilder+1] = encode_string(k)
-            statusBuilder[#statusBuilder+1] = '":'
-            encode(t[k])
+            builder[#builder+1] = ',"'
+            builder[#builder+1] = encode_string(k)
+            builder[#builder+1] = '":'
+            encode(t[k], builder, visited)
         end
-        statusVisited[t] = nil
+        visited[t] = nil
         return "}"
     elseif json.supportSparseArray then
         local max = 0
@@ -209,13 +223,13 @@ function encode_map.table(t)
                 max = k
             end
         end
-        statusBuilder[#statusBuilder+1] = "["
-        encode(t[1])
+        builder[#builder+1] = "["
+        encode(t[1], builder, visited)
         for i = 2, max do
-            statusBuilder[#statusBuilder+1] = ","
-            encode(t[i])
+            builder[#builder+1] = ","
+            encode(t[i], builder, visited)
         end
-        statusVisited[t] = nil
+        visited[t] = nil
         return "]"
     else
         if t[1] == nil then
@@ -225,12 +239,12 @@ function encode_map.table(t)
             -- 0 is the first index in luajit
             error("invalid table: mixed or invalid key types: "..0)
         end
-        statusBuilder[#statusBuilder+1] = "["
-        encode(t[1])
+        builder[#builder+1] = "["
+        encode(t[1], builder, visited)
         local count = 2
         while t[count] ~= nil do
-            statusBuilder[#statusBuilder+1] = ","
-            encode(t[count])
+            builder[#builder+1] = ","
+            encode(t[count], builder, visited)
             count = count + 1
         end
         if next(t, count-1) ~= nil then
@@ -241,7 +255,7 @@ function encode_map.table(t)
                 error("invalid table: mixed or invalid key types: "..k)
             end
         end
-        statusVisited[t] = nil
+        visited[t] = nil
         return "]"
     end
 end
@@ -256,13 +270,6 @@ end
 encode_map[ "function" ] = encode_unexpected
 encode_map[ "userdata" ] = encode_unexpected
 encode_map[ "thread"   ] = encode_unexpected
-
-function json.encode(v)
-    statusVisited = {}
-    statusBuilder = {}
-    encode(v)
-    return table_concat(statusBuilder)
-end
 
 json._encode_map = encode_map
 json._encode_string = encode_string
@@ -309,6 +316,7 @@ local function next_byte()
     return -1
 end
 
+---@return true? # Whether the byte was consumed.
 local function consume_byte(c)
     local _, pos = string_find(statusBuf, c, statusPos)
     if pos then

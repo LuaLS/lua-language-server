@@ -28,6 +28,10 @@ local function eq(a, b)
     return a == b
 end
 
+---@param script string
+---@param sep string
+---@return string
+---@return integer[][]
 local function catchTarget(script, sep)
     local list = {}
     local cur = 1

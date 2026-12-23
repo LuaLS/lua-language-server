@@ -17,6 +17,8 @@ local function loadVersion()
     return version
 end
 
+---@class version
+---@field version? string
 local m = {}
 
 function m.getVersion()

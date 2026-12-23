@@ -200,6 +200,14 @@ end
 
 
 
+---@class inspect.instance
+---@field buf string[] & { n: integer }
+---@field ids table<any, integer?>
+---@field cycles table<table, integer>
+---@field depth number
+---@field level integer
+---@field newline string
+---@field indent string
 local Inspector = {}
 
 

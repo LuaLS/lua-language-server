@@ -121,6 +121,7 @@ local function searchClassField(key, suri, results)
         if not keyName then
             return
         end
+        keyName = tostring(keyName)
         if not matchKey(inField, keyName) then
             return
         end

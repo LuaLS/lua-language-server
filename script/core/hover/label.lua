@@ -26,6 +26,7 @@ local function asFunction(source, oop)
     return table.concat(lines, '\n')
 end
 
+---@return string?
 local function asDocTypeName(source)
     local defs = vm.getDefs(source)
     for _, doc in ipairs(defs) do
@@ -200,6 +201,8 @@ end
 
 ---@async
 ---@param level integer
+---@return string?
+---@return integer? maxLevel
 return function (source, oop, level)
     if     source.type == 'function'
     or     source.type == 'doc.type.function' then

@@ -23,6 +23,8 @@ m.type = 'service'
 m.idleClock = 0.0
 m.sleeping = false
 
+---@return number
+---@return table<integer, number>
 local function countMemory()
     local mems = {}
     local total  = 0

@@ -38,7 +38,9 @@ return function (data)
 
     local start, finish = converter.unpackRange(state, data.range)
 
-    local result = guide.eachSourceContain(state.ast, start, function (source)
+    local result = guide.eachSourceContain(state.ast, start,
+    ---@return { start: integer, finish: integer }?
+    function (source)
         if source.start ~= start
         or source.finish ~= finish then
             return

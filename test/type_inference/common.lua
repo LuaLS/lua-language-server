@@ -12,6 +12,56 @@ TEST 'boolean' [[
 local <?var?> = true
 ]]
 
+TEST 'boolean' [[
+_G['1'] = true
+_G[1] = 'different key'
+local <?var?> = _G['1']
+]]
+
+TEST 'boolean' [[
+_G['true'] = true
+_G[true] = 'different key'
+rawset(_G, true, 'different key')
+local ignored = _G[true]
+local <?var?> = _G['true']
+]]
+
+TEST 'integer' [[
+G = { [true] = 42, [1] = 'value' }
+local <?var?> = G[true]
+]]
+
+TEST 'string' [[
+G = { [true] = 42, [1] = 'value' }
+local <?var?> = G[1]
+]]
+
+TEST 'string' [[
+G = { [true] = 42, [false] = 'value' }
+local <?var?> = G[false]
+]]
+
+TEST 'string' [[
+G = {}
+G['false'] = 'value'
+G[false] = 42
+local <?var?> = G['false']
+]]
+
+TEST 'integer' [[
+G = {}
+G['false'] = 'value'
+G[false] = 42
+local <?var?> = G[false]
+]]
+
+TEST 'integer' [[
+G = {}
+G['1'] = 'value'
+G[1] = 42
+local <?var?> = G[1.0]
+]]
+
 TEST 'integer' [[
 local <?var?> = 1
 ]]

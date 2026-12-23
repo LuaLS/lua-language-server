@@ -9,6 +9,48 @@ rawset(_G, 'TEST', true)
 
 local EXISTS = compare.EXISTS
 
+do
+    local spell = require 'provider.spell'
+    local getSpellSuggest = spell.getSpellSuggest
+    local _ <close> = function ()
+        spell.getSpellSuggest = getSpellSuggest
+        files.remove(TESTURI)
+    end
+    files.setText(TESTURI, '-- speling')
+    for _, available in ipairs { false, true } do
+        spell.getSpellSuggest = function ()
+            if available then
+                return { 'spelling' }
+            end
+            return nil
+        end
+        local results = assert(core(TESTURI, 0, 0, {
+            {
+                code = 'spell-check',
+                data = 'speling',
+                range = {
+                    start = { line = 0, character = 3 },
+                    ['end'] = { line = 0, character = 10 },
+                },
+            },
+        }))
+        local dictionary = false
+        local replacement = false
+        for _, action in ipairs(results) do
+            if action.command
+            and action.command.command == 'lua.setConfig'
+            and action.command.arguments[1].key == 'Lua.spell.dict' then
+                dictionary = true
+            end
+            if action.title == 'spelling' then
+                replacement = action.edit.changes[TESTURI][1].newText == 'spelling'
+            end
+        end
+        assert(dictionary)
+        assert(replacement == available)
+    end
+end
+
 local function TEST(script)
     return function (expect)
         local newScript, catched = catch(script, '?')

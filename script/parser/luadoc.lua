@@ -4,12 +4,34 @@ local guide      = require 'parser.guide'
 local compile    = require 'parser.compile'
 local util       = require 'utility'
 
+---@type table<integer, string?>, table<integer, integer?>, table<integer, integer?>, table<integer, string|integer|nil>, table<integer, string?>
 local TokenTypes, TokenStarts, TokenFinishs, TokenContents, TokenMarks
 ---@type integer
 local Ci
 ---@type integer
 local Offset
-local pushWarning, NextComment, Lines
+local warnings = {}
+local function noNextComment()
+    return nil
+end
+---@type fun(offset?: integer, peek?: boolean): { start: integer, text: string }?
+local NextComment = noNextComment
+
+local function pushWarning(err)
+    if err.finish < err.start then
+        err.finish = err.start
+    end
+    local last = warnings[#warnings]
+    if last then
+        if last.start <= err.start and last.finish >= err.finish then
+            return nil
+        end
+    end
+    err.level = err.level or 'Warning'
+    warnings[#warnings+1] = err
+    return err
+end
+
 local parseType, parseTypeUnit
 ---@type any
 local Parser = re.compile([[
@@ -82,7 +104,7 @@ Symbol              <-  ({} {
         return string.char(char)
     end,
     Char16 = function (char)
-        return string.char(tonumber(char, 16))
+        return string.char(tonumber(char, 16) --[[@as integer]])
     end,
     CharUtf8 = function (char)
         if #char == 0 then
@@ -148,6 +170,9 @@ Symbol              <-  ({} {
 ---@field touch?            integer
 ---@field module?           string
 ---@field async?            boolean
+---@field asyncPos?         integer
+---@field default?          boolean
+---@field additional?       boolean
 ---@field versions?         table[]
 ---@field names?            parser.object[]
 ---@field path?             string
@@ -157,7 +182,7 @@ Symbol              <-  ({} {
 ---@field calls?            parser.object[]
 ---@field generics?         parser.object[]
 ---@field generic?          parser.object
----@field docAttr?          parser.object
+---@field docAttr?          parser.doc.attr
 ---@field pattern?          string
 
 local function parseTokens(text, offset)
@@ -178,7 +203,7 @@ local function peekToken(offset)
 end
 
 ---@return string? tokenType
----@return string? tokenContent
+---@return string|integer|nil tokenContent
 local function nextToken()
     Ci = Ci + 1
     if not TokenTypes[Ci] then
@@ -255,12 +280,15 @@ local function nextSymbolOrError(symbol)
     return false
 end
 
+---@return parser.doc.attr?
 local function parseDocAttr(parent)
     if not checkToken('symbol', '(', 1) then
         return nil
     end
     nextToken()
 
+    ---@class parser.doc.attr : parser.object
+    ---@field names parser.object[]
     local attrs = {
         type   = 'doc.attr',
         parent = parent,
@@ -308,6 +336,9 @@ local function slideToNextLine()
         return
     end
     local currentComment = NextComment(-1, true)
+    if not currentComment then
+        return
+    end
     local currentLine = guide.rowColOf(currentComment.start)
     local nextLine = guide.rowColOf(nextComment.start)
     if currentLine + 1 ~= nextLine then
@@ -516,6 +547,8 @@ local function  parseTypeUnitFunction(parent)
         return nil
     end
     nextToken()
+    ---@class parser.doc.type.function : parser.object
+    ---@field returns parser.object[]
     local typeUnit = {
         type    = 'doc.type.function',
         parent  = parent,
@@ -667,6 +700,7 @@ local function  parseTypeUnitFunction(parent)
     return typeUnit
 end
 
+---@return parser.object?
 local function parseFunction(parent)
     local _, content = peekToken()
     if checkToken('name', 'async', 1) then
@@ -694,6 +728,8 @@ local function parseTypeUnitArray(parent, node)
         return nil
     end
     nextToken()
+    ---@class parser.doc.type.array : parser.object
+    ---@field type 'doc.type.array'
     local result = {
         type   = 'doc.type.array',
         start  = node.start,
@@ -746,6 +782,7 @@ local function parseString(parent)
     if not tp or tp ~= 'string' then
         return nil
     end
+    ---@cast content string
 
     nextToken()
     local mark = getMark()
@@ -1174,6 +1211,8 @@ local docSwitch = util.switch()
     end)
     : case 'return'
     : call(function ()
+        ---@class parser.doc.return : parser.object
+        ---@field returns parser.object[]
         local result = {
             type    = 'doc.return',
             returns = {},
@@ -1215,6 +1254,7 @@ local docSwitch = util.switch()
     end)
     : case 'field'
     : call(function ()
+        ---@type { type: 'doc.field', visible?: parser.visibleType, start?: integer, finish?: integer, field?: parser.object, optional?: true, extends?: parser.object }
         local result = {
             type = 'doc.field',
         }
@@ -1366,6 +1406,8 @@ local docSwitch = util.switch()
     end)
     : case 'version'
     : call(function ()
+        ---@class parser.doc.version : parser.object
+        ---@field versions table[]
         local result = {
             type     = 'doc.version',
             versions = {},
@@ -1829,13 +1871,13 @@ local function buildLuaDoc(comment)
     }
 end
 
-local function isTailComment(text, doc)
+local function isTailComment(text, lines, doc)
     if not doc then
         return false
     end
     local left          = doc.originalComment.start
     local row, col      = guide.rowColOf(left)
-    local lineStart     = Lines[row] or 0
+    local lineStart     = lines[row] or 0
     local hasCodeBefore = text:sub(lineStart, lineStart + col):find '[%w_]'
     return hasCodeBefore
 end
@@ -2269,7 +2311,7 @@ local function bindDocs(state)
         if doc.specialBindGroup then
             bindDocWithSources(sources, doc.specialBindGroup)
             binded = nil
-        elseif isTailComment(text, doc) and doc.type ~= "doc.field" then
+        elseif isTailComment(text, state.lines, doc) and doc.type ~= "doc.field" then
             bindDocWithSources(sources, binded)
             binded = nil
         else
@@ -2280,7 +2322,7 @@ local function bindDocs(state)
                 binded = nil
             end
             if  not isContinuedDoc(doc, nextDoc)
-            and not isTailComment(text, nextDoc) then
+            and not isTailComment(text, state.lines, nextDoc) then
                 bindDocWithSources(sources, binded)
                 binded = nil
             end
@@ -2317,23 +2359,7 @@ local function luadoc(state)
         groups = {},
     }
 
-    pushWarning = function (err)
-        local errs = state.errs
-        if err.finish < err.start then
-            err.finish = err.start
-        end
-        local last = errs[#errs]
-        if last then
-            if last.start <= err.start and last.finish >= err.finish then
-                return
-            end
-        end
-        err.level = err.level or 'Warning'
-        errs[#errs+1] = err
-        return err
-    end
-    Lines       = state.lines
-
+    warnings = state.errs
     local ci = 1
     NextComment = function (offset, peek)
         local comment = comments[ci + (offset or 0)]
@@ -2374,6 +2400,7 @@ local function luadoc(state)
             end
         end
     end
+    NextComment = noNextComment
 
     if ast.state.pluginDocs then
         for _, doc in ipairs(ast.state.pluginDocs) do
@@ -2407,6 +2434,9 @@ end
 
 return {
     buildAndBindDoc = function (ast, src, comment, group)
+        warnings = ast.state.errs
+        NextComment = noNextComment
+        lockResume = false
         local doc = buildLuaDoc(comment)
         if doc then
             local pluginDocs = ast.state.pluginDocs or {}

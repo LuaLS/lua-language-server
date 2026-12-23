@@ -45,6 +45,12 @@ local parser = m.P {
                     + m.V'RangeWord',
 }
 
+---@class glob.matcherSet
+---@field pattern string[]
+---@field options table<string, any>
+---@field passed glob.patternMatcher[]
+---@field refused glob.patternMatcher[]
+---@field errors { pattern: string, message?: string }[]
 local mt = {}
 mt.__index = mt
 mt.__name = 'glob'

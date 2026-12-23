@@ -12,6 +12,11 @@ local mathModf       = math.modf
 local debugGetInfo   = debug.getinfo
 local ioStdErr       = io.stderr
 
+---@class log
+---@field file? file*
+---@field path? string
+---@field firstError? string
+---@field print? boolean
 local m = {}
 
 m.file = nil
@@ -35,17 +40,17 @@ local function trimSrc(src)
 end
 
 local function init_log_file()
-    if not m.file then
-        m.file = ioOpen(m.path, 'w')
-        if not m.file then
-            return
-        end
-        m.file:write('')
-        m.file:close()
-        m.file = ioOpen(m.path, 'ab')
-        if not m.file then
-            return
-        end
+    local path = m.path
+    if m.file or not path then
+        return
+    end
+    local file = ioOpen(path, 'w')
+    if not file then
+        return
+    end
+    file:close()
+    m.file = ioOpen(path, 'ab')
+    if m.file then
         m.file:setvbuf 'no'
     end
 end
@@ -139,10 +144,13 @@ function m.init(root, path)
     if m.file then
         m.file:close()
         m.file = nil
-        local file = ioOpen(m.path, 'rb')
-        if file then
-            lastBuf = file:read(m.maxSize)
-            file:close()
+        local previousPath = m.path
+        if previousPath then
+            local file = ioOpen(previousPath, 'rb')
+            if file then
+                lastBuf = file:read(m.maxSize)
+                file:close()
+            end
         end
     end
     m.path = path:string()

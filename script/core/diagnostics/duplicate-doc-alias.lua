@@ -20,7 +20,7 @@ return function (uri, callback)
     for _, doc in ipairs(state.ast.docs) do
         if doc.type == 'doc.alias'
         or doc.type == 'doc.enum' then
-            local name = guide.getKeyName(doc)
+            local name = (doc.alias or doc.enum)[1]
             if not name then
                 return
             end

@@ -5,7 +5,7 @@ local diag   = require 'proto.diagnostic'
 ---@class config.unit
 ---@field caller function
 ---@field loader function
----@field _checker fun(self: config.unit, value: any): boolean
+---@field _checker fun(self: config.unit, value: any): boolean?
 ---@field name     string
 ---@operator shl:  config.unit
 ---@operator shr:  config.unit
@@ -45,8 +45,12 @@ function mt:checker(v)
     return self:_checker(v)
 end
 
+---@alias config.unit.name 'Boolean' | 'Integer' | 'String' | 'Nil' | 'Array' | 'Hash' | 'Or'
+
+---@type table<config.unit.name, table>
 local units = {}
 
+---@param name config.unit.name
 local function register(name, default, checker, loader, caller)
     units[name] = {
         name     = name,
@@ -58,8 +62,9 @@ local function register(name, default, checker, loader, caller)
 end
 
 ---@class config.master
----@field [string] config.unit
+---@field [config.unit.name] config.unit
 local Type = setmetatable({}, { __index = function (_, name)
+    ---@cast name config.unit.name
     local unit = {}
     for k, v in pairs(units[name]) do
         unit[k] = v
@@ -113,7 +118,9 @@ end, function (self, sub)
     self.sub = sub
 end)
 
-register('Hash', {}, function (self, value)
+register('Hash', {},
+---@return boolean?
+function (self, value)
     if type(value) == 'table' then
         if #value == 0 then
             for k, v in pairs(value) do
@@ -138,7 +145,9 @@ register('Hash', {}, function (self, value)
         return  self.subkey:checker('')
             and self.subvalue:checker(true)
     end
-end, function (self, value)
+end,
+---@return table?
+function (self, value)
     if type(value) == 'table' then
         local t = {}
         if #value == 0 then

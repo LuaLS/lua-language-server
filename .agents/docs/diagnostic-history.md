@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 的 Buff 编号归一化（2026-12-24）
+
+`CBaseUnit.lua` 的 `AddNewBuff` 允许不同形式的编号，转换后复用原参数。修复前传入 `CreateBuff` 时仍按完整的泛型约束检查，修复后悬浮为 `integer`。DM44 客户端 1168 个文件复扫，警告由 57 条降到 56 条，只消除了该处误报，另有 1 条信息。详见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md)。
+
 ## 初始化假定保留推测空值（2026-12-24）
 
 前置声明的闭包读点和未声明实例字段的跨方法读取曾丢失初始化假定中的空值。现在这两处都保留 `nil~`，判空后仍能看到空值分支。已知执行过早的调用和显式可空字段继续检查。互相引用的两个局部函数没有提前调用时，悬浮仍显示 `function`。详情见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md)。

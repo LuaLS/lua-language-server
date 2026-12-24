@@ -50,7 +50,7 @@ local function needCheckNilProvider(param, callback)
         if direct and value == nil
         and graph.initializers[declaration] == nil
         and graph.declaredInitializers[declaration] == nil
-        and (graph.parameters[declaration]
+        and (graph.parameters[declaration] and not graph.valueReads[read]
         or  graph.loopVariables[declaration]
         or  graph.varargParameters[declaration]
         or  graph.namedVarargParameters[declaration]) then

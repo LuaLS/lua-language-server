@@ -303,8 +303,8 @@ for _, case in ipairs {
     expect(contract .. wrapper .. calls .. 'return ' .. case[1], case[2])
 end
 local reset = "x = 'after' return x"
-expect("---@type string | table\nlocal x\n" .. reset, 'string | table')
-expect(contract .. wrapper .. calls .. reset, 'string | table')
+expect("---@type string | table\nlocal x\n" .. reset, '"after"')
+expect(contract .. wrapper .. calls .. reset, '"after"')
 local uncertain = [[
 ---@type string | table
 local x

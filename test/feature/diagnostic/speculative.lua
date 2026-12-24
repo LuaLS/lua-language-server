@@ -335,3 +335,33 @@ local function f(s)
     end
 end
 ]], {}, { narrowed = 'table' })
+
+check([[
+---@param x string | number
+local function format(x)
+    x = tostring(x)
+    local text = x
+    string.sub(text, 1)
+    x = 1
+end
+---@type string | number
+local value
+value = tostring(value)
+value = 1
+value = false
+]], { 'type-assign-mismatch/false' }, { text = 'string' })
+
+check([[
+---@param raw integer | string | table
+---@return integer
+local function resolve(raw) end
+---@param id integer
+local function consume(id) end
+---@generic ID: integer | string | table
+---@param id ID
+local function send(id)
+    id = resolve(id)
+    local normalized = id
+    consume(normalized)
+end
+]], {}, { normalized = 'integer' })

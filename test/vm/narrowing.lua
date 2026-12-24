@@ -3405,3 +3405,69 @@ return receiver:choose()
     vm:publish('child', snapshot.parse(declaration))
     optional(true)
 end
+
+do
+    ---@async
+    local function check(code, expected)
+        local ast = snapshot.parse([[
+---@param value any
+---@return integer
+local function normalize(value) end
+---@param value any
+---@return string
+local function convert(value) end
+]] .. code)
+        lt.assertEquals(ast.errors, {}, code)
+        local vm = newVM()
+        vm:publish('assign.lua', ast)
+        local target
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'return' then target = ast.first[node] end
+        end
+        local value, complete = vm:evaluate('assign.lua', assert(target))
+        lt.assertEquals(complete, true, code)
+        lt.assertEquals(ls.vm.viewValue(value), expected, code)
+    end
+    ---@async
+    local function example(body, expected)
+        check('---@param x integer | string | table\nlocal function f(x, flag)\n' .. body .. '\nreturn x\nend', expected)
+    end
+    example('x = normalize(x)', 'integer')
+    example('x = convert(x)', 'string')
+    example('if flag then x = normalize(x) end', 'integer | string | table')
+    example('if flag then x = normalize(x) else x = convert(x) end', 'integer | string')
+    example('x = normalize(x)\nx = convert(x)', 'string')
+    example('x = true', 'integer | string | table')
+    example('x = normalize(x)\nlocal function change() x = convert(x) end\nrun(change)', 'integer | string | table')
+    check([[
+---@return boolean, integer?
+local function try() end
+---@param x string | integer | nil
+local function f(x)
+    local ok
+    ok, x = try()
+    return x
+end
+]], 'integer | nil')
+    check([[
+---@generic ID: integer | string | table
+---@param x ID
+local function f(x)
+    x = normalize(x)
+    return x
+end
+]], 'integer')
+    check([[
+---@param x any
+local function f(x)
+    x = convert(x)
+    return x
+end
+]], 'string')
+    check([[
+---@type integer | string
+local x
+x = normalize(x)
+return x
+]], 'integer')
+end

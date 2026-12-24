@@ -882,6 +882,49 @@ local function narrowDefaultAssignment(context, uri, graph, sources, declaration
     return nonNil
 end
 
+---@param value? VM.Value
+---@return boolean
+local function openAssignment(value)
+    local kind = ls.vm.asType(value)?.type
+    return kind == 'any' or kind == 'unknown'
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param graph VM.Graph
+---@param sources integer[]
+---@param declaration integer
+---@param declared? VM.Value
+---@return VM.Value?
+local function narrowReassignment(context, uri, graph, sources, declaration, declared)
+    if sources[1] == declaration or graph.castTargets[declaration] or graph.capturedWrites[declaration] then
+        return declared
+    end
+    local kind = ls.vm.asType(declared)?.type
+    if not ls.vm.asUnion(declared) and kind ~= 'any' and kind ~= 'unknown' and kind ~= 'number' then
+        return declared
+    end
+    local merged = #sources > 1 and ls.vm.createUnion() or nil
+    for _, source in ipairs(sources) do
+        if source == declaration then return declared end
+        local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
+        if not complete or value == nil and kind == 'any' then return declared end
+        local union = ls.vm.asUnion(value)
+        if union then
+            for _, member in union:each() do
+                if openAssignment(member) then return declared end
+            end
+        elseif openAssignment(value) then
+            return declared
+        end
+        if not ls.vm.isSubtype(value, declared) then return declared end
+        if not merged then return value end
+        merged:add(value)
+    end
+    return merged?:result()
+end
+
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -898,7 +941,9 @@ local function narrowDeclaredLocalAtRead(context, uri, graph, read, declaration,
     end
     declared = ls.vm.confirmNilWrites(context, uri, graph, read, declaration, declared, sources)
     if not comparisons then
-        return narrowDefaultAssignment(context, uri, graph, sources, declaration, declared)
+        local default = narrowDefaultAssignment(context, uri, graph, sources, declaration, declared)
+        if graph.localWriteTargets[read] or not rawequal(default, declared) then return default end
+        return narrowReassignment(context, uri, graph, sources, declaration, declared)
     end
     local initial = narrowCallComparisons(context.vm, uri, graph, read, declared, comparisons)
     if rawequal(initial, declared) then

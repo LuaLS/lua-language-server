@@ -16,11 +16,10 @@ function debug.getfenv(o) end
 
 ---#DES 'debug.gethook'
 ---@param co? thread
----@return function? hook
 ---#if VERSION >= 5.4 then
----@return string? mask
----@return integer? count
+---@return ...([function | 'external hook', string, integer] | [nil])
 ---#else
+---@return function | 'external hook' | nil hook
 ---@return string mask
 ---@return integer count
 ---#end
@@ -95,8 +94,7 @@ function debug.getregistry() end
 ---#DES 'debug.getupvalue'
 ---@param f  async fun(...):...
 ---@param up integer
----@return string name
----@return any    value
+---@return ...([string, any] | [])
 ---@nodiscard
 function debug.getupvalue(f, up) end
 
@@ -104,8 +102,7 @@ function debug.getupvalue(f, up) end
 ---#DES 'debug.getuservalue>5.4'
 ---@param u  userdata
 ---@param n? integer
----@return any
----@return boolean
+---@return ...([any, true] | [nil])
 ---@nodiscard
 function debug.getuservalue(u, n) end
 ---#else
@@ -178,7 +175,7 @@ function debug.setmetatable(value, meta) end
 ---@param f     async fun(...):...
 ---@param up    integer
 ---@param (readonly) value any
----@return string name
+---@return ...([string] | [])
 function debug.setupvalue(f, up, value) end
 
 ---#if VERSION >= 5.4 then

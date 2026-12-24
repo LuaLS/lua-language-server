@@ -45,11 +45,9 @@ package.loaders = {}
 ---@param libname string
 ---@param funcname string
 ---#if VERSION >= 5.2 then
----@overload fun(libname: string, funcname: '*'): (true?, string?, string?)
+---@overload fun(libname: string, funcname: '*'): (...([true] | [nil, string, string]))
 ---#end
----@return function? loader
----@return string? errmsg
----@return string? where
+---@return ...([function] | [nil, string, string])
 function package.loadlib(libname, funcname) end
 
 ---#DES 'package.searchers'
@@ -62,8 +60,7 @@ package.searchers = {}
 ---@param path string
 ---@param sep? string
 ---@param rep? string
----@return string? filename
----@return string? errmsg
+---@return ...([string] | [nil, string])
 ---@nodiscard
 function package.searchpath(name, path, sep, rep) end
 

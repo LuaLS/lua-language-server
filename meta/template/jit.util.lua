@@ -40,8 +40,7 @@ function util.funcinfo(func, pc) end
 
 ---@param func function|Lua.JitProto
 ---@param pc integer
----@return integer? ins
----@return integer? m
+---@return ...([integer, integer] | [])
 function util.funcbc(func, pc) end
 
 ---@param func function|Lua.JitProto
@@ -69,18 +68,12 @@ function util.traceinfo(tr) end
 
 ---@param tr Lua.JitTrace
 ---@param ref integer
----@return integer? m
----@return integer? ot
----@return integer? op1
----@return integer? op2
----@return integer? prev
+---@return ...([integer, integer, integer, integer, integer] | [])
 function util.traceir(tr, ref) end
 
 ---@param tr Lua.JitTrace
 ---@param idx integer
----@return any? k
----@return integer? t
----@return integer? slot
+---@return ...([any, integer] | [any, integer, integer] | [])
 function util.tracek(tr, idx) end
 
 ---@class Lua.JitSnap : integer[]
@@ -91,9 +84,7 @@ function util.tracek(tr, idx) end
 function util.tracesnap(tr, sn) end
 
 ---@param tr Lua.JitTrace
----@return string? mcode
----@return integer? addr
----@return integer? loop
+---@return ...([string, integer, integer] | [])
 function util.tracemc(tr) end
 
 ---@overload fun(exitno: integer): integer

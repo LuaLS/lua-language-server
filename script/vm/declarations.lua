@@ -110,6 +110,21 @@ local function collect(ast, matchName)
         nodes[#nodes+1] = nodeId
         declarations[name] = nodes
     end
+    ---@param call integer
+    ---@param candidate integer
+    local function indexFactory(call, candidate)
+        local argument = ast.next[ast.first[call]]
+        while argument do
+            if ast.kind[argument] == 'string' and type(ast.data[argument]) == 'string' then
+                local key = 'factory-call:' .. ast.data[argument]
+                local nodes = declarations[key]
+                if not nodes or nodes[#nodes] ~= candidate then
+                    add(key, candidate)
+                end
+            end
+            argument = ast.next[argument]
+        end
+    end
     for nodeId, kind in ipairs(ast.kind) do
         if kind == 'class' then
             local name, fileLocal = annotationName(ast, nodeId, nodeId)
@@ -178,6 +193,14 @@ local function collect(ast, matchName)
             end
         elseif kind == 'cat-declareclass' then
             add('factory:declaration', nodeId)
+        elseif kind == 'block' or nodeId == ast.root then
+            local statement = ast.first[nodeId]
+            while statement do
+                if ast.kind[statement] == 'call' then
+                    indexFactory(statement, statement)
+                end
+                statement = ast.next[statement]
+            end
         elseif kind == 'local' then
             local binding = firstLocalName(ast, nodeId)
             local value = binding
@@ -186,13 +209,7 @@ local function collect(ast, matchName)
             end
             while value and ast.kind[binding] == 'name' do
                 if ast.kind[value] == 'call' then
-                    local argument = ast.next[ast.first[value]]
-                    while argument do
-                        if ast.kind[argument] == 'string' and type(ast.data[argument]) == 'string' then
-                            add('factory-call:' .. ast.data[argument], binding)
-                        end
-                        argument = ast.next[argument]
-                    end
+                    indexFactory(value, binding)
                 end
                 binding = ast.next[binding]
                 value = ast.next[value]

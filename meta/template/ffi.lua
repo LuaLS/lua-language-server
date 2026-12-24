@@ -80,9 +80,7 @@ function ffi.alignof(ct) end
 
 ---@param ct    Lua.FfiType
 ---@param field string
----@return integer  ofs
----@return integer? bpos
----@return integer? bsize
+---@return ...([integer] | [integer, integer, integer] | [])
 ---@nodiscard
 function ffi.offsetof(ct, field) end
 

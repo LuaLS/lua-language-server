@@ -59,7 +59,7 @@ local function bases(value)
             local kind = ast.kind[base]
             if kind == 'cat-name' or kind == 'cat-generic' then
                 local args = generic.classBindings(vm, decl, value.arguments)
-                local parent, complete = ls.vm.evaluateType(vm, source, base, nil, args)
+                local parent, complete = ls.vm.evaluateClassBase(vm, decl, source, base, nil, args)
                 if complete then
                     parent, complete = ls.vm.expandAliases(parent)
                 end

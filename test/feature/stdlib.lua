@@ -255,7 +255,7 @@ end
 ---@async
 local function checkSlices(vm, version, unpackName)
     ---@async
-    local function check(code, expected, variadic)
+    local function check(code, expected, variadic, sizes)
         code = code:gsub('UNPACK', unpackName)
         local ast = parse(code, { version = version, jit = version == 'LuaJIT' })
         lt.assertEquals(ast.errors, {}, code)
@@ -275,6 +275,13 @@ local function checkSlices(vm, version, unpackName)
         for i = 1, pack.n do actual[i] = ls.vm.viewValue(pack[i]) end
         lt.assertEquals(actual, expected, version .. ' ' .. code)
         lt.assertEquals(not not pack.variadic, not not variadic, version .. ' ' .. code)
+        if sizes then
+            local counts = {}
+            for i, branch in ipairs(pack.alternatives or { pack }) do
+                counts[i] = branch.variadic and -1 or branch.n
+            end
+            lt.assertEquals(counts, sizes, version .. ' ' .. code)
+        end
     end
     check([[
 ---@type any
@@ -300,6 +307,43 @@ local value
 if type(value) == 'nil' then return end
 return value
 ]], { 'unknown' })
+    if version == 'Lua 5.1' or version == 'LuaJIT' then
+        check("return assert(loadstring('return 1'))", { 'function' })
+    else
+        check("return assert(load('return 1'))", { 'function' })
+    end
+    check("return debug.getupvalue(print, 1)", { 'string | nil', 'any | nil' }, false, { 2, 0 })
+    check("return debug.setupvalue(print, 1, 1)", { 'string | nil' }, false, { 1, 0 })
+    check("return io.open('file')", { 'Lua.File | nil', 'nil | string', 'nil | integer' }, false, { 1, 3 })
+    check("return coroutine.resume(coroutine.create(print))", { 'true | false', 'any' }, true, { -1, 2 })
+    if version == 'Lua 5.4' or version == 'Lua 5.5' then
+        check("local hook, mask = debug.gethook() if hook then return end return mask", { 'nil' })
+        check("local ok, err = coroutine.close(coroutine.create(print)) if not ok then return end return err", { 'nil' })
+    end
+    check("return assert(loadfile('unknown.lua'))", { 'function' })
+    check("return assert(io.open('file'))", { 'Lua.File' })
+    check("return assert(package.loadlib('name', 'init'))", { 'function' })
+    if version ~= 'Lua 5.1' then
+        check("return assert(package.searchpath('name', 'path'))", { 'string' })
+    end
+    for _, call in ipairs { "os.remove('file')", "os.rename('a', 'b')" } do
+        check('local ok,msg = ' .. call .. ' if not ok then return end return msg', { 'nil' })
+        check('local ok,msg = ' .. call .. ' if ok then return end return msg', { 'string' })
+    end
+    check('local k,v = next({x=1}) if k ~= nil then return end return v', { 'nil' })
+    check([[
+---@type table<string, integer?>
+local values
+local k, v = next(values)
+if k == nil then return end
+return v
+]], { 'integer' })
+    if version ~= 'Lua 5.1' and version ~= 'LuaJIT' then
+        check("local ok,reason = os.execute('cmd') if not ok then return end return reason", { '"exit"' })
+        check("local ok,_,code = os.execute('cmd') if not ok then return end return code", { '0' })
+        check("local ok,_,code = os.execute('cmd') if ok then return end return code", { 'integer' })
+    end
+    check('local ok,v,x = coroutine.resume(coroutine.create(print)) if ok then return end return x', { 'nil' })
     check("return select('#', 1, nil, false)", { 'integer' })
     check("return select(2, 1, false, nil, 'last')", { 'false', 'nil', '"last"' })
     check('return select(-2, 1, nil, false)', { 'nil', 'false' })
@@ -696,7 +740,7 @@ for k, v in pairs(t) do end
     elseif index == 2 then
         check('bit32.replace(1, 0, 0)', 'integer')
     end
-    check("package.loadlib('lib', 'init')", 'function | nil', 'string | nil', 'string | nil')
+    check("package.loadlib('lib', 'init')", 'function | nil', 'nil | string', 'nil | string')
     if index ~= 3 and index ~= 4 then
         check('math.frexp(8)', 'number', 'integer')
     end
@@ -729,6 +773,18 @@ return value
     local nilMessage = (index == 1 or index == 6) and 'nil' or 'string'
     check('debug.traceback(nil, 1)', nilMessage)
     check('debug.traceback(coroutine.create(print), nil)', nilMessage)
+    check('debug.getupvalue(print, 1)', 'string | nil', 'any | nil')
+    check("debug.setupvalue(print, 1, 1)", 'string | nil')
+    if index == 4 or index == 5 then
+        check('debug.getuservalue(io.stdin)', 'any | nil', 'true | nil')
+        check('coroutine.close(coroutine.create(print))', 'true | false', 'nil | any')
+    end
+    check("load(function() end)", 'function | nil', 'nil | string')
+    if index == 1 or index == 6 then
+        check("loadstring('return 1')", 'function | nil', 'nil | string')
+    else
+        check("package.loadlib('lib', '*')", 'true | nil', 'nil | string', 'nil | string')
+    end
     check('loadfile()', 'function | nil', 'nil | string')
     check("dofile('unknown.lua')", 'any', 'any', 'any', 'any')
     check('collectgarbage()', 'integer')
@@ -744,11 +800,12 @@ return value
     if index == 1 or index == 6 then
         check('coroutine.running()', 'thread | nil')
         check('os.execute()', 'integer')
-        check("io.write('')", 'boolean | nil', 'string | nil', 'integer | nil')
+        check("io.write('')", 'true | nil', 'nil | string', 'nil | integer')
     else
         check('coroutine.running()', 'thread', 'boolean')
         check('os.execute()', 'boolean')
-        check("io.write('')", 'Lua.File | nil', 'string | nil', 'integer | nil')
+        check("os.execute('command')", 'true | nil', '"exit" | string', '0 | integer')
+        check("io.write('')", 'Lua.File | nil', 'nil | string', 'nil | integer')
     end
     check("io.read('*n')", 'number | nil', 'nil | string', 'nil | integer')
     check("io.read('*a')", 'string | nil', 'nil | string', 'nil | integer')
@@ -984,6 +1041,20 @@ return type(ffi.new('int', 42))
 local ffi = require 'ffi'
 return type(ffi.typeof('int'))
 ]], { '"cdata"' })
+    checkJit([[
+local ffi = require 'ffi'
+local util = require 'jit.util'
+local function field()
+    local ofs, bit, size = ffi.offsetof('test', 'key')
+    if not ofs then return bit end
+    if bit then return size end
+end
+local function instruction()
+    local ins, mode = util.funcbc(print, 1)
+    if ins then return mode end
+    return mode
+end
+]], { 'nil', 'integer', 'integer', 'nil' })
     for name, members in pairs(modules) do
         local targets = scope:searchFiles(name, sample)
         lt.assertEquals(#targets, 1, name)

@@ -96,7 +96,24 @@
 
 ### Requirement: 类型节点统一提供查询与变换方法
 
-别名求值时，宿主 SHALL 以 `Node` 提供类型实参、构造结果和查询结果。`Node` SHALL 提供 `get`、`len`、`literal`、`valueType`、`fields`、`array`、`raw`、`fallback` 和 `signature`。`Field` SHALL 提供 `optional`、`required`、`readonly` 和 `matchesKey`。上下文 `lua` SHALL 保留类型实参、节点构造、类型名解析和工作区查询，以及原有查询与变换函数的兼容入口。
+别名求值时，宿主 SHALL 以 `Node` 提供类型实参、构造结果和查询结果。`Node` SHALL 提供 `get`、`len`、`literal`、`valueType`、`fields`、`array`、`raw`、`fallback`、`signature` 和 `parameters`。`Field` SHALL 提供 `optional`、`required`、`readonly` 和 `matchesKey`。上下文 `lua` SHALL 保留类型实参、节点构造、类型名解析和工作区查询，以及原有查询与变换函数的兼容入口。
+
+#### Scenario: 提取形参并在另一个签名中展开
+- **GIVEN** 元编程通过 `Node:parameters()` 提取函数的完整形参，或用户引用全局工具 `ParamsOf<F>`
+- **WHEN** 得到的元组在另一函数类型的形参列表中展开
+- **THEN** 结果 SHALL 保留形参顺序、名称、可选标记和变参类型，冒号方法的隐式接收者 SHALL 占第一项并在可确定时保留声明类类型。显式书写的接收者 SHALL NOT 重复插入
+- **AND** 空形参表 SHALL 产生空元组。按下标读取可选形参 SHALL 包含空值。没有函数签名的普通节点调用该方法 SHALL 返回 `nil`
+- **AND** 带变参的形参元组 SHALL 仅允许在末尾展开。后续正整数下标 SHALL 取得变参类型，固定长度查询 SHALL 返回空值。
+- **AND** 已确定的重载分支 SHALL 按完整形参序列展开。位置相同的不同类型 SHALL NOT 任意交叉组合
+- **AND** 回调引用同一类稍后声明的初始化方法时 SHALL 可以获得已知参数类型，递归依赖不得固化为完整签名或阻止编辑后重新推断
+
+#### Scenario: 截取元组并保留形参信息
+- **GIVEN** 用户使用全局工具 `Slice<T, Start, End>` 或在元编程中调用 `Node:slice(first, last)`
+- **WHEN** 对固定元组截取区间
+- **THEN** 下标 SHALL 从 1 开始，包含两端，负下标从末尾倒数，省略结束下标表示取到末尾。范围 SHALL 与元组取交集，空范围产生空元组
+- **AND** 结果 SHALL 保留空值槽及形参名、可选标记和变参信息。元组联合 SHALL 按分支分别截取
+- **AND** 对变长元组，正下标起始且取到末尾时 SHALL 保留变参，在固定前缀内截取时 SHALL 产生固定元组。依赖未知长度的范围 SHALL 让节点方法返回 `nil`，全局工具回退为 `any[]`
+- **AND** `Lua.Select` SHALL 复用元组截取并保留自身对零下标及越界负下标的检查
 
 #### Scenario: 别名上下文使用唯一的注入名称
 - **WHEN** 作者编辑或执行别名的求值、定义、悬浮或补全分段
@@ -267,3 +284,4 @@
 - **WHEN** 同一入口的同一阶段多次超过单次协程运行时间阈值
 - **THEN** 宿主 SHALL 对该阶段保留一条 `slow-metaprogram` 诊断，记录最长单次协程运行时间及超限次数，默认等级为 `Information`
 - **AND** 普通快照更新 SHALL 保留仍有效入口的统计，入口撤回或重新注册时 SHALL 清除旧统计及慢执行诊断
+- **AND** 初始化超限 SHALL 标记块头。回调正文有非空内容时 SHALL 标记首个非空行，从首个非空白字符到该行末尾，不含换行符

@@ -147,7 +147,7 @@ function ls.vm.classCallOverloads(vm, value)
             while base do
                 local kind = baseAst.kind[base]
                 if kind == 'cat-name' or kind == 'cat-generic' then
-                    local parent, parentComplete = ls.vm.evaluateType(vm, source, base, nil, bindings)
+                    local parent, parentComplete = ls.vm.evaluateClassBase(vm, declaration, source, base, nil, bindings)
                     if parentComplete then
                         parent, parentComplete = ls.vm.expandAliases(parent)
                     end
@@ -315,7 +315,7 @@ end
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
----@param nodeId integer
+---@param nodeId integer|string
 ---@param signature VM.Signature
 ---@return VM.Signature
 function ls.vm.bindMethodReceiver(vm, uri, graph, nodeId, signature)

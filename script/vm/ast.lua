@@ -61,6 +61,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field castReads table<integer, VM.FlowCastSequence[]?>
 ---@field castTargets table<integer, true?>
 ---@field environmentCastNames table<string, true?>
+---@field globalGuardNames table<string, true?>
 ---@field capturedWrites table<integer, true?>
 ---@field capturedWriters? table<integer, VM.CapturedWrites>
 ---@field reassignedLocals table<integer, true?>
@@ -593,7 +594,8 @@ end
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
 ---@param implicitSelf integer?
-local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
+---@param guard? boolean
+local function bindExpression(ast, nodeId, locals, graph, implicitSelf, guard)
     while ast.kind[nodeId] == 'paren' or ast.kind[nodeId] == 'unary' do
         nodeId = ast.first[nodeId]
     end
@@ -627,6 +629,9 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
             graph.definitions[nodeId] = nil
             graph.environments[nodeId] = bindEnvironment(locals, graph)
             graph.environmentBindings[nodeId] = locals._ENV or nil
+            if guard and graph.environments[nodeId] == true and name ~= '_ENV' then
+                graph.globalGuardNames[name] = true
+            end
         end
         return
     end
@@ -682,7 +687,8 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
         if ast.kind[child] == 'cat-cast' then
             bindCast(ast, child, locals, graph, true)
         else
-            bindExpression(ast, child, locals, graph)
+            bindExpression(ast, child, locals, graph, nil, kind == 'binary' or kind == 'ternary'
+                or kind == 'safe-field' or kind == 'safe-method' or kind == 'safe-call')
         end
         child = ast.next[child]
     end
@@ -896,7 +902,7 @@ end
 ---@param localCounter { reported?: true }
 local function bindConditionAndBody(ast, child, locals, graph, localCount, localCounter)
     if child and ast.kind[child] ~= 'block' then
-        bindExpression(ast, child, locals, graph)
+        bindExpression(ast, child, locals, graph, nil, true)
         child = ast.next[child]
     end
     if child then
@@ -1221,7 +1227,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             local loopBindings = New 'VM.Graph' (ast, graph)
             loopBindings.fieldWriteLoop = loopBindings.fieldWriteLoop or statement
             bindBlock(ast, child, loopLocals, loopBindings, localCount, localCounter)
-            bindExpression(ast, ast.next[child], loopLocals, loopBindings)
+            bindExpression(ast, ast.next[child], loopLocals, loopBindings, nil, true)
         elseif kind == 'for-numeric' or kind == 'for-in' then
             local loopBindings = New 'VM.Graph' (ast, graph)
             loopBindings.fieldWriteLoop = loopBindings.fieldWriteLoop or statement
@@ -1427,6 +1433,7 @@ function Graph:__init(ast, parent)
         self.castReads            = parent.castReads
         self.castTargets          = parent.castTargets
         self.environmentCastNames = parent.environmentCastNames
+        self.globalGuardNames     = parent.globalGuardNames
         self.returnSlots          = parent.returnSlots
         self.declaredInitializers = parent.declaredInitializers
         self.constantLocals       = parent.constantLocals
@@ -1472,6 +1479,7 @@ function Graph:__init(ast, parent)
     self.castReads            = {}
     self.castTargets          = {}
     self.environmentCastNames = {}
+    self.globalGuardNames     = {}
     self.returnSlots          = {}
     self.globalWrites         = {}
     self.globalFieldWrites    = {}
@@ -2223,7 +2231,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param declaration integer
 ---@return boolean
-local function mayAliasEnvironment(graph, ast, declaration)
+function ls.vm.mayAliasEnvironment(graph, ast, declaration)
     local function possible(target)
         local node = graph.declaredInitializers[target]
         while ast.kind[node] == 'paren' do
@@ -2277,7 +2285,7 @@ function isSharedEnvironment(vm, uri, nodeId, visited)
         local environment = graph.environments[nodeId]
         local name = ast.data[nodeId]
         if declaration then
-            if not mayAliasEnvironment(graph, ast, declaration) then
+            if not ls.vm.mayAliasEnvironment(graph, ast, declaration) then
                 nodes[nodeId] = nil
                 return false
             end

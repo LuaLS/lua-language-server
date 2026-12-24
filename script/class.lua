@@ -124,7 +124,7 @@ end
 
 -- 定义一个类
 ---@generic T, Super
----@declareclass name: Class.Object
+---@declareclass T: Class.Object
 ---@field(protected, package) __getter { [any]: fun(self: T): (any, boolean?) }
 ---@param name `T`
 ---@param super? `Super`
@@ -493,10 +493,11 @@ end
 ---@field name string
 ---@field init? fun(self: any, super: fun(...), ...)
 
----@generic Name: string | table, Extends
----@param name Name
----@param extendsName `Extends`
----@param init? fun(self: Class.Resolve<Name>, super: fun(...), ...)
+---@generic T, Parent
+---@param name `T` | table
+---@param extendsName `Parent`
+---@param init? fun(self: T, super: fun(...), ...Slice<ParamsOf<T['__init']>, 2>)
+---@declareclass T: Parent
 function M.extends(name, extendsName, init)
     local config = M.getConfig(name)
     config:extends(extendsName, init)

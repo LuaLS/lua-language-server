@@ -27,6 +27,7 @@ function ls.vm.expandSequence(value, last)
     end
     local abstract = ls.vm.asType(expanded)
     if abstract?.tuple then
+        if not last and abstract.tuple.variadic and abstract.tuple.parameters then return nil, false end
         return abstract.tuple, true
     end
     if abstract?.array then
@@ -37,15 +38,32 @@ function ls.vm.expandSequence(value, last)
 end
 
 local function appendEntries(entries, pack, entry)
+    local parameters = entry?.variadic and pack.parameters or nil
     for index = 1, pack.n do
         local value = pack[index]
-        entries[#entries+1] = {
-            type = ls.vm.valueType(value),
-            value = value, bound = true,
-            deferred = entry?.deferred,
-            readonly = entry?.readonly,
-            variadic = pack.variadic and index == pack.n or nil,
-        }
+        local param = parameters?[index]
+        if param and not param.generic and not param.expression and not param.spread then
+            entries[#entries+1] = {
+                name = param.name,
+                type = param.type,
+                value = param.value,
+                bound = param.bound,
+                optional = param.optional,
+                inputValue = param.optional and value or nil,
+                deferred = entry?.deferred or param.deferred,
+                readonly = entry?.readonly or param.readonly,
+                variadic = param.variadic,
+            }
+        else
+            entries[#entries+1] = {
+                name = param?.name,
+                type = ls.vm.valueType(value),
+                value = value, bound = true,
+                deferred = entry?.deferred,
+                readonly = entry?.readonly,
+                variadic = pack.variadic and index == pack.n or nil,
+            }
+        end
     end
 end
 

@@ -8,7 +8,7 @@ local linkedFlow = require 'vm.flow-linked'
 local indexGuard = require 'vm.index-guard'
 
 ---@alias VM.FlowKey string|number|boolean
----@alias VM.FlowFieldEffects true|{ keys?: table<VM.FlowKey, true>, numeric?: true, nonNil?: true }
+---@alias VM.FlowFieldEffects true|{ keys?: table<VM.FlowKey, true|'private'>, numeric?: true, nonNil?: true }
 ---@alias VM.FlowCallback { callee: integer, position: integer, write?: VM.FlowRead }
 ---@alias VM.FlowKeyedSubject { root: integer, global?: string, key: VM.FlowKey, hasFieldTests?: true, hasFieldAssertions?: true, assertedField?: VM.FlowKeyedSubject, callback?: VM.FlowCallback, inherited?: VM.FlowKeyedSubject, fieldCall?: integer, booleanTest?: true, shortCircuit?: true, arrayKeys?: VM.FlowKey[], typeNode?: integer, call?: integer, argument?: integer, noReturn?: true, wrapper?: true, guardedComparison?: VM.FlowCallComparison }
 ---@alias VM.FlowFields table<integer|string, table<VM.FlowKey, VM.FlowKeyedSubject>>
@@ -84,6 +84,7 @@ local all      = truthy | falsy
 ---@field source? integer 写入来源节点
 ---@field key? VM.FlowKey 字段键；动态键记为 clear-fields
 ---@field write? VM.FieldWrite 字段写入记录
+---@field separate? true 接收者可排除共享环境
 ---@field isolatedRoot? integer 未逃逸的动态写入接收者
 ---@field childRoot? integer 通过固定字段向子表写入的根绑定
 
@@ -205,13 +206,29 @@ end
 
 ---@param build VM.FlowBuild
 ---@param node? integer
+---@param executedChain? boolean
+---@return VM.FlowValueSubject?
+local function guardSubject(build, node, executedChain)
+    local subject = subjectOf(build, node, true, executedChain)
+    if subject then return subject end
+    local ast = build.ast
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    local name = sourceFlow.globalName(ast, build.graph, node)
+    if not name then return nil end
+    local globals = build.fields[0] or {}
+    build.fields[0] = globals
+    globals[name] = globals[name] or { root = 0, key = name }
+    return globals[name]
+end
+
+---@param build VM.FlowBuild
+---@param node? integer
 ---@param literal? VM.FlowKey
 ---@return VM.FlowValueSubject?
 local function comparisonSubjectOf(build, node, literal)
+    if literal == nil then return guardSubject(build, node) end
     local subject = subjectOf(build, node, true)
-    if subject or literal == nil then
-        return subject
-    end
+    if subject then return subject end
     local ast = build.ast
     while ast.kind[node] == 'paren' do
         node = ast.first[node]
@@ -455,14 +472,31 @@ end
 ---@param write? VM.FieldWrite
 ---@param root? integer
 ---@param childRoot? integer
-local function addFieldWrite(point, key, write, root, childRoot)
+---@param separate? true
+local function addFieldWrite(point, key, write, root, childRoot, separate)
     if key == nil then
-        addEvent(point, { kind = 'clear-fields', isolatedRoot = root, childRoot = childRoot, write = write })
+        addEvent(point, { kind = 'clear-fields', isolatedRoot = root, childRoot = childRoot, write = write, separate = separate })
         if not write then
             return
         end
     end
-    addEvent(point, { kind = 'field-write', key = key, write = write })
+    addEvent(point, { kind = 'field-write', key = key, write = write, separate = separate })
+end
+
+---@param build VM.FlowBuild
+---@param receiver? integer
+---@param key? VM.FlowKey
+---@return true?
+local function separateFromEnvironment(build, receiver, key)
+    local graph = build.graph
+    if not receiver or not (key == nil and next(graph.globalGuardNames) or graph.globalGuardNames[key]) then
+        return nil
+    end
+    local binding = graph.definitions[receiver]
+    if binding and not ls.vm.mayAliasEnvironment(graph, build.ast, binding) then
+        return true
+    end
+    return nil
 end
 
 ---@param build VM.FlowBuild
@@ -541,7 +575,7 @@ local function addTargetWrite(build, point, target)
             written[key] = true
             build.writtenKeys = written
         end
-        addFieldWrite(point, key, write, root, childRoot)
+        addFieldWrite(point, key, write, root, childRoot, separateFromEnvironment(build, receiver, key))
     elseif kind == 'read' and not declaration then
         addFieldWrite(point, ast.data[target], graph.fieldWritesByNode[target])
     end
@@ -662,7 +696,9 @@ local function directFieldEffects(build, callee)
                 local effect = effects[owner] or {}
                 if key ~= nil then
                     local keys = effect.keys or {}
-                    keys[key] = true
+                    if keys[key] ~= true then
+                        keys[key] = separateFromEnvironment(build, receiver, key) and 'private' or true
+                    end
                     effect.keys = keys
                 elseif receiver and appendFlow.isAppendIndex(ast, receiver) then
                     effect.numeric = true
@@ -718,7 +754,7 @@ local function evaluateChainFlow(build, point, node, skipped)
     if kind == 'safe-field' or kind == 'safe-method' or kind == 'safe-call' then
         ---@type VM.FlowPoint
         local following = { edges = {} }
-        local subject = subjectOf(build, receiver, true, true)
+        local subject = guardSubject(build, receiver, true)
         local isNil = knownNil(build, receiver)
         if isNil == true then
             connect(point, skipped)
@@ -781,7 +817,7 @@ function evaluateFlow(build, point, node)
         local right = { edges = {} }
         ---@type VM.FlowPoint
         local joined = { edges = {} }
-        local subject = subjectOf(build, left, true)
+        local subject = guardSubject(build, left)
         point = evaluateFlow(build, point, left)
         connect(point, joined, subject, nonNil)
         connect(point, right, subject, nilBit)
@@ -944,7 +980,7 @@ function branch(build, point, condition, onTrue, onFalse, checkFacts)
         return
     end
     local operator = ast.data[condition]
-    local subject = subjectOf(build, condition, true, executedChain)
+    local subject = guardSubject(build, condition, executedChain)
     if subject then
         if type(subject) == 'table' and onTrue ~= onFalse then
             recordFieldTest(build, condition)
@@ -1292,7 +1328,8 @@ local function mutatesBefore(point, subject, limit, retainNonNil)
         if event.kind == 'write' and event.declaration == root then
             return true
         end
-        if field and (event.kind == 'field-write' and (event.key == field.key or field.global and event.key == field.global)
+        if field and not (event.separate and root == 0 and not field.global)
+        and (event.kind == 'field-write' and (event.key == field.key or field.global and event.key == field.global)
         or event.effects and sourceFlow.affectsField(event.effects, field, retainNonNil)
         or event.kind == 'clear-fields' and event.childRoot ~= root
         and (not event.isolatedRoot or event.isolatedRoot == root)) then
@@ -1664,6 +1701,9 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                 and build.writtenKeys[fieldKey(ast, ast.first[read])]
             local readers = build.readers and ls.vm.fieldReaders(build, read)
             local subject = subjectOf(build, read, assigned or readers ~= nil)
+            if not subject and build.fields[0] and not graph.fieldWritesByNode[read] then
+                subject = build.fields[0][sourceFlow.globalName(ast, graph, read)]
+            end
             local ordered = subject == nil or not mutatesBefore(point, subject, order)
             local flowRead = graph.flowReads[read] or {}
             local retained = not ordered and subject and retainsField(graph, point, subject, order)
@@ -1674,7 +1714,7 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
             if readers and type(subject) == 'table' and not point.facts?[subject] then
                 flowRead.reader = ls.vm.fieldReadProof(build, point, subject, predecessors, reached[1], guardedPath, order, readers)
             end
-            if type(subject) == 'table' and (assigned or build.hasWriteCandidates
+            if type(subject) == 'table' and ast.kind[read] ~= 'read' and (assigned or build.hasWriteCandidates
             and (not ordered or not point.facts?[subject])) then
                 local prefix = not ordered and order or nil
                 flowRead.fieldSource, flowRead.nonNilDefaults, flowRead.nonNilEffects =
@@ -2588,9 +2628,10 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     local comparisonInputs = comparisonFlow.solve(
         graph, entry, build.comparisons, canFollow, invalidatesComparison, guards
     )
-    if owner ~= ast.root and next(comparisonInputs)
-    and (#returns > 1 or fallsThrough and #returns > 0) then
-        graph.returnFlows[owner].guards = comparisonFlow.returnGuards(ast, graph, owner, exit, comparisonInputs)
+    if owner ~= ast.root and (#returns > 1 or fallsThrough and #returns > 0) then
+        graph.returnFlows[owner].guards = comparisonFlow.returnGuards(
+            build, owner, exit, comparisonInputs, reached, truthy, falsy
+        )
     end
     local castInputs
     if castPredecessors then

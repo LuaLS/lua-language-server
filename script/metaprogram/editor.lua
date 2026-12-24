@@ -47,7 +47,8 @@ local valueMethods = {
     Node = {
         get = "fun(key: string|integer|Node): (Node?, ('missing'|'unknown')?)",
         valueType = 'fun(): string?', len = 'fun(): integer?', literal = 'fun(): string|number|boolean|nil', maybe = 'fun(): Node', raw = 'fun(): Node?',
-        fields = 'fun(): fun(): Field?', signature = 'fun(options?: { omitReceiver?: boolean, returns: Node[] }): Node?',
+        fields = 'fun(): fun(): Field?', parameters = 'fun(): Node?', slice = 'fun(first: integer, last?: integer): Node?',
+        signature = 'fun(options?: { omitReceiver?: boolean, returns: Node[] }): Node?',
         fallback = 'fun(base?: Node): Node?', array = 'fun(): Node', every = 'fun(callback: fun(node: Node): Node): Node',
         chain = 'fun(): Chain', addField = 'fun(field: Field): boolean',
     },
@@ -67,7 +68,7 @@ local valueResults = {
         signature = 'Node', array = 'Node', fields = 'iterator', optional = 'Field', required = 'Field', readonly = 'Field',
     },
     Node = {
-        get = 'Node', raw = 'Node', signature = 'Node', fallback = 'Node', array = 'Node',
+        get = 'Node', raw = 'Node', signature = 'Node', parameters = 'Node', slice = 'Node', fallback = 'Node', array = 'Node',
         every = 'Node', fields = 'iterator', chain = 'Chain',
     },
     Chain = { every = 'Chain', array = 'Chain', eachField = 'Chain', result = 'Node' },

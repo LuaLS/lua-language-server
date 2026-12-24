@@ -54,11 +54,9 @@ function os.difftime(t2, t1) end
 ---@return integer code
 function os.execute(command) end
 ---#else
----@overload fun(): boolean
+---@overload fun(command?: nil): boolean
 ---@param command string
----@return boolean?  suc
----@return Lua.ExitCode? exitcode
----@return integer?  code
+---@return ...([true, 'exit', 0] | [nil, string, integer])
 function os.execute(command) end
 ---#end
 
@@ -83,17 +81,13 @@ function os.getenv(varname) end
 
 ---#DES 'os.remove'
 ---@param filename string
----@return boolean? suc
----@return string? errmsg
----@return integer? code
+---@return ...Lua.FileResult<true>
 function os.remove(filename) end
 
 ---#DES 'os.rename'
 ---@param oldname string
 ---@param newname string
----@return boolean? suc
----@return string? errmsg
----@return integer? code
+---@return ...Lua.FileResult<true>
 function os.rename(oldname, newname) end
 
 ---@alias Lua.LocaleCategory

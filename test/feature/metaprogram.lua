@@ -427,6 +427,27 @@ do
     end
 
     TEST_FRAME([=[
+--[[@@@alias(transparent) Resolve
+
+    local result = 42
+    return result
+]]
+]=], function (_, uri, scope)
+        local vm = scope.vm
+        local ast = assert(vm.files[uri])
+        local id = assert(next(ast.customOffsets))
+        local text = scope:getDocument(uri).text
+        assert(require('metaprogram.runtime').alias(vm, uri, id, 'value', ast.data[id], uri, {}))
+        local reports = {}
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'slow-metaprogram' then
+                reports[#reports+1] = text:sub(diag.start+1, diag.finish)
+            end
+        end
+        lt.assertEquals(reports, { 'local result = 42' })
+    end)
+
+    TEST_FRAME([=[
 --[[@@@const
 Options = { links = {} }
 ]]

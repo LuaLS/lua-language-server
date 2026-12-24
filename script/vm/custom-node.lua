@@ -131,6 +131,66 @@ function customMethods.len(self)
     return nil
 end
 
+---@param value? VM.Value
+---@param first integer
+---@param last integer
+---@return VM.Type?
+local function sliceTuple(value, first, last)
+    local source = ls.vm.asType(value)
+    local tuple = source?.tuple
+    if not tuple then return nil end
+    local n = tuple.n
+    if tuple.variadic then
+        if first < 0 or last < -1 or last >= n then return nil end
+        if last == -1 then
+            first = math.min(first, n)
+            last = n
+        end
+    else
+        if first < 0 then first = n + first + 1 end
+        if last < 0 then last = n + last + 1 end
+        last = math.min(last, n)
+    end
+    first = math.max(first, 1)
+    if first == 1 and last == n then return source end
+    if first > last then return ls.vm.createTuple { n = 0 } end
+    local slots = table.move(tuple, first, last, 1, {
+        n = last - first + 1,
+        variadic = last == n and tuple.variadic or nil,
+    })
+    if tuple.parameters then
+        slots.parameters = table.move(tuple.parameters, first, last, 1, {})
+    end
+    return ls.vm.createTuple(slots)
+end
+
+--- 按 Lua 的首尾闭区间截取元组，保留形参信息，无法确定范围时返回空值。
+---@async
+---@param self Custom.Node
+---@param first integer
+---@param last? integer
+---@return Custom.Node?
+function customMethods.slice(self, first, last)
+    first = math.tointeger(first)
+    last = last == nil and -1 or math.tointeger(last)
+    if not first or not last then return nil end
+    local context = contextOf(self)
+    local value, complete = resolve(self)
+    if not complete then return wrap(incomplete, context) end
+    local union = ls.vm.asUnion(value)
+    if not union then
+        local result = sliceTuple(value, first, last)
+        return result and wrap(result, context)
+    end
+    local result = ls.vm.createUnion()
+    for _, member in union:each() do
+        local part = sliceTuple(member, first, last)
+        if not part then return nil end
+        result:add(part)
+    end
+    return wrap(result:result(), context)
+end
+
 --- 按普通字段读取规则取得字段或下标的类型。
 ---@async
 ---@param self Custom.Node
@@ -232,6 +292,75 @@ function customMethods.signature(self, options)
         signatures[index] = ls.vm.forwardSignature(vm, signature, returns, options.omitReceiver)
     end
     return wrap(ls.vm.createOverloadSet(signatures), context)
+end
+
+---@async
+---@param vm? VM
+---@param signature VM.Signature
+---@return VM.Type
+local function parameterTuple(vm, signature)
+    local uri = signature.uri
+    if vm and uri then
+        local full = ls.vm.signatureForCall(vm, signature, false)
+        if full ~= signature and not signature.receiver then
+            local graph = vm:getBindings(uri)
+            if graph then
+                local key = graph.methodSignatures[signature.node] and signature.node or signature.name
+                if key then full = ls.vm.bindMethodReceiver(vm, uri, graph, key, full) end
+            end
+        end
+        signature = full
+    end
+    local parameters = signature.parameters
+    local count = #parameters
+    if signature.variadic then
+        parameters = table.move(parameters, 1, count, 1, {})
+        count = count + 1
+        parameters[count] = {
+            name = signature.variadicName and '...' .. signature.variadicName or '...',
+            type = signature.variadicType or 'any',
+            value = signature.variadicValue,
+            variadic = true,
+            readonly = signature.variadicReadonly,
+            deferred = signature.variadicDeferred,
+        }
+    end
+    local slots = { n = count, parameters = parameters, variadic = parameters[count]?.variadic or nil }
+    for i, entry in ipairs(parameters) do
+        local value = entry.value
+        if entry.generic or entry.expression or entry.spread then
+            value = ls.vm.typeValue('any')
+        elseif value == nil then
+            value = ls.vm.typeValue(entry.type)
+        end
+        if entry.optional then
+            local union = ls.vm.createUnion()
+            union:add(value)
+            union:add(nil)
+            value = union:result()
+        end
+        slots[i] = value
+    end
+    return ls.vm.createTuple(slots)
+end
+
+--- 提取包含隐式接收者的形参元组，展开时保留形参名、可选性和变参。
+---@async
+---@param self Custom.Node
+---@return Custom.Node?
+function customMethods.parameters(self)
+    local source, complete = resolve(self)
+    if not complete then return wrap(incomplete, contextOf(self)) end
+    local context = contextOf(self)
+    if ls.vm.isSignature(source) then
+        return wrap(parameterTuple(context?.vm, source), context)
+    end
+    if not ls.vm.isOverloadSet(source) or not source.signatures then return nil end
+    local union = ls.vm.createUnion()
+    for _, signature in ipairs(source.signatures) do
+        union:add(parameterTuple(context?.vm, signature))
+    end
+    return wrap(union:result(), context)
 end
 
 --- 以节点为元素构造数组，不对联合分配。

@@ -3,6 +3,14 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 裸全局名的判空收窄（2026-12-24）
+
+- 断言：共享环境中的全局变量在同一函数内判空后，普通调用保留非空结论。
+- 证据：`test/vm/narrowing.lua`、`test/feature/hover/flow.lua` 里，可空的 HostValue 经过提前返回和普通调用后为 `string`。`test/feature/diagnostic-vm.lua` 中，OnReady 只在保护前及独立闭包里触发参数类型警告。`test/vm/cache.lua` 验证首次查询和删除保护条件后重新查询，未参与判断的全局名不触发流构建。
+- 反例：直接赋空、经共享环境或其局部别名赋空后为 `nil`。可能执行的赋空分支汇合后仍含 `nil`。局部遮蔽、重绑环境和已知改写同名全局的调用均不沿用旧结论。独立局部表的同名字段写入不影响全局变量。
+- 代码：`script/vm/ast.lua`、`script/vm/semantic.lua` 按名决定是否请求流信息。`script/vm/flow.lua`、`script/vm/flow-sources.lua` 处理共享环境的读写和调用，`script/vm/environment-field.lua` 合并条件写入前后的值。
+- 状态：成立。
+
 ## 单参数泛型守卫与类联合（2026-12-24）
 
 - 证据：`test/vm/type-guard.lua`。只有一个泛型实参或方法接收者时，单类判断在分支中区分 Knight 和 Pet。目标为 Hero 与 Pet 的联合时，输入 Knight、Pet 与 nil 的联合在成功分支保留两个具体类，失败分支仅保留 nil。注解索引键中含有联合别名时，先展开键再查询。可空的 Hero 与 Pet 别名用于英雄判断时，返回值可展开为 `true | false`。
@@ -1499,6 +1507,12 @@
 - `CBaseBuff.lua` 第 520 行判空，第 521 行只报告调用 `is_exist` 后的第二次读取。第一个方法接收者未报告。`CBaseUnit_Summon.lua` 第 578 行只报告 `IsValid` 之后的接收者。两处都有未知调用。
 - `CharacterSelectionUI.lua` 第 237 行判空，紧接着第 238 行的接收者仍被报告。这个回调开头无条件返回，`unreachable-code` 标出的范围是第 228 至 263 行。这是本轮唯一与不可达区间重叠的判空报告。
 - 代码见 `script/feature/diagnostic/providers/need-check-nil.lua`、`script/feature/diagnostic/providers/unreachable-code.lua`。未给方法调用或不可达代码增加豁免。
+
+## 不可达语句的运行时语义诊断（2026-12-24）
+
+- 基线 `0f442d331`。在 [unreachable](../../../../../test/feature/diagnostic/unreachable.lua) 中，无条件返回后的循环内曾报告参数类型、缺少参数和多余参数三条诊断。关闭 `unreachable-code` 后复测，分批推送与最终列表都不再包含这三条。常量假分支里的字段、全局读取、赋值和返回错误也不报告。
+- 反例：同一行跳转目标后的调用、嵌套函数入口至终止调用之间的调用、仅与参数注解冲突的分支继续报告。不可达处对常量赋值和未知注解类型仍报告。元编程块中，提前返回前的实参错误仍报告，之后的未定义名称和实参错误不报告。
+- 代码：`script/feature/diagnostic/init.lua`、`script/feature/diagnostic/reachability.lua`。状态：成立。
 
 ## 不可达语句中的判空（2026-12-19）
 

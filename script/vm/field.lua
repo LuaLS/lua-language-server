@@ -115,8 +115,9 @@ local function evaluateTupleField(slots, key, queryStatus)
     end
     if type(key) == 'number' then
         local index = math.tointeger(key)
-        if index and index >= 1 and index <= slots.n then
-            return slots[index], not queryStatus, 'found'
+        if index and index >= 1 then
+            if index <= slots.n then return slots[index], not queryStatus, 'found' end
+            if slots.variadic and slots.parameters then return slots[slots.n], not queryStatus, 'found' end
         end
         return nil, not queryStatus, 'missing'
     end
@@ -2826,7 +2827,7 @@ function M:getClassNestedFieldDefinitions(value, path)
         while base do
             local kind = baseAst.kind[base]
             if kind == 'cat-name' or kind == 'cat-generic' then
-                local parent, parentComplete = ls.vm.evaluateType(self, source, base, nil, bindings)
+                local parent, parentComplete = ls.vm.evaluateClassBase(self, class, source, base, nil, bindings)
                 if parentComplete then
                     parent, parentComplete = ls.vm.expandAliases(parent)
                 end
@@ -3763,7 +3764,7 @@ local function collectNumericKeys(vm, keys, value, classValue)
             while base do
                 local kind = baseAst.kind[base]
                 if kind == 'cat-name' or kind == 'cat-generic' or kind == 'cat-table' then
-                    local parent, parentComplete = ls.vm.evaluateType(vm, source, base, nil, bindings)
+                    local parent, parentComplete = ls.vm.evaluateClassBase(vm, class, source, base, nil, bindings)
                     if parentComplete then
                         collect(parent)
                     end

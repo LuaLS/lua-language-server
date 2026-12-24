@@ -1942,7 +1942,17 @@ local <?v?> = t[i]
 ]], { 'local v: nil' })
 
 TEST_HOVER([[
+return <?HostName?>
+]], { 'global HostName: any' })
+
+TEST_HOVER([[
 local t = { 1 }
+local <?v?> = t[i]
+]], { 'local v: 1' })
+
+TEST_HOVER([[
+local t = { 1 }
+local i
 local <?v?> = t[i]
 ]], { 'local v: nil' })
 

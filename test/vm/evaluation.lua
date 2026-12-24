@@ -108,6 +108,16 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expectReturnType('return HostData', 'any')
+expectReturnType('return _ENV.HostData', 'any')
+expectReturnType('local env = _ENV; return env.HostData', 'any')
+expectReturnType('local t = {}; t.HostData = 1; return HostData', 'any')
+expectReturnType('do local _ENV = {}; HostData = 1 end; return HostData', 'any')
+expectReturn('HostData = nil; return HostData', nil)
+expectReturn('local x = HostData; HostData = 1; return x', nil)
+expectReturn('local _ENV = {}; return HostData', nil)
+expectReturn('local HostData; return HostData', nil)
+
 do
     local options = { version = 'Lua 5.1', jit = true, enableLuaJITExtensions = true }
     expectReturn('return false ?? 7', false, options)
@@ -6168,14 +6178,17 @@ local value
 return value or false
 ]], 'string | false')
 
-expectReturnType([[
+do
+    local save = [[
 local function save(flag)
     if flag then
         return true
     end
 end
-return save(true)
-]], 'true | nil')
+]]
+    expectReturn(save .. 'return save(true)', true)
+    expectReturnType(save .. '---@type boolean\nlocal flag\nreturn save(flag)', 'true | nil')
+end
 
 expectReturnType([[
 ---@type any
@@ -6235,10 +6248,10 @@ local x
 return x
 ]], nil)
 
-expectReturn([[
+expectReturnType([[
 local value = 1
 return missing
-]], nil)
+]], 'any')
 
 expectReturn([[
 local value = 1
@@ -6246,10 +6259,10 @@ local value = value
 return value
 ]], 1)
 
-expectReturn([[
+expectReturnType([[
 local value = value
 return value
-]], nil)
+]], 'any')
 
 expectReturn([[
 local value = 1
@@ -6292,7 +6305,7 @@ do
     lt.assertEquals(saved, 1)
     local value, complete = vm:evaluate('test.lua', returnRead(ast))
     lt.assertEquals(complete, true)
-    lt.assertEquals(value, nil)
+    lt.assertEquals(value, ls.vm.typeValue('any'))
 end
 
 do
@@ -7173,7 +7186,8 @@ do
     lt.assertEquals(vm:evaluate('reader.lua', answer), 43)
     vm:publish('source.lua', nil)
     lt.assertEquals(vm:getDefinitions('reader.lua', answer), nil)
-    lt.assertEquals(vm:evaluate('reader.lua', answer), nil)
+    lt.assertEquals(vm:evaluate('reader.lua', answer), ls.vm.typeValue('any'))
+    lt.assertEquals(vm:evaluate('reader.lua', field), ls.vm.typeValue('any'))
 end
 
 do
@@ -7201,7 +7215,7 @@ do
     lt.assertEquals(vm:getDefinitions('reader.lua', field), { ['source.lua'] = { key } })
 
     vm:publish('basic.lua', nil)
-    lt.assertEquals(vm:evaluate('reader.lua', bare), nil)
+    lt.assertEquals(vm:evaluate('reader.lua', bare), ls.vm.typeValue('any'))
     lt.assertEquals(vm:getDefinitions('reader.lua', bare), nil)
 end
 
@@ -7289,7 +7303,7 @@ do
     local value, complete = vm:evaluate('entry.lua', result)
     lt.assertEquals(complete, false)
     lt.assertEquals(value, nil)
-    lt.assertEquals(vm.values['entry.lua'], nil)
+    lt.assertEquals(vm.values['entry.lua'], { [entry.first[result]] = ls.vm.typeValue('any') })
 end
 
 expectReturnType([[

@@ -2,6 +2,7 @@ local define  = require 'feature.diagnostic.define'
 local compatibility = require 'config.compatibility'
 local disable = require 'feature.diagnostic.disable'
 local track = require 'feature.diagnostic.generation'
+local reachability = require 'feature.diagnostic.reachability'
 
 ---@class Feature.Diagnostic.Related
 ---@field uri Uri
@@ -36,7 +37,6 @@ local track = require 'feature.diagnostic.generation'
 ---@field parameterOverloads? table<integer, VM.OverloadSet>
 ---@field blocks? Feature.Diagnostic.BlockScope
 ---@field unreachable? table<integer, boolean>
----@field unreachableReads? table<integer, boolean>
 ---@field globals? Feature.Diagnostic.GlobalScope
 ---@field builtinChecks? Feature.Diagnostic.BuiltinChecks
 ---@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
@@ -257,6 +257,9 @@ local function checkBlocks(param, accept, opened)
             return ls.vm.resolveCallable(inner, value)
         end,
     }
+    local report, flush = reachability.reporter(checks, function (diag)
+        accept(diag, true)
+    end)
     local ranges = disable.buildRanges(ast, param.positionConverter)
     local function emit(diag)
         diag.code = define.canonicalName(diag.code)
@@ -265,7 +268,7 @@ local function checkBlocks(param, accept, opened)
             local b = entry.block
             if diag.start >= b.start and diag.start <= b.bodyStart + #b.body then
                 if not disable.isDisabled(ranges, row, diag.code, define.isSyntax(diag.code), b.bodyStart) then
-                    accept(diag, true)
+                    report(diag)
                 end
                 return
             end
@@ -273,10 +276,12 @@ local function checkBlocks(param, accept, opened)
     end
     require('metaprogram.host').checkNames(vm, inner, uri, entries, emit)
     require('metaprogram.capabilities')(vm, inner, entries, emit)
+    flush()
     for _, provider in ipairs(providers) do
         local name = provider.code
         if name and metaChecks[define.canonicalName(name)] and acceptsFile(param.scope, uri, name, opened) then
             provider.callback(checks, emit)
+            flush()
         end
     end
 end
@@ -343,6 +348,11 @@ local function diagnose(uri, partialPush, moduleFiles)
 
     local results = {}
     local accepted = {}
+    local function push(diag)
+        results[#results+1] = diag
+        partialPush?(diag)
+    end
+    local report, flush = reachability.reporter(param, push)
     local function accept(diag, inBlock)
         diag.code = define.canonicalName(diag.code)
         local isSyntax = diag.data == 'syntax' and define.isSyntax(diag.code)
@@ -364,8 +374,11 @@ local function diagnose(uri, partialPush, moduleFiles)
             end
             starts[diag.start] = true
         end
-        results[#results+1] = diag
-        partialPush?(diag)
+        if inBlock then
+            push(diag)
+        else
+            report(diag)
+        end
     end
 
     for _, provider in ipairs(providers) do
@@ -375,6 +388,7 @@ local function diagnose(uri, partialPush, moduleFiles)
         local started = os.clock()
         if not provider.code or acceptsFile(scope, uri, provider.code, opened) then
             provider.callback(param, accept)
+            flush()
         end
         local elapsed = os.clock() - started
         if elapsed > 0.1 then
@@ -391,6 +405,7 @@ local function diagnose(uri, partialPush, moduleFiles)
         name = define.canonicalName(name)
         return (not define.diagnosticDatas[name] or define.metaRules[name]) and acceptsFile(scope, uri, name, opened)
     end)
+    flush()
     return results
 end
 

@@ -2,6 +2,22 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 单个形参的真假与返回值（2026-12-24）
+
+- 断言：单个稳定形参的真假能区分返回值时，调用点按实参筛选返回路径，保留完整的一组结果。
+- 证据：`test/vm/signature-body.lua` 的复制函数在 `21963a0d1` 上传入表仍返回 `Vector | nil`。现在传入表、零、空字符串或 `truly` 得到 `Vector`，传入假值或显式空值得到 `nil`。中间表达式可空时保留兜底值。`test/vm/evaluation.lua` 和 `test/vm/coder.lua` 验证自然结束与两组返回值。`test/feature/diagnostic-vm.lua` 只对可空和空值调用结果报告参数不匹配。
+- 反例：实参省略、无法求值、真假不定、形参被改写、捕获写入或显式转换时保留联合。多形参判断不枚举组合。显式返回类型优先。
+- 证据：`test/vm/signature-body.lua` 中，未知目标的方法调用使初始坐标求值未完成。仅补目标类型，保护分支中的复制结果和后续方法返回值的复制结果均为非空的 `Point`。
+- 代码：`script/vm/flow-comparison.lua` 从现有流事实提取返回条件，`script/vm/signature.lua` 和 `script/vm/signature-body.lua` 在推断签名时保存短路结果，按调用筛选。
+- 状态：成立。
+
+## 标准库成功与失败的返回项数（2026-12-24）
+
+- 断言：把加载结果完整传给断言，成功后只转发函数。文件操作首项判空可确定同次调用的消息和错误码。读取不存在的上值返回零项，遍历结束返回一个空值。
+- 证据：`test/feature/stdlib.lua` 对照加载断言、进程退出、上值、协程、遍历与 LuaJIT 查询；`test/feature/stdlib-io.lua` 对照文件操作的两个分支。
+- 代码：`meta/template/tools-lua.lua`、`meta/template/basic.lua`、`meta/template/package.lua`、`meta/template/io.lua`、`meta/template/os.lua`、`meta/template/debug.lua`、`meta/template/coroutine.lua`、`meta/template/ffi.lua`、`meta/template/jit.util.lua`。
+- 状态：本机六个运行时均实测上值缺失时返回零项，空表遍历返回一项，文件打开失败返回三项。Lua 5.1 与默认 LuaJIT 的写入成功返回真值，其他四个版本返回文件对象。
+
 ## 旧式变长返回值（2026-12-23）
 
 - 断言：`@return` 最后一项的后置省略号保留固定前缀。前缀后可以没有值，额外各项按同一类型检查。元组按整体重复。

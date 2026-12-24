@@ -631,7 +631,7 @@ function ls.feature.typeDefinition(uri, offset)
     end
     local graph = assert(vm:getBindings(uri))
     local value
-    if declarationKinds[kind] or graph.globalWrites?[node] then
+    if declarationKinds[kind] or graph.globalWrites?[node] or graph.localWriteTargets[node] then
         value = vm:evaluateDeclaration(uri, node)
     elseif classMemberKinds[kind] and graph.fieldWritesByNode[node] then
         value = vm:evaluateFieldWrite(uri, node)

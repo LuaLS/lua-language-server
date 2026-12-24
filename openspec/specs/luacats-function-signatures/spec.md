@@ -211,6 +211,19 @@ LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: f
 
 调用点能够确定实参为单一数字、字符串或布尔字面量时，VM SHALL 按本函数未改写形参的字面量相等或不等条件排除矛盾路径。筛选 SHALL 保留整组返回值及可能的自然结束路径。未知实参、被改写的形参和显式返回契约 SHALL NOT 因这项推断缩小范围。不同调用 SHALL NOT 改写共享签名。
 
+没有显式返回契约时，VM SHALL 按单个稳定形参的真假条件筛选可达返回路径，包含提前返回、自然结束和直接返回的短路表达式。条件依赖多个形参时 SHALL NOT 枚举真假组合。被重新赋值、闭包改写或显式转换的形参不得用作该依据。实参省略、求值未完成或真假均有可能时 SHALL 保留完整候选。
+
+#### Scenario: 提前返回和自然结束
+- **GIVEN** 函数在形参为真时返回两个值，为假时自然结束
+- **WHEN** 分别传入空字符串、数字零、假值和布尔类型的变量
+- **THEN** 前两次 SHALL 保留两个值，假值调用 SHALL 保留零个返回值，最后一次 SHALL 保留两条路径
+
+#### Scenario: 短路表达式区分实参真假
+- **GIVEN** 函数直接返回 `p and make(p) or nil`，其中构造函数返回非空的类实例
+- **WHEN** 分别传入该类实例、显式空值和可空的实例
+- **THEN** 结果 SHALL 依次为类实例、空值和二者的联合
+- **AND** 中间表达式本身可能为假时，真分支 SHALL 仍包含右侧兜底值
+
 #### Scenario: 递归建表时区分根节点与叶子
 - **GIVEN** 未声明返回类型的函数在深度等于零时返回数字 `1`，否则递归填充并返回局部表
 - **WHEN** 分别传入深度 `5`、`0` 和未知深度
@@ -450,6 +463,27 @@ VM SHALL NOT 仅凭参数转发关系将回调的 `@narrow` 应用于调用方�
 - **WHEN** 用户在第二个实参位置请求参数提示
 - **THEN** 提示 SHALL 包含 `id: integer`
 - **AND** 在该位置传入字符串 SHALL 在该实参上报告类型不匹配，传入整数 SHALL 通过该项检查
+
+### Requirement: 标准库按成功与失败分别声明返回序列
+
+标准库函数在成功和失败时返回不同组合的值，签名 SHALL 通过元组联合或重载保留各组的实际项数与类型。VM SHALL 复用普通调用的展开、重载匹配和相关收窄，不按函数名分派。
+
+#### Scenario: 加载成功只向外传递函数
+- **WHEN** 对 `load`、受支持的 `loadstring` 或 `loadfile` 的全部返回值调用 `assert`
+- **THEN** 正常返回 SHALL 只有一个函数。加载失败的错误消息 SHALL NOT 作为下一个调用的参数
+- **AND** `package.searchpath` 成功 SHALL 只返回路径，`package.loadlib` 失败 SHALL 同时返回空值、消息和失败位置
+
+#### Scenario: 文件操作与进程退出
+- **WHEN** 调用方用三个局部变量接收 `io.open` 或 `os.rename` 的结果
+- **THEN** 成功分支 SHALL 只返回文件或成功标记，失败分支 SHALL 依次返回空值、消息和整数错误码
+- **AND** 写入成功在 Lua 5.1 与默认 LuaJIT 中 SHALL 返回 `true`，在 Lua 5.2 至 5.5 中 SHALL 返回文件
+- **AND** Lua 5.2 至 5.5 执行命令成功 SHALL 返回 `true`、`"exit"` 和零。关闭文件还需允许管道退出结果和标准流的双项失败结果
+
+#### Scenario: 零项、单项和变长结果
+- **WHEN** `debug.getupvalue` 或 `debug.setupvalue` 未找到上值
+- **THEN** 失败分支 SHALL 返回零项，区别于 `next` 遍历结束时返回的单个空值
+- **AND** `coroutine.resume` 成功时 SHALL 在 `true` 后保留变长结果，失败时 SHALL 只返回 `false` 和一个错误对象
+- **AND** 支持 `coroutine.close` 的版本 SHALL 在成功时仅返回 `true`，失败时返回 `false` 和错误对象
 
 ### Requirement: 保护调用区分成功结果与错误对象
 

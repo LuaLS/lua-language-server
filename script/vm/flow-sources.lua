@@ -94,7 +94,9 @@ end
 ---@return boolean
 function M.affectsField(effects, subject, nonNilOnly)
     if not effects or effects == true then return effects == true end
-    return effects.keys?[subject.key] == true
+    local changed = effects.keys?[subject.key]
+    return changed == true
+        or changed == 'private' and (subject.root ~= 0 or subject.global ~= nil)
         or subject.global ~= nil and effects.keys?[subject.global] == true
         or effects.numeric == true and type(subject.key) == 'number'
         or effects.nonNil == true and (not nonNilOnly or subject.global ~= nil)

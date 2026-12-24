@@ -27,15 +27,12 @@ function coroutine.isyieldable() end
 ---@version 5.4, 5.5
 ---#DES 'coroutine.close'
 ---@param co thread
----@return boolean noerror
----@return any errorobject
+---@return ...([true] | [false, any])
 function coroutine.close(co) end
 
 ---#DES 'coroutine.resume'
----@param co    thread
----@param val1? any
----@return boolean success
----@return ... any
+---@overload fun(co: thread, val1?: any, ...: any): (true, ...any[])
+---@overload fun(co: thread, val1?: any, ...: any): (false, any)
 function coroutine.resume(co, val1, ...) end
 
 ---#if VERSION == 5.1 then

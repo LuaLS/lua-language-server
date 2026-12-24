@@ -474,3 +474,169 @@ for _, key in ipairs { 'hidden', 'unrelated' } do
     local _, _, status = ls.vm.evaluateTypeField(vm, global, key, 'consumer.lua')
     lt.assertEquals(status, 'missing', key)
 end
+
+do
+    local factoryCode = [[
+Registry = {}
+---@class CommonObject
+---@field shared boolean
+---@generic T
+---@param name `T`
+---@param caption? string
+---@declareclass T: CommonObject
+---@return T
+function Registry.create(name, caption) end
+---@generic T, Parent
+---@param child `T`
+---@param parent `Parent`
+---@declareclass T: Parent
+---@return integer
+function Registry.attach(child, parent) return 1 end
+---@generic T, E
+---@param element `E`
+---@param name `T`
+---@declareclass T: Items<E>
+function Registry.items(element, name) end
+]]
+    publish('class-lib.lua', factoryCode)
+    publish('class-exports.lua', [[
+Create = Registry.create
+Attach = Registry.attach
+]])
+    local bases = [[
+---@class Panel
+---@field title string
+---@class Clickable
+---@field clicks integer
+---@class Items<E>
+---@field item E
+]]
+    publish('class-bases.lua', bases)
+    publish('class-client.lua', [[
+local M = Create 'ShopPanel'
+local add = Attach
+add('ShopPanel', 'Panel')
+Attach('ShopPanel', 'Clickable')
+Registry.items('integer', 'Queue')
+Create('Once', 'Once')
+local function title(text) end
+title('NotDeclared')
+do
+    local function Attach(child, parent) end
+    Attach('Shadow', 'Clickable')
+end
+function M:get() return self.title end
+return M
+]])
+    count('ShopPanel', 3)
+    count('Queue', 1)
+    count('Once', 1)
+    count('Shadow', 0)
+    count('NotDeclared', 0)
+    count('Clickable', 1)
+    local prototype, complete = vm:getMainReturn('class-client.lua')
+    assert(complete and ls.vm.asType(prototype)?.prototype)
+    publish('private-panel.lua', [[
+---@class(local) HiddenPanel
+local M = Create 'HiddenPanel'
+Attach('HiddenPanel', 'Panel')
+return M.title
+]])
+    expect('private-panel.lua', 'string')
+    count('HiddenPanel', 0)
+    assert(not vm:getTypeCompletionNames('read.lua').HiddenPanel)
+    assert(vm:getTypeCompletionNames('private-panel.lua').HiddenPanel)
+    publish('mixed-panel.lua', [[
+---@class MixedPanel: Clickable
+local M = Create 'MixedPanel'
+Attach('MixedPanel', 'Panel')
+return M.shared
+]])
+    expect('mixed-panel.lua', 'boolean')
+    local mixed = ls.vm.getTypeFieldCompletionNames(vm, ls.vm.evaluateNamedType(vm, 'read.lua', 'MixedPanel'), 'read.lua')
+    assert(mixed.clicks and mixed.title and mixed.shared)
+    publish('local-parent.lua', [[
+---@class(local) Panel
+---@field title integer
+local Panel = {}
+Attach('LocalChild', 'Panel')
+]])
+    publish('local-read.lua', [[
+---@type LocalChild
+local item
+return item.title
+]])
+    expect('local-read.lua', 'integer')
+    publish('dynamic-panel.lua', [[
+local name = 'DynamicPanel'
+Attach(name, 'Panel')
+local parent = 'Panel'
+Attach('UncertainPanel', parent)
+]])
+    count('DynamicPanel', 0)
+    count('UncertainPanel', 0)
+    publish('extra-base.lua', "Attach('ShopPanel', 'CommonObject')")
+    count('ShopPanel', 4)
+    vm:publish('extra-base.lua', nil)
+    count('ShopPanel', 3)
+    local panel = assert(ls.vm.asType(ls.vm.evaluateNamedType(vm, 'read.lua', 'ShopPanel')))
+    local names = ls.vm.getTypeFieldCompletionNames(vm, panel, 'read.lua')
+    assert(names.title and names.clicks and names.shared and names.get)
+    assert(vm:getClassFieldDefinitions('read.lua', 'ShopPanel', 'title')?['class-bases.lua'])
+    for _, base in ipairs { 'Panel', 'Clickable', 'CommonObject' } do
+        assert(vm:findAncestor(panel, vm:getTypeDeclarations('read.lua', base)[1]), base)
+    end
+    publish('class-read.lua', [[
+---@type ShopPanel
+local shop
+return shop:get()
+]])
+    expect('class-read.lua', 'string')
+    publish('list-read.lua', [[
+---@type Queue
+local list
+return list.item
+]])
+    expect('list-read.lua', 'integer')
+    publish('attach-result.lua', [[
+local result = Attach('OtherPanel', 'Panel')
+return result
+]])
+    expect('attach-result.lua', 'integer')
+    count('OtherPanel', 1)
+    local resultBinding = vm.fileDeclarations['attach-result.lua']['factory-call:OtherPanel'][1]
+    assert(not vm:getFactoryClass('attach-result.lua', resultBinding))
+    publish('class-lib.lua', (factoryCode:gsub('%-%-%-@declareclass T: Parent', '')))
+    count('ShopPanel', 1)
+    assert(not vm:getClassFieldDefinitions('read.lua', 'ShopPanel', 'title'))
+    publish('class-lib.lua', factoryCode)
+    count('ShopPanel', 3)
+    expect('class-read.lua', 'string')
+    publish('class-bases.lua', (bases:gsub('title string', 'title number')))
+    expect('class-read.lua', 'number')
+    publish('class-exports.lua', 'Create = Registry.create\nAttach = function() end')
+    count('ShopPanel', 1)
+    assert(not vm:getClassFieldDefinitions('read.lua', 'ShopPanel', 'clicks'))
+end
+
+do
+    local registry = ls.vm.create()
+    local code = [[
+---@generic T, Parent
+---@param base `Parent`
+---@param child `T`
+---@declareclass T: Parent
+function Register(base, child) end
+]]
+    registry:publish('factory.lua', snapshot.parse(code))
+    registry:publish('calls.lua', snapshot.parse([[
+Register('Panel', 'First')
+Register('Panel', 'Second')
+]]))
+    lt.assertEquals(#registry:getTypeDeclarations('calls.lua', 'First'), 1)
+    lt.assertEquals(#registry:getTypeDeclarations('calls.lua', 'Panel'), 0)
+    lt.assertEquals(#registry:getTypeDeclarations('calls.lua', 'Second'), 1)
+    registry:publish('factory.lua', snapshot.parse((code:gsub('base, child', 'child, base'))))
+    lt.assertEquals(#registry:getTypeDeclarations('calls.lua', 'First'), 0)
+    lt.assertEquals(#registry:getTypeDeclarations('calls.lua', 'Panel'), 2)
+end

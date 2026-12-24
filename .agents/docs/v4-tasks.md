@@ -22,6 +22,7 @@
 - [ ] 其他共用库警告按宿主枚举、列表与字典、回调改写、缓存初始化顺序分类，待确认运行时约定。
 - [ ] 对照可空表的直接断言和显式判非空断言。复查 Lua 5.1 保护调用在已知单返回回调下读取多余槽位的类型，和未知长度回调分开验证。
 
+- [ ] 将 `Lua.hint.paramName` 的默认值从 `All` 改为 `Literal`，默认只为字面量实参显示参数名。现有 [Literal 判断](../../script/feature/calls.lua) 仅排除直接读取变量，需同时核对字段访问和函数调用等非字面量实参不显示参数名。保留显式设置，核对服务端、扩展和配置 Schema 的默认值。
 - [x] 预览发布后调整默认值。工作区默认使用 Lua 5.5，启用 CodeLens 和行内提示，关闭注解回车续行。缺少文档的三项诊断默认关闭，显式旧分组仍有效。服务端、扩展与目录 Schema 同步验证。
 - [x] 状态栏隐藏文档数和语法树数。修复工作线程让出时覆盖已完成计数、文件数与百分比分开发送的问题。DM44 客户端 1169 个文件实测，改前最长通知间隔 3360 ms，改后两次分别为 948 ms 和 764 ms，计数和百分比一致，收尾发出 100%。
 
@@ -283,6 +284,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 在主线程按需推断未注解函数的直接字段返回、断言包装、一致调用参数及首句转发参数。后台复用当前 VM 分段预热。用 [V4 与 V3 双项目盲测](./v4-trial-2026-12-16.md#主线程签名推断与文件大小倍率)核对随机隐藏一半签名后的恢复情况、查询顺序、耗时与内存相对输入文件大小的倍率。
 - [x] 返回表的局部声明与读取预览保留返回点的可达写入。已核对动态键、固定键、多个出口、调用方覆盖及构造处的空表。
 - [x] 无显式返回契约的函数按稳定形参与字面量的比较筛选返回路径。覆盖递归建表、多返回值、自然结束、未知实参、方法接收者及形参改写，核对 utility 的悬浮和诊断。
+- [x] [按单个形参的真假筛选返回值](./v4-design.md#按单个形参的真假筛选返回值)。覆盖提前返回、自然结束、短路兜底、实参原样返回、改写和多返回值，复查 DM44 坐标复制调用。
 - [x] 完成 [C 层共享快照与绑定图实验](./v4-shared-storage.md)，对照共享存储、按需恢复、前台补全和后台退出时解除映射。正式服务未接入。
 - [x] 在正式 LSP 接入[共享列、双 VM 首诊、前台调度和辅助线程回收](./v4-parallel-diagnostics.md)。核对拉取报告、跨文件依赖、版本提示、打开会话、撤销、普通构建和加速构建。
 - [x] 评估[跨 VM 求值缓存与只读共享](./v4-eval-sharing.md)。区分已完成结果与未完成求值，测量重叠时段、可回收堆、只读声明索引和多来源短路顺序。仅限独立实验。
@@ -310,6 +312,8 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [ ] 7.4c-ENUM 枚举补全。已覆盖的调用、字段、泛型、编辑范围与标准库用例见[早期记录](../../openspec/changes/rewrite-ast-vm/tasks.md#7-旧测试迁移已完成)。逐项核对其余标准库与上下文用例。`table<string, V>` 已知初始化键按 `Field` 分类，保留 `completion-vm.lua` 的回归预期。
 - [ ] 7.4g 诊断迁移。按[恢复清单](./lsp-restoration-tasklist.md)对照仍未覆盖的诊断，单独核对重绑环境中的缺名、真实标准库集成和文件、作用域的 LSP 调度。已迁入的 provider 和旧入口限制见[早期记录](../../openspec/changes/rewrite-ast-vm/tasks.md#7-旧测试迁移已完成)。
 - [x] 7.4g-ENV-CHILD 已由[环境诊断](../../script/feature/diagnostic/providers/undefined-global.lua#L93)实现。[现行用例](../../test/feature/diagnostic-vm.lua#L8017)覆盖注解、环境重绑、别名、元表、分支、局部遮蔽、恢复共享环境和禁用规则。显式绑定类型的私有环境只在确认缺字段时报告，身份不明时不按共享全局表处理。
+- [x] [宿主全局名的缺省类型](../skills/luals-server-dev/references/facts/binding-diagnostics.md#未声明的宿主全局名2026-12-24)使用 `any`，保留未定义全局名诊断，覆盖白名单、显式空值、私有环境和撤回声明。
+- [x] [共享环境中裸全局名的判空收窄](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#requirement-共享环境中裸全局名的判空收窄)已接入悬浮和诊断。普通调用保留非空结论，已知写入、环境切换和独立函数入口不沿用旧结论。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#裸全局名的判空收窄2026-12-24)。
 - [ ] 补测环境重绑后的多路径与跨文件引用，核对 `undefined-env-child` 和 `undefined-global` 的归属与撤回。
 
 ## 命令行工具
@@ -506,6 +510,10 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [ ] 验证传入实际的类实例、向显式接受字符串的联合类型传入类名字符串时均不误报。回归反引号泛型和[类工厂](../../test/vm/class-factory.lua#L9)。验证按名称推断的返回类型与工厂登记的类名保持不变。
 
 ## 类工厂返回的原型与实例
+
+- [x] [按类型参数登记类和父类](../../openspec/specs/luacats-named-type-merging/spec.md#scenario-按类型参数登记类和父类)。覆盖独立调用、跨文件函数别名、同名父类合并、类型可见性、继承成员补全与跳转，以及签名变化后的撤回。
+- [x] [完整构造参数由指定方法提供](../../openspec/specs/ast-snapshot/spec.md#scenario-继承回调不扩展指定方法的构造参数)。登记父类不追加构造参数。
+- [x] [提取形参元组](../../openspec/specs/metaprogram/spec.md#scenario-提取形参并在另一个签名中展开)，包含隐式接收者。通过[元组切片](../../openspec/specs/metaprogram/spec.md#scenario-截取元组并保留形参信息)从第二项起向继承回调单向传递形参类型。覆盖接收者、可选参数、变参、重载、同一类声明中的递归依赖和编辑后的重新推断。
 
 - [x] [工厂默认父类](../../test/vm/class-factory.lua)覆盖同名声明合并、显式优先、局部遮蔽及撤回。[编辑器测试](../../test/feature/class-factory.lua)核对受保护字段、补全和导航，[构造签名](../../test/vm/callable-instance.lua)分别核对有无初始化方法的类。
 
@@ -817,6 +825,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [ ] 在[唯一读点推断](../../script/vm/signature-context.lua)中接入转发实参。对照直接调用、`pcall` 和自定义包装函数，核对函数与形参悬浮、字段补全及成功分支的返回类型。覆盖显式 `any`、错误传参、增减读点和循环依赖，交换查询顺序并与全新分析对照。
 - [x] 确认[参数转发不传播回调的收窄效果](../../openspec/specs/luacats-function-signatures/spec.md#requirement-参数转发不传播回调的收窄效果)，暂缓有条件的回调执行注解。
 - [x] 对照直接调用断言与通过 `pcall` 转发断言的读点类型，验证保护调用成功时原实参仍可为空，返回值已排除 `nil`。核对包装函数自身的 `@narrow` 仍按声明生效。
+- [x] [标准库的成功与失败返回序列](../../openspec/specs/luacats-function-signatures/spec.md#requirement-标准库按成功与失败分别声明返回序列)按分支保留实际项数。覆盖 Lua 5.1 至 5.5 和 LuaJIT，核对加载、文件与进程、协程、调试和扩展模块。
 - [x] 确认[保护调用的错误对象](./v4-design.md#保护调用的错误对象)。`pcall` 失败时用 `any`，`xpcall` 取错误处理函数正常返回的首个值的类型。
 - [x] 更新[标准库模板](../../meta/template/basic.lua#L162)各版本的失败签名、[测试夹具](../../test/include.lua#L90)及[悬浮预期](../../test/feature/hover.lua#L2061)。核对判断成功标记前后的类型、成功时多返回值的顺序和失败时缺失位置补 `nil`，验证返回记录和额外值的错误处理函数。
 - [x] 确认[元编程可根据类型实参生成返回类型包](../../openspec/specs/metaprogram/spec.md#requirement-元编程可根据类型实参生成返回类型包)。
@@ -950,6 +959,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] [类字段直接清空只影响当前读点](../../openspec/specs/ast-snapshot/spec.md#scenario-类字段直接清空只影响当前读点)。替代早先限定同方法无条件覆盖的规则。检查实例隔离、跨文件读取、条件清空、重新赋值、可空返回值和显式可空声明。
 
 - [x] [不可达语句中的判空](../skills/luals-server-dev/references/facts/narrowing.md#不可达语句中的判空2026-12-19)与置灰共用控制流结果。独立检查嵌套函数体和标签跳转，验证关闭置灰时的结果。
+- [x] [不可达语句的运行时语义诊断](../skills/luals-server-dev/references/facts/narrowing.md#不可达语句的运行时语义诊断2026-12-24)在推送前按语句过滤，覆盖单文件和工作区诊断，保留语法及注解检查。
 
 ## DM44 判空与构造签名待讨论（2026-12-19）
 

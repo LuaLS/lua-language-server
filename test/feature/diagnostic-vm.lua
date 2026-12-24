@@ -7560,6 +7560,58 @@ Consume(foo)
 ]], {})
 
 expectDiagnostics([[
+---@class Position
+---@return Position
+local function make() end
+local function copy(p) return p and make() or nil end
+---@param p Position
+local function use(p) end
+---@type Position
+local a
+---@type Position?
+local b
+use(copy(a))
+use(<?copy(b)?>)
+use(<?copy(nil)?>)
+]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+---@type fun()?
+OnReady = create()
+---@param f fun()
+local function invoke(f) f() end
+local function run()
+    invoke(<?OnReady?>)
+    local result = OnReady and invoke(OnReady)
+    if not OnReady then return end
+    prepare()
+    invoke(OnReady)
+    local function later()
+        invoke(<?OnReady?>)
+    end
+    return later
+end
+]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+---@param name string
+local function consume(name) return name end
+consume(<?HostName?>)
+consume(AllowedName)
+consume(RuntimeName)
+]], { 'undefined-global' }, {
+    ['Lua.diagnostics.globals'] = { 'AllowedName' },
+    ['Lua.diagnostics.globalsRegex'] = { '^Runtime' },
+}, nil, true)
+
+expectDiagnostics([[
+---@param name string
+local function consume(name) return name end
+KnownName = nil
+consume(<?KnownName?>)
+]], { 'type-param-mismatch' }, nil, nil, true)
+
+expectDiagnostics([[
 Foo = 1
 ]], {})
 

@@ -173,18 +173,59 @@ This assumption applies only to inferred instance fields. The return type of `fi
 ---@field title? string
 ```
 
-A factory can give its classes a default base. Here, classes made by `Class` inherit from `Class.Base` by default.
+Use `@declareclass` on the functions that create classes or register base classes. The functions below show the signatures. Your library supplies the bodies.
 
 ```lua
 ---@class Class.Base
 ---@field(protected, package) __getter table
 
----@declareclass name: Class.Base
----@param name string
+---@generic T
+---@param name `T`
+---@declareclass T: Class.Base
+---@return T
 function Class(name) end
+
+---@generic T, Parent
+---@param child `T`
+---@param parent `Parent`
+---@param init? fun(self: T, super: fun(...), ...Slice<ParamsOf<T['__init']>, 2>)
+---@declareclass T: Parent
+function RegisterBase(child, parent, init) end
+
+local Extends = RegisterBase
+local Panel = Class 'Panel'
+function Panel:show() end
+
+local ShopPanel = Class 'ShopPanel'
+Extends('ShopPanel', 'Panel', function(self, super, parent)
+    super(parent, nil)
+end)
+
+---@param parent Panel
+function ShopPanel:__init(parent)
+    self.selected = false
+end
+
+ShopPanel:show()
 ```
 
-Subclasses and code in the file that declares the field can use `__getter`. It stays out of completion lists for instances elsewhere. If `@class` names a base, LuaLS follows only the explicit inheritance chain. The annotation has no effect at runtime.
+The backticks on `T` and `Parent` tell LuaLS to read type names from string literals. The first call for `ShopPanel` declares a class. The call to `Extends` adds `Panel` as a base, so the editor can find `show`. You can add more bases with more calls. You can still use `@class` to add fields.
+
+LuaLS checks local initializers and standalone calls. It follows the function signature through aliases. It does not run your code or register names computed at runtime. Use `@return T` when the function returns the class prototype. A call that only registers a base needs no return value.
+
+The older `@declareclass name: Class.Base` form uses a parameter name. It still assumes the first result is the prototype and uses the base only when no explicit base is present.
+
+If your factory uses `Lua.Constructor` to forward `__init`, list all constructor parameters on `__init`. Include parameters used only by the callback. The callback can pass different arguments to the base class.
+
+`ParamsOf<F>` extracts the parameters of a function type as a tuple. Spread it in a parameter list to keep parameter names, optional parameters and varargs. Here, the callback gets `parent: Panel` from `__init`, even though the method appears later. The first entry for a colon method is the implicit `self`. The callback already declares its own `self`, so `Slice` starts at the second entry.
+
+`Slice<T, Start, End>` takes a range of tuple entries, including both ends. Indices start at 1. Negative indices count from the end. Omit `End` to keep the rest.
+
+```lua
+---@alias Args [string, integer, boolean, number]
+---@alias Tail Slice<Args, 2>       -- [integer, boolean, number]
+---@alias Middle Slice<Args, 2, -2> -- [integer, boolean]
+```
 
 The prototype returned by a factory can also provide defaults for instance fields.
 

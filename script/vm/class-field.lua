@@ -515,7 +515,7 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                     while base do
                         local kind = baseAst.kind[base]
                         if kind == 'cat-name' or kind == 'cat-generic' then
-                            local value, complete = ls.vm.evaluateType(vm, source, base, aliasVisits, bindings)
+                            local value, complete = ls.vm.evaluateClassBase(vm, declaration, source, base, aliasVisits, bindings)
                             if complete then
                                 value, complete = ls.vm.expandAliases(value, aliasVisits)
                             end
@@ -869,7 +869,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             while base do
                 local kind = baseAst.kind[base]
                 if kind == 'cat-name' or kind == 'cat-generic' then
-                    local value, complete = ls.vm.evaluateType(vm, baseSource, base, aliasVisits, target.bindings)
+                    local value, complete = ls.vm.evaluateClassBase(vm, declaration, baseSource, base, aliasVisits, target.bindings)
                     if complete then
                         value, complete = ls.vm.expandAliases(value, aliasVisits)
                     end

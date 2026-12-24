@@ -45,6 +45,18 @@ for _, version in ipairs(runtimes) do
         lt.assertEquals(actual, { ... }, label)
     end
 
+    local legacy = version == 'Lua 5.1' or version == 'LuaJIT'
+    for _, call in ipairs {
+        "io.open('file')", "io.popen('cmd')", 'io.tmpfile()', 'io.flush()', 'io.stdout:flush()',
+        "io.write('text')", "io.stdout:write('text')", 'io.stdin:seek()', "io.stdout:setvbuf('no')",
+    } do
+        check('local v,msg,code = ' .. call .. ' if v then return msg,code end', 'nil', 'nil')
+        check('local v,msg,code = ' .. call .. ' if not v then return msg,code end', 'string', 'integer')
+    end
+    for _, call in ipairs { 'io.close()', 'io.stdout:close()' } do
+        check('local ok,why,code = ' .. call .. ' if not ok then return why end', 'string')
+        check('local ok,why,code = ' .. call .. ' if ok then return code end', legacy and 'nil' or 'nil | 0')
+    end
     check('local a,b,c,d = io.read() return a,b,c,d', 'string | nil', 'nil | string', 'nil | integer', 'nil')
     check('local a,b,c = io.stdin:read() return a,b,c', 'string | nil', 'nil | string', 'nil | integer')
     check("local a,b,c = io.read('*a') if a ~= nil then return a,b,c end", 'string', 'nil', 'nil')

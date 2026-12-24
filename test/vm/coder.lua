@@ -296,12 +296,24 @@ local function probeValues(flag)
     end
     return 3, 4
 end
-local first, second = probeValues(true)
+---@type boolean
+local flag
+local first, second = probeValues(flag)
+local yes, yesValue = probeValues(true)
+local no, noValue = probeValues(false)
 use(first)
 use(second)
+use(yes)
+use(yesValue)
+use(no)
+use(noValue)
 ]], {
     { name = 'first', view = '1 | 3' },
     { name = 'second', view = '2 | 4' },
+    { name = 'yes', view = '1' },
+    { name = 'yesValue', view = '2' },
+    { name = 'no', view = '3' },
+    { name = 'noValue', view = '4' },
 })
 
 -- 显式 nil 保留槽位
@@ -344,10 +356,15 @@ local function probeOptional(flag)
         return 8
     end
 end
-local first = probeOptional(true)
+---@type boolean
+local flag
+local first = probeOptional(flag)
+local known = probeOptional(true)
 use(first)
+use(known)
 ]], {
     { name = 'first', view = '8 | nil' },
+    { name = 'known', view = '8' },
 })
 
 -- 不可达语句不贡献返回路径

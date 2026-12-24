@@ -99,6 +99,25 @@ local id = items:get(1):get('id')  -- integer
 
 `raw` returns a node without field fallbacks. For a union, it takes the original table from each branch. A key found only in a fallback table is missing from the original. Fields keep their `false` values and any possible `nil`.
 
+Use `F:parameters()` to get the full parameter tuple, including the implicit `self` of a colon method. It returns `nil` if the node has no function signature. The global helper `ParamsOf<F>` uses this method. An optional parameter includes `nil` when read by index and keeps its optional marker when spread into a function signature.
+
+```lua
+--[[@@@ alias(transparent) CallbackArgs<F: function>
+    return F:parameters()
+]]
+---@alias Handler fun(id: integer, label?: string)
+---@alias Listener fun(source: string, ...CallbackArgs<Handler>)
+```
+
+Use `Node:slice(first, last)` to keep a range of entries, including both ends. Omit the last index to keep the rest. Each member of a tuple union is sliced separately. With varargs you can keep the full tail or take part of the fixed prefix. If the range depends on an unknown length, the method returns `nil` and the global helper `Slice` falls back to `any[]`.
+
+```lua
+--[[@@@ alias(transparent) MethodArgs<F: function>
+    local args = F:parameters()
+    return args and args:slice(2)
+]]
+```
+
 Nodes also provide `signature` (which accepts an optional table of options), `fallback` (which takes a base type) and `array`. The context `lua` provides type arguments in `lua.args`, the constructors `lua.type`, `lua.value`, `lua.table`, `lua.tuple`, `lua.record` and `lua.field`, and module and file queries. Existing context functions still work. `lua.member` accepts string keys only. Use `get` for integer indices.
 
 ## Marking a type member as a guess

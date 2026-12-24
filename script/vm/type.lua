@@ -1,7 +1,7 @@
 local constructor = require 'vm.constructor-check'
 local fieldOverload = require 'vm.class-overload'
 
----@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, classBindings?: table<string, VM.ValuePack> }
+---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, factoryArguments?: table<string, string>, classBindings?: table<string, VM.ValuePack> }
 ---@alias VM.RecordField { name: string|number, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
 ---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, ambiguous?: true, sources?: VM.Declarations }
 
@@ -482,6 +482,7 @@ local function sameAbstractType(leftType, rightType, seen)
     end
     if leftSlots or rightSlots then
         if not leftSlots or not rightSlots or leftSlots.n ~= rightSlots.n
+        or leftSlots.variadic ~= rightSlots.variadic and (leftSlots.parameters or rightSlots.parameters)
         or (leftType.nonEmpty ~= nil) ~= (rightType.nonEmpty ~= nil)
         or (leftType.array ~= nil) ~= (rightType.array ~= nil) then
             return false

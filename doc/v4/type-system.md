@@ -187,18 +187,59 @@ end
 ---@field title? string
 ```
 
-类工厂可以为创建的类指定默认父类。下面的注解让 `Class` 创建的类默认继承 `Class.Base`。
+在创建类或登记继承关系的函数上写 `@declareclass`。下面只展示签名，函数体由类库实现。
 
 ```lua
 ---@class Class.Base
 ---@field(protected, package) __getter table
 
----@declareclass name: Class.Base
----@param name string
+---@generic T
+---@param name `T`
+---@declareclass T: Class.Base
+---@return T
 function Class(name) end
+
+---@generic T, Parent
+---@param child `T`
+---@param parent `Parent`
+---@param init? fun(self: T, super: fun(...), ...Slice<ParamsOf<T['__init']>, 2>)
+---@declareclass T: Parent
+function RegisterBase(child, parent, init) end
+
+local Extends = RegisterBase
+local Panel = Class 'Panel'
+function Panel:show() end
+
+local ShopPanel = Class 'ShopPanel'
+Extends('ShopPanel', 'Panel', function(self, super, parent)
+    super(parent, nil)
+end)
+
+---@param parent Panel
+function ShopPanel:__init(parent)
+    self.selected = false
+end
+
+ShopPanel:show()
 ```
 
-子类和声明这个字段的文件都能访问 `__getter`。普通实例在外部补全时看不到它。如果类已经用 `@class` 指定了父类，LuaLS 只沿显式继承链查找。这个注解不会改变运行时的继承关系。
+形参类型上的反引号让 LuaLS 从字符串字面量读取类型名。第一次调用为 `ShopPanel` 声明类，随后 `Extends` 为它补上父类 `Panel`，从而可以找到 `show`。多次调用可以添加多个父类。需要补充字段时仍可写同名 `@class`。
+
+LuaLS 会检查局部变量的初始化调用和独立调用语句。函数转赋值或改名后仍按实际签名识别。分析时不运行项目代码，也不登记动态计算的类名。返回类原型时写 `@return T`，只登记继承关系的函数无需返回值。
+
+旧写法 `@declareclass name: Class.Base` 使用形参名，仍按首个返回值是原型处理。它提供的父类只在没有显式父类时生效。
+
+如果工厂通过 `Lua.Constructor` 从 `__init` 取得构造签名，请在 `__init` 写全构造参数。即使只有继承回调使用某个参数，也要把它列出来。回调传给父类的参数可以不同。
+
+`ParamsOf<F>` 把函数类型的形参提取为元组。在形参列表中展开这个元组，会保留形参名、可选标记和变参。上例中，回调的 `parent` 从后面定义的 `__init` 得到 `Panel` 类型。冒号方法的第一项是隐式的 `self`。回调已经声明了自己的 `self`，所以用 `Slice` 从第二项开始取。
+
+`Slice<T, Start, End>` 截取元组的一段，包含起止两项。下标从 1 开始，负数从末尾倒数，省略 `End` 就取到末尾。
+
+```lua
+---@alias Args [string, integer, boolean, number]
+---@alias Tail Slice<Args, 2>       -- [integer, boolean, number]
+---@alias Middle Slice<Args, 2, -2> -- [integer, boolean]
+```
 
 类工厂返回的原型还能为实例字段提供默认值。
 

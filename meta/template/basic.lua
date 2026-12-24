@@ -128,8 +128,7 @@ function ipairs(t) end
 ---#DES 'load<5.1'
 ---@param func       function
 ---@param chunkname? string
----@return function?
----@return string?   error_message
+---@return ...Lua.LoadResult<any[]>
 ---@nodiscard
 function load(func, chunkname) end
 ---#else
@@ -138,8 +137,7 @@ function load(func, chunkname) end
 ---@param chunkname? string
 ---@param mode?      Lua.LoadMode
 ---@param (readonly) env?       table
----@return function?
----@return string?   error_message
+---@return ...Lua.LoadResult<any[]>
 ---@nodiscard
 function load(chunk, chunkname, mode, env) end
 ---#end
@@ -167,8 +165,7 @@ function loadfile(filename, mode, env) end
 ---#DES 'loadstring'
 ---@param text       string
 ---@param chunkname? string
----@return function?
----@return string?   error_message
+---@return ...Lua.LoadResult<any[]>
 ---@nodiscard
 function loadstring(text, chunkname) end
 
@@ -188,8 +185,7 @@ function module(name, ...) end
 ---@generic K, V
 ---@param (readonly) table table<K, V>
 ---@param (readonly) index? K
----@return K?
----@return V?
+---@return ...([K, V - nil] | [nil])
 ---@nodiscard
 function next(table, index) end
 

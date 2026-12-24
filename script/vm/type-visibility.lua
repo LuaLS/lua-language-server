@@ -58,16 +58,19 @@ local function addFactoryClasses(vm, classes, name, source, bindings, priority, 
         pending = pending or retry
         if candidate then
             if vm.files[source]?.kind[candidate.node] == 'string' then
-                if not localOnly then
+                local private = vm.fileDeclarations[source]?['local-type:' .. name]
+                if localOnly or not private then
                     classes[#classes+1] = {
                         uri = source, node = candidate.node, filename = candidate.filename,
-                        priority = priority, binding = binding, factory = candidate.factory,
+                        priority = priority, binding = candidate.binding, factory = candidate.factory,
+                        defaultBase = candidate.defaultBase,
                     }
                 end
             else
                 for _, class in ipairs(classes) do
                     if class.uri == source and class.node == candidate.node then
                         class.factory = candidate.factory
+                        class.defaultBase = candidate.defaultBase
                         break
                     end
                 end
@@ -83,10 +86,10 @@ local function applyFactoryBase(vm, classes)
     local owner, base
     for _, class in ipairs(classes) do
         local factory = class.factory
-        if factory then
+        if factory and not class.defaultBase then
             local ast = assert(vm.files[factory.uri])
             local node = ast.next[ast.first[factory.node]]
-            if ast.kind[node] == 'cat-name' then
+            if ast.kind[node] == 'cat-name' or ast.kind[node] == 'cat-generic' then
                 owner, base = class, node
                 break
             end
@@ -95,6 +98,7 @@ local function applyFactoryBase(vm, classes)
     if not owner then return end
     local generic = require 'vm.generic'
     for _, class in ipairs(classes) do
+        if class.defaultBase then return end
         local ast = assert(vm.files[class.uri])
         local node = generic.declarationBody(ast, class.node)
         if ast.kind[node] == 'cat-generics' then node = ast.next[node] end
@@ -228,7 +232,8 @@ function VM:getTypeCompletionNames(uri)
         end
         if name and not names[name] then
             for source, nodes in pairs(sources) do
-                if rootOf(self, source).priority <= priority then
+                if  rootOf(self, source).priority <= priority
+                and not (candidate and self.fileDeclarations[source]?['local-type:' .. name]) then
                     if not candidate then
                         names[name] = true
                         break
@@ -277,7 +282,7 @@ function VM:findAncestor(actual, target, visited)
             local bindings = generic.classBindings(self, declaration, actual.arguments)
             while node do
                 if ast.kind[node] == 'cat-name' or ast.kind[node] == 'cat-generic' then
-                    local base, complete = ls.vm.evaluateType(self, source, node, nil, bindings)
+                    local base, complete = ls.vm.evaluateClassBase(self, declaration, source, node, nil, bindings)
                     if complete then
                         local parent = ls.vm.asType(ls.vm.expandAliases(base))
                         if parent then

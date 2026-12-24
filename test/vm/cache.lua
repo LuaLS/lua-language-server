@@ -628,6 +628,21 @@ do
     check('local env = _ENV\n---@cast env.Shared string\nenv.Shared = 3', '3')
 end
 
+do
+    local vm = newVM()
+    local uri = 'caller.lua'
+    vm:publish('host.lua', snapshot.parse('---@type string?\nHostValue = nil'))
+    local _, read = publishCode(vm, uri, 'return HostValue')
+    expectType(vm, uri, read, 'string | nil')
+    assert(not assert(vm:getBindings(uri)).flowReady)
+    local body = 'if not HostValue then return end\nprepare()\nreturn HostValue'
+    local _, guarded = publishCode(vm, uri, body)
+    expectType(vm, uri, guarded, 'string')
+    assert(assert(vm:getBindings(uri)).flowReady)
+    local _, restored = publishCode(vm, uri, 'return HostValue')
+    expectType(vm, uri, restored, 'string | nil')
+end
+
 -- 局部表写入无需流分析。改写为共享环境后，必须按读点判断。
 do
     local vm = newVM()

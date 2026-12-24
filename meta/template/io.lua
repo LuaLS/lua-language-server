@@ -24,17 +24,19 @@ io = {}
 ---| "w+b" # ---#DESTAIL 'openmode.w+b'
 ---| "a+b" # ---#DESTAIL 'openmode.a+b'
 
+---#if VERSION >= 5.2 then
+---@alias Lua.CloseResult Lua.FileResult<true> | [nil, string] | [true, 'exit', 0]
+---#else
+---@alias Lua.CloseResult Lua.FileResult<true> | [nil, string]
+---#end
+
 ---#DES 'io.close'
 ---@param file? Lua.File
----@return boolean?  suc
----@return Lua.ExitCode? exitcode
----@return integer?  code
+---@return ...Lua.CloseResult
 function io.close(file) end
 
 ---#DES 'io.flush'
----@return boolean? success
----@return string? errmsg
----@return integer? code
+---@return ...Lua.FileResult<true>
 function io.flush() end
 
 ---#DES 'io.input'
@@ -73,9 +75,7 @@ function io.lines(filename, ...) end
 ---#DES 'io.open'
 ---@param filename string
 ---@param mode?    Lua.OpenMode
----@return Lua.File?
----@return string? errmsg
----@return integer? code
+---@return ...Lua.FileResult<Lua.File>
 ---@nodiscard
 function io.open(filename, mode) end
 
@@ -92,8 +92,7 @@ function io.output(file) end
 ---#DES 'io.popen'
 ---@param prog  string
 ---@param mode? Lua.PopenMode
----@return Lua.File?
----@return string? errmsg
+---@return ...Lua.FileResult<Lua.File>
 function io.popen(prog, mode) end
 
 ---#DES 'io.read'
@@ -105,7 +104,7 @@ function io.popen(prog, mode) end
 function io.read(...) end
 
 ---#DES 'io.tmpfile'
----@return Lua.File
+---@return ...Lua.FileResult<Lua.File>
 ---@nodiscard
 function io.tmpfile() end
 
@@ -127,12 +126,10 @@ function io.type(file) end
 ---@param ... string|number
 ---#end
 ---#if VERSION == 5.1 then
----@return boolean? success
+---@return ...Lua.FileResult<true>
 ---#else
----@return Lua.File? file
+---@return ...Lua.FileResult<Lua.File>
 ---#end
----@return string? errmsg
----@return integer? code
 function io.write(...) end
 
 ---#DES 'file'
@@ -156,15 +153,11 @@ local file = {}
 ---@alias Lua.ExitCode "exit"|"signal"
 
 ---#DES 'file:close'
----@return boolean?  suc
----@return Lua.ExitCode? exitcode
----@return integer?  code
+---@return ...Lua.CloseResult
 function file:close() end
 
 ---#DES 'file:flush'
----@return boolean? success
----@return string? errmsg
----@return integer? code
+---@return ...Lua.FileResult<true>
 function file:flush() end
 
 ---#DES 'file:lines'
@@ -193,8 +186,7 @@ function file:read(...) end
 ---#DES 'file:seek'
 ---@param whence? Lua.SeekWhence
 ---@param offset? integer
----@return integer? offset
----@return string? errmsg
+---@return ...Lua.FileResult<integer>
 function file:seek(whence, offset) end
 
 ---@alias Lua.VBuf
@@ -205,9 +197,7 @@ function file:seek(whence, offset) end
 ---#DES 'file:setvbuf'
 ---@param mode Lua.VBuf
 ---@param size? integer
----@return boolean? success
----@return string? errmsg
----@return integer? code
+---@return ...Lua.FileResult<true>
 function file:setvbuf(mode, size) end
 
 ---#DES 'file:write'
@@ -217,12 +207,10 @@ function file:setvbuf(mode, size) end
 ---@param ... string|number
 ---#end
 ---#if VERSION == 5.1 then
----@return boolean? success
+---@return ...Lua.FileResult<true>
 ---#else
----@return Lua.File? file
+---@return ...Lua.FileResult<Lua.File>
 ---#end
----@return string? errmsg
----@return integer? code
 function file:write(...) end
 
 return io

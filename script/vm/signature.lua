@@ -1,4 +1,4 @@
----@alias VM.SignatureEntry { bound?: true, name?: string, type: string, value?: VM.Value, optional?: true, deferred?: true, readonly?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer|false, pack?: VM.ValuePack }
+---@alias VM.SignatureEntry { bound?: true, name?: string, type: string, value?: VM.Value, inputValue?: VM.Value, optional?: true, deferred?: true, readonly?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer|false, pack?: VM.ValuePack }
 
 ---@class VM.Signature
 ---@field completionWrite? integer # 仅补全列表使用，详情按此写入重新求值
@@ -31,7 +31,7 @@
 ---@field nodiscard? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
 ---@field constructorView? true # 工厂类上返回自身实例的类重载
----@field classFactory? { index: integer, node: integer, generic?: string }
+---@field classFactory? { index: integer, node: integer, generic?: string, typed?: true, prototype?: true, arguments?: table<integer, string> }
 ---@field canInferReturns? true
 ---@field returnsInferred? true
 ---@field inferredReturnCount? integer
@@ -175,6 +175,21 @@ local function typeNameGeneric(ast, nodeId, generics)
         end
     end
     return nil, '', ''
+end
+
+---@param ast LuaParser.Ast
+---@param node? integer
+---@param generics table<string, true|integer>
+---@return string?
+local function factoryTypeParameter(ast, node, generics)
+    node = unwrapSignatureType(ast, node)
+    if ast.kind[node] == 'cat-union' then
+        local left = ast.first[node]
+        return factoryTypeParameter(ast, left, generics) or factoryTypeParameter(ast, ast.next[left], generics)
+    end
+    local name, prefix, suffix = typeNameGeneric(ast, node, generics)
+    if prefix == '' and suffix == '' then return name end
+    return nil
 end
 
 ---@async
@@ -1029,17 +1044,25 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
             end
         elseif kind == 'cat-declareclass' and not ast.trailingAnnotations[node] then
             local name = ast.data[ast.first[node]]
+            local typed = generics[name] ~= nil
+            local arguments
             for index, entry in ipairs(parameters) do
-                if name and entry.name == name then
-                    local generic, prefix, suffix = typeNameGeneric(ast, entry.typeNameExpression, generics)
+                local generic = factoryTypeParameter(ast, entry.typeNameExpression, generics)
+                if not classFactory and name and (typed and generic == name or not typed and entry.name == name) then
                     classFactory = {
                         index = index,
                         node = node,
-                        generic = prefix == '' and suffix == '' and generic or nil,
+                        generic = generic,
+                        typed = typed or nil,
+                        prototype = not typed or returns[1]?.generic and returns[1].type == name or nil,
                     }
-                    break
+                end
+                if typed and generic and usesGeneric(ast, ast.next[ast.first[node]], { [generic] = true }) then
+                    arguments = arguments or {}
+                    arguments[index] = generic
                 end
             end
+            if classFactory then classFactory.arguments = arguments end
         end
     end
     return ls.vm.expandSignaturePacks {
@@ -2002,6 +2025,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
     return ls.vm.expandSignaturePacks(instance)
 end
 
+---@async
 ---@param signature VM.Signature
 ---@param arguments? VM.ValuePack
 ---@return VM.ValuePack
@@ -2548,6 +2572,7 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
     end
     local packs = {}
     local returnedTables = {}
+    local logical
     local unresolved = displayOnly and {} or nil
     local complete = true
     for _, statement in ipairs(flow.returns) do
@@ -2602,6 +2627,10 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
         end
         if not displayOnly then
             values = ls.vm.projectPackReads(context.vm, uri, ast, ast.first[statement], 0, values)
+            if #flow.returns == 1 and not flow.fallsThrough and tail and ast.first[statement] == tail
+            and (ast.kind[tail] == 'binary' or ast.kind[tail] == 'paren') then
+                logical = ls.vm.logicalReturn(context, uri, ast, graph, nodeId, tail, values[1])
+            end
         end
         packs[#packs+1] = values
     end
@@ -2659,8 +2688,8 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
     if not displayOnly and count > 1 and (#packs > 1 or packs[1].alternatives) then
         signature.returnAlternatives = ls.vm.mergeReturnPacks(packs).alternatives
     end
-    if not displayOnly and flow.guards then
-        signature.returnCases = { flow = flow, packs = packs }
+    if not displayOnly and (flow.guards or logical) then
+        signature.returnCases = { flow = flow, packs = packs, logical = logical }
     end
     signature.returns = returns
     signature.returnsInferred = true
@@ -2837,7 +2866,7 @@ local function evaluateCallTarget(context, uri, ast, nodeId, signature)
         return ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, callable)
     end
     local results, resolved = evaluateSignature(context, uri, ast, callee, callable)
-    if callable.classFactory and callee then
+    if callable.classFactory?.prototype and callee then
         local literal = ls.vm.factoryNameNode(ast, callee, callable)
         if literal then
             local value, ready = ls.vm.evaluateNamedType(context.vm, uri, ast.data[literal])

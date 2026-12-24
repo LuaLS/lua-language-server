@@ -7,6 +7,7 @@ local globalPreference = require 'vm.global-preference'
 ---    variadic?: true,
 ---    signature?: VM.Signature,
 ---    genericPack?: VM.ValuePack,
+---    parameters?: VM.SignatureEntry[],
 ---    [integer]: VM.Value?,
 ---    alternatives?: VM.ValuePack[],
 ---}
@@ -970,8 +971,7 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     if kind == 'read' and not vm.graphs[uri]?.flowReady then
         local bindings = assert(vm:getBindings(uri))
         local name = ls.vm.sharedGlobalName(bindings, ast, nodeId)
-        -- 裸全局名没有局部收窄主体。仍按当前读点查写入，遇到环境重绑或相关 cast 则走完整流分析。
-        if name and not bindings.environmentBindings[nodeId]
+        if name and not bindings.environmentBindings[nodeId] and not bindings.globalGuardNames[name]
         and not next(bindings.implicitEnvironmentWrites) and not bindings.environmentCastNames[name] then
             local value, complete = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, nil, fieldKey)
             return value, complete, true

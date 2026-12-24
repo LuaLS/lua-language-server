@@ -867,7 +867,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         addChild(identifier('cat-entry-name'))
         local colon = consume(':')
         if colon then
-            local base = identifier('cat-name')
+            local base = expression(1)
             if not base then report('expected-cat-type', nil, colon) end
             addChild(base)
         end

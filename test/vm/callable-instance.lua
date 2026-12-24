@@ -21,6 +21,197 @@ local function constructor(declarations, parameters)
     return evaluate(declarations .. '\n---@type Lua.Constructor<' .. parameters .. '>\nlocal make\nreturn make')
 end
 
+do
+    local tools <close> = assert(io.open('meta/template/tools.lua', 'rb'))
+    vm:publish('tools.lua', parser.parse(assert(tools:read('a'))))
+    local callback, ok = evaluate([[
+---@alias Callback fun(id: integer, title?: string, ...: boolean)
+---@type fun(prefix: string, ...ParamsOf<Callback>)
+local func
+return func
+]])
+    assert(ok and ls.vm.isSignature(callback))
+    lt.assertEquals(#callback.parameters, 4)
+    local params = callback.parameters
+    lt.assertEquals(params[2].name, 'id')
+    lt.assertEquals(params[2].type, 'integer')
+    lt.assertEquals(params[3].name, 'title')
+    lt.assertEquals(params[3].type, 'string')
+    assert(params[3].optional)
+    assert(params[4].variadic)
+    lt.assertEquals(params[4].type, 'boolean')
+    lt.assertEquals(ls.vm.signatureParameterAt(callback, 6)?.type, 'boolean')
+    local fixed = evaluate([[
+---@type ParamsOf<fun(n: string)>
+local args
+return args
+]])
+    local variadic = evaluate([[
+---@type ParamsOf<fun(...: string)>
+local args
+return args
+]])
+    assert(fixed and variadic and not ls.vm.sameTypeMember(fixed, variadic))
+    local expanded, valid = ls.vm.expandSequence(variadic, false)
+    assert(not expanded and not valid)
+    local display = ls.vm.viewSignature(callback)
+    assert(display:find('title?: string', 1, true) and not display:find('title?: string | nil', 1, true), display)
+    local emptyParams = evaluate([[
+---@type fun(...ParamsOf<fun()>)
+local func
+return func
+]])
+    assert(ls.vm.isSignature(emptyParams))
+    lt.assertEquals(#emptyParams.parameters, 0)
+    local slots = evaluate([[
+---@type ParamsOf<fun(self: string, index: integer)>
+local params
+return params
+]])
+    lt.assertEquals(ls.vm.viewValue(slots), '[string, integer]')
+    local method = evaluate([[
+---@class Example
+local M = {}
+---@param n integer
+---@param ... string
+function M:run(n, ...) end
+---@type fun(...ParamsOf<Example['run']>)
+local f
+return f
+]])
+    assert(ls.vm.isSignature(method))
+    lt.assertEquals(#method.parameters, 3)
+    lt.assertEquals(method.parameters[1].name, 'self')
+    lt.assertEquals(method.parameters[1].type, 'Example')
+    lt.assertEquals(method.parameters[2].name, 'n')
+    lt.assertEquals(method.parameters[3].type, 'string')
+    assert(method.parameters[3].variadic)
+    local sliced = evaluate([[
+---@alias Callback fun(self: string, id: integer, title?: string, ...: boolean)
+---@type fun(...Slice<ParamsOf<Callback>, 2>)
+local f
+return f
+]])
+    assert(ls.vm.isSignature(sliced))
+    lt.assertEquals(#sliced.parameters, 3)
+    lt.assertEquals(sliced.parameters[1].name, 'id')
+    lt.assertEquals(sliced.parameters[2].name, 'title')
+    assert(sliced.parameters[2].optional)
+    lt.assertEquals(sliced.parameters[2].type, 'string')
+    assert(sliced.parameters[3].variadic)
+    lt.assertEquals(ls.vm.signatureParameterAt(sliced, 5)?.type, 'boolean')
+    local selected = evaluate([[
+---@alias Callback fun(self: string, id: integer, title?: string, ...: boolean)
+---@type fun(...Lua.Select<2, ParamsOf<Callback>>)
+local f
+return f
+]])
+    assert(ls.vm.isSignature(selected))
+    lt.assertEquals(ls.vm.viewSignature(selected), ls.vm.viewSignature(sliced))
+    local middle = evaluate([[
+---@type fun(...Slice<ParamsOf<fun(x: integer, y?: number, z?: string)>, 2, -2>)
+local f
+return f
+]])
+    assert(ls.vm.isSignature(middle))
+    lt.assertEquals(#middle.parameters, 1)
+    lt.assertEquals(middle.parameters[1].name, 'y')
+    assert(middle.parameters[1].optional)
+    local tail = evaluate([[
+---@type Slice<[1, false, nil, 4], -3, -2>
+local args
+return args
+]])
+    lt.assertEquals(ls.vm.viewValue(tail), '[false, nil]')
+    local optional = evaluate([[
+---@type ParamsOf<fun(n?: integer)>
+local values
+return values[1]
+]])
+    lt.assertEquals(ls.vm.viewValue(optional), 'integer | nil')
+    local overload = evaluate([[
+---@class Loader
+local Loader = {}
+---@overload fun(path: string)
+---@overload fun(handle: integer, mode: string)
+function Loader.load(...) end
+---@type fun(...ParamsOf<Loader['load']>)
+local f
+return f
+]])
+    assert(ls.vm.isSignature(overload))
+    local variants = ls.vm.parameterSignatures(overload)
+    assert(#variants >= 2)
+    lt.assertEquals(variants[1].parameters[1].name, 'path')
+    lt.assertEquals(variants[2].parameters[2].name, 'mode')
+    local slicedOverloads = evaluate([[
+---@class Loader
+local Loader = {}
+---@overload fun(path: string)
+---@overload fun(self: Loader, handle: integer, mode?: string)
+function Loader:load(...) end
+---@type fun(...Slice<ParamsOf<Loader['load']>, 2>)
+local f
+return f
+]])
+    assert(ls.vm.isSignature(slicedOverloads))
+    local branches = ls.vm.parameterSignatures(slicedOverloads)
+    assert(#branches >= 2)
+    lt.assertEquals(branches[1].parameters[1].name, 'path')
+    lt.assertEquals(branches[2].parameters[1].name, 'handle')
+    assert(branches[2].parameters[2].optional)
+    local function initCode(paramType)
+        return [[
+---@class Panel
+---@generic T, P
+---@param name `T` | table
+---@param parent `P`
+---@param init? fun(self: T, super: fun(...), ...Slice<ParamsOf<T['__init']>, 2>)
+---@declareclass T: P
+local function extend(name, parent, init) end
+---@generic T
+---@param name `T`
+---@declareclass T
+---@return T
+local function create(name) end
+local M = create('Child')
+extend('Child', 'Panel', function(self, super, parent, path)
+    super(parent, path)
+end)
+---@param parent ]] .. paramType .. [[
+
+---@param path? string
+function M:__init(parent, path) end
+return M
+]]
+    end
+    local cycle = parser.parse(initCode("ParamsOf<Child['__init']>"))
+    lt.assertEquals(cycle.errors, {})
+    vm:publish(uri, cycle)
+    for id, kind in ipairs(cycle.kind) do
+        if kind == 'read' and cycle.data[id] == 'parent' then
+            local value, ready = vm:evaluate(uri, id)
+            if ready then lt.assertEquals(ls.vm.viewValue(value), 'any') end
+        end
+    end
+    for _, name in ipairs { 'integer', 'string' } do
+        local code = initCode(name)
+        local ast = parser.parse(code)
+        lt.assertEquals(ast.errors, {}, code)
+        vm:publish(uri, ast)
+        local seen = {}
+        for id, kind in ipairs(ast.kind) do
+            if kind == 'read' and (ast.data[id] == 'parent' or ast.data[id] == 'path') then
+                local value, complete = vm:evaluate(uri, id)
+                assert(complete)
+                seen[ast.data[id]] = ls.vm.viewValue(value)
+            end
+        end
+        lt.assertEquals(seen.parent, name)
+        lt.assertEquals(seen.path, 'string | nil')
+    end
+end
+
 local empty = '---@class Empty'
 local fallback, ready = constructor(empty, "Empty, 'init', fun(): Empty")
 assert(ready and ls.vm.isSignature(fallback))

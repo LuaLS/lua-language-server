@@ -1,3 +1,5 @@
+local comparisonFlow = require 'vm.flow-comparison'
+
 ---@alias VM.BodySignature { field?: string, guard?: integer, probe?: integer, tag?: string }
 
 ---@class VM.Graph
@@ -225,7 +227,51 @@ function ls.vm.projectArgumentField(vm, value, field, literal)
     return ls.vm.typeValue('any')
 end
 
----@alias VM.ReturnCases { flow: VM.ReturnFlow, packs: VM.ValuePack[] }
+---@alias VM.LogicalReturn { index: integer, whenTrue?: VM.Value, whenFalse?: VM.Value, passthrough?: boolean }
+---@alias VM.ReturnCases { flow: VM.ReturnFlow, packs: VM.ValuePack[], logical?: VM.LogicalReturn }
+
+--- 为直接返回的短路表达式保留两支的值。中间结果可能为假时，真分支仍包含兜底值。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param owner integer
+---@param expr integer
+---@param combined? VM.Value
+---@return VM.LogicalReturn?
+function ls.vm.logicalReturn(context, uri, ast, graph, owner, expr, combined)
+    expr = unwrap(ast, expr)
+    if ast.kind[expr] ~= 'binary' then return nil end
+    local operator = ast.data[expr]
+    local isOr = operator == 'or' or operator == '||'
+    if not isOr and operator ~= 'and' and operator ~= '&&' then return nil end
+    local left = ast.first[expr]
+    local test = unwrap(ast, left)
+    local middle
+    if isOr and ast.kind[test] == 'binary' and (ast.data[test] == 'and' or ast.data[test] == '&&') then
+        local first = ast.first[test]
+        test = unwrap(ast, first)
+        middle = ast.next[first]
+    end
+    if ast.kind[test] ~= 'read' then return nil end
+    local index = comparisonFlow.returnParameter(graph, owner, graph.definitions[test])
+    if not index then return nil end
+    local right = ast.next[left]
+    if not right then return nil end
+    local fallback, complete = ls.vm.evaluateNode(context, uri, right)
+    if not complete then return nil end
+    if not middle then
+        if isOr then return { index = index, whenFalse = fallback, passthrough = true } end
+        return { index = index, whenTrue = fallback, passthrough = false }
+    end
+    local value, ready = ls.vm.evaluateNode(context, uri, middle)
+    if not ready then return nil end
+    local _, canFail = ls.vm.filterTruth(value, false)
+    if canFail == nil then return nil end
+    if canFail then value = combined end
+    return { index = index, whenTrue = value, whenFalse = fallback }
+end
 
 --- 只求值返回分支依赖的实参，不要求其他实参已经可解。
 ---@async
@@ -236,23 +282,34 @@ end
 ---@param cases VM.ReturnCases
 ---@return VM.ValuePack
 function ls.vm.bodyCallArguments(context, uri, ast, callee, cases)
-    local guards = assert(cases.flow.guards)
+    local guards = cases.flow.guards
+    local index = cases.logical?.index
+    local last = index or assert(guards).last
     local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
     local arguments = { n = method and 1 or 0 }
+    if method and (index == 1 or guards?.parameters[1]) then
+        local receiver, complete = ls.vm.evaluateNode(context, uri, ast.first[callee])
+        if not complete then receiver = ls.vm.typeValue('any') end
+        arguments[1] = receiver
+    end
     local node = ast.next[callee]
-    while node and arguments.n < guards.last do
+    while node and arguments.n < last do
         local following = ast.next[node]
         if not following and ls.vm.isCall(ast.kind[node]) then
             local tail, complete = ls.vm.evaluateNode(context, uri, node, 0)
             if complete and type(tail) == 'table' and tail.n then
                 return ls.vm.appendCallTail(arguments, tail)
             end
+            arguments.variadic = true
             break
         end
         arguments.n = arguments.n + 1
-        if guards.parameters[arguments.n] and (following or ast.kind[node] ~= 'varargs') then
+        if not following and ast.kind[node] == 'varargs' then
+            arguments.variadic = true
+        elseif index == arguments.n or guards?.parameters[arguments.n] then
             local value, complete = ls.vm.evaluateNode(context, uri, node)
-            if complete then arguments[arguments.n] = value end
+            if not complete then value = ls.vm.typeValue('any') end
+            arguments[arguments.n] = value
         end
         node = following
     end
@@ -274,17 +331,45 @@ local function acceptsArguments(guards, arguments)
     return true
 end
 
---- 用已知字面量实参排除不可能的返回路径，保留每条路径的整组结果。
+---@async
+---@param arguments VM.ValuePack
+---@param index integer
+---@return boolean?
+local function argumentTruth(arguments, index)
+    if index > arguments.n or arguments.variadic and index >= arguments.n then return nil end
+    local value = arguments[index]
+    if type(value) ~= 'table' then return value ~= nil and value ~= false end
+    local _, yes = ls.vm.filterTruth(value, true)
+    local _, no = ls.vm.filterTruth(value, false)
+    if yes == nil or no == nil or yes == no then return nil end
+    return yes
+end
+
+--- 用已知实参排除不可能的返回路径，保留每条路径的整组结果。
+---@async
 ---@param cases VM.ReturnCases
 ---@param arguments VM.ValuePack
 ---@return VM.ValuePack?
 function ls.vm.filterBodyReturns(cases, arguments)
+    local logical = cases.logical
+    if logical then
+        local truth = argumentTruth(arguments, logical.index)
+        if truth == nil then return nil end
+        if truth == logical.passthrough then return { n = 1, arguments[logical.index] } end
+        if truth then return { n = 1, logical.whenTrue } end
+        return { n = 1, logical.whenFalse }
+    end
     local flow = cases.flow
-    local guards = assert(flow.guards).byNode
+    local guards = assert(flow.guards)
+    local truth
+    if guards.truthIndex then truth = argumentTruth(arguments, guards.truthIndex) end
     local selected
     for index, pack in ipairs(cases.packs) do
-        local guard = guards[flow.returns[index] or 0]
-        if guard and not acceptsArguments(guard, arguments) then
+        local node = flow.returns[index] or 0
+        local guard = guards.byNode[node]
+        local expected = guards.truth?[node]
+        if truth ~= nil and expected ~= nil and truth ~= expected
+        or guard and not acceptsArguments(guard, arguments) then
             selected = selected or table.move(cases.packs, 1, index - 1, 1, {})
         elseif selected then
             selected[#selected+1] = pack

@@ -5,8 +5,16 @@
 * `BREAKING` Folder settings now inherit only from other folder settings. If your `.luarc.json` relied on list or map entries from the editor or `--config-path`, add those entries to the project config.
 * `NEW` Use `Is<T, C>` with a single argument or method receiver. `C` can also be a union of classes.
 * `NEW` LuaLS now narrows local variables when you save a nil check in a local flag.
+* `NEW` Use `@declareclass T: Parent` to declare classes and add base classes through separate calls.
+* `NEW` Reuse a function's parameters with `ParamsOf<F>`, including implicit `self`. Use `Slice<T, Start, End>` to keep a range of parameters. Both preserve names, optional markers and varargs.
+* `NEW` LuaLS now keeps nil checks on globals across ordinary calls.
+* `NEW` LuaLS can infer different return types when an argument is known to be truthy or falsy.
 * `CHG` Faster workspace diagnostics for projects that extend the same global tables across many files.
+* `CHG` Undeclared globals now have type `any`. LuaLS still reports `undefined-global` unless the name is allowed or the warning is disabled.
+* `FIX` Skip type and call warnings in unreachable code.
+* `FIX` Keep success and failure results separate in standard library calls such as `assert(load(...))` and `io.open`.
 * `FIX` Fixed missing members on forward-declared classes and type names such as `Skill.100332` in annotations.
+* `FIX` Fixed Go to Type Definition on assignments and misplaced slow metaprogram diagnostics.
 * `FIX` Fixed missing return types when an indexed type used a union alias as its key.
 * `FIX` Fixed false warnings when reading fields added through a shared container or a callback's context table.
 * `FIX` Fixed missing types for nested functions when other files overwrote a sibling field.

@@ -198,32 +198,50 @@ function M.solve(graph, entry, comparisons, canFollow, invalidates, initial)
     return inputs
 end
 
+--- 返回条件只引用本函数中没有重新赋值或转换过的独立形参。
+---@param graph VM.Graph
+---@param owner integer
+---@param subject? VM.FlowSubject
+---@return integer?
+function M.returnParameter(graph, owner, subject)
+    if type(subject) ~= 'number' then return nil end
+    local param = graph.parameters[subject]
+    if not param or param.functionNode ~= owner or param.grouped
+    or graph.reassignedLocals[subject] or graph.capturedWrites[subject]
+    or graph.castTargets[subject] then return nil end
+    return param.index + (graph.methodSignatures[owner] and 1 or 0)
+end
+
 ---@alias VM.ReturnGuards {
+---    truthIndex?: integer,
+---    truth?: table<integer, boolean>,
 ---    byNode: table<integer, table<integer, VM.FlowComparisonRestriction>>,
 ---    parameters: table<integer, true>,
 ---    last: integer,
 ---}
 
---- 按返回语句和实参位置保留稳定形参的字面量约束，位置零表示自然结束。
----@param ast LuaParser.Ast
----@param graph VM.Graph
+--- 按返回语句和实参位置保留稳定形参的判断，位置零表示自然结束。
+---@param build VM.FlowBuild
 ---@param owner integer
 ---@param exit VM.FlowPoint
 ---@param inputs table<VM.FlowPoint, VM.FlowComparisonState>
+---@param reached VM.FlowPoint[]
+---@param truthy integer
+---@param falsy integer
 ---@return VM.ReturnGuards?
-function M.returnGuards(ast, graph, owner, exit, inputs)
-    local guards
-    local offset = graph.methodSignatures[owner] and 1 or 0
-    for point, state in pairs(inputs) do
+function M.returnGuards(build, owner, exit, inputs, reached, truthy, falsy)
+    local ast, graph = build.ast, build.graph
+    local guards, truthIndex, truth
+    local mask = truthy | falsy
+    for _, point in ipairs(reached) do
         local node = point == exit and 0 or point.node
-        if node and (node == 0 or ast.kind[node] == 'return') then
+        if not node or node ~= 0 and ast.kind[node] ~= 'return' then goto continue end
+        local state = inputs[point]
+        if state then
             for subject, restriction in pairs(state) do
-                local param = type(subject) == 'number' and graph.parameters[subject]
-                if param and param.functionNode == owner and not param.grouped
-                and not graph.reassignedLocals[subject] and not graph.capturedWrites[subject]
-                and not graph.castTargets[subject] and not restriction.nonNilOnly
+                local index = M.returnParameter(graph, owner, subject)
+                if index and not restriction.nonNilOnly
                 and (restriction.included or next(restriction.excluded) ~= nil) then
-                    local index = param.index + offset
                     guards = guards or { byNode = {}, parameters = {}, last = 0 }
                     guards.parameters[index] = true
                     guards.last = math.max(guards.last, index)
@@ -233,6 +251,31 @@ function M.returnGuards(ast, graph, owner, exit, inputs)
                 end
             end
         end
+        if truthIndex ~= false and point.facts then
+            for subject, fact in pairs(point.facts) do
+                local allowed = fact & mask
+                if allowed == truthy or allowed == falsy then
+                    local index = M.returnParameter(graph, owner, subject)
+                    if index then
+                        if truthIndex and truthIndex ~= index then
+                            truthIndex = false
+                            break
+                        end
+                        truthIndex = index
+                        truth = truth or {}
+                        truth[node] = allowed == truthy
+                    end
+                end
+            end
+        end
+        ::continue::
+    end
+    if truthIndex then
+        guards = guards or { byNode = {}, parameters = {}, last = 0 }
+        guards.parameters[truthIndex] = true
+        guards.last = math.max(guards.last, truthIndex)
+        guards.truthIndex = truthIndex
+        guards.truth = truth
     end
     return guards
 end

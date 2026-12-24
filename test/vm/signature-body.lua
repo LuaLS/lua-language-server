@@ -129,6 +129,134 @@ local v
 return f(v)
 ]], '2 | 3')
 
+do
+    local copy = [[
+---@class Vector
+---@return Vector
+local function make() end
+local function copy(p)
+    return p and make() or nil
+end
+local a = copy({})
+local b = copy(nil)
+]]
+    expect(copy .. 'return a', 'Vector')
+    expect(copy .. 'return b', 'nil')
+    expect(copy .. 'return copy(unresolved())', 'Vector | nil')
+    expect(copy .. '---@type boolean\nlocal p\nreturn copy(p)', 'Vector | nil')
+    expect(copy .. '---@type falsy\nlocal p\nreturn copy(p)', 'nil')
+    expect(copy .. '---@type truly\nlocal p\nreturn copy(p)', 'Vector')
+    expect(copy .. 'return copy(false)', 'nil')
+    expect(copy .. 'return copy()', 'Vector | nil')
+    expect(copy .. 'return copy(0)', 'Vector')
+    expect(copy .. 'return copy("")', 'Vector')
+    expect(copy .. '---@type Vector?\nlocal p\nreturn copy(p)', 'Vector | nil')
+    expect(copy .. '---@type any\nlocal p\nreturn copy(p)', 'Vector | nil')
+    expect(copy .. '---@type Vector\nlocal p\nreturn copy(p)', 'Vector')
+    expect(copy .. 'local _, x = copy({}), copy(nil) return x', 'nil')
+    expect(copy .. 'local _, x = copy(nil), copy({}) return x', 'Vector')
+    expect(copy:gsub('return p and make%(%) or nil', 'if not p then return nil end return make()') .. 'return a', 'Vector')
+    expect(copy:gsub('return p and make%(%) or nil', 'if not p then return nil end return make()') .. 'return b', 'nil')
+    expect(copy:gsub('return p and', 'p = replacement return p and') .. 'return a', 'Vector | nil')
+    expect(copy:gsub('return p and', '---@cast p any\n    return p and') .. 'return a', 'Vector | nil')
+    expect([[
+local function pick(a, b)
+    if a and b then return 1 end
+    return 2
+end
+return pick(true, true)
+]], '1 | 2')
+    expect(copy:gsub('return p and', 'local function reset() p = nil end return p and') .. 'return a', 'Vector | nil')
+    expect(copy:gsub('local function copy', '---@return Vector?\nlocal function copy') .. 'return a', 'Vector | nil')
+    expect([[
+---@return string?
+local function name() end
+local function pick(p) return p and name() or 42 end
+return pick(true)
+]], 'string | 42')
+    expect([[
+local function pick(p) return p and false or 42 end
+return pick(true)
+]], '42')
+    expect([[
+local function pick(p) return p and 42 end
+return pick(false)
+]], 'false')
+    expect([[
+local function pick(p) return p or 42 end
+return pick(0)
+]], '0')
+    expect([[
+local function pick(p) if p then return 42 end end
+local a = pick(false)
+return a
+]], 'nil')
+    expect([[
+local function pick(p) if p then return 42 end end
+return pick(true)
+]], '42')
+    expect([[
+local t = {}
+function t:pick(_, p)
+    if p then return true, 42 end
+    return false, 'empty'
+end
+local function pair() return 0, false end
+local _, result = t:pick(pair())
+return result
+]], '"empty"')
+    expect([[
+local function pick(p)
+    if not p then return false, 'empty' end
+    return true, 42
+end
+local _, result = pick({})
+return result
+]], '42')
+end
+
+do
+    local source = [[
+---@class Point
+---@return Point
+local function make() end
+local function copy(p) return p and make() or nil end
+---@class Unit
+---@field origin fun(self: Unit): Point
+local M = {}
+]]
+    local launch = [[
+function M:launch(target, position)
+    local first = position or (enabled and target:origin())
+    if not first then return end
+    local initial = copy(first)
+    local later = copy(target:origin())
+    return initial, later
+end
+]]
+    local target = '---@param target Unit\n'
+    local typed = target .. '---@param position? Point\n'
+    for _, params in ipairs { '', target, typed } do
+        local ast = publish(source .. params .. launch)
+        local checked = 0
+        for i, kind in ipairs(ast.kind) do
+            local argument = kind == 'call' and ast.next[ast.first[i]]
+            if argument and ast.kind[argument] == 'read' and ast.data[argument] == 'first' then
+                local value, complete = vm:evaluate(uri, argument)
+                lt.assertEquals(complete, params ~= '', params)
+                if params == typed then lt.assertEquals(ls.vm.viewValue(value), 'Point') end
+                checked = checked + 1
+            elseif kind == 'read' and (ast.data[i] == 'initial' or ast.data[i] == 'later') then
+                local value, complete = vm:evaluate(uri, i)
+                lt.assertEquals(complete, true)
+                lt.assertEquals(ls.vm.viewValue(value), params ~= '' and 'Point' or 'Point | nil', params)
+                checked = checked + 1
+            end
+        end
+        lt.assertEquals(checked, 3)
+    end
+end
+
 local getter = [[
 local function get(data) return data.id end
 local a = get { id = 42 }

@@ -333,6 +333,7 @@ end
 ---@return VM.Value?
 local function parameterValue(entry)
     if not entry or entry.generic or entry.expression or entry.spread then return nil end
+    if entry.inputValue ~= nil then return entry.inputValue end
     if entry.value ~= nil then return entry.value end
     return ls.vm.typeValue(entry.type)
 end
@@ -828,7 +829,7 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
             if not callable then return nil end
             local callback = vm:withEvaluation(callbackSignature, uri, ast, site.callee, callable, site.position + offset)
             if callback then
-                local value = parameterValue(callback.parameters[index])
+                local value = parameterValue(ls.vm.signatureParameterAt(callback, index))
                 if value ~= nil and ls.vm.isSpeculative(callee) then return ls.vm.speculate(value) end
                 return value
             end

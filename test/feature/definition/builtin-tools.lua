@@ -21,7 +21,7 @@ return value.x
     local vm = scope.vm
     local names = vm:getTypeCompletionNames(uri)
     for _, name in ipairs {
-        'table', 'Is', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit',
+        'table', 'Is', 'ParamsOf', 'Slice', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit',
         'Lua.NonEmptyArray', 'Lua.WithFallback', 'Lua.RawMember', 'Lua.Constructor', 'Lua.Module', 'Lua.ModName',
     } do
         assert(names[name], name)
@@ -45,12 +45,17 @@ return value.x
 local dict
 ---@type <?table?>
 local plain
+---@type <?Slice?><[string, integer], 2>
+local tail
 return dict.key
 ]], '!?')
     local dict <close> = ls.file.setServerText(dictUri, text)
     assert(scope:awaitSnapshot(dictUri))
     local applied = positions['?'][1][1]
     local bare = positions['?'][2][1]
+    local slice = positions['?'][3][1]
+    lt.assertEquals(ls.feature.definition(dictUri, slice)[1]?.uri, globalsFile.uri)
+    assert(ls.feature.hover(dictUri, slice)?.value:find('Slice', 1, true))
     lt.assertEquals(ls.feature.definition(dictUri, applied)[1]?.uri, globalsFile.uri)
     lt.assertEquals(#ls.feature.definition(dictUri, bare), 0)
     assert(ls.feature.hover(dictUri, applied)?.items[1]?.label:find('table', 1, true))

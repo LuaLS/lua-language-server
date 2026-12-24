@@ -115,6 +115,7 @@ local other = lua.args[1]:raw()
 other = {}
 other:unknown()
 t:chain():every():result()
+t:parameters():slice(2):len()
 local a
 local b = a
 a = b
@@ -145,11 +146,14 @@ return lua.text:sub(1)
     assert(direct.get and direct.len and direct.literal and direct.valueType and direct.raw and direct.fields)
     local node = labels('fields()')
     lt.assertEquals(node, direct)
-    assert(node.signature and node.fallback and node.array and node.every and node.chain and node.addField)
+    assert(node.signature and node.parameters and node.slice and node.fallback and node.array and node.every and node.chain and node.addField)
     assert(not node.optional and not node.viewCode)
     local field = labels('optional()')
     assert(field.optional and field.required and field.readonly and field.matchesKey and not field.get)
     assert(labels('array()').get)
+    assert(labels('len()').slice)
+    local slice = ls.feature.hover(uri, offset('slice(2)')+1).value
+    assert(slice:find('first: integer', 1, true) and slice:find('last?: integer', 1, true), slice)
     assert(labels('raw()').get)
     assert(labels('result()').eachField)
     assert(not labels('unknown()').get and not labels('sub(1)').get and not labels('cycle()').get)

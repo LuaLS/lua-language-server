@@ -103,6 +103,25 @@ local id = items:get(1):get('id')  -- integer
 
 `raw` 返回跳过字段回退的节点。对联合类型，它分别取出各分支的原表。因此只在后备表中存在的键会被视为缺失，原表上的 `false` 和可空字段的 `nil` 都会保留。
 
+用 `F:parameters()` 取得函数的完整形参元组，包含冒号方法的隐式 `self`。节点没有函数签名时返回 `nil`。全局工具 `ParamsOf<F>` 使用这个方法。可选形参按下标读取时包含 `nil`，在函数签名中展开时保留可选标记。
+
+```lua
+--[[@@@ alias(transparent) CallbackArgs<F: function>
+    return F:parameters()
+]]
+---@alias Handler fun(id: integer, label?: string)
+---@alias Listener fun(source: string, ...CallbackArgs<Handler>)
+```
+
+用 `Node:slice(first, last)` 截取元组，两端都包含在内。省略末项时取到末尾。对元组联合，各分支分别截取。变参的长度未知，可以保留整个尾部或只取固定前缀。如果区间依赖未知的长度，方法返回 `nil`，全局工具 `Slice` 回退到 `any[]`。
+
+```lua
+--[[@@@ alias(transparent) MethodArgs<F: function>
+    local args = F:parameters()
+    return args and args:slice(2)
+]]
+```
+
 节点还提供 `signature`（可传选项表）、`fallback`（接收基础类型）和 `array` 方法。上下文 `lua` 提供类型参数 `lua.args`、构造函数 `lua.type`、`lua.value`、`lua.table`、`lua.tuple`、`lua.record`、`lua.field`，以及模块和文件查询。旧的上下文函数仍然可用。`lua.member` 只接受字符串键，数字下标请用 `get`。
 
 ## 返回推测的类型成员

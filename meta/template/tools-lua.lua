@@ -83,6 +83,9 @@
     return lua.type('any'):array()
 ]]
 
+---#DES('Lua.FileResult', false)
+---@alias Lua.FileResult<T> [T] | [nil, string, integer]
+
 ---#DES('Lua.LoadResult', false)
 ---@alias Lua.LoadResult<R: table> [fun(...): (...R)] | [nil, string]
 
@@ -366,19 +369,13 @@
     if not index or index == 0 then return lua.type('any'):array() end
     return T:every(function (t)
         local n = t:len()
-        if not n then
-            if index > 0 and not t:get(2) then return t end
-            local tail = index > 0 and t:get(index)
-            if tail and not t:get(index + 1) then return tail:array() end
-            return lua.type('any'):array()
-        end
-        if index < -n then return lua.type('any'):array() end
-        local first = index < 0 and n + index + 1 or index
-        local result = {}
-        for i = first, n do
-            result[#result+1] = t:get(i)
-        end
-        return lua.tuple(result)
+        if n and index < -n then return lua.type('any'):array() end
+        local result = t:slice(index)
+        if result then return result end
+        if index > 0 and not t:get(2) then return t end
+        local tail = index > 0 and t:get(index)
+        if tail and not t:get(index + 1) then return tail:array() end
+        return lua.type('any'):array()
     end)
 ]]
 

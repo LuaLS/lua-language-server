@@ -1,3 +1,4 @@
+local guide = require 'parser.guide'
 local blocks = require 'feature.diagnostic.block-scope'
 local signatures = require 'feature.diagnostic.signature-info'
 local M = {}
@@ -134,36 +135,108 @@ function M.statements(param, graph)
     return unreachable
 end
 
---- 查询不可达语句里的局部读取，嵌套函数体由各自的控制流单独判断。
----@async
+local runtimeChecks = {
+    ['type-assign-mismatch'] = true,
+    ['type-param-mismatch'] = true,
+    ['type-return-mismatch'] = true,
+    ['type-missing-return-value'] = true,
+    ['type-redundant-return-value'] = true,
+    ['type-missing-fields'] = true,
+    ['type-undefined-field'] = true,
+    ['type-inject-field'] = true,
+    ['type-need-check-nil'] = true,
+    ['type-invalid-format'] = true,
+    ['missing-parameter'] = true,
+    ['redundant-parameter'] = true,
+    ['unbalanced-assignments'] = true,
+    ['redundant-value'] = true,
+    ['undefined-global'] = true,
+    ['global-in-nil-env'] = true,
+    ['undefined-env-child'] = true,
+    ['close-non-object'] = true,
+    ['discard-returns'] = true,
+    ['await-in-sync'] = true,
+    ['not-yieldable'] = true,
+    ['invisible'] = true,
+    ['deprecated'] = true,
+    ['version-mismatch'] = true,
+}
+
 ---@param param Feature.Diagnostic.Param
----@param graph VM.Graph
----@param read integer
+---@param index table<integer, integer[]>
+---@param diag Feature.Diagnostic
 ---@return boolean
-function M.isUnreachableRead(param, graph, read)
-    if param.unreachableReads then return param.unreachableReads[read] == true end
-    local statements = M.statements(param, graph)
-    if not next(statements) then return false end
-    local ast, reads = param.ast, {}
-    local checkpoint = ls.await.step(500)
-    ---@async
-    ---@param node integer
-    local function visit(node)
-        checkpoint()
-        if ast.kind[node] == 'function' then return end
-        if ast.kind[node] == 'read' then
-            reads[node] = true
-            return
-        end
-        local child = ast.first[node]
-        while child do
-            if not statements[child] then visit(child) end
-            child = ast.next[child]
+local function inside(param, index, diag)
+    local dead = param.unreachable
+    if not dead or not param.blocks then return false end
+    local block = blocks.ownerOf(param.blocks, diag.start, diag.finish)
+    if not block then return false end
+    local ast = param.ast
+    local nodes = index[block]
+    if not nodes then
+        nodes = {}
+        index[block] = nodes
+        local node = ast.first[block]
+        while node do
+            if dead[node] and not ast.annotationGroups[node] then
+                nodes[#nodes+1] = node
+            end
+            node = ast.next[node]
         end
     end
-    for statement in pairs(statements) do visit(statement) end
-    param.unreachableReads = reads
-    return reads[read] == true
+    local left, right = 1, #nodes
+    while left <= right do
+        local mid = (left + right) // 2
+        local start, finish = guide.getRange(ast, nodes[mid])
+        if diag.start < start then
+            right = mid - 1
+        elseif diag.start >= finish then
+            left = mid + 1
+        else
+            return diag.finish <= finish
+        end
+    end
+    return false
+end
+
+--- 同步接收诊断，首次需要控制流时等当前规则结束再异步计算并推送。
+---@param param Feature.Diagnostic.Param
+---@param submit fun(diag: Feature.Diagnostic)
+---@return fun(diag: Feature.Diagnostic)
+---@return async fun()
+function M.reporter(param, submit)
+    local index = {}
+    local hasDead
+    local pending
+    ---@param diag Feature.Diagnostic
+    local function report(diag)
+        if pending then
+            pending[#pending+1] = diag
+        elseif not runtimeChecks[diag.code] then
+            submit(diag)
+        elseif not param.unreachable then
+            pending = { diag }
+        else
+            if hasDead == nil then hasDead = next(param.unreachable) ~= nil end
+            if not hasDead or not inside(param, index, diag) then
+                submit(diag)
+            end
+        end
+    end
+    ---@async
+    local function flush()
+        if not pending then return end
+        local graph = param.scope.vm:getGraph(param.uri)
+        if graph then
+            M.statements(param, graph)
+        else
+            param.unreachable = {}
+        end
+        local batch = pending
+        pending = nil
+        for _, diag in ipairs(batch) do report(diag) end
+    end
+    return report, flush
 end
 
 return M

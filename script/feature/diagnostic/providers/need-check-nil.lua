@@ -1,5 +1,4 @@
 local guide = require 'parser.guide'
-local reachability = require 'feature.diagnostic.reachability'
 
 --- 判断值是否显式包含 `nil` 成员。
 ---@async
@@ -58,7 +57,7 @@ local function needCheckNilProvider(param, callback)
             return
         end
         if not direct and value == nil and vm:getFieldStatus(uri, read) ~= 'found' then return end
-        if explicitlyNilable(value) and not reachability.isUnreachableRead(param, graph, root) then
+        if explicitlyNilable(value) then
             local start, finish = guide.getRange(ast, read)
             callback {
                 code    = 'need-check-nil',

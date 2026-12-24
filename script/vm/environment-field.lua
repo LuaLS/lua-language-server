@@ -618,6 +618,29 @@ local function evaluateGlobalWrite(context, targetUri, target, fieldKey, externa
     return value, complete
 end
 
+---@param graph VM.Graph
+---@param ast LuaParser.Ast
+---@param node integer
+---@param target integer
+---@return integer?
+local function previousGlobalWrite(graph, ast, node, target)
+    local writes = graph.fieldReadWrites[node]
+    if not writes or ast.kind[target] ~= 'read' then return nil end
+    local name = ast.data[target]
+    local conditional = false
+    for i = #writes, 1, -1 do
+        local entry = writes[i]
+        local id = entry.write.target
+        if id == target then
+            if not entry.conditional then return nil end
+            conditional = true
+        elseif conditional and ast.kind[id] == 'read' and ast.data[id] == name and graph.globalWrites?[id] then
+            return id
+        end
+    end
+    return nil
+end
+
 ---@class VM.SharedFieldPlanEntry
 ---@field name string
 ---@field uri? Uri
@@ -790,8 +813,15 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
         return readTable()
     end
     local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name, offset)
-    if not writes then
-        return evaluateGlobalFieldTable(context, uri, planFieldWrites(vm, uri, name, nil, offset), fieldKey)
+    if not writes or not next(writes) then
+        local plan = planFieldWrites(vm, uri, name, nil, offset)
+        if plan.bases[1] or #plan.levels > 0 then
+            return evaluateGlobalFieldTable(context, uri, plan, fieldKey)
+        end
+        if writes and vm:hasSharedEnvironmentDeclaration(uri, name) then
+            return nil, true
+        end
+        return ls.vm.typeValue('any'), true
     end
     local direct = true
     for source, target in pairs(writes) do
@@ -817,6 +847,19 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
     end
     local target = writes[uri]
     if target then
+        local graph = vm.graphs[uri]
+        if graph?.globalGuardNames[name] and graph.fieldWritesByNode[target]?.conditional then
+            local previous = previousGlobalWrite(graph, ast, nodeId, target)
+            if previous then
+                local value, complete = evaluateGlobalWrite(context, uri, target, fieldKey)
+                local other, resolved = evaluateGlobalWrite(context, uri, previous, fieldKey)
+                if not complete or not resolved then return nil, false end
+                local values = ls.vm.createUnion()
+                values:add(other)
+                values:add(value)
+                return values:result(), true
+            end
+        end
         return evaluateGlobalWrite(context, uri, target, fieldKey)
     end
     local preferred = direct and globalPreference.get(vm, uri, name)

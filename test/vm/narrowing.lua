@@ -15,6 +15,57 @@ local function expectFieldReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+do
+    local prefix = [[
+---@type string?
+HostValue = read()
+]]
+    local guarded = prefix .. 'if not HostValue then return end\n'
+    expectFieldReturnType(guarded .. 'return HostValue', 'string')
+    expectFieldReturnType(guarded .. 'prepare(); return HostValue', 'string')
+    expectFieldReturnType(prefix .. 'if nil == HostValue then return end; return HostValue', 'string')
+    expectFieldReturnType(prefix .. 'if HostValue ~= nil then return end; return HostValue', 'nil')
+    expectFieldReturnType(prefix .. 'if HostValue then prepare() end; return HostValue', 'string | nil')
+    expectFieldReturnType(guarded .. 'HostValue = nil; return HostValue', 'nil')
+    expectFieldReturnType(guarded .. '_ENV.HostValue = nil; return HostValue', 'nil')
+    expectFieldReturnType(guarded .. 'local env = _ENV; env.HostValue = nil; return HostValue', 'nil')
+    expectFieldReturnType(guarded .. 'local HostValue; return HostValue', 'nil')
+    expectFieldReturnType(guarded .. 'local _ENV = {}; return HostValue', 'nil')
+    expectFieldReturnType(guarded .. '_ENV = {}; return HostValue', 'nil')
+    expectFieldReturnType(guarded .. 'local other = {}; other.HostValue = nil; return HostValue', 'string')
+    expectFieldReturnType(guarded .. 'if flag then prepare() end; return HostValue', 'string')
+    expectFieldReturnType(guarded .. 'if flag then HostValue = nil end; return HostValue', 'string | nil')
+    expectFieldReturnType(guarded .. [[
+local function unused() HostValue = false end
+if flag then HostValue = nil end
+return HostValue
+]], 'string | nil')
+    expectFieldReturnType(guarded .. [[
+if flag then
+    HostValue = nil
+else
+    return
+end
+return HostValue
+]], 'nil')
+    expectFieldReturnType(guarded .. [[
+local function update()
+    local other = {}
+    other.HostValue = nil
+end
+update()
+return HostValue
+]], 'string')
+    expectFieldReturnType(guarded .. [[
+local function reset()
+    ---@type string?
+    HostValue = read()
+end
+reset()
+return HostValue
+]], 'string | nil')
+end
+
 expectFieldReturnType([[
 ---@type string?
 local levels

@@ -126,7 +126,7 @@
 
 ## 元编程慢执行诊断（2026-12-15）
 
-- 断言：单次初始化或回调的协程运行时间超过 50,000 μs 时报告 `slow-metaprogram`，默认等级为 Information。每个入口的每个阶段只报告一次峰值及超限次数。普通回调的范围覆盖正文首行，初始化覆盖块头名称。
+- 断言：单次初始化或回调的协程运行时间超过 50,000 μs 时报告 `slow-metaprogram`，默认等级为 Information。每个入口的每个阶段只报告一次峰值及超限次数。普通回调的范围覆盖正文首个非空行，初始化覆盖块头名称。别名声明后有空行和缩进时，修复前范围为空，修复后选中第一行正文内容。
 - 反例：A 运行 2 ms、恢复 B 运行 10 ms、A 再运行 3 ms 时，A 的 wall 为 15 ms，运行时间为 5 ms。单次运行正好 50 ms、仅 wall 超限或多次短调用合计超过阈值均不报告。取消挂起的回调不计次。
 - 展示：模拟三次执行累计运行 63 ms、含等待合计 153 ms，中文 CodeLens 分别显示 CPU 耗时 63 ms 和真实时间 153 ms。查看未执行的别名显示零次，未创建执行入口。移动同一别名保留次数，修改正文或更名后归零。
 - 证据：`test/vm/clock.lua`、`test/feature/metaprogram.lua`、`test/feature/meta-resources.lua`、`test/lsp/capability.lua`、`test/lsp/stdio-completion.mjs`、`test/lsp/stdio-restoration.mjs`。
@@ -234,6 +234,12 @@
 - 证据：`test/feature/diagnostic-vm.lua`（`unbalanced-assignments` 的调用展开与多目标、`redundant-value`、`close-non-object` 与 `unused-local` 的 `<close>` 跳过）。
 - 代码：`script/feature/diagnostic/assignment.lua` 拆分目标与值并判断可展开；`close-non-object`、`unused-local` 读取 `attribute` 子节点。
 - 状态：成立（2026-12-03）。
+
+## 未声明的宿主全局名（2026-12-24）
+
+- 基线 `bc78f3aca`。在 `test/feature/diagnostic-vm.lua` 中，三个无声明全局名分别直接读取、配置白名单、配置正则白名单并传给字符串形参。改前有三条类型不匹配和一条未定义全局名，改后仅未列入白名单的名字报告 `undefined-global`。明确写入 `nil` 的名字仍报告参数类型不匹配。
+- `test/vm/evaluation.lua`、`test/vm/global-preference.lua` 和 `test/feature/hover.lua` 验证默认环境、共享别名、跨文件声明撤回和悬浮。普通表的同名字段和私有环境的同名写入不定义宿主全局。未初始化的局部变量、空私有环境中的读取和有后续直接赋值的顶层提前读取仍得到 `nil`。
+- 代码：`script/vm/environment-field.lua`、`script/feature/diagnostic/providers/undefined-global.lua`。状态：成立。
 
 ## F5 未定义全局读取使用快照绑定和共享环境写入
 

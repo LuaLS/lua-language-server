@@ -171,7 +171,7 @@ do
     check('local function read() local Object = 6 return Object end\n' .. init, { '6' })
     check('local function reset() Object = Object or {} end', { 'nil' })
     check('local function read() local _ENV = { Object = 9 } return Object end\n' .. init, { '9' })
-    check(reader .. 'local function init() local _ENV = {} Object = 42 end', { 'nil' })
+    check(reader .. 'local function init() local _ENV = {} Object = 42 end', { 'any' })
     check('Object = 1\n' .. reader .. init, { '1' })
     check(reader .. 'Object = 1\nObject = 2', { 'nil' })
     local original = check(reader .. init, { '42' })
@@ -180,7 +180,7 @@ do
     vm:publish('conflict.lua', nil)
     lt.assertEquals(vm:evaluate(uri, original), 42)
     check(reader .. 'Object = "updated"', { '"updated"' })
-    check(reader, { 'nil' })
+    check(reader, { 'any' })
 end
 
 do

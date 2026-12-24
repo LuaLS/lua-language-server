@@ -228,13 +228,16 @@ function M.diagnostics(entry, accept)
         local stats = entry[phase[1]]
         if stats and stats.slow > 0 then
             local block = entry.block
+            local start = index == 1 and block.start or block.bodyStart
             local finish = block.finish
-            if index == 2 and block.body then
-                finish = block.bodyStart + (block.body:find('[\r\n]') or #block.body+1) - 1
+            local first = index == 2 and block.body?:find('%S')
+            if first then
+                start = block.bodyStart + first - 1
+                finish = block.bodyStart + (block.body:find('[\r\n]', first) or #block.body+1) - 1
             end
             accept {
                 code = 'slow-metaprogram',
-                start = index == 1 and block.start or block.bodyStart,
+                start = start,
                 finish = finish,
                 message = ~'{} peak CPU time was {%.3f} ms. Executions over 50 ms: {}.' % {
                     ls.locale.get(phase[2]), stats.peak / 1000, stats.slow,

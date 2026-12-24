@@ -1,10 +1,11 @@
 TEST_FRAME([[
 ---@type Example
 local item
-return item.x, item.y, item.tag
+return item.x, item.y, item.tag, item.title
 ]], function (_, uri, scope)
     scope:buildRoots({})
     local root = scope.roots[1]
+    local helpers <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
     local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools-lua.lua')
     local builtin = scope.roots[2].uri / 'package.lua'
     local library <close> = ls.file.setServerText(builtin, assert(ls.afs.read(builtin)))
@@ -84,6 +85,48 @@ return M
     lt.assertEquals(#getter.returns, 2)
     lt.assertEquals(ls.vm.viewValue(getter.returns[2].value), 'boolean | nil')
     assert(scope.vm:getClassFieldDefinitions(uri, 'Example', 'y')?[source])
+    globalFile:setServerText([[
+Infrastructure = { types = require 'factory' }
+Class = Infrastructure.types.declare
+Inherit = Infrastructure.types.extends
+]])
+    local extended = sourceText:gsub('return M', [[
+---@class ParentPanel
+---@field title string
+local Parent = {}
+Inherit('Example', 'ParentPanel')
+return M
+]])
+    sourceFile:setServerText(extended)
+    assert(scope:awaitSnapshot(globals))
+    assert(scope:awaitSnapshot(source))
+    local pos = assert(text:find('item.title', 1, true)) + 5
+    assert(completions(uri, pos - 1).title)
+    local view = assert(ls.feature.hover(uri, pos))
+    assert(view.value:find('string', 1, true), view.value)
+    local inherited = ls.feature.definition(uri, pos)
+    lt.assertEquals(#inherited, 1)
+    lt.assertEquals(inherited[1].uri, source)
+    lt.assertEquals(inherited[1].range[1], assert(extended:find('title string', 1, true)) - 1)
+    local registered = [[
+local M = Class('Example')
+---@class ParentPanel
+local Parent = {}
+Inherit('Example', 'ParentPanel', function(self, super, parent, path)
+    super(parent, path)
+end)
+---@param parent ParentPanel
+---@param path? string
+function M:__init(parent, path) end
+return M
+]]
+    sourceFile:setServerText(registered)
+    assert(scope:awaitSnapshot(source))
+    local args = assert(registered:find('super(parent, path)', 1, true))
+    local parent = assert(ls.feature.hover(source, args + 6))
+    assert(parent.value:find('parent: ParentPanel', 1, true), parent.value)
+    local optional = assert(ls.feature.hover(source, args + 14))
+    assert(optional.value:find('string', 1, true) and optional.value:find('nil', 1, true), optional.value)
     for _, path in ipairs { builtin, factory, globals, source } do
         scope.vm:publish(path, nil)
     end

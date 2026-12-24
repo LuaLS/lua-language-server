@@ -6,6 +6,19 @@
 ---#DES('Is', false)
 ---@alias(transparent) Is<T, C> { [C]: true, [T - C]: false }[T]
 
+---#DES('ParamsOf', false)
+--[[@@@ alias(transparent) ParamsOf<F: function>
+    return F:parameters()
+]]
+
+---#DES('Slice', false)
+--[[@@@ alias(transparent) Slice<T: table, Start: integer, End: integer = -1>
+    local first = math.tointeger(Start:literal())
+    local last = math.tointeger(End:literal())
+    if not first or not last then return lua.type('any'):array() end
+    return T:slice(first, last) or lua.type('any'):array()
+]]
+
 ---#DES('Partial', false)
 --[[@@@ alias(transparent) Partial<T: table>
     local result = {}

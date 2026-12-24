@@ -294,6 +294,13 @@ local label
 local both
 --[[中文😀]] print(<?box?>.<?item?>, <?label?>, <?both?>)
 local plain = 1
+local tab
+if not tab then
+    <?tab?> = Service
+    print(<?tab?>)
+end
+local other = box
+<?other?> = <?other?>.item
 return <?plain?>, <?Service?>
 ]=], '?')
     local converter = open(uri, text)
@@ -305,7 +312,7 @@ return <?plain?>, <?Service?>
         } } },
     }
     ---@cast server LanguageServer
-    for i, indices in ipairs { { 1 }, { 1 }, { 1 }, { 2 }, { 3 }, { 1, 2 }, {}, { 4 } } do
+    for i, indices in ipairs { { 1 }, { 1 }, { 1 }, { 2 }, { 3 }, { 1, 2 }, { 4 }, { 4 }, { 2 }, { 1 }, {}, { 4 } } do
         local origin = converter:range(marks['?'][i])
         local params = { textDocument = { uri = uri }, position = origin.start }
         local locations, links = {}, {}

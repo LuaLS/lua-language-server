@@ -425,3 +425,13 @@ end
     lt.assertEquals(hover(4).description, nil)
     lt.assertEquals(hover(4).label, '(parameter) mt: table | nil')
 end)
+
+TEST_HOVER([[
+---@type string?
+HostValue = read()
+local function run()
+    if not HostValue then return end
+    prepare()
+    return <?HostValue?>
+end
+]], 'global HostValue: string')

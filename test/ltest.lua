@@ -754,6 +754,7 @@ end
 
 local coverage = {}; do
     local include = {}
+    ---@type fun(bytes: string): ({ f: table }, integer)
     local undump
     local enable = false
 

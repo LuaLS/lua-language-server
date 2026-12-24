@@ -2,6 +2,20 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 从初始化方法向继承回调转发参数（2026-12-24）
+
+- 断言：`__init` 决定对外构造参数。继承回调通过 `ParamsOf` 从同一类的方法取得形参，回调在前、方法在后也能得到类型。方法的隐式接收者占首项，显式接收者不重复。继承回调取第二项至末尾，转发可选参数和变参。
+- 证据：`test/vm/callable-instance.lua` 覆盖首读、重新发布、循环依赖、可选参数、变参和重载。`test/vm/custom-node.lua` 对比无签名、空形参列表与变参下标。`test/feature/class-factory.lua` 使用实际类库，通过跨文件转赋值核对回调参数悬浮。
+- 代码：`meta/template/tools.lua`、`script/vm/custom-node.lua`、`script/vm/signature-pack.lua`、`script/vm/signature-context.lua`。
+- 状态：DM44 客户端 Insiders 实测回调内 `parent` 为 `UI`，`unit` 为 `NpcActor`，`fixedHeight` 为 `number | nil`，`prefabName` 为 `string | nil`。
+
+## 类型参数与独立调用声明类（2026-12-24）
+
+- 断言：局部初始化与独立调用都按实际签名解析 `@declareclass T: Parent`。跨文件转赋值和局部别名可以贡献父类，父类名实参使用调用文件的可见类型。普通同名函数、动态名字及仅作其他参数的字符串不产生类声明。
+- 证据：`test/vm/class-factory.lua` 中 `ShopPanel` 合并三条声明，`MixedPanel` 同时保留手写和调用声明的父类。父类字段改为数字时子类读取随之变化。撤销注解或更换转赋值目标后原继承消失。`test/feature/class-factory.lua` 通过真实类库的转赋值验证继承字段的悬浮、补全和定义位置。
+- 代码：`script/vm/declarations.lua`、`script/vm/class-factory.lua`、`script/vm/type-visibility.lua`。
+- 状态：已通过 VM 和 feature 类工厂套件。
+
 ## 前向声明的局部类表（2026-12-24）
 
 - 断言：先声明局部变量，再在顶层唯一一次用带类注解的工厂调用初始化，能从实例找到随后定义的方法和隐式接收者字段。同名类型或可空类型注解得到相同结果。

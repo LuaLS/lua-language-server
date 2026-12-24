@@ -196,20 +196,17 @@ local function viewTableValue(value, seen, expand, singleQuoted, multiline)
         return record
     end
     if tuple then
-        if multiline then
-            local entries = {}
-            for index = 1, tuple.n do
-                entries[index] = '[{}]: {}' % {
-                    index,
-                    viewValue(tuple[index], seen, expand, singleQuoted, multiline),
-                }
-            end
-            return #entries > 0 and viewFields(entries, multiline) or '{}'
-        end
         local slots = {}
         for index = 1, tuple.n do
-            slots[index] = viewValue(tuple[index], seen, expand, singleQuoted, multiline)
+            local label = viewValue(tuple[index], seen, expand, singleQuoted, multiline)
+            if tuple.variadic and tuple.parameters and index == tuple.n then
+                label = '...: ' .. label
+            elseif multiline then
+                label = '[{}]: {}' % { index, label }
+            end
+            slots[index] = label
         end
+        if multiline then return #slots > 0 and viewFields(slots, multiline) or '{}' end
         return '[{}]' % { table.concat(slots, ', ') }
     end
     return abstract?.type or 'table'

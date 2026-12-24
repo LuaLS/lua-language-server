@@ -400,12 +400,12 @@ local function read(shelter)
     return shelter.pet
 end
 ]])
-    check(vm, 'outside', view, { 'Dog' })
-    check(vm, 'nullable', ast, { 'nil', 'Dog', 'Dog | nil', 'Dog | nil', 'Dog', 'Dog | nil', 'Dog' })
+    check(vm, 'outside', view, { 'Dog | nil~' })
+    check(vm, 'nullable', ast, { 'nil', 'Dog', 'Dog | nil', 'Dog | nil', 'Dog', 'Dog | nil', 'Dog | nil~' })
     publish(vm, 'nullable', source:gsub('class Shelter', 'class Shelter\n---@field pet? Dog'))
     check(vm, 'outside', view, { 'Dog | nil' })
     publish(vm, 'nullable', source)
-    check(vm, 'outside', view, { 'Dog' })
+    check(vm, 'outside', view, { 'Dog | nil~' })
 end
 
 do
@@ -427,7 +427,7 @@ function Shelter:read()
     return self.first, self.second, self.pet, self.empty
 end
 ]])
-    check(vm, 'slots', ast, { 'Dog', 'Dog | nil', 'nil', 'Dog', 'Dog', 'Dog', 'nil' })
+    check(vm, 'slots', ast, { 'Dog', 'Dog | nil', 'nil', 'Dog', 'Dog | nil~', 'Dog | nil~', 'nil' })
 end
 
 do
@@ -456,7 +456,7 @@ end
 ]])
     check(vm, 'field-boundaries', ast, {
         'nil', 'Dog | nil', 'Dog | nil', 'false | nil', 'Dog | nil', 'Dog | nil',
-        'Dog', 'false', 'Dog | nil',
+        'Dog | nil~', 'false | nil~', 'Dog | nil',
     })
 end
 

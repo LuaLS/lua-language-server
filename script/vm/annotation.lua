@@ -20,7 +20,8 @@ function ls.vm.resolveCompactTypeName(vm, uri, node, isGeneric)
     local suffixes = {}
     while ast.kind[right] == 'cat-array' or ast.kind[right] == 'cat-optional'
     or ast.kind[right] == 'cat-maybe' or ast.kind[right] == 'cat-described' do
-        suffixes[#suffixes+1] = ast.kind[right]
+        suffixes[#suffixes+1] = ast.kind[right] == 'cat-optional' and ast.data[right] == '~'
+                            and '?~' or ast.kind[right]
         right = ast.first[right]
     end
     if not right or ast.kind[right] ~= 'cat-name' then
@@ -1006,10 +1007,10 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
                         value = ls.vm.createArray(value)
                     elseif suffix == 'cat-maybe' then
                         value = ls.vm.speculate(value)
-                    elseif suffix == 'cat-optional' then
+                    elseif suffix == 'cat-optional' or suffix == '?~' then
                         local members = ls.vm.createUnion()
                         members:add(value)
-                        members:add(nil)
+                        members:add(suffix == '?~' and ls.vm.speculate(nil) or nil)
                         value = members:result()
                     end
                 end
@@ -1028,6 +1029,8 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             if not rightComplete then
                 return nil, false
             end
+        elseif ast.data[nodeId] == '~' then
+            right = ls.vm.speculate(nil)
         end
         if kind == 'cat-subtract' then
             return subtractTypes(left, right, seen), true
@@ -1341,12 +1344,6 @@ local function expandAliases(value, seen, mode)
         visited[target] = nil
         if not complete then
             return unresolvedAlias(mode)
-        end
-        local array = ls.vm.asType(value)
-        if array?.array and not array.nonEmpty and hasAliasAttribute(vm, declarations, 'nonempty') then
-            local refined = ls.vm.createType('table')
-            refined.array, refined.nonEmpty = array.array, array
-            value = refined
         end
         members:add(value)
     end

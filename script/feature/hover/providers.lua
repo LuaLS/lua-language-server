@@ -60,12 +60,12 @@ local function viewHoverSignature(param, signature, showLiteral)
         return preview:compact(union, true)
     end
     local genericPacks = {}
-    local attributes = signature.variadicReadonly or signature.variadicDeferred
+    local attributes = signature.variadicReadonly or signature.variadicMutable or signature.variadicDeferred
     for _, entry in ipairs(signature.parameters) do
         if entry.genericPack then
             genericPacks[entry.type] = true
         end
-        attributes = attributes or entry.readonly or entry.deferred
+        attributes = attributes or entry.readonly or entry.mutable or entry.deferred
     end
     if attributes then preview.maxLevel = math.max(preview.maxLevel, 2) end
     local uri = signature.uri

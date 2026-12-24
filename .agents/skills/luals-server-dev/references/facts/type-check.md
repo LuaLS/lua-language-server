@@ -2,6 +2,28 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 推测空值短写与初始化假定（2026-12-24）
+
+- 断言：`test/vm/speculative.lua` 中，`string?~` 不能传给整数参数，`(string?)~` 可以。显式 `nil` 合流后仍为确定空值。`test/feature/partial-signature.lua` 确认普通参数、变参和返回值在悬浮与签名提示中使用同一短写。
+- 证据：`test/vm/narrowing.lua` 和 `test/feature/diagnostic/speculative.lua` 中，单纯相互引用的函数都为 `function`。赋值前执行会报告 `type-need-check-nil`。只提前注册的回调读到 `function?~`，声明处仍有 `type-assumed-initialized`。当赋值本身返回可空值时保留确定空值。
+- 反例：`test/vm/field-narrow.lua` 中，隐式写入的 `Dog | nil` 在同一方法内仍然可空，其他方法和外部读取的联合成员为 `Dog` 与 `nil~`。显式可空字段在外部仍有 `nil`。原本写入 `string?~` 时没有额外初始化提示。
+- 代码：`script/parser/cats.lua`、`script/vm/annotation.lua`、`script/vm/flow-call-writes.lua`、`script/vm/semantic.lua`、`script/vm/class-initializer.lua`、`script/vm/value.lua`、`script/vm/signature.lua`、`script/feature/hover/preview.lua`。下方往期记录的长写法保留当时的输出。
+
+## 泛型数组首项的返回类型（2026-12-24）
+
+- 断言：`test/vm/nonempty-array.lua` 直接加载表库模板。标准库和用户函数通过 `A[1]` 取首项，长度未确认时为元素类型与 `nil~` 的联合，确认非空后为元素类型。显式可写调用会使原有证明失效。
+- 反例：两个同类型实参互换位置时，只有被判长的实参保留证明。用户数组别名和数组联合都能携带推测空值。只读元组保留首项，可写元组使用元素联合。普通泛型复制数组的元素类型没有增加空值。
+- 诊断：`test/feature/diagnostic-vm.lua` 中的 Queue 调用从三条警告变为一条。长度未知和可写调用后均可传入整数数组，字符串数组传给整数数组参数仍然报告类型不相容。
+- 代码：`script/vm/signature-index.lua`、`script/vm/signature.lua`、`meta/template/table.lua`。下方 2026-12-18 的非空数组实参与重载记录为历史行为。
+
+## 形参写入与读点收窄（2026-12-24）
+
+- 断言：`test/vm/speculative.lua` 验证普通调用和只读调用保留字段判空，显式可写形参撤销旧证明。局部别名、重载、变参、隐式接收者、跨文件撤回和重新断言均有用例。`test/vm/narrowing.lua` 对照了字符串字面量。
+- 反例：`test/vm/speculative.lua` 中，显式可写调用后按旧的真假字段或字符串字段筛选整个对象都会漏掉联合成员。再次判断字符串字段后，能选到不同的成员。
+- 反例：`test/vm/nonempty-array.lua` 使用表库模板，确认无关方法不影响取队首，第二次读取为 `integer | nil~`。显式可空元素与普通整数位置保留 `nil`。改变读点不修改原数组类型。
+- 诊断：`test/feature/diagnostic-vm.lua` 验证普通表已有字段时也允许调用补充新字段，显式记录和只读参数保留检查。把只读形参转交给明确可写位置时报告类型警告。`test/feature/hover.lua` 验证展开才展示属性。
+- 代码：`script/vm/flow-mutation.lua`、`script/vm/signature-context.lua`、`script/vm/semantic.lua`、`meta/template/table.lua`。
+
 ## 回调捕获同次调用的空表
 
 - `test/vm/evaluation.lua` 验证无参匿名回调和唯一使用的局部回调读取可写空表的缺失字段时为 `unknown` 和 `any`。只读参数、精确写入其他字段和回调内清空仍为 `missing` 和 `nil`，已有数字字段仍为 `42`。
@@ -47,6 +69,14 @@
 - 反例：单个固定数字下标和字符串索引不足以支持任意整数键。以 `userdata` 为基础的类即使有整数索引，仍不能传给 `rawget`。
 - 代码：`meta/template/basic.lua`、`script/vm/class-field.lua`、`script/vm/type.lua`、`script/vm/signature.lua`。
 - 状态：仅 Lua 5.3 至 5.5 的标准库签名接受这类对象。
+
+## 分支内整表传参（2026-12-24）
+
+- 断言：同一函数内直接传递未注解且未重绑的局部表时，实参只使用该路径上可达的字段写入。
+- 证据：`test/feature/diagnostic-vm.lua` 中，`27359c6f1` 报告五条参数不匹配，改后只保留提前传入、传给另一分支的接口、合流后缺少必填字段三条。方法调用和带括号的实参都覆盖。
+- 反例：`test/feature/hover/flow.lua` 中，分支内只显示公共字段和当前分支已经写入的必填字段。合流以后两个分支各自新增的字段均为可选。
+- 代码：`script/vm/flow.lua` 和 `script/vm/flow-append.lua` 在已有实参遍历中登记整表读点，复用字段写入分析。
+- 状态：成立。
 
 ## 局部表作为调用实参（2026-12-23）
 

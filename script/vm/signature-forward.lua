@@ -82,6 +82,7 @@ local function specialize(context, uri, ast, callee, signature, call, forwarding
         name = signature.parameters[forwarding.callback].name,
         deferred = signature.parameters[forwarding.callback].deferred,
         readonly = signature.parameters[forwarding.callback].readonly,
+        mutable = signature.parameters[forwarding.callback].mutable,
         type = 'function', value = callback, bound = true,
     }
     table.move(selected.parameters, 1, #selected.parameters, forwarding.first, instance.parameters)
@@ -91,6 +92,7 @@ local function specialize(context, uri, ast, callee, signature, call, forwarding
     instance.variadicName = selected.variadicName
     instance.variadicDeferred = selected.variadicDeferred
     instance.variadicReadonly = selected.variadicReadonly
+    instance.variadicMutable = selected.variadicMutable
     instance.generics = ls.util.tableMerge({}, signature.generics)
     instance.generics[signature.parameters[forwarding.first].type] = nil
     if forwarding.returns and #returns > 0 then

@@ -27,6 +27,12 @@
 - 代码：`script/vm/flow-append.lua`。
 - 状态：已在 [ZL1 控制台](../../../../docs/diagnostic-history.md#控制台补全列表删除元素2026-12-23)验证。
 
+## 跨闭包追加与重置（2026-12-24）
+
+- 断言：`test/feature/hover/flow.lua` 验证追加记录和插入字符串的闭包与读取、清空闭包分离时，元素类型仍可用。两个闭包写入不同元素时，第三个闭包读取到联合。同一闭包首次追加之前仍为空表。
+- 反例：非空重绑、别名写入、混合字段不使用数组推断。`test/vm/worker.lua` 连续编辑末尾函数，混合写入撤回后，未编辑过的追加函数也必须重新参与推断。`test/vm/nonempty-array.lua` 验证闭包中能推断出元素，不沿用外层的非空证明。
+- 代码：`script/vm/flow-append.lua`、`script/vm/array-builder.lua`、`script/vm/semantic.lua`、`script/vm/flow-reuse.lua`。
+
 ## 追加数组的声明与读点（2026-12-22）
 
 - 断言：未注解的局部空表在声明处预览整个构造过程，读取只合并可达的追加点。记录中未知的成员显示为 `any`，位置型表保留元组下标。

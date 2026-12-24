@@ -21,7 +21,6 @@ return {
     ["Readonly"] = "把 `T` 的所有字段改为只读。嵌套表的字段保持不变。\n\n```lua\n---@type Readonly<{ port: integer }>\nlocal config = { port = 8080 }\n-- config.port = 80  -- 给只读字段赋值会收到警告\n```",
     ["Pick"] = "只保留 `T` 中键名与 `K` 匹配的字段。可以用联合类型选择多个键。\n\n```lua\n---@alias User { id: integer, name: string, password: string }\n---@type Pick<User, 'id' | 'name'>\nlocal profile = { id = 1, name = 'Lua' } -- 只保留 id 和 name\n```",
     ["Omit"] = "去掉 `T` 中键名与 `K` 匹配的字段。可以用联合类型排除多个键。\n\n```lua\n---@alias User { id: integer, name: string, password: string }\n---@type Omit<User, 'password'>\nlocal profile = { id = 1, name = 'Lua' } -- 去掉了 password\n```",
-    ["Lua.NonEmptyArray"] = "至少含一个 `T` 类型元素的数组。\n\n```lua\n---@type Lua.NonEmptyArray<string>\nlocal names = { 'Lua' }\nprint(names[1]) -- 第一个元素一定存在\n```",
     ["Lua.ByteLength"] = "推断长度运算符 `#` 的结果。对字符串字面量，结果是确切的字节数。\n\n```lua\n---@alias Size Lua.ByteLength<'猫'>\nprint(#'猫') -- 3，表示 UTF-8 字节数\n```",
     ["Lua.Unpack"] = "按顺序取出 `T` 中从 `I` 到 `J` 的元素类型，作为 `table.unpack` 的返回值。`J` 为 `nil` 时取到末尾。\n\n```lua\n---@alias Pair Lua.Unpack<[string, integer, boolean], 2, 3>\n-- Pair 是 [integer, boolean]，取第 2、3 项\nlocal n, ok = table.unpack({ 'Lua', 42, true }, 2, 3)\n```",
     ["Lua.RawMember"] = "读取 `T` 自身的键 `K`，跳过 `__index`。确定键不存在时返回 `nil`。\n\n```lua\n---@alias Config Lua.WithFallback<{}, { port: integer }>\n---@alias Port Lua.RawMember<Config, 'port'>\n-- Port 是 nil，port 只存在于默认配置中\n```",

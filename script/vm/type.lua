@@ -10,7 +10,6 @@ local fieldOverload = require 'vm.class-overload'
 ---@field array? VM.ValuePack
 ---@field appended? VM.ValuePack # 合并前各追加点的元素，区分单次写入的联合与多次不同写入
 ---@field declaredContainer? true # 注解明确声明了数组元素或字典条目的类型
----@field nonEmpty? VM.Type # 非空约束对应的普通数组类型
 ---@field tuple? VM.ValuePack
 ---@field indexer? VM.ValuePack
 ---@field indexerSources? VM.Declarations
@@ -55,23 +54,6 @@ function ls.vm.createArray(element)
     local array = ls.vm.createType('table')
     array.array = { element, n = 1 }
     return array
-end
-
---- 已知数组非空时，参数匹配仍按原数组的元素类型检查。
----@async
----@param value? VM.Value
----@param proven? boolean
----@return VM.Value?
----@return boolean? requiresNonEmpty
-function ls.vm.arrayParameter(value, proven)
-    local target = ls.vm.asType(value)
-    if target?.aliases then
-        target = ls.vm.asType(ls.vm.expandAliases(value))
-    end
-    if target?.nonEmpty then
-        return proven and target.nonEmpty or target, true
-    end
-    return value
 end
 
 --- 创建保留声明键和值的单索引表类型。
@@ -483,7 +465,6 @@ local function sameAbstractType(leftType, rightType, seen)
     if leftSlots or rightSlots then
         if not leftSlots or not rightSlots or leftSlots.n ~= rightSlots.n
         or leftSlots.variadic ~= rightSlots.variadic and (leftSlots.parameters or rightSlots.parameters)
-        or (leftType.nonEmpty ~= nil) ~= (rightType.nonEmpty ~= nil)
         or (leftType.array ~= nil) ~= (rightType.array ~= nil) then
             return false
         end
@@ -1165,9 +1146,6 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         end
         return constructor.entries(compareTypes, source, targetType, strict, seen, depth + 1)
     end
-    if targetType?.nonEmpty and not sourceType?.nonEmpty then
-        return false
-    end
     if sourceArray and targetArray then
         local items = sourceType?.appended
         if not items or strict then
@@ -1543,10 +1521,6 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
     end
     while ast.kind[node] == 'paren' do
         node = ast.first[node]
-    end
-    local graph = vm.graphs[uri]
-    if graph?.flowReads[node]?.nonEmpty then
-        target = ls.vm.arrayParameter(target, true)
     end
     local base, kept = constructor.literalSource(vm, uri, ast, node, value)
     if base and constructor.acceptsLiteral(target, base) then

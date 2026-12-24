@@ -36,6 +36,22 @@ return example(1)
         lt.assertEquals(after, result)
     end)
 end
+TEST_FRAME([[
+---@param value integer | nil~
+---@param ... string?~
+---@return boolean?~
+local function example(value, ...) end
+return example(1)
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local offset = assert(doc.text:find('example(1)', 1, true))
+    local hover = assert(ls.feature.hover(uri, offset))
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, offset + 7))
+    for _, label in ipairs { hover.value, help.signatures[1].label } do
+        assert(label:find('function example(value: integer?~, ...: string?~)\n  -> boolean?~', 1, true), label)
+    end
+end)
+
 check("return 1, missing(), 'ok', raw", "\n  -> 1\n  2. unknown?\n  3. 'ok'\n  4. any")
 check('return 1, missing()', '\n  -> 1\n  2. unknown?')
 check('return missing()', '\n  -> unknown?')

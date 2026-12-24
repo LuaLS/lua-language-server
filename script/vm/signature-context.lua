@@ -452,6 +452,15 @@ local function writesSlot(signature, slot)
     return false
 end
 
+local function mutableSlot(vm, signature, position)
+    if ls.vm.hasImplicitReceiver(vm, signature) then
+        if position == 1 then return signature.receiver?.mutable == true end
+        position = position - 1
+    end
+    local entry = ls.vm.signatureParameterAt(signature, position)
+    return entry?.mutable == true and not entry?.readonly and not writesSlot(signature, position)
+end
+
 ---@async
 local function mayAddElements(vm, signature, position)
     local slot = position
@@ -461,6 +470,16 @@ local function mayAddElements(vm, signature, position)
     if not entry or entry.readonly or not entry.value then return false end
     local item = ls.vm.filterNil(entry.value, false)
     return ls.vm.asType(ls.vm.expandAliases(item))?.array ~= nil
+end
+
+local function changesList(vm, signature, position)
+    if mutableSlot(vm, signature, position) then return true end
+    if ls.vm.hasImplicitReceiver(vm, signature) then position = position - 1 end
+    return writesSlot(signature, position)
+end
+
+local function unknownEffect(test)
+    return test ~= mayAddElements and test ~= mutableSlot and test ~= changesList
 end
 
 ---@async
@@ -475,10 +494,10 @@ end
 local function overloadEffect(context, uri, ast, callee, signatures, position, test)
     local incomplete = test == deferredSlot and position or nil
     local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, incomplete)
-    if not complete or not call or call.arguments.alternatives then return test ~= mayAddElements end
+    if not complete or not call or call.arguments.alternatives then return unknownEffect(test) end
     call.contextArgument = incomplete
     local matches = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
-    if not matches or #matches == 0 then return test ~= mayAddElements end
+    if not matches or #matches == 0 then return unknownEffect(test) end
     for _, match in ipairs(matches) do
         if test(context.vm, match, position) then return true end
     end
@@ -496,7 +515,7 @@ end
 ---@return boolean
 local function argumentEffect(vm, uri, ast, callee, position, value, test)
     local callable = ls.vm.resolveCallable(vm, value)
-    if not callable then return test ~= deferredSlot and test ~= mayAddElements end
+    if not callable then return test ~= deferredSlot and unknownEffect(test) end
     if ls.vm.isSignature(callable) then return test(vm, callable, position) end
     local signatures = callable.signatures
     local result
@@ -511,8 +530,7 @@ local function argumentEffect(vm, uri, ast, callee, position, value, test)
 end
 
 local function canSkipWrite(vm, signature, position)
-    if ls.vm.hasImplicitReceiver(vm, signature) then position = position - 1 end
-    return not writesSlot(signature, position)
+    return not changesList(vm, signature, position)
 end
 
 --- 只有所有匹配签名都承诺写入该实参时才认定调用违反只读约束。
@@ -547,7 +565,7 @@ local function callMayWrite(context, uri, ast, callee, position, test)
     local value, complete = ls.vm.evaluateNode(context, uri, callee)
     local expanded, resolved
     if complete then expanded, resolved = ls.vm.expandAliases(value) end
-    if not resolved then return test ~= mayAddElements end
+    if not resolved then return unknownEffect(test) end
     local union = ls.vm.asUnion(expanded)
     if not union then
         return argumentEffect(context.vm, uri, ast, callee, position, expanded, test)
@@ -610,9 +628,23 @@ local function mayWriteArgument(context, uri, ast, receiver, test)
     return test == mayAddFields and mayWriteBeforeCallback(context, uri, ast, graph, receiver)
 end
 
-local function mutableSlot(vm, signature, position)
-    if ls.vm.hasImplicitReceiver(vm, signature) then position = position - 1 end
-    return position <= 0 or not ls.vm.signatureParameterAt(signature, position)?.readonly
+--- 按调用实际匹配的签名判断读点前是否显式允许改写这个实参。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param changes VM.TableArgument[]
+---@param after? integer 只检查断言之后的调用
+---@return boolean
+function ls.vm.argumentMutated(vm, uri, changes, after)
+    local ast = assert(vm.files[uri])
+    local start = after and guide.getRange(ast, after)
+    for _, step in ipairs(changes) do
+        if (not start or guide.getRange(ast, step.callee) > start)
+        and vm:withEvaluation(callMayWrite, uri, ast, step.callee, step.position, mutableSlot) then
+            return true
+        end
+    end
+    return false
 end
 
 --- 检查局部列表在迭代前是否传给可能改写元素的调用。
@@ -623,10 +655,10 @@ end
 ---@param receiver integer
 ---@return boolean
 function ls.vm.mayChangeList(context, uri, ast, receiver)
-    return mayWriteArgument(context, uri, ast, receiver, mutableSlot)
+    return mayWriteArgument(context, uri, ast, receiver, changesList)
 end
 
---- 仅在局部空表缺少字段时检查可达调用是否可能补充未知字段。
+--- 仅在未注解局部表缺少字段时检查可达调用是否可能补充未知字段。
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri

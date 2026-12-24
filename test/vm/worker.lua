@@ -159,6 +159,28 @@ local function finishParse(request, ast, expected)
     lt.assertEquals(accepted, expected)
 end
 
+do
+    local vm = newVM()
+    local prefix = [[
+local items = {}
+local function add() items[#items+1] = 42 end
+local function get() return items[1] end
+]]
+    ---@async
+    local function edit(version, change, expected)
+        local ast = snapshot.parse(prefix .. change)
+        finishParse(startParse(vm, version, 1, #prefix), ast, true)
+        local ret = assert(guide.eachKind(ast, 'return')())
+        local value, ready = vm:evaluate('a.lua', ast.first[ret])
+        lt.assertEquals(ready, true, change)
+        lt.assertEquals(ls.vm.viewValue(value), expected, change)
+    end
+    edit(1, 'local function clear() items = {} end', 'integer')
+    edit(2, 'local function mix() items.name = "x" end', 'nil')
+    edit(3, '', 'integer')
+    edit(4, 'local function reset() items = { "x" } end', 'nil | "x"')
+end
+
 -- 旧文档、旧配置和已删除文件的解析结果都不能覆盖当前状态。
 do
     local vm = newVM()

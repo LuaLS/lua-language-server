@@ -59,7 +59,8 @@ function ls.vm.reusableFunctions(previous, graph)
     end
     for owner, parent in pairs(graph.functionParents) do
         if owner < previous.limit and old.functionParents[owner] == parent
-        and old.returnFlows[owner] and not old.inheritedFlows?[owner] then
+        and old.returnFlows[owner] and not old.inheritedFlows?[owner]
+        and not old.capturedArrayWriters?[owner] then
             eligible[owner] = {}
         end
     end
@@ -146,7 +147,7 @@ function ls.vm.restoreFunctionFlow(old, graph, owner, reads)
             graph.tableArguments[node] = arguments
         end
         local plan = binding and old.arrayPlans?[binding]
-        if plan then
+        if plan and graph.localOwners[binding] == owner then
             graph.arrayPlans = graph.arrayPlans or {}
             graph.arrayPlans[binding] = plan
         end

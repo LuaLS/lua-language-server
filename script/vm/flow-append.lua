@@ -1,7 +1,8 @@
 ---@alias VM.ArrayStep { node: integer, slot?: integer }
----@alias VM.ArrayPlan { steps: VM.ArrayStep[], masks: table<integer, integer>, checks?: VM.FieldWrite[] }
+---@alias VM.ArrayPlan { steps: VM.ArrayStep[], masks: table<integer, integer>, ownerMasks?: table<integer, integer>, checks?: VM.FieldWrite[] }
 ---@class VM.Graph
 ---@field arrayPlans? table<integer, VM.ArrayPlan>
+---@field capturedArrayWriters? table<integer, true>
 ---@field tableArguments? table<integer, VM.ReachedTableArguments>
 
 ---@alias VM.TableArgument { callee: integer, position: integer }
@@ -51,7 +52,7 @@ function M.capturedEmptyTable(ast, graph, receiver)
     return nil
 end
 
-local function argumentBinding(ast, graph, owner, node)
+local function argumentBinding(ast, graph, owner, node, tableReads)
     for depth = 1, 12 do
         while ast.kind[node] == 'paren' do node = ast.first[node] end
         if ast.kind[node] ~= 'read' then return nil end
@@ -61,10 +62,13 @@ local function argumentBinding(ast, graph, owner, node)
         local kind = ast.kind[init]
         if kind ~= 'table' and kind ~= 'read' and kind ~= 'paren' then return nil end
         if graph.localOwners[binding] ~= owner or not stableLocal(graph, binding) then return nil end
+        if tableReads and depth == 1 then
+            local source = init
+            while ast.kind[source] == 'paren' do source = ast.first[source] end
+            if ast.kind[source] == 'table' then tableReads[node] = true end
+        end
         if kind == 'table' then
-            local first = ast.first[init]
-            if depth == 1 and not first or ast.kind[first] == 'table-item' then return binding end
-            return nil
+            return binding
         end
         node = init
     end
@@ -77,8 +81,7 @@ local function argumentRead(ast, graph, node)
         if ast.first[init] then return node end
     elseif kind == 'field' or kind == 'safe-field' or kind == 'method' or kind == 'safe-method' then
         local receiver = ast.first[node]
-        local init = graph.declaredInitializers[graph.definitions[receiver]]
-        if not ast.first[init] then return receiver end
+        return receiver
     end
 end
 
@@ -123,11 +126,12 @@ local function propagate(graph, entry, bindings, bits, fields)
     return masks
 end
 
---- 收集同一作用域内直接传给函数的未注解空表和列表。
+--- 登记局部表实参的字段读点，并收集空表和列表可能受到的调用写入。
 ---@param build VM.FlowBuild
 ---@param owner integer
 ---@param point VM.FlowPoint
-function M.recordArguments(build, owner, point)
+---@param tableReads? table<integer, true>
+function M.recordArguments(build, owner, point, tableReads)
     local ast, graph = build.ast, build.graph
     local events = assert(point.events)
     for i = assert(point.firstCall), #events do
@@ -137,7 +141,7 @@ function M.recordArguments(build, owner, point)
         local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
         local arg, slot = ast.next[callee], method and 2 or 1
         while arg do
-            local binding = argumentBinding(ast, graph, owner, arg)
+            local binding = argumentBinding(ast, graph, owner, arg, tableReads)
             if binding then
                 local batches = build.tableArguments or {}
                 local batch = batches[#batches]
@@ -184,19 +188,20 @@ function M.collect(build, owner, entry, reached)
         if plans[binding] == false then return end
         local init = graph.declaredInitializers[binding]
         if not node or ast.kind[init] ~= 'table' or ast.first[init]
-        or graph.localOwners[binding] ~= owner or not stableLocal(graph, binding) then
+        or graph.declaredTypes[binding] or graph.classTypes[binding] or graph.castTargets[binding] then
             plans[binding] = false
             return
         end
-        local plan = plans[binding] or { steps = {}, bits = {} }
+        local plan = plans[binding]
+        if not plan then
+            local existing = graph.arrayPlans?[binding]
+            plan = { steps = existing?.steps or {}, bits = {}, offset = existing and #existing.steps or 0 }
+            plans[binding] = plan
+        end
         local count = #plan.steps
-        if count >= 32 then
-            plans[binding] = false
-            return
-        end
+        if count > 32 then return end
         plan.steps[count+1] = { node = node, slot = slot }
         plan.bits[event] = 1 << count
-        plans[binding] = plan
     end
     for _, point in ipairs(reached) do
         for _, event in ipairs(point.events or {}) do
@@ -219,23 +224,54 @@ function M.collect(build, owner, entry, reached)
     end
     for binding, plan in pairs(plans) do
         if plan then
-            graph.arrayPlans = graph.arrayPlans or {}
-            graph.arrayPlans[binding] = { steps = plan.steps, masks = propagate(graph, entry, { [binding] = -1 }, plan.bits) }
+            local arrays = graph.arrayPlans or {}
+            graph.arrayPlans = arrays
+            local masks = propagate(graph, entry, { [binding] = -1 }, plan.bits)
+            local combined = arrays[binding]
+            if combined then
+                for node, mask in pairs(masks) do combined.masks[node] = mask end
+            else
+                combined = { steps = plan.steps, masks = masks }
+                arrays[binding] = combined
+            end
+            if owner ~= graph.localOwners[binding] then
+                graph.capturedArrayWriters = graph.capturedArrayWriters or {}
+                graph.capturedArrayWriters[owner] = true
+                combined.ownerMasks = combined.ownerMasks or {}
+                combined.ownerMasks[owner] = (1 << #plan.steps) - (1 << plan.offset)
+            end
         end
     end
 end
 
---- 排除通过局部别名或其他函数改写的表。
+local function emptyReset(ast, graph, target)
+    local node = graph.declaredInitializers[target]
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    return ast.kind[node] == 'table' and not ast.first[node]
+       and not graph.declaredTypes[target] and not graph.classTypes[target]
+end
+
+--- 排除非空重绑、别名写入和混合写入。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 function M.checkWrites(ast, graph)
     local plans = graph.arrayPlans
     if not plans then return end
+    for binding, plan in pairs(plans) do
+        if #plan.steps > 32 then plans[binding] = nil end
+    end
+    for target in pairs(graph.localWriteTargets) do
+        local binding = graph.definitions[target]
+        if plans[binding] and not emptyReset(ast, graph, target) then
+            plans[binding] = nil
+        end
+    end
     for _, write in ipairs(graph.fieldWrites) do
         local receiver = ast.first[write.target]
-        if ast.kind[receiver] ~= 'read' then goto continue end
+        if not receiver or ast.kind[receiver] ~= 'read' then goto continue end
         local binding = graph.definitions[receiver]
-        if plans[binding] and graph.localOwners[binding] ~= write.scope then
+        if plans[binding] and not M.isAppendIndex(ast, receiver)
+        and not deletesElement(ast, ls.vm.getFixedFieldKey(ast, receiver), write.initializer) then
             plans[binding] = nil
         end
         for _ = 1, 12 do

@@ -3,14 +3,21 @@
 ## Unreleased
 
 * `BREAKING` Folder settings now inherit only from other folder settings. If your `.luarc.json` relied on list or map entries from the editor or `--config-path`, add those entries to the project config.
+* `BREAKING` Removed `Lua.NonEmptyArray<T>` and `@alias(nonempty)`. Use `T[]` for parameters. To return the first item, use `@generic A: any[]`, `@param list A` and `@return A[1]`. Callers no longer have to prove the array is nonempty.
+* `BREAKING` `T?~` now means `T | nil~`. Use `(T?)~` to mark both members as guesses.
 * `NEW` Use `Is<T, C>` with a single argument or method receiver. `C` can also be a union of classes.
 * `NEW` LuaLS now narrows local variables when you save a nil check in a local flag.
 * `NEW` Use `@declareclass T: Parent` to declare classes and add base classes through separate calls.
 * `NEW` Reuse a function's parameters with `ParamsOf<F>`, including implicit `self`. Use `Slice<T, Start, End>` to keep a range of parameters. Both preserve names, optional markers and varargs.
 * `NEW` LuaLS now keeps nil checks on globals across ordinary calls.
 * `NEW` LuaLS can infer different return types when an argument is known to be truthy or falsy.
+* `NEW` Mark a parameter with `(mutable)` when a call can invalidate field or array length checks.
+* `CHG` Hovers now show `T?~` when LuaLS assumes a captured local or an instance field is already initialized.
+* `CHG` Keep array length checks across ordinary calls. An unchecked `table.remove(list, 1)` now uses `nil~` for a possible empty list.
 * `CHG` Faster workspace diagnostics for projects that extend the same global tables across many files.
 * `CHG` Undeclared globals now have type `any`. LuaLS still reports `undefined-global` unless the name is allowed or the warning is disabled.
+* `FIX` Keep inferred array items across closures that append items or reset the array to an empty table.
+* `FIX` Fixed false warnings and optional fields in hover when passing a table filled in different branches.
 * `FIX` Skip type and call warnings in unreachable code.
 * `FIX` Keep success and failure results separate in standard library calls such as `assert(load(...))` and `io.open`.
 * `FIX` Fixed missing members on forward-declared classes and type names such as `Skill.100332` in annotations.

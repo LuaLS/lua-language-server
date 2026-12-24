@@ -4,7 +4,7 @@
 
 ## 工具类型的参数约束
 
-工具类型在声明头约束输入。模式分支由 `Lua.PatternMode` 限定，字节长度还接收 `rawlen` 使用的表。`Lua.Unpack` 的结束下标允许省略时传来的 `nil`。读取格式、选择参数与加载结果接收元组或数组。`Lua.NonEmptyArray` 不限制元素类型。`Lua.WithFallback` 还支持调试库为任意值设置元表，`Lua.NumberFromText` 需要对非字符串输入推断转换失败，`Lua.RawMember` 保留任意键，因此这些位置不增加限制。
+工具类型在声明头约束输入。模式分支由 `Lua.PatternMode` 限定，字节长度还接收 `rawlen` 使用的表。`Lua.Unpack` 的结束下标允许省略时传来的 `nil`。读取格式、选择参数与加载结果接收元组或数组。`Lua.WithFallback` 还支持调试库为任意值设置元表，`Lua.NumberFromText` 需要对非字符串输入推断转换失败，`Lua.RawMember` 保留任意键，因此这些位置不增加限制。
 
 ## 已实现的字符串模式
 

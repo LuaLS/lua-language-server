@@ -75,7 +75,7 @@ local function widen(value, sources, literal, seen)
 end
 
 ---@async
-local function elementAt(context, uri, ast, node, direct)
+local function elementAt(context, uri, ast, node, direct, captured)
     local value, complete = ls.vm.evaluateNode(context, uri, node)
     if not complete and ast.kind[node] == 'table' then
         value = ls.vm.appendedTable(context, uri, ast, node)
@@ -92,7 +92,13 @@ local function elementAt(context, uri, ast, node, direct)
     if type(value) == 'table' and getmetatable(value) == nil and not ls.vm.isFunctionSignature(value) then
         local readPoint
         if ast.kind[node] ~= 'table' then readPoint = node end
+        local source = captured and readPoint and context.vm.tableSources[value]
         value, complete = ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, readPoint)
+        if not complete and source and source.uri == uri and ast.kind[source.node] == 'table' then
+            local literal = ls.vm.appendedTable(context, uri, ast, source.node)
+            if not literal then return nil, false end
+            value, complete = ls.vm.evaluateTableValue(context, uri, ast, literal)
+        end
         if not complete then return nil, false end
     end
     return widen(value, context.vm.tableSources, ast.kind[node] == 'table'), true
@@ -109,8 +115,14 @@ function ls.vm.arrayAtRead(context, uri, graph, node)
     local binding = graph.definitions[node] or node
     local plan = graph.arrayPlans?[binding]
     if not plan then return nil end
-    local mask = node == binding and -1 or plan.masks[node]
-    if not mask then return nil end
+    local mask = node == binding and -1 or plan.masks[node] or 0
+    local owner = graph.readOwners[node]
+    if owner and owner ~= graph.localOwners[binding] then
+        local all = (1 << #plan.steps) - 1
+        local own = plan.ownerMasks?[owner] or 0
+        mask = mask | (all & ~own)
+    end
+    if mask == 0 then return nil end
     local ast = assert(context.vm.files[uri])
     if plan.checks then
         for _, write in ipairs(plan.checks) do
@@ -127,7 +139,7 @@ function ls.vm.arrayAtRead(context, uri, graph, node)
             if value == false then return nil end
             if not value then goto continue end
         end
-        local element, ready = elementAt(context, uri, ast, value, not step.slot)
+        local element, ready = elementAt(context, uri, ast, value, not step.slot, plan.ownerMasks ~= nil)
         if not ready then return nil end
         if element ~= nil or step.slot then
             items.n = items.n + 1

@@ -56,6 +56,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field constantLocals table<integer, true>
 ---@field flowReads table<integer, VM.FlowRead?>
 ---@field assumedInitializations? table<integer, true>
+---@field assumedReads? table<integer, true>
 ---@field valueReads table<integer, integer[]|false?>
 ---@field typeReads table<integer, integer[]?>
 ---@field castReads table<integer, VM.FlowCastSequence[]?>

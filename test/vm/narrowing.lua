@@ -1747,6 +1747,18 @@ local box
 if box.value ~= 'ready' then return end
 mutate()
 return box.value
+]], '"ready"')
+
+expectFieldReturnType([[
+---@class Box
+---@field value string
+---@type Box
+local box
+---@param (mutable) box Box
+local function mutate(box) end
+if box.value ~= 'ready' then return end
+mutate(box)
+return box.value
 ]], 'string')
 
 expectReadTypes(anyLocal .. [[
@@ -3185,7 +3197,7 @@ return value
 do
     local vm = newVM()
     ---@async
-    local function check(source, nullable)
+    local function check(source, nullable, assumed)
         local ast = snapshot.parse(source)
         lt.assertEquals(#ast.errors, 0, source)
         vm:publish('forward.lua', ast)
@@ -3194,7 +3206,9 @@ do
             if kind == 'call' and ast.data[ast.first[node]] == 'later' then
                 local callee, complete = vm:evaluate('forward.lua', ast.first[node])
                 lt.assertEquals(complete, true, source)
-                local signature, present, hasNil = ls.vm.splitNil(callee)
+                local signature, present, hasNil, completeNil, nilMember = ls.vm.splitOptional(callee)
+                assert(completeNil, source)
+                lt.assertEquals(ls.vm.isSpeculative(nilMember), assumed == true, source)
                 lt.assertEquals(hasNil, nullable, source)
                 assert(present and ls.vm.isSignature(signature), source)
                 lt.assertEquals(signature.parameters[1].type, 'integer', source)
@@ -3214,17 +3228,17 @@ local function read() return later(1) end
 function later(value) return read() end
 ]]
     check(prefix .. definition, false)
-    check(prefix .. 'register(read)\n' .. definition, false)
-    check(prefix .. 'register({}, { lookup = read })\n' .. definition, false)
-    check(prefix .. 'register { ["lookup"] = (read) }\n' .. definition, false)
-    check(prefix .. 'register { read }\n' .. definition, false)
+    check(prefix .. 'register(read)\n' .. definition, true, true)
+    check(prefix .. 'register({}, { lookup = read })\n' .. definition, true, true)
+    check(prefix .. 'register { ["lookup"] = (read) }\n' .. definition, true, true)
+    check(prefix .. 'register { read }\n' .. definition, true, true)
     check(prefix .. 'register { lookup = read() }\n' .. definition, true)
     check(prefix .. 'register { [read()] = true }\n' .. definition, true)
     check(prefix .. 'local function invoke(t) t.lookup() end\ninvoke { lookup = read }\n' .. definition, true)
     check(prefix .. 'local function invoke(t) t[1]() end\ninvoke { read }\n' .. definition, true)
     check(prefix .. 'register { lookup = read }\nread()\n' .. definition, true)
     check(prefix .. 'register(read)\nread()\n' .. definition, true)
-    check(prefix .. 'register(read)\n' .. definition, false)
+    check(prefix .. 'register(read)\n' .. definition, true, true)
 end
 
 do
@@ -3253,14 +3267,16 @@ local function create() end
 local item
 local function read() return item end
 ]]
-    check(prefix .. 'register(read)\nitem = create()', 'string', true)
+    check(prefix .. 'register(read)\nitem = create()', 'string?~', true)
     check(prefix .. 'item = create()\nregister(read)', 'string')
     check(prefix .. 'item = create()', 'string')
     check(prefix .. 'register(read)\nread()\nitem = create()', 'nil | string')
     check(prefix .. 'register(read)\nif flag then item = create() end', 'nil | string')
     check(prefix .. 'register(read)\nitem = create()\nitem = nil', 'nil | string')
-    check(prefix .. 'register(read)\nitem = false', 'false', true)
-    check(prefix .. 'register(read)\nitem = create()', 'string', true)
+    check(prefix .. 'register(read)\nitem = false', 'false?~', true)
+    local optional = prefix:gsub('return string', 'return string?')
+    check(optional .. 'register(read)\nitem = create()', 'string | nil', true)
+    check(prefix .. 'register(read)\nitem = create()', 'string?~', true)
 end
 
 do

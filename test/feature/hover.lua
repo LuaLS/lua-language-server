@@ -413,6 +413,19 @@ function BoundGeneric(a, b) end
 end)
 
 TEST_FRAME([[
+---@param (mutable) t table
+---@param (mutable) ... table
+local function change(t, ...) end
+return <?change?>
+]], function (marks, uri)
+    local offset = marks['?'][1][1]
+    local hover = assert(ls.feature.hover(uri, offset))
+    lt.assertEquals(hover.items[2].label, 'function change(t: table, ...: table)')
+    local expanded = assert(ls.feature.helper.hoverAtLevel(uri, offset, 2))
+    lt.assertEquals(expanded.items[2].label, 'function change((mutable) t: table, (mutable) ...: table)')
+end)
+
+TEST_FRAME([[
 --!include print
 <?print?>('value')
 ]], function (marks, uri)
@@ -1204,6 +1217,17 @@ local function <?f?>() end
     'local f: function',
     'function f()\n  -> [integer, string] | false | nil',
 })
+
+TEST_FRAME([[
+---@param value (integer | string)?~
+local function <?f?>(value) end
+]], function (marks, uri)
+    local offset = marks['?'][1][1]
+    local compact, level = ls.feature.helper.hoverAtLevel(uri, offset, 1)
+    assert(compact and compact.value:find('value: (integer | ...(+1))?~', 1, true), compact?.value)
+    local full = assert(ls.feature.helper.hoverAtLevel(uri, offset, level))
+    assert(full.value:find('value: (integer | string)?~', 1, true), full.value)
+end, { ['Lua.hover.maxTypes'] = 1 })
 
 TEST_FRAME([[
 ---@return ...([1, 2] | [3, 4] | [nil])

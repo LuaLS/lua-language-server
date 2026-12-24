@@ -55,25 +55,31 @@ end
 
 LuaLS 从方法定义或赋值查找候选类。超过 32 个写入点的名字和只有 `@field` 声明的方法可以用来确认候选，无法单独找出候选。
 
-后缀按从左到右的顺序生效。
+后缀从左往右读。紧挨着的 `?~` 算一个后缀，只增加一个推测的空值，保留原类型的约束。
 
 | 写法 | 检查规则 |
 |---|---|
 | `string?` | 字符串和空值都要检查 |
-| `string?~` | 等同于 `(string \| nil)~`，两个成员都是推测 |
+| `string?~` | 等同于 `string \| nil~`，只有空值是推测 |
+| `(string?)~` | 字符串和空值都是推测 |
 | `string~?` | 字符串是推测，空值需要检查 |
-| `string \| nil~` | 只对推测的空值放宽检查 |
+
+早期预览版把 `T?~` 解读为 `(T?)~`。要保留原来的含义，请补上括号。`T?~[]` 表示数组的元素可能为空，`T[]?~` 表示数组本身可能为空。
 
 ```lua
 ---@param text string
 local function readByte(text)
-    local n = tonumber(text, 16) -- integer | nil~
+    local n = tonumber(text, 16) -- integer?~
     if n == nil then return end
     return string.char(n)        -- n 是整数
 end
 ```
 
 动态字符串转换仍可能失败。省略判空时，LuaLS 允许将上面的 `n` 传给要求整数的函数。若要求字符串，整数部分仍会触发类型不匹配。显式声明或写入的 `nil` 与 `nil~` 合并后保留 `nil`。
+
+闭包先注册，捕获的局部变量随后才赋值。如果无法确定回调何时执行，LuaLS 在假定赋值已完成的读点显示 `T?~`。能确定调用过早时仍要判空。两个函数都赋值后才相互调用，不会仅因互相引用而多出 `nil~`。
+
+未声明的实例字段用可空值初始化时，其他方法读取它也会看到 `T?~`。写入所在的方法仍要判空。想让所有方法都检查空值，可以显式声明可空字段。
 
 ## 类和普通表
 
@@ -399,9 +405,31 @@ end
 
 自定义函数也可以通过字面量重载提供这种关系。结果和实参都要保持原来的绑定。再次赋值或把结果转存到另一个变量后，LuaLS 不再从新值反推原实参。
 
-### 只读参数
+### 只读参数和可写参数
 
-把没有类型注解的局部空表直接传给函数后，函数可能给它添加字段。只要没有重新绑定这个局部变量，LuaLS 就允许在同一函数中读取这些尚未确定的字段，类型显示为 `any`。已有字段和显式类型仍按原规则检查。
+函数可能给传入的局部表补充字段。只要局部表没有类型注解、没有被重新赋值，即使它已有一些字段，调用后也允许在同一函数中读取新字段，类型显示为 `any`。已有字段、显式声明的记录和类仍按原类型检查。
+
+| 形参标记 | 保留字段判空和数组长度判断 | 允许新增未知字段 | 允许函数内部写入 |
+|---|---|---|---|
+| 无标记 | 是 | 是 | 是 |
+| `(readonly)` | 是 | 否 | 否 |
+| `(mutable)` | 否 | 是 | 是 |
+
+如果函数可能清空字段或数组，给对应形参加上 `(mutable)`。省略时可能漏报空值。已知具体写入哪个字段时，可以用 `@writes` 精确描述。
+
+```lua
+---@param (mutable) box { item?: string }
+local function clear(box)
+    box.item = nil
+end
+
+---@param box { item?: string }
+local function use(box)
+    if not box.item then return end
+    clear(box)
+    -- 再次读取 box.item 前需要重新判空。
+end
+```
 
 如果函数只读取这个参数，可以标记 `(readonly)`，让调用方保留缺失字段检查。
 
@@ -416,7 +444,7 @@ inspect(t)
 print(t.id) -- 警告，id 未定义
 ```
 
-函数类型也可以写成 `fun((readonly) t: table)`。在函数体内，直接修改这张表的字段，或把它传给用 `@writes` 声明会写入该位置的函数，都会触发 `type-assign-mismatch`。LuaLS 也能识别来源明确的局部别名。
+函数类型也可以写成 `fun((readonly) t: table)`。在函数体内，直接修改这张表的字段，或把它传给用 `(mutable)` 或 `@writes` 标记写入的函数，都会触发 `type-assign-mismatch`。LuaLS 也能识别来源明确的局部别名。
 
 ```lua
 ---@param (readonly) t table
@@ -430,7 +458,7 @@ end
 
 只读约束只管这张表的第一层字段。它不限制子表，也不保证函数没有其他副作用。LuaLS 不会因为把参数传给写入行为未知的函数就报警。
 
-默认悬浮和参数提示都隐藏 `(readonly)` 和 `(deferred)`。展开悬浮即可查看。
+默认悬浮和参数提示都隐藏 `(readonly)`、`(mutable)` 和 `(deferred)`。展开悬浮即可查看。
 
 ### 延迟执行的回调
 
@@ -551,23 +579,30 @@ return patch
 | `Partial<T>`、`Required<T>` | 将字段统一变为可选或必填 |
 | `Readonly<T>` | 将字段变为只读 |
 | `Pick<T, K>`、`Omit<T, K>` | 按键选择或排除字段 |
-| `Lua.NonEmptyArray<T>` | 要求传入的数组已知非空 |
 | `Lua.WithFallback<T, F>` | 读取时先用原表的非空值，字段缺失或为 `nil` 时再查后备类型 |
 
 这些工具类型由[随包声明](../../meta/template/tools.lua)提供。例如 `Partial` 通过元编程遍历类型参数的字段，将每个字段设为可选，再组合成新的记录类型。计算结果供类型检查和编辑器查询使用，不需要在业务 Lua 中加载这些函数。
 
-`T[]` 可以为空。对局部数组或固定字段中的数组检查长度后，可以在重载中用 `Lua.NonEmptyArray<T>` 匹配已知非空的数组。标准库用它描述 `table.remove` 取队首的情况。
+数组可以为空。要描述取首项的函数，可以把整个数组绑定到类型参数 `A`，将返回值写成 `A[1]`。对局部数组或固定字段检查长度后，LuaLS 就知道首项存在。没有这项证明时，返回值带有 `nil~`，数组的元素类型保持不变。
 
 ```lua
+---@generic A: any[]
+---@param (readonly) list A
+---@return A[1]
+local function peek(list)
+    return list[1]
+end
+
 ---@param queue string[]
 local function take(queue)
     if #queue == 0 then return end
+    local front = peek(queue)
     local first = table.remove(queue, 1)
     local nextItem = table.remove(queue, 1)
 end
 ```
 
-`first` 是 `string`。第一次调用可能取走最后一个元素，所以 `nextItem` 是 `string?`。检查长度与取值之间的其他调用也可能改变队列。只知道长度大于零时，无法保证第 2 项存在。对于允许空洞的 `T?[]`，第 1 项也可能是 `nil`。
+`front` 和 `first` 都是 `string`。第一次移除可能取走最后一个元素，所以 `nextItem` 是 `string?~`，直接读取首项也带推测空值。重新检查长度就能去掉它。普通调用和只读调用保留已有的长度判断。只知道长度大于零时，无法保证第 2 项存在。对于允许空洞的 `T?[]`，第 1 项也可能是 `nil`。
 
 ### 判断一个值是否属于指定的类
 

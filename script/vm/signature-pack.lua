@@ -52,6 +52,7 @@ local function appendEntries(entries, pack, entry)
                 inputValue = param.optional and value or nil,
                 deferred = entry?.deferred or param.deferred,
                 readonly = entry?.readonly or param.readonly,
+                mutable = entry?.mutable or param.mutable,
                 variadic = param.variadic,
             }
         else
@@ -61,6 +62,7 @@ local function appendEntries(entries, pack, entry)
                 value = value, bound = true,
                 deferred = entry?.deferred,
                 readonly = entry?.readonly,
+                mutable = entry?.mutable,
                 variadic = pack.variadic and index == pack.n or nil,
             }
         end

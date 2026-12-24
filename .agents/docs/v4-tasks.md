@@ -466,6 +466,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 ## 类与普通表的相容性
 
 - [x] [局部表分步构造](../../test/feature/diagnostic/class-return.lua)覆盖首次登记、重复登记、显式 `shape`、固定数字键、覆盖写入、闭包、别名、重新赋值和泛型冲突。结合[容器写入](../../test/feature/diagnostic/closed-table.lua)核对宽限范围。
+- [x] [分支内整表传参](../../openspec/specs/class-fields/spec.md#scenario-两个分支补齐不同的实参字段)按实参读点收集字段，核对写入前、互斥分支、括号实参及合流后的悬浮与参数检查。
 
 - [x] 验证[短路表达式保留左侧唯一的派生类](../../openspec/specs/class-fields/spec.md#scenario-短路表达式保留左侧唯一的派生类)。核对暂存后的类型、同级类检查、字面量和显式常量、多个候选类及不同短路运算符。
 - [x] 验证[字符串字面量构造派生类](../../openspec/specs/class-fields/spec.md#scenario-字符串字面量构造字符串派生类)。覆盖显式常量、空字符串兜底、整数和字符串重载，以及普通变量、拼接、同级类反例。
@@ -561,7 +562,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 验证只读形参的直接写入、别名、重绑定、方法、变参、重载及 `@writes`。默认隐藏只读和延迟属性，展开悬浮再显示。
 - [x] 验证[模块闭包中的外部回调](./v4-design.md#模块闭包中的外部回调)。覆盖未注解的导出表、加载期读取、同名遮蔽、已知写入和外部通过 `require` 写入回调与读取缺失字段。
 - [x] 将[接收者推测](./v4-design.md#推测类型与可空性)扩展到用户类。验证单方法唯一匹配、多方法消歧、继承、跨文件可见性、查询顺序和声明撤回，覆盖 32 个写入点的边界。验证悬浮、补全和参数提示，保留显式注解的检查。
-- [x] 实现并验证[推测类型与可空性](./v4-design.md#推测类型与可空性)。区分 `string?~`、`string~?` 和 `string | nil~`，验证 `nil~` 单例复用、基础类型查询、与普通 `nil` 的双向合流、判空、真假分支和显式写入 `nil`。确保缓存与元编程能区分推测空值、确定空值和缺失结果。对照未注解接收者的方法参数提示、回调形参及连续调用结果的推测传播、同名方法和显式注解。核对查询顺序、推测撤回、普通类型查询耗时和内存。
+- [x] 实现并验证[推测类型与可空性](./v4-design.md#推测类型与可空性)。验证 `string?~` 等价于 `string | nil~`，区别于 `string~?` 和 `(string?)~`。覆盖闭包前置声明、跨方法实例字段的推测空值及悬浮展示，验证 `nil~` 单例复用、基础类型查询、与普通 `nil` 的双向合流、判空、真假分支和显式写入 `nil`。确保缓存与元编程能区分推测空值、确定空值和缺失结果。对照未注解接收者的方法参数提示、回调形参及连续调用结果的推测传播、同名方法和显式注解。核对查询顺序、推测撤回、普通类型查询耗时和内存。
 - [x] 对照 3.2b 的旧预期，验证原样返回、交换顺序、重复返回同一形参和可证明的局部转发。覆盖独立调用、显式注解、重赋值、不同分支来源和正常退出时缺值。验证读取字段不会自动生成泛型约束。
 - [x] [唯一读点](../../test/vm/function-context.lua#L43)已验证唯一直接调用、局部回调、增加第二处使用再撤销。展示签名不会改写通用签名。[函数声明悬浮](../../test/feature/hover.lua#L591)已展示具体参数和返回类型。
 - [ ] 对照唯一直接调用、内联回调与局部回调，补齐显式 `any`、同名遮蔽、重绑、转存、多处使用、歧义和循环依赖。
@@ -594,11 +595,12 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 ## 数组非空收窄与取队首
 
-- [x] 实现[非空事实](../../openspec/specs/snapshot-local-nil-narrowing/spec.md)与[非空数组参数匹配](../../openspec/specs/luacats-function-signatures/spec.md)。[数组回归](../../test/vm/nonempty-array.lua)覆盖局部、固定字段、循环、早退、合流、可空元素、连续移除、别名写入和用户重载。[诊断回归](../../test/feature/diagnostic-vm.lua)核对只接受非空数组的函数。
+- [x] 实现[非空事实](../../openspec/specs/snapshot-local-nil-narrowing/spec.md)与[泛型数组首项返回值](../../openspec/specs/luacats-function-signatures/spec.md)。[数组回归](../../test/vm/nonempty-array.lua)覆盖局部、固定字段、循环、早退、合流、可空元素、连续移除、别名写入、同类型实参、元组与用户泛型函数。[诊断回归](../../test/feature/diagnostic-vm.lua)核对未判长也可传参，数组元素仍须相容。
 - [x] [复查 DM44](diagnostic-history.md#2026-12-18-dm44-非空数组与取队首)。10 处直接取队首中 7 处消除 24 条警告，另 3 处有调用、回调或等待，保留 6 条。两个编号分配器的 3 条间接警告一并消除。已对比全量诊断耗时与内存。
 
 ## 签名声明的字段写入
 
+- [x] [跨闭包追加](../../test/feature/hover/flow.lua)覆盖直接追加、签名插入、多个写入者、空表重置和混合写入。[增量回归](../../test/vm/worker.lua)覆盖编辑后撤回与恢复。
 - [x] [局部空表的元素推断](../../test/feature/hover/flow.lua)覆盖循环、分支、声明预览、混合写入与显式类型。[签名写入](../../test/vm/signature-writes.lua)覆盖插入值、重载换位、遮蔽与跨文件撤回。[非空性](../../test/vm/nonempty-array.lua)单独验证。
 - [x] [对象身份与写入](../../test/vm/signature-writes.lua#L37)已覆盖忽略返回值、调用前建立的别名、固定字段、写入前的读点、另一个对象、调用后重绑、覆盖及单分支合流。
 - [ ] 按[对象身份](./v4-design.md#签名声明的字段写入)对照直接赋值，核对原变量和别名在调用前后的字段类型、补全和悬浮。检查无关字段及结构相同的其他表。
@@ -968,7 +970,8 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] [未声明实例字段](v4-design.md#未声明实例字段的局部可空性2026-12-19)的可空写入保留局部检查，其他方法默认按初始化成功读取。`UIBase.lua` 第 11、13 行的 `m_rootUI` 在 51 个文件中的 363 条判空已消失。`CBaseUnit.lua` 第 43 行显式声明 `_cfg` 可空，故 `MonsterActor.lua` 的 56 条与 `NpcActor.lua` 的 2 条继续检查。
 - [x] [私有方法的字段判空](v4-design.md#私有方法的字段判空2026-12-19)维持现状。`y3/game/core_object_event.lua` 的 `event` 补齐字段后调用 `core_subscribe`，第 97 行仍按第 5 行的显式可空声明检查。
 - [x] [接收者基础类型守卫](v4-design.md#字面量重载的基础类型守卫2026-12-19)。只在内存文档中为 `IsHero` 添加字面量重载后，`CBaseUnit.lua` 第 1144 行的 `self` 收窄为英雄，补全提供子类方法，`GetFirstCounterAttackTarget` 的判空消失。撤回重载后恢复。
-- [x] [队列长度判断](v4-design.md#队列长度判断在普通调用后失效2026-12-19)维持现状，普通调用后需要重新证明非空，不增加 `@pure`。`AchievementBroadcastUI.lua`、`sync.lua`、`game.lua` 共保留 6 条判空警告。
+- [x] 2026-12-24 接入[形参写入规则](v4-design.md#按形参区分字段补充与收窄失效2026-12-24)。复查变参、重载、跨文件签名切换和 DM44 队列。
+- [x] 2026-12-19 的[队列长度判断](v4-design.md#队列长度判断在普通调用后失效2026-12-19)当时维持现状，普通调用后需要重新证明非空，不增加 `@pure`。`AchievementBroadcastUI.lua`、`sync.lua`、`game.lua` 共保留 6 条判空警告。
 - [x] [构造签名按目标方法转发](v4-design.md#构造签名以转发的目标方法为准2026-12-19)。`y3/演示/第三方/行为树.lua` 第 27、30、36 行的三条多余参数来自 `Sequence` 与 `Selector` 的单参数 `__init` 声明，归为项目问题。保留诊断，不修改项目。
 - [x] [拖拽字段分别判空](v4-design.md#独立声明的可空字段分别判空2026-12-19)。`CBaseUIComponent.lua` 第 89、102 行只检查了第一个拖拽字段，保留第二个字段的两条参数警告。不引入字段关联注解。
 - [x] 弹窗回调沿用[既有回调规则](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-内联回调中的固定字段判空)。`CUIConfirmWindow.lua` 第 245、253 行保存未标 `(deferred)` 的回调，四处访问按默认规则沿用外层判空，延迟执行时可能漏报。

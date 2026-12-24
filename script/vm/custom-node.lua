@@ -322,6 +322,7 @@ local function parameterTuple(vm, signature)
             value = signature.variadicValue,
             variadic = true,
             readonly = signature.variadicReadonly,
+            mutable = signature.variadicMutable,
             deferred = signature.variadicDeferred,
         }
     end

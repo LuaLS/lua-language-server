@@ -66,6 +66,38 @@ local function viewFields(entries, multiline)
     return '{ ' .. table.concat(entries, ', ') .. ' }'
 end
 
+--- 将联合中单独的推测空值显示为可空后缀。
+---@param union VM.Union
+---@param names string[]
+---@return string
+function ls.vm.viewMaybeOptional(union, names)
+    if #names == 0 then return 'nil~' end
+    if #names == 1 then
+        local name = names[1]
+        if union.n == 2 and ls.vm.isSpeculative(union[1]) and ls.vm.isSpeculative(union[2])
+        and name:sub(-1) == '~' then
+            return '(' .. name:sub(1, -2) .. '?)~'
+        end
+        if not name:find(' | ', 1, true) then return name .. '?~' end
+    end
+    return '(' .. table.concat(names, ' | ') .. ')?~'
+end
+
+--- 组合数组元素的展示文本，仅为未收拢的联合加括号。
+---@param value? VM.Value
+---@param text string
+---@return string
+function ls.vm.viewArrayElement(value, text)
+    local union = ls.vm.asUnion(value)
+    if not union then return text end
+    if union.speculative then
+        for _, member in union:each() do
+            if member ~= nil and ls.vm.isNilMember(member) then return text end
+        end
+    end
+    return '(' .. text .. ')'
+end
+
 --- 展示联合或结构化表值，递归时传递当前路径上的已展示表。
 ---@async expand
 ---@param value table
@@ -81,7 +113,12 @@ local function viewTableValue(value, seen, expand, singleQuoted, multiline)
     local union = ls.vm.asUnion(value)
     if union then
         local names, shown = {}, {}
+        local maybeNil = false
         for _, member in union:each() do
+            if expand and union.speculative and member ~= nil and ls.vm.isNilMember(member) then
+                maybeNil = true
+                goto continue
+            end
             local abstract = ls.vm.asType(member)
             local structured = ls.vm.isSpeculative(member) or abstract?.array or abstract?.tuple or abstract?.indexer
                             or abstract?.indexers or abstract?.fields or abstract?.arguments or abstract?.aliases
@@ -94,7 +131,9 @@ local function viewTableValue(value, seen, expand, singleQuoted, multiline)
                 shown[name] = true
                 names[#names+1] = name
             end
+            ::continue::
         end
+        if maybeNil then return ls.vm.viewMaybeOptional(union, names) end
         return table.concat(names, ' | ')
     end
     local abstract = ls.vm.asType(value)
@@ -289,6 +328,7 @@ function viewValue(value, seen, expand, singleQuoted, multiline, arrayElement)
         local text = viewTableValue(value, seen, expand, singleQuoted, multiline)
         seen[value] = nil
         if arrayElement and ls.vm.asUnion(value) then
+            if expand then return ls.vm.viewArrayElement(value, text) end
             return '(' .. text .. ')'
         end
         return text

@@ -1,8 +1,5 @@
 ---@meta _
 
----#DES('Lua.NonEmptyArray', false)
----@alias(nonempty) Lua.NonEmptyArray<T> T[]
-
 ---#DES('Lua.ByteLength', false)
 --[[@@@ alias(transparent) Lua.ByteLength<S: string|number|table>
     local text = S:literal()

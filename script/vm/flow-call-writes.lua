@@ -624,6 +624,8 @@ local function applyForwardLocals(ast, graph, blocks, proofs)
         if assumed then
             graph.assumedInitializations = graph.assumedInitializations or {}
             graph.assumedInitializations[declaration] = true
+            graph.assumedReads = graph.assumedReads or {}
+            graph.assumedReads[read] = true
         end
         ::continue::
     end

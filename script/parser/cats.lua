@@ -586,7 +586,13 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             elseif token == '?' or token == '~' then
                 tokens:next()
                 finish = offset + position + 1
-                local nodeId = add(token == '?' and 'cat-optional' or 'cat-maybe', start, finish)
+                local suffix
+                if token == '?' and text:sub(position+2, position+2) == '~' then
+                    tokens:next()
+                    finish = finish + 1
+                    suffix = '~'
+                end
+                local nodeId = add(token == '?' and 'cat-optional' or 'cat-maybe', start, finish, suffix)
                 ast.first[nodeId] = left
                 left = nodeId
             else

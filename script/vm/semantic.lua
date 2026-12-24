@@ -517,14 +517,16 @@ end
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param value? VM.Value
+---@param changes? VM.TableArgument[]
 ---@return VM.Value?
-local function narrowCallAssertions(vm, uri, graph, nodeId, value)
+local function narrowCallAssertions(vm, uri, graph, nodeId, value, changes)
     local calls = graph.flowReads[nodeId]?.callAssertions
     if not calls then
         return value
     end
     local ast = assert(vm.files[uri])
     for _, assertion in ipairs(calls) do
+        if changes and ls.vm.argumentMutated(vm, uri, changes, assertion.call) then goto continue end
         if assertion.wrapper then
             local callee, complete = vm:evaluate(uri, assert(ast.first[assertion.call]))
             local constraint = complete and ls.vm.isSignature(callee) and callee?.assertedType
@@ -552,6 +554,7 @@ local function narrowCallAssertions(vm, uri, graph, nodeId, value)
                 end
             end
         end
+        ::continue::
     end
     return value
 end
@@ -612,6 +615,9 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     local types = graph.typeReads[nodeId]
     local narrowed = value
     local read = graph.flowReads[nodeId]
+    if read?.mutations and ls.vm.argumentMutated(vm, uri, read.mutations) then
+        return narrowCallAssertions(vm, uri, graph, nodeId, value, read.mutations), true
+    end
     if read and (read.callback or read.fieldSource or read.nonNilDefaults or read.reader)
     and (ls.vm.asUnion(value) or ls.vm.asType(value)?.aliases) then
         local callback = read.callback
@@ -698,6 +704,10 @@ local function narrowRead(vm, uri, graph, nodeId, value)
             return ls.vm.typeValue('never'), true
         end
         callNarrowed = filtered
+    end
+    if read?.receiverMutations and ls.vm.asUnion(ls.vm.expandAliases(callNarrowed))
+    and ls.vm.argumentMutated(vm, uri, read.receiverMutations) then
+        return callNarrowed, true
     end
     local fieldNarrowed, fieldComplete = ls.vm.narrowFieldComparisons(vm, graph, nodeId, callNarrowed)
     if not fieldComplete then
@@ -1059,6 +1069,9 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
             members:add(value)
             ::continue::
         end
+        if graph.assumedReads?[nodeId] then
+            members:add(ls.vm.speculate(nil))
+        end
         return members:result(), true
     end
     local slot = graph.returnSlots[nodeId]
@@ -1261,6 +1274,16 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     return ls.vm.evaluateNode(context, uri, initializer)
 end
 
+local function onlyEmptyTables(value)
+    if getmetatable(value) == nil then return not next(value) end
+    local union = ls.vm.asUnion(value)
+    if not union then return false end
+    for _, member in union:each() do
+        if type(member) ~= 'table' or getmetatable(member) ~= nil or next(member) then return false end
+    end
+    return true
+end
+
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -1273,8 +1296,8 @@ local function evaluateWrittenRecord(context, uri, nodeId, fieldKey)
     local value, complete, skip = evaluateInitializer(context, uri, nodeId, fieldKey)
     local vm = context.vm
     local graph = vm.graphs[uri]
-    if complete and not skip and graph?.arrayPlans and type(value) == 'table'
-    and getmetatable(value) == nil and not next(value) then
+    if complete and not skip and type(value) == 'table'
+    and graph?.arrayPlans?[graph?.definitions[nodeId] or nodeId] and onlyEmptyTables(value) then
         local array = ls.vm.arrayAtRead(context, uri, graph, nodeId)
         if array then return array, true end
     end

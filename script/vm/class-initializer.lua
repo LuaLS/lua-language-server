@@ -236,7 +236,7 @@ local function instanceWrite(vm, uri, node, key)
     return owner, target
 end
 
---- 从隐式实例写入提取对外的非空成员，当前方法内可达的写入保留原值。
+--- 将隐式实例写入的空值标为推测，当前方法内可达的写入保留原值。
 ---@async
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
@@ -260,9 +260,18 @@ function M.inferredWrite(ast, graph, write, value, read)
             end
         end
     end
-    local present, matches = ls.vm.filterNil(value, false)
-    if matches and not rawequal(present, value) then
-        return present, true
+    local expanded, complete = ls.vm.expandAliases(value)
+    local union = complete and ls.vm.asUnion(expanded)
+    if union and union.n > 1 then
+        for index, member in union:each() do
+            if member == nil then
+                local members = ls.vm.createUnion()
+                members:add(union)
+                members[index] = ls.vm.speculate(nil)
+                members.speculative = true
+                return members, true
+            end
+        end
     end
     return value, false
 end

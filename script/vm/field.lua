@@ -2497,6 +2497,15 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
             end
         end
     end
+    if resolved and not queryStatus and status == 'found' and ls.vm.asType(base)?.array then
+        local changes = context.vm.graphs[uri]?.flowReads[nodeId]?.mutations
+        if changes and ls.vm.argumentMutated(context.vm, uri, changes) then
+            local members = ls.vm.createUnion()
+            members:add(value)
+            members:add(ls.vm.speculate(nil))
+            value = members:result()
+        end
+    end
     if resolved and hasNil and not queryStatus then
         local members = ls.vm.createUnion()
         members:add(value)

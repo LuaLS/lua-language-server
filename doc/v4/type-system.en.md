@@ -55,25 +55,31 @@ If only `Unit` has a public `getAbility` method, hover shows `obj: Unit~`. Compl
 
 LuaLS finds candidate classes through method definitions and assignments. A method with more than 32 writes or only an `@field` declaration can help check a candidate, but cannot identify one on its own.
 
-Suffixes apply from left to right.
+Read suffixes from left to right. Two adjacent symbols `?~` form one suffix. It adds a possible `nil` and leaves the original type intact.
 
 | Type | What LuaLS checks |
 |---|---|
 | `string?` | Both the string and `nil` |
-| `string?~` | Both members are guesses, as in `(string \| nil)~` |
+| `string?~` | Same as `string \| nil~`. Only `nil` is a guess |
+| `(string?)~` | Both members are guesses |
 | `string~?` | The string is a guess. LuaLS checks `nil` |
-| `string \| nil~` | LuaLS checks the string. Only `nil` is a guess |
+
+Earlier previews treated `T?~` as `(T?)~`. Add the parentheses to keep that behavior. `T?~[]` marks individual elements. `T[]?~` marks the array itself.
 
 ```lua
 ---@param text string
 local function readByte(text)
-    local n = tonumber(text, 16) -- integer | nil~
+    local n = tonumber(text, 16) -- integer?~
     if n == nil then return end
     return string.char(n)        -- n is an integer
 end
 ```
 
 Conversion can still fail at runtime. If you skip the check, LuaLS accepts `n` as an integer. Passing it to a function that expects a string still gives a warning. An explicit `nil` from a declaration or a write takes priority over `nil~`.
+
+If a callback is registered before a captured local gets its value, LuaLS may have to assume that the assignment runs first. In that case the callback sees `T?~`. A call known to run too early still needs a nil check. If both functions are assigned before either runs, mutual recursion alone adds no `nil~`.
+
+The same assumption applies to an undeclared instance field initialized from a nullable value. Other methods see `T?~`. The method that wrote the field still checks `nil`. Declare the field as optional to require checks everywhere.
 
 ## Classes and tables
 
@@ -383,9 +389,31 @@ end
 
 This also works with your own literal overloads. Keep both variables unchanged. LuaLS does not follow the result through another local.
 
-### Read-only parameters
+### Read-only and mutable parameters
 
-A function can add fields to an empty table you pass to it. If the table starts as an untyped local and you never reassign it, LuaLS treats missing fields as `any` after the call in the same function. It still checks known fields and explicit types.
+A call can add fields to a local table even if it already has some fields. For an untyped table that you never reassign, LuaLS treats a new field as `any` after the call. Known fields, explicit records and classes still keep their types.
+
+| Parameter | Keep field and length checks | Allow new fields | Allow writes inside the function |
+|---|---|---|---|
+| No marker | Yes | Yes | Yes |
+| `(readonly)` | Yes | No | No |
+| `(mutable)` | No | Yes | Yes |
+
+Use `(mutable)` if a function can clear a field or empty an array. Without it, LuaLS may miss a change. Use `@writes` to describe a specific write.
+
+```lua
+---@param (mutable) box { item?: string }
+local function clear(box)
+    box.item = nil
+end
+
+---@param box { item?: string }
+local function use(box)
+    if not box.item then return end
+    clear(box)
+    -- Check box.item again before using it.
+end
+```
 
 Mark a parameter with `(readonly)` to keep missing-field checks after the call.
 
@@ -400,7 +428,7 @@ inspect(t)
 print(t.id) -- Warning, id is undefined
 ```
 
-In a function type, write `fun((readonly) t: table)`. LuaLS reports `type-assign-mismatch` if the function writes a field on the table or passes it to a parameter that `@writes` marks as a write target. It also checks local aliases when it can trace them back to the parameter.
+In a function type, write `fun((readonly) t: table)`. LuaLS reports `type-assign-mismatch` if the function writes a field on the table or passes it to a parameter marked with `(mutable)` or targeted by `@writes`. It also checks local aliases when it can trace them back to the parameter.
 
 ```lua
 ---@param (readonly) t table
@@ -414,7 +442,7 @@ end
 
 The check only covers fields on this table. Nested tables can still change. The function can have other side effects. Passing the table to a function with unknown effects does not cause a warning.
 
-Expand the hover to see `(readonly)` and `(deferred)`. Both are hidden in the default hover and in signature help.
+Expand the hover to see `(readonly)`, `(mutable)` and `(deferred)`. They are hidden in the default hover and in signature help.
 
 ### Deferred callbacks
 
@@ -535,23 +563,30 @@ return patch
 | `Partial<T>`, `Required<T>` | Make each field optional or required |
 | `Readonly<T>` | Make the fields read-only |
 | `Pick<T, K>`, `Omit<T, K>` | Keep or drop fields by key |
-| `Lua.NonEmptyArray<T>` | Accept an array known to contain at least one item |
 | `Lua.WithFallback<T, F>` | Read a non-nil value from `T` first. For a missing or nil value, look in `F` |
 
 The [bundled definitions](../../meta/template/tools.lua) use metaprogramming. A project can use these types without loading any helper at runtime.
 
-`T[]` can be empty. A length check can prove that a local array or an array stored in a fixed field has at least one item. You can use `Lua.NonEmptyArray<T>` in your own overloads. The standard library uses it for `table.remove` at position 1.
+An array can be empty. To return its first item, bind the whole array to a type parameter and return `A[1]`. A length check on a local array or a fixed field tells LuaLS when that item exists. Without that check the result includes `nil~`. The array's element type stays the same.
 
 ```lua
+---@generic A: any[]
+---@param (readonly) list A
+---@return A[1]
+local function peek(list)
+    return list[1]
+end
+
 ---@param queue string[]
 local function take(queue)
     if #queue == 0 then return end
+    local front = peek(queue)
     local first = table.remove(queue, 1)
     local nextItem = table.remove(queue, 1)
 end
 ```
 
-`first` is a `string`. The first call may empty the queue, so `nextItem` is a `string?`. A call between the check and the read can also change the queue. A positive length alone does not guarantee an item at position 2. For `T?[]`, even the first item can be `nil`.
+`front` and `first` are both `string`. Removing the first item may empty the queue, so `nextItem` has type `string?~`. Reading the first item directly also gives a possible `nil~`. Check the length again to rule it out. Ordinary and read-only calls keep the length check. A positive length alone does not guarantee an item at position 2. For `T?[]`, even the first item can be `nil`.
 
 ### Test for a fixed class
 

@@ -302,7 +302,11 @@
 
 ### Requirement: 提示实例字段的非空假定
 
-当[未声明的实例字段](../ast-snapshot/spec.md#scenario-可空表达式初始化未声明的实例字段)依赖初始化假定从可空值推断出对外的非空类型时，语言服务 SHALL 在赋值的字段名上给出 `type-assumed-initialized` 提示，说明可通过显式声明可空字段来保留检查。默认仅在已打开文件中显示 `Hint`，不附加 `Unnecessary` 标签。
+当[未声明的实例字段](../ast-snapshot/spec.md#scenario-可空表达式初始化未声明的实例字段)依赖初始化假定把可空值中的 `nil` 对外标为 `nil~` 时，语言服务 SHALL 在赋值的字段名上给出 `type-assumed-initialized` 提示，说明可通过显式声明可空字段来保留检查。默认仅在已打开文件中显示 `Hint`，不附加 `Unnecessary` 标签。
+
+#### Scenario: 写入值已经只含推测空值
+- **WHEN** 未声明的实例字段初始化为 `string?~`，没有确定的空值需要放宽
+- **THEN** 语言服务 SHALL NOT 为该写入增加 `type-assumed-initialized` 提示
 
 #### Scenario: 实例读取有原型默认值保证
 - **WHEN** 赋入的值可空，读取时有[确定的原型默认值](../class-fields/spec.md#scenario-清空实例字段后读取原型默认值)

@@ -56,9 +56,12 @@ function M:union(union, render, offset)
     end
     local names, seen = {}, {}
     local used, remaining = 0, 0
+    local maybeNil = false
     for _, member in union:each() do
         if member == nil then
             names[#names+1] = 'nil'
+        elseif union.speculative and ls.vm.isNilMember(member) then
+            maybeNil = true
         elseif remaining > 0 then
             remaining = remaining + 1
         else
@@ -78,6 +81,7 @@ function M:union(union, render, offset)
         self:count(used + remaining, max, offset)
         names[#names+1] = '...(+{})' % { remaining }
     end
+    if maybeNil then return ls.vm.viewMaybeOptional(union, names) end
     return table.concat(names, ' | ')
 end
 
@@ -282,7 +286,7 @@ function M:compact(value, singleQuoted, offset, seen)
         text = self:union(union, render, offset)
     elseif array then
         local element = render(array[1])
-        text = ls.vm.asUnion(array[1]) and '(' .. element .. ')[]' or element .. '[]'
+        text = ls.vm.viewArrayElement(array[1], element) .. '[]'
     elseif arguments and arguments.n > 0 then
         local entries = {}
         for i = 1, arguments.n do entries[i] = render(arguments[i]) end

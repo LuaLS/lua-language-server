@@ -57,9 +57,9 @@ function table.pack(...) end
 
 ---#DES 'table.remove'
 ---@generic T
----@overload fun(list: Lua.NonEmptyArray<T>, pos: 1): T
----@overload fun(list: T[]): T
----@param list T[]
+---@overload fun<A: any[]>((mutable) list: A, pos: 1): A[1]
+---@overload fun((mutable) list: T[]): T
+---@param (mutable) list T[]
 ---@param pos integer
 ---@return T?
 function table.remove(list, pos) end
@@ -74,7 +74,7 @@ function table.setn(list, n) end
 
 ---#DES 'table.sort'
 ---@generic T
----@param list T[]
+---@param (mutable) list T[]
 ---@param comp? fun(a: T, b: T):boolean
 function table.sort(list, comp) end
 

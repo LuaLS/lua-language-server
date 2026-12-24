@@ -1,6 +1,7 @@
 local guide = require 'parser.guide'
 local arrayFlow = require 'vm.flow-array'
 local appendFlow = require 'vm.flow-append'
+local collectMutations = require 'vm.flow-mutation'
 local sourceFlow = require 'vm.flow-sources'
 local collectCapturedWrites = require 'vm.flow-captured-writes'
 local comparisonFlow = require 'vm.flow-comparison'
@@ -21,9 +22,9 @@ local indexGuard = require 'vm.index-guard'
 ---@alias VM.FlowCallComparison { call: integer, value: VM.FlowKey, equal: boolean, tag?: integer, booleanTest?: true, guard?: integer, assertion?: integer, argument?: integer, nonNilOnly?: true, shortCircuit?: 'receiver'|'field' }
 ---@alias VM.FlowCallAssertion { call: integer, index: integer, wrapper?: true, nonNilOnly?: true }
 ---@alias VM.FlowTerminalFact { call: integer, fact: integer }
----@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean }
+---@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean, directRead?: boolean }
 ---@alias VM.PackCondition { fact?: integer, restriction?: VM.FlowComparisonRestriction, terminalFacts?: VM.FlowTerminalFact[] }
----@alias VM.FlowRead { reader?: VM.ReadProof, root?: integer, nonEmpty?: true, nonEmptyArguments?: table<integer, true>, fieldSource?: integer, nonNilDefaults?: integer[], nonNilEffects?: VM.FieldWrite[], callback?: VM.FlowCallback, fieldTest?: true, fact?: integer, implies?: integer[], impliedBy?: integer, tagTest?: VM.FlowCallComparison, nonNilSources?: table<integer, true>, initialCallComparisons?: VM.FlowCallComparison[], comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], callComparisons?: VM.FlowCallComparison[], callAssertions?: VM.FlowCallAssertion[], terminalFacts?: VM.FlowTerminalFact[], fieldFacts?: VM.FlowFieldFact[], returnFacts?: table<integer, VM.PackCondition> }
+---@alias VM.FlowRead { reader?: VM.ReadProof, root?: integer, nonEmpty?: true, nonEmptyArguments?: table<integer, integer>, mutations?: VM.TableArgument[], receiverMutations?: VM.TableArgument[], arrayMutations?: VM.TableArgument[], fieldSource?: integer, nonNilDefaults?: integer[], nonNilEffects?: VM.FieldWrite[], callback?: VM.FlowCallback, fieldTest?: true, fact?: integer, implies?: integer[], impliedBy?: integer, tagTest?: VM.FlowCallComparison, nonNilSources?: table<integer, true>, initialCallComparisons?: VM.FlowCallComparison[], comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], callComparisons?: VM.FlowCallComparison[], callAssertions?: VM.FlowCallAssertion[], terminalFacts?: VM.FlowTerminalFact[], fieldFacts?: VM.FlowFieldFact[], returnFacts?: table<integer, VM.PackCondition> }
 ---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean, comparisonEqual?: boolean }
 ---@alias VM.FlowCastAction { node: integer, key: string, mode: 'replace'|'add'|'remove' }
 ---@alias VM.FlowCastSequence VM.FlowCastAction[]
@@ -69,6 +70,7 @@ local truthy   = 1 << 0
 local falseBit = 1 << 1
 local nilBit   = 1 << 2
 local openRead = 1 << 3
+local directRead = 1 << 4
 local nonNil   = truthy | falseBit
 local falsy    = falseBit | nilBit
 local all      = truthy | falsy
@@ -561,11 +563,11 @@ local function addTargetWrite(build, point, target)
             childRoot = sourceFlow.childRoot(build, receiver)
         elseif key == nil and receiver and ast.kind[receiver] == 'read' then
             local localId = graph.definitions[receiver]
-            if localId and not graph.reassignedLocals[localId]
-            and not graph.capturedWrites[localId]
-            and ast.kind[graph.declaredInitializers[localId]] == 'table' then
-                root = localId
-                build.hasIsolatedWrites = true
+            if localId and ast.kind[graph.declaredInitializers[localId]] == 'table' then
+                if not graph.reassignedLocals[localId] and not graph.capturedWrites[localId] then
+                    root = localId
+                    build.hasIsolatedWrites = true
+                end
                 if appendFlow.isAppendIndex(ast, receiver) then build.hasAppends = true end
             end
         end
@@ -1309,7 +1311,8 @@ local function mutatesBefore(point, subject, limit, retainNonNil)
     else
         root = subject.root
         if not subject.typeNode and not subject.call then
-            if not retainNonNil and point.firstCall and (not limit or point.firstCall < limit) then
+            if not retainNonNil and (root == 0 and not subject.global or subject.fieldCall)
+            and point.firstCall and (not limit or point.firstCall < limit) then
                 return true
             end
             field = subject
@@ -1431,16 +1434,22 @@ local function factOnEdge(graph, point, edge, subject, fact)
         return nonNilAfterCall(fact, point, subject)
     elseif edge.clear or point.casts?[subject]?[1]?.mode == 'replace' then
         fact = nil
-    elseif fact and fact & nilBit == 0 and fact & nonNil ~= 0 and retainsField(graph, point, subject) then
-        fact = nonNil
     elseif invalidates(point, subject) then
-        local write = type(subject) == 'number' and point.writeFacts?[subject] or nil
-        if type(write) == 'number' then
-            local source = point.facts?[write]
-            fact = source and source & nilBit == 0 and source & nonNil ~= 0 and nonNil or nil
+        if fact and fact & nilBit == 0 and fact & nonNil ~= 0 and retainsField(graph, point, subject) then
+            fact = nonNil
         else
-            fact = write and nonNil or nil
+            local write = type(subject) == 'number' and point.writeFacts?[subject] or nil
+            if type(write) == 'number' then
+                local source = point.facts?[write]
+                fact = source and source & nilBit == 0 and source & nonNil ~= 0 and nonNil or nil
+            else
+                fact = write and nonNil or nil
+            end
         end
+    end
+    if fact and not constraint and point.firstCall and type(subject) == 'table'
+    and not subject.subject and not subject.call then
+        return fact | directRead
     end
     if fact and constraint then
         local intersected = fact & constraint & all
@@ -1471,8 +1480,8 @@ end
 ---@return integer?
 local function mergeFacts(previous, incoming)
     if incoming then
-        local combined = ((previous | incoming) & all) | (previous & incoming & openRead)
-        if combined ~= all then
+        local combined = ((previous | incoming) & (all | directRead)) | (previous & incoming & openRead)
+        if combined & all ~= all then
             return combined
         end
     end
@@ -1857,7 +1866,11 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                             end
                             if wantTruthy ~= nil then
                                 local fieldFacts = flowRead.fieldFacts or {}
-                                fieldFacts[#fieldFacts+1] = { key = keyedSubject.key, truthy = wantTruthy }
+                                fieldFacts[#fieldFacts+1] = {
+                                    key = keyedSubject.key,
+                                    truthy = wantTruthy,
+                                    directRead = keyedFact & directRead ~= 0 or point.firstCall and point.firstCall < order,
+                                }
                                 flowRead.fieldFacts = fieldFacts
                             end
                         end
@@ -2515,6 +2528,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     local reached = solveFacts(graph, entry, nil, creation)
     local returns = {}
     local tableReads = {}
+    local argumentReads = (build.writtenKeys or build.hasIsolatedWrites) and tableReads or nil
     local trackEffects = owner == ast.root and graph.callWrites
     local exits = (callBlocks or trackEffects) and {} or nil
     local fallsThrough = false
@@ -2526,7 +2540,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         end
         if point.firstCall then
             if build.arrays then arrayFlow.recordArguments(build, point) end
-            appendFlow.recordArguments(build, owner, point)
+            appendFlow.recordArguments(build, owner, point, argumentReads)
         end
         if point.casts and not castPredecessors then
             castPredecessors = {}
@@ -2656,6 +2670,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     recordCreationFacts(build, reached, predecessors, comparisonInputs, creationFacts, castInputs, proofs.castCaptures)
     ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proofs,
         not clearsFacts and nonNilGuards or {}, not clearsFacts and callGuards or {}, creationFacts)
+    collectMutations(build, reached, predecessors)
     if build.hasAppends then appendFlow.collect(build, owner, entry, reached) end
     if build.tableArguments then appendFlow.collectArguments(build, entry) end
     if owner ~= ast.root then

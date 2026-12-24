@@ -94,13 +94,12 @@ function M.test(build, operator, left, right)
     return subjectOf(build, operand), positive
 end
 
---- 调用、重绑、路径覆盖和可能经别名进行的下标写入均使长度证明失效。
+--- 重绑、路径覆盖和可能经别名进行的下标写入使长度证明失效，形参属性在求值时确认。
 ---@param point VM.FlowPoint
 ---@param subject VM.FlowKeyedSubject
 ---@param limit? integer
 ---@return boolean
 function M.invalidated(point, subject, limit)
-    if point.firstCall and (not limit or point.firstCall < limit) then return true end
     if not point.firstWrite and not point.firstFieldWrite then return false end
     local events = assert(point.events)
     for index = 1, limit and limit - 1 or #events do
@@ -117,15 +116,8 @@ function M.invalidated(point, subject, limit)
     return false
 end
 
---- 在调用发生前记录直接实参，后续调用必须重新取得长度证明。
----@param build VM.FlowBuild
----@param point VM.FlowPoint
-function M.recordArguments(build, point)
-    local order = point.firstCall
-    if not order then return end
+local function recordCall(build, point, order, call)
     local ast = build.ast
-    local call = point.events?[order].node
-    if not call then return end
     local callee = ast.first[call]
     for subject in pairs(point.facts or {}) do
         if type(subject) ~= 'table' or not subject.arrayKeys then goto continue end
@@ -141,12 +133,25 @@ function M.recordArguments(build, point)
                 reads[source] = read
                 local target = reads[callee] or {}
                 target.nonEmptyArguments = target.nonEmptyArguments or {}
-                target.nonEmptyArguments[index] = true
+                target.nonEmptyArguments[index] = source
                 reads[callee] = target
             end
             argument, index = ast.next[argument], index + 1
         end
         ::continue::
+    end
+end
+
+--- 为长度判断后的所有直接实参记录非空证据。
+---@param build VM.FlowBuild
+---@param point VM.FlowPoint
+function M.recordArguments(build, point)
+    local events = assert(point.events)
+    for order = assert(point.firstCall), #events do
+        local event = events[order]
+        if event.kind == 'call' and event.node then
+            recordCall(build, point, order, event.node)
+        end
     end
 end
 

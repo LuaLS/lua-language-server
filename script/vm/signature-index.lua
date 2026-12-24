@@ -163,3 +163,94 @@ function Inference:inferIndexedTableLiteral(scope, indexFields, actual, side)
     end
     return true
 end
+
+--- 识别直接返回泛型实参首项的类型表达式。
+---@param expression integer
+---@return string?
+function Inference:arrayHeadName(expression)
+    local ast = self.vm.files[self.scope.uri]
+    if not ast or ast.kind[expression] ~= 'cat-index' then return nil end
+    local base = ast.first[expression]
+    local key = ast.next[base]
+    if ast.kind[base] ~= 'cat-name' or ast.kind[key] ~= 'cat-integer' or ast.data[key] ~= 1 then
+        return nil
+    end
+    local name = ast.data[base]
+    if self.signature.generics[name] then return name end
+    return nil
+end
+
+---@async
+---@param inference VM.SignatureInference
+---@param uri Uri
+---@param callee integer
+---@param name string
+---@return boolean? proven
+---@return boolean? mutable
+local function arrayArgument(inference, uri, callee, name)
+    local vm, signature = inference.vm, inference.signature
+    local reads = vm.graphs[uri]?.flowReads
+    local sources = reads?[callee]?.nonEmptyArguments
+    local offset = ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0
+    local proven, mutable
+    for slot, parameter in ipairs(signature.parameters) do
+        if parameter.generic and parameter.type == name and not parameter.variadic then
+            local node = sources?[slot + offset]
+            local changes = node and reads?[node]?.arrayMutations
+            proven = proven ~= false and node ~= nil and not (changes and ls.vm.argumentMutated(vm, uri, changes))
+            mutable = mutable or parameter.mutable
+        end
+    end
+    return proven, mutable
+end
+
+---@param results VM.Union
+---@param member? VM.Value
+---@param mutable? boolean
+---@return boolean
+local function addHead(results, member, mutable)
+    local shape = ls.vm.asType(member)
+    if shape?.array then
+        results:add(shape.array[1])
+        return true
+    end
+    if mutable and shape?.tuple and shape.tuple.n > 0 then
+        for index = 1, shape.tuple.n do
+            results:add(shape.tuple[index])
+        end
+        return true
+    end
+    return false
+end
+
+--- 用调用前的长度事实求首项，保持泛型本身与其他返回槽不变。
+---@async
+---@param expression integer
+---@param bindings table<string, VM.ValuePack?>
+---@param uri Uri
+---@param callee integer
+---@return VM.Value?
+---@return boolean handled
+function Inference:arrayHeadReturn(expression, bindings, uri, callee)
+    local name = self:arrayHeadName(expression)
+    if not name then return nil, false end
+    local proven, mutable = arrayArgument(self, uri, callee, name)
+    if proven == nil then return nil, false end
+    local value, complete = ls.vm.expandAliases(bindings[name]?[1])
+    if not complete then return nil, false end
+    local shape = ls.vm.asType(value)
+    if shape?.fields and not next(shape.fields) and not shape.array and not shape.tuple and not shape.indexer then
+        value = self.constraints[name]?[1]
+    end
+    local results = ls.vm.createUnion()
+    local union = ls.vm.asUnion(value)
+    if union then
+        for _, member in union:each() do
+            if not addHead(results, member, mutable) then return nil, false end
+        end
+    elseif not addHead(results, value, mutable) then
+        return nil, false
+    end
+    if not proven then results:add(ls.vm.speculate(nil)) end
+    return results:result(), true
+end

@@ -63,7 +63,7 @@ local <?id?> = rows[1].id
     for i, label in ipairs {
         "first: 'b'", "second: nil", "middle: 'ok'",
         'size: 3', 'byte: 98', 'point: 20013', 'value: 43',
-        'before: number | nil', 'after: number', 'part: string', 'joined: string',
+        'before: number?~', 'after: number', 'part: string', 'joined: string',
         'names: string[]', 'id: integer',
     } do
         local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))

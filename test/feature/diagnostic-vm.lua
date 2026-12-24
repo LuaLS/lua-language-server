@@ -216,6 +216,23 @@ Consume(<?missing?>.id)
 ]], { 'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 
 do
+    local code = 'type-assign-mismatch'
+    expectDiagnostics([[
+---@param (mutable) t table
+local function change(t) t.x = true end
+local lib = {}
+---@param (mutable) v table
+function lib:modify(v) end
+---@param (readonly) t table
+local function read(t)
+    change(<?t?>)
+    lib:modify(<?t?>)
+    unknown(t)
+end
+]], { code, code }, nil, code, true)
+end
+
+do
     local code = 'type-undefined-field'
     expectDiagnostics([[
 local function fill(i, t)
@@ -351,8 +368,21 @@ change(t)
 local read = t.id
 local other = { known = true }
 change(other)
-local typo = other.<?unknown?>
-]], { code }, nil, code, true)
+local added = other.unknown
+---@param (readonly) t table
+local function inspect(t) end
+local fresh = { known = true }
+inspect(fresh)
+local typo = fresh.<?unknown?>
+---@param (mutable) t table
+local function modify(t) end
+modify(fresh)
+local added = fresh.unknown
+---@type { known: boolean }
+local typed = { known = true }
+modify(typed)
+local typo = typed.<?unknown?>
+]], { code, code }, nil, code, true)
 
     TEST_FRAME([[
 local t = {}
@@ -1654,20 +1684,24 @@ end
 ]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
 
 expectDiagnostics([[
----@alias(nonempty) Queue<T> T[]
+---@alias Queue<T> T[]
 ---@param list Queue<integer>
-local function mustHaveItems(list) end
+local function useItems(list) end
 ---@param list integer[]
 ---@param names string[]
 local function test(list, names)
-    if #names > 0 then mustHaveItems(<?names?>) end
-    mustHaveItems(<?list?>)
+    if #names > 0 then useItems(<?names?>) end
+    useItems(list)
     if #list > 0 then
-        mustHaveItems(list)
-        mustHaveItems(<?list?>)
+        useItems(list)
+        useItems(list)
+        ---@type fun((mutable) queue: integer[])
+        local clear
+        clear(list)
+        useItems(list)
     end
 end
-]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
 
 expectDiagnostics([[
 ---@return integer?
@@ -12001,6 +12035,35 @@ sub.value = 2
 local locked
 locked.<?value?> = 2
 ]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
+
+expectDiagnostics([[
+---@class TargetMove
+---@field speed number
+---@field target string
+---@field offset number
+---@class LineMove
+---@field speed number
+---@field angle number
+local obj = {}
+---@param data TargetMove
+function obj:follow(data) end
+---@param data LineMove
+function obj:line(data) end
+local function run(flag)
+    local data = { speed = 1 }
+    if flag then
+        data.target = 'A'
+        obj:follow(<?data?>)
+        data.offset = 0
+        obj:follow(data)
+    else
+        data.angle = 90
+        obj:line((data))
+        obj:follow(<?data?>)
+    end
+    obj:line(<?data?>)
+end
+]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
 
 expectDiagnostics([[
 ---@class ChildRecord

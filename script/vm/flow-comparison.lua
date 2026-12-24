@@ -486,6 +486,7 @@ function ls.vm.narrowFieldComparisons(vm, graph, nodeId, value)
         end
         if keep then
             for _, fact in ipairs(facts or {}) do
+                if fact.directRead and not members then goto continue end
                 local fieldValue, fieldComplete = fieldValueOf(member, fact.key)
                 if fieldComplete == nil then
                     break
@@ -501,6 +502,7 @@ function ls.vm.narrowFieldComparisons(vm, graph, nodeId, value)
                     keep = false
                     break
                 end
+                ::continue::
             end
         end
         if keep then

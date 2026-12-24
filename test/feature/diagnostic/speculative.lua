@@ -20,9 +20,10 @@ local function check(text, expected, views, config)
         lt.assertEquals(found, expected, text)
         local vm = scope.vm
         local ast = assert(vm.files[uri])
+        local graph = assert(vm:getGraph(uri))
         local seen = {}
         for node, kind in ipairs(ast.kind) do
-            if kind == 'read' and views?[ast.data[node]] then
+            if kind == 'read' and views?[ast.data[node]] and not graph.localWriteTargets[node] then
                 local value, complete = vm:evaluate(uri, node)
                 assert(complete, text)
                 local view = ls.vm.viewValue(value)
@@ -55,7 +56,7 @@ local rows = {}
 for i = 1, 10 do rows[i] = 42 end
 local entry = rows[1]
 print(entry)
-]], {}, { entry = '42 | nil~' })
+]], {}, { entry = '42?~' })
 
 check([[
 ---@param row integer
@@ -155,7 +156,7 @@ hex('af')
     end
     hover('s:gsub', 'string~')
     hover('b, 16', 'string~')
-    hover('n)', 'integer | nil~')
+    hover('n)', 'integer?~')
     scope.roots = {}
 end)
 
@@ -166,7 +167,62 @@ local function hex(s)
         return string.char(n)
     end))
 end
-]], {}, { s = 'string~', b = 'string~', n = 'integer | nil~' })
+]], {}, { s = 'string~', b = 'string~', n = 'integer?~' })
+
+check([[
+local a, b
+a = function () b() end
+b = function () a() end
+]], {}, { a = 'function', b = 'function' })
+
+check([[
+local a, b
+a = function () b() end
+a()
+b = function () a() end
+]], { 'type-need-check-nil/b' })
+
+local initialization = { ['Lua.diagnostics.neededFileStatus'] = { ['type-assumed-initialized'] = 'Any' } }
+check([[
+local callback
+register(function () callback() end)
+callback = function () end
+]], { 'type-assumed-initialized/callback' }, { callback = 'function?~' }, initialization)
+
+check([[
+local item
+register(function ()
+    if item == nil then
+        local missing = item
+        print(missing)
+    else
+        local ready = item
+        print(ready)
+    end
+end)
+---@return string
+local function create() end
+item = create()
+print(item)
+]], { 'type-assumed-initialized/item' }, { missing = 'nil', ready = 'string', item = 'string' }, initialization)
+
+check([[
+---@class Cache
+local Cache = {}
+---@param value string?
+---@param guess string?~
+function Cache:load(value, guess)
+    self.text = value
+    self.maybe = guess
+    local inside = self.text
+    print(inside)
+end
+function Cache:read()
+    local outside = self.text
+    local soft = self.maybe
+    print(outside, soft)
+end
+]], { 'type-assumed-initialized/text' }, { inside = 'string | nil', outside = 'string?~', soft = 'string?~' }, initialization)
 
 local optional = { ['Lua.runtime.nonstandardSymbol'] = { '?.', '?:', '?(', '?[' } }
 
@@ -187,7 +243,7 @@ local function strict(obj)
     local declared = obj:getSlots()?['a']
     return declared[1]
 end
-]], { 'type-need-check-nil/declared' }, { guessed = 'integer[]~ | nil~', declared = 'integer[] | nil' }, optional)
+]], { 'type-need-check-nil/declared' }, { guessed = '(integer[]?)~', declared = 'integer[] | nil' }, optional)
 
 check([[
 ---@param f (fun(): string) | nil~
@@ -197,7 +253,7 @@ local function run(f, g)
     local hard = g?()
     return soft:sub(1), hard:sub(1)
 end
-]], { 'type-need-check-nil/hard' }, { soft = 'string | nil~', hard = 'string | nil' }, optional)
+]], { 'type-need-check-nil/hard' }, { soft = 'string?~', hard = 'string | nil' }, optional)
 
 check([[
 local function inferred(s)

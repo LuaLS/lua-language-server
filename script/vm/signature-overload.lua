@@ -438,8 +438,8 @@ local function entryValue(entry)
     return ls.vm.typeValue(entry.type)
 end
 
----@alias VM.CheckExpression async fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value, proven?: boolean): boolean?, boolean?
----@alias VM.ArgumentMatch table<integer, true|'nonempty'>
+---@alias VM.CheckExpression async fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
+---@alias VM.ArgumentMatch table<integer, true>
 ---@alias VM.SignaturePack { n: integer, [integer]: VM.Value?, variadic?: boolean }
 
 ---@param signature VM.Signature
@@ -998,11 +998,10 @@ end
 ---@param resolveGeneric? async fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@param strict? boolean
 ---@param contextArgument? integer
----@param nonEmpty? table<integer, true>
 ---@param literalBases? table<integer, VM.LiteralBase>
 ---@return boolean
 ---@return VM.ArgumentMatch special
-local function matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument, nonEmpty, literalBases)
+local function matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument, literalBases)
     local special = {}
     local count = arguments.n
     if arguments.variadic then
@@ -1036,11 +1035,6 @@ local function matchesArguments(signature, arguments, checkExpression, resolveGe
                 return false, special
             end
         end
-        local proven = nonEmpty?[index]
-        local requiresNonEmpty
-        if not parameter.expression and ls.vm.asType(expected)?.aliases then
-            expected, requiresNonEmpty = ls.vm.arrayParameter(expected, proven)
-        end
         local members = ls.vm.asUnion(actual)
         local matched = false
         local count = members and members.n or 1
@@ -1053,8 +1047,7 @@ local function matchesArguments(signature, arguments, checkExpression, resolveGe
                 matched = true
             else
                 if parameter.expression and checkExpression then
-                    local compatible
-                    compatible, requiresNonEmpty = checkExpression(signature, parameter, member, proven)
+                    local compatible = checkExpression(signature, parameter, member)
                     if compatible == false then goto nextMember end
                 end
                 local base = not strict and literalBases?[index]
@@ -1065,7 +1058,7 @@ local function matchesArguments(signature, arguments, checkExpression, resolveGe
                     if type(member) == 'table' and ls.vm.isSubtype(member, expected) == false then
                         special[index] = true
                     end
-                elseif not strict and not requiresNonEmpty and type(member) == 'table'
+                elseif not strict and type(member) == 'table'
                 and ls.vm.isSubtype(expected, member) == true then
                     matched = true
                     special[index] = true
@@ -1073,7 +1066,6 @@ local function matchesArguments(signature, arguments, checkExpression, resolveGe
             end
             ::nextMember::
         end
-        if requiresNonEmpty then special[index] = 'nonempty' end
         if not matched then
             return false, special
         end
@@ -1127,16 +1119,13 @@ local function compareSignatures(left, right, arguments, leftSpecial, rightSpeci
     local preferred
     for index = 1, arguments.n do
         if leftSpecial[index] ~= rightSpecial[index] then
-            local moreExact = leftSpecial[index] == 'nonempty'
-            if leftSpecial[index] == true or rightSpecial[index] == true then
-                if ls.vm.asType(arguments[index])?.type ~= 'float' then return nil end
-                moreExact = rightSpecial[index] == true
-                local exact = moreExact and left or right
-                local converted = moreExact and right or left
-                if  ls.vm.signatureParameterAt(exact, index)?.type ~= 'float'
-                or  ls.vm.signatureParameterAt(converted, index)?.type ~= 'integer' then
-                    return nil
-                end
+            if ls.vm.asType(arguments[index])?.type ~= 'float' then return nil end
+            local moreExact = rightSpecial[index] == true
+            local exact = moreExact and left or right
+            local converted = moreExact and right or left
+            if  ls.vm.signatureParameterAt(exact, index)?.type ~= 'float'
+            or  ls.vm.signatureParameterAt(converted, index)?.type ~= 'integer' then
+                return nil
             end
             if preferred ~= nil and preferred ~= moreExact then return nil end
             preferred = moreExact
@@ -1154,7 +1143,6 @@ local function compareSignatures(left, right, arguments, leftSpecial, rightSpeci
         return preferred
     end
     for index = 1, arguments.n do
-        if leftSpecial[index] == 'nonempty' or rightSpecial[index] == 'nonempty' then goto continue end
         if leftSpecial[index] ~= rightSpecial[index] then goto continue end
         if type(arguments[index]) == 'table' then
             local leftParameter = ls.vm.signatureParameterAt(left, index)
@@ -1216,10 +1204,9 @@ end
 ---@param strict? boolean
 ---@param incompleteTail? boolean
 ---@param contextArgument? integer
----@param nonEmpty? table<integer, true>
 ---@param literalBases? table<integer, VM.LiteralBase>
 ---@return VM.Signature[]?
-local function selectOverloadSignatures(signatures, arguments, checkExpression, resolveGeneric, strict, incompleteTail, contextArgument, nonEmpty, literalBases)
+local function selectOverloadSignatures(signatures, arguments, checkExpression, resolveGeneric, strict, incompleteTail, contextArgument, literalBases)
     local feasible = {}
     local argumentMin = arguments.variadic and arguments.n - 1 or arguments.n
     for _, signature in ipairs(signatures) do
@@ -1239,7 +1226,7 @@ local function selectOverloadSignatures(signatures, arguments, checkExpression, 
     local specialBySignature = {}
     for _, signature in ipairs(feasible) do
         if #feasible > 8 and differentLiteral(signature, arguments, contextArgument) then goto continue end
-        local matched, special = matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument, nonEmpty, literalBases)
+        local matched, special = matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument, literalBases)
         if matched then
             candidates[#candidates+1] = signature
             specialBySignature[signature] = special
@@ -1363,10 +1350,8 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
     ---@param signature VM.Signature
     ---@param parameter VM.SignatureEntry
     ---@param actual? VM.Value
-    ---@param proven? boolean
     ---@return boolean?
-    ---@return boolean? requiresNonEmpty
-    local function checkExpression(signature, parameter, actual, proven)
+    local function checkExpression(signature, parameter, actual)
         local bindings = {}
         for name, binding in pairs(signature.outerBindings or {}) do
             bindings[name] = binding
@@ -1387,22 +1372,17 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
             end
             return hasNil
         end
-        local requiresNonEmpty
-        expected, requiresNonEmpty = ls.vm.arrayParameter(expected, proven)
-        if requiresNonEmpty and not proven then
-            return ls.vm.canCast(actual, expected) == true, true
-        end
         actual, complete = ls.vm.evaluateTableValue(
             context, uri, ast, actual, call.tableValueNodes, nil, callee
         )
         if not complete then
-            return nil, requiresNonEmpty
+            return nil
         end
         local compatible = ls.vm.canCast(actual, expected, { matchGeneric = true })
         if compatible and hasUnknownRecordField(actual, expected, {}) then
-            return nil, requiresNonEmpty
+            return nil
         end
-        return compatible, requiresNonEmpty
+        return compatible
     end
     if not strict and #signatures == 1 then
         return signatures
@@ -1420,7 +1400,7 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
     end
     local selected = selectOverloadSignatures(
         projected or signatures, call.arguments, checkExpression, resolveGeneric, strict, call.incompleteTail,
-        call.contextArgument, context.vm.graphs[uri]?.flowReads[callee]?.nonEmptyArguments, call.literalBases
+        call.contextArgument, call.literalBases
     )
     if originals and selected then
         for index, signature in ipairs(selected) do

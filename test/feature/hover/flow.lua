@@ -215,6 +215,98 @@ v[#v+1] = 42
 ]], { 'local t: {}', 'local u: {}', 'local v: number[]' })
 
 checkLabels([[
+local <?entries?> = {}
+local function add()
+    local item = { unit = 'unit', value = 0 }
+    entries[#entries + 1] = item
+end
+local function refresh()
+    for i = #entries, 1, -1 do
+        local <?entry?> = entries[i]
+        local <?value?> = entry.value
+    end
+end
+local function cleanup()
+    entries = {}
+end
+]], { 'local entries: { unit: string, value: integer }[]', 'local entry: {\n    unit: string,\n    value: integer,\n}', 'local value: integer' })
+
+checkLabels([[
+local <?items?> = {}
+local function add()
+    items[#items+1] = 42
+end
+local function get()
+    local <?value?> = items[1]
+end
+]], { 'local items: integer[]', 'local value: integer' })
+
+checkLabels([[
+--!include pairslib
+local entries = {}
+local function add(unit)
+    local entry
+    for _, current in ipairs(entries) do
+        if current.unit == unit then entry = current break end
+    end
+    if not entry then
+        entry = { unit = unit, value = 0 }
+        entries[#entries + 1] = entry
+    end
+end
+local function read(i)
+    local item = entries[i]
+    local <?value?> = item.value
+end
+local function clear() entries = {} end
+]], { 'local value: integer' })
+
+checkLabels([[
+--!include tableinsert
+local <?items?> = {}
+local function add()
+    table.insert(items, 'x')
+end
+local function clear() items = {} end
+local function read()
+    local <?item?> = items[1]
+end
+]], { 'local items: string[]', 'local item: string' })
+
+checkLabels([[
+local items = {}
+local function add()
+    local <?before?> = items
+    items[#items + 1] = 1
+    local <?after?> = items
+end
+local function clear() items = {} end
+]], { 'local before: {}', 'local after: integer[]' })
+
+checkLabels([[
+local items = {}
+local function addInteger() items[#items+1] = 1 end
+local function addString() items[#items+1] = 'x' end
+local function clear() items = {} end
+local function read()
+    local <?result?> = items[1]
+end
+]], { 'local result: integer | string' })
+
+checkLabels([[
+local <?items?> = {}
+local function add() items[#items+1] = 42 end
+local function reset() items = { name = 'test' } end
+local <?other?> = {}
+local function push() other[#other+1] = 42 end
+local function mix() other.tag = true end
+local <?aliasList?> = {}
+local alias = aliasList
+local function insert() aliasList[#aliasList+1] = 42 end
+alias.tag = true
+]], { 'local items: {}', 'local other: {}', 'local aliasList: {}' })
+
+checkLabels([[
 local <?items?> = {}
 local alias = items
 items[#items+1] = 42
@@ -240,9 +332,23 @@ end
 ]], {
     '(field) root.info: string | false | nil',
     '(field) root.info: string',
-    '(field) root.info: string | false',
+    '(field) root.info: string',
     '(field) root.info: string | false | nil',
 })
+
+checkLabels([[
+--!include assert
+---@param (mutable) root table
+local function change(root) end
+---@param root { info: string | false | nil }
+local function use(root)
+    assert(root.info)
+    change(root)
+    local first = root.<?info?>
+    assert(root.info)
+    return root.<?info?>
+end
+]], { '(field) root.info: string | false | nil', '(field) root.info: string' })
 
 checkLabels([[
 --!include assert
@@ -435,3 +541,22 @@ local function run()
     return <?HostValue?>
 end
 ]], 'global HostValue: string')
+
+checkLabels([[
+local function use(t) end
+local function run(flag)
+    local data = { speed = 1 }
+    if flag then
+        data.target = 2
+        use(<?data?>)
+    else
+        data.angle = 3
+        use((<?data?>))
+    end
+    use(<?data?>)
+end
+]], {
+    'local data: {\n    speed: 1,\n    target: 2,\n}',
+    'local data: {\n    angle: 3,\n    speed: 1,\n}',
+    'local data: {\n    angle?: 3,\n    speed: 1,\n    target?: 2,\n}',
+})

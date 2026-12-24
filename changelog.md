@@ -2,34 +2,22 @@
 
 ## Unreleased
 
-* `BREAKING` Folder settings now inherit only from other folder settings. If your `.luarc.json` relied on list or map entries from the editor or `--config-path`, add those entries to the project config.
-* `BREAKING` Removed `Lua.NonEmptyArray<T>` and `@alias(nonempty)`. Use `T[]` for parameters. To return the first item, use `@generic A: any[]`, `@param list A` and `@return A[1]`. Callers no longer have to prove the array is nonempty.
-* `BREAKING` `T?~` now means `T | nil~`. Use `(T?)~` to mark both members as guesses.
-* `NEW` Use `Is<T, C>` with a single argument or method receiver. `C` can also be a union of classes.
-* `NEW` LuaLS now narrows local variables when you save a nil check in a local flag.
-* `NEW` Use `@declareclass T: Parent` to declare classes and add base classes through separate calls.
-* `NEW` Reuse a function's parameters with `ParamsOf<F>`, including implicit `self`. Use `Slice<T, Start, End>` to keep a range of parameters. Both preserve names, optional markers and varargs.
-* `NEW` LuaLS now keeps nil checks on globals across ordinary calls.
-* `NEW` LuaLS can infer different return types when an argument is known to be truthy or falsy.
-* `NEW` Mark a parameter with `(mutable)` when a call can invalidate field or array length checks.
-* `CHG` Hovers now show `T?~` when LuaLS assumes a captured local or an instance field is already initialized.
-* `CHG` Keep array length checks across ordinary calls. An unchecked `table.remove(list, 1)` now uses `nil~` for a possible empty list.
-* `CHG` Faster workspace diagnostics for projects that extend the same global tables across many files.
-* `CHG` Undeclared globals now have type `any`. LuaLS still reports `undefined-global` unless the name is allowed or the warning is disabled.
-* `FIX` Keep inferred array items across closures that append items or reset the array to an empty table.
-* `FIX` Fixed false warnings and optional fields in hover when passing a table filled in different branches.
-* `FIX` Skip type and call warnings in unreachable code.
-* `FIX` Keep success and failure results separate in standard library calls such as `assert(load(...))` and `io.open`.
-* `FIX` Fixed missing members on forward-declared classes and type names such as `Skill.100332` in annotations.
-* `FIX` Fixed Go to Type Definition on assignments and misplaced slow metaprogram diagnostics.
-* `FIX` Fixed missing return types when an indexed type used a union alias as its key.
-* `FIX` Fixed false warnings when reading fields added through a shared container or a callback's context table.
-* `FIX` Fixed missing types for nested functions when other files overwrote a sibling field.
-* `FIX` Fixed missing class fields when reading a global table member from another file.
-* `FIX` Fixed the type of `self` in methods defined on a table of callbacks.
-* `FIX` Fixed false nil warnings when reading array elements filled in a loop or a conditional.
-* `FIX` Fixed a duplicate reference left behind when cleaning up a group of objects.
-* `FIX` Fixed false nil warnings when a method reads a cache populated by an earlier call.
+## 4.0.3 (Preview)
+`2026-12-24`
+
+* `BREAKING` Folder settings now inherit only from other folders. If your `.luarc.json` used list or map entries from the editor or `--config-path`, add those entries to the project config.
+* `BREAKING` Removed `Lua.NonEmptyArray<T>` and `@alias(nonempty)`. Use `T[]` for parameters. To return the first item, use `@generic A: any[]`, `@param list A` and `@return A[1]`.
+* `BREAKING` `T?~` now means `T | nil~`. Only `nil` is a guess. Use `(T?)~` to mark both members as guesses.
+* `NEW` `Is<T, C>` now works with a single argument or a method receiver. `C` can be a union of classes.
+* `NEW` Use `@declareclass T: Parent` to add a base class in a separate call.
+* `NEW` `ParamsOf<F>` gets a function's parameters, including `self`. `Slice<T, Start, End>` selects a range. Both keep names, optional markers and varargs.
+* `NEW` LuaLS can narrow a local from a saved nil check and infer different return types for truthy and falsy arguments.
+* `NEW` Mark a parameter with `(mutable)` if a call can invalidate field or array length checks.
+* `CHG` Ordinary calls now keep checks on globals, fields and array lengths. An unchecked `table.remove(list, 1)` can return `nil~`.
+* `CHG` Hovers show `T?~` when LuaLS assumes a captured local or an instance field is already initialized.
+* `CHG` Undeclared globals now have type `any`. LuaLS still reports `undefined-global`.
+* `CHG` Faster workspace diagnostics for projects that extend global tables across many files.
+* `FIX` Fixed false warnings and missing types in arrays, callbacks, classes, shared tables and standard library calls. Fixed type navigation on assignments and the location of slow metaprogram warnings.
 
 ## 4.0.2 (Preview)
 `2026-12-23`

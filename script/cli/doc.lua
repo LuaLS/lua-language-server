@@ -40,7 +40,6 @@ end
 ---@async
 local function describe(value, view)
     if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         return {
             type = 'function', view = ls.vm.viewSignature(value), async = value.async,
             args = signatureEntries(value.parameters), returns = signatureEntries(value.returns),

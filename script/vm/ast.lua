@@ -48,6 +48,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field indexReceivers table<integer, true>
 ---@field declaredTypes table<integer, integer?>
 ---@field classTypes table<integer, integer>
+---@field forwardClassWrites? table<integer, integer>
 ---@field tableClassBindings table<integer, integer>
 ---@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer, invoked?: true, grouped?: true }>
 ---@field loopVariables table<integer, { index: integer, iterator?: integer, numericControls?: integer }>
@@ -1270,7 +1271,20 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             end
             bindAssignment(ast, statement, locals, graph, declaredType)
             local target = ast.first[statement]
-            if classDeclared and target and not graph.definitions[target] then
+            if classDeclared and target and graph.definitions[target] and parent == ast.root then
+                local binding = graph.definitions[target]
+                local value = graph.declaredInitializers[target]
+                local declared = graph.declaredTypes[binding]
+                if ast.kind[declared] == 'cat-optional' then declared = ast.first[declared] end
+                if not graph.declaredInitializers[binding] and not graph.declaredReturnSlots[binding]
+                and not graph.classTypes[binding] and not graph.forwardClassWrites?[binding]
+                and (not declared or ast.kind[declared] == 'cat-name' and ast.data[declared] == ast.data[classDeclared])
+                and type(value) == 'number' and (ast.kind[value] == 'table' or ls.vm.isCall(ast.kind[value])) then
+                    graph.forwardClassWrites = graph.forwardClassWrites or {}
+                    graph.forwardClassWrites[binding] = target
+                    graph.classTypes[target] = classDeclared
+                end
+            elseif classDeclared and target and not graph.definitions[target] then
                 local initializer = graph.fieldWritesByNode[target]?.initializer
                 if ast.kind[target] == 'field' and type(initializer) == 'number'
                 and (ast.kind[initializer] == 'table' or ls.vm.isCall(ast.kind[initializer])) then
@@ -1383,6 +1397,7 @@ function Graph:__init(ast, parent)
         self.indexReceivers       = parent.indexReceivers
         self.declaredTypes        = parent.declaredTypes
         self.classTypes           = parent.classTypes
+        self.forwardClassWrites   = parent.forwardClassWrites
         self.tableClassBindings   = parent.tableClassBindings
         self.parameters           = parent.parameters
         self.loopVariables        = parent.loopVariables
@@ -1504,6 +1519,17 @@ function Graph:__init(ast, parent)
         end
     end
     bindBlock(ast, ast.root, {}, self, 0, {})
+    local forwards = self.forwardClassWrites
+    if forwards then
+        for target in pairs(self.localWriteTargets) do
+            local binding = self.definitions[target]
+            local first = forwards[binding]
+            if first and first ~= target then
+                self.classTypes[first] = nil
+                forwards[binding] = nil
+            end
+        end
+    end
     if self.metaOverloads then
         indexMetaOverloads(ast, self, self.metaOverloads)
     end
@@ -1704,11 +1730,12 @@ end
 --- 按文件访问共享全局名。快照只在本次回调内有效，输入或语义变化时终止扫描。
 ---@param name string
 ---@param includeDeclaration boolean
----@async visit
----@param visit fun(uri: Uri, ast: LuaParser.Ast, nodes: integer[]): boolean?
+---@async
+---@param visit async fun(uri: Uri, ast: LuaParser.Ast, nodes: integer[]): boolean?
 ---@return boolean complete
 function VM:visitSharedGlobalReferences(name, includeDeclaration, visit)
     local revision, generation = self.inputRevision, self.generation
+    ---@async
     local function emit(uri, ast, nodes)
         return visit(uri, ast, nodes) ~= false
            and revision == self.inputRevision and generation == self.generation
@@ -1743,6 +1770,7 @@ function VM:visitSharedGlobalReferences(name, includeDeclaration, visit)
 end
 
 --- 查询已发布快照中绑定到共享环境的裸名称位置。
+---@async
 ---@param name string
 ---@param includeDeclaration boolean
 ---@return VM.Declarations
@@ -1972,7 +2000,6 @@ function VM:getCandidateSignature(uri, nodeId)
     if owner and initializer then
         local value, complete = self:evaluate(owner, initializer)
         if complete and ls.vm.isFunctionSignature(value) then
-            ---@cast value VM.Signature|VM.OverloadSet
             return value
         end
     end
@@ -2041,6 +2068,16 @@ function VM:getGlobalFieldSource(uri, nodeId)
     return nil
 end
 
+local function forwardClassBinding(ast, graph, binding, node)
+    local target = graph.forwardClassWrites?[binding]
+    if not target then return nil end
+    local _, finish = guide.getRange(ast, graph.declaredInitializers[target])
+    if node == target or guide.getRange(ast, node) >= finish then
+        return target
+    end
+    return nil
+end
+
 --- 查询读点或共享全局绑定上的类注解声明。
 ---@async
 ---@param uri Uri
@@ -2054,6 +2091,7 @@ function VM:getClassTypeDeclaration(uri, nodeId)
         return nil
     end
     local declaration = graph.definitions[nodeId] or nodeId
+    declaration = forwardClassBinding(self.files[uri], graph, declaration, nodeId) or declaration
     local classNode = graph.classTypes[declaration]
     if classNode then
         return uri, classNode, declaration
@@ -2370,6 +2408,10 @@ local function classWriteBinding(self, source, ast, graph, receiver, target, inc
     local bindingSource, binding
     if receiver and ast.kind[receiver] == 'read' then
         bindingSource, binding = source, graph.definitions[receiver]
+        local forward = forwardClassBinding(ast, graph, binding, receiver)
+        if forward then
+            return source, forward
+        end
         if graph.implicitMethodReads[receiver] and binding and graph.environments[binding] == true then
             bindingSource, binding = getDirectGlobalBinding(self, source, binding, ast.data[binding], true)
         elseif not binding and graph.environments[receiver] == true then
@@ -3433,7 +3475,6 @@ function VM:getGlobalCompletionSignatures(uri, offset, name)
     for _, candidate in ipairs(self:getGlobalCompletionInfo(uri, offset, name)) do
         local value = candidate.value
         if value and ls.vm.isOverloadSet(value) then
-            ---@cast value VM.OverloadSet
             for _, signature in ipairs(value.signatures) do
                 if not seen[signature] then
                     seen[signature] = true

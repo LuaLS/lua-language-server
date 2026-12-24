@@ -69,12 +69,14 @@ end
 ---@param owners table<integer, integer>
 ---@param node integer
 ---@return integer?
----@return (string|integer|boolean)[]?
+---@return VM.FlowKey[]?
 local function fieldReceiver(ast, graph, owners, node)
     if ast.kind[node] == 'table-name' or ast.kind[node] == 'table-index' then
         return owners[node], {}
     end
-    local root, path = ls.vm.fieldPathRoot(ast, ast.first[node])
+    local receiver = ast.first[node]
+    if not receiver then return nil end
+    local root, path = ls.vm.fieldPathRoot(ast, receiver)
     if not root or not path then
         return nil
     end

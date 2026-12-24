@@ -123,7 +123,6 @@ function ls.vm.confirmFieldReads(vm, uri, proof)
             if not callee then return false end
             local value, complete = vm:evaluate(uri, callee)
             if complete and ls.vm.isSignature(value) then
-                ---@cast value VM.Signature
                 if matches(vm, ast, graph, callee, value, proof) then
                     found = true
                     break

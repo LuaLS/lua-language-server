@@ -16,6 +16,71 @@ local function expectFieldReturnType(code, expected, options)
 end
 
 expectFieldReturnType([[
+---@type string?
+local levels
+local changed = different() or levels == nil
+if changed then return end
+if different() then changed = true end
+return levels
+]], 'string')
+
+expectFieldReturnType([[
+---@type integer?
+local value
+local missing = nil == value
+if not missing then return end
+return value
+]], 'nil')
+
+expectFieldReturnType([[
+---@type string?
+local name
+local valid = not (name == nil or disabled())
+if not valid then return end
+return name
+]], 'string')
+
+expectFieldReturnType([[
+---@type string?
+local name
+local valid = name ~= nil and enabled()
+if not valid then return end
+return name
+]], 'string')
+
+expectFieldReturnType([[
+---@type boolean?
+local enabled
+local known = enabled ~= nil
+if not known then return end
+return enabled
+]], 'boolean')
+
+expectFieldReturnType([[
+---@type string?
+local name
+local valid = not not name
+if not valid then return end
+return name
+]], 'string')
+
+expectFieldReturnType([[
+---@type string?
+local name
+local valid = name ~= nil or enabled()
+if not valid then return end
+return name
+]], 'string | nil')
+
+expectFieldReturnType([[
+---@type string?
+local name
+local missing = name == nil and enabled()
+if missing then return end
+return name
+]], 'string | nil')
+
+expectFieldReturnType([[
 ---@overload fun(value: integer): 'whole'
 ---@overload fun(value: float): 'real'
 ---@overload fun(value: nil): nil

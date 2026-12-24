@@ -375,7 +375,7 @@ do
     lt.assertEquals(config:get(file, 'Lua.runtime.version'), 'Lua 5.5')
     lt.assertEquals(config:get(file, 'Lua.runtime.libraryVersions'), { love = '11.10', sdk = '1.0' })
     lt.assertEquals(config:get(file, 'Lua.diagnostics.enable'), false)
-    lt.assertEquals(config:get(file, 'Lua.runtime.path'), { 'head', 'base', '...', '- x', 'tail' })
+    lt.assertEquals(config:get(file, 'Lua.runtime.path'), { 'head', '...', '- x', 'tail' })
     lt.assertEquals(config:get(file, 'Lua.runtime.nonstandardSymbol'), { '+=' })
     lt.assertEquals(config:get(file, 'Lua.diagnostics.disable'), { 'two', 'three' })
     lt.assertEquals(config:get(file, 'Lua.diagnostics.severity'), { ['undefined-global'] = 'Error' })
@@ -392,6 +392,61 @@ do
     config:removeRC(server / '.luarc.jsonc')
     lt.assertEquals(config:get(file, 'Lua.diagnostics.disable'), { 'one', 'two' })
     lt.assertEquals(config:get(file, 'Lua.diagnostics.severity')['unused-local'], 'Warning')
+end
+
+do
+    local root = 'file:///fallback'
+    local sub = root / 'lib'
+    local file = sub / 'a.lua'
+    local other = root / 'b.lua'
+    local config = ls.config.create(root)
+    local path = 'Lua.runtime.path'
+    local severity = 'Lua.diagnostics.severity'
+    local libraries = 'Lua.workspace.library'
+    config:applyClientConfig {
+        [path] = { 'client/?.lua' },
+        [severity] = { ['unused-function'] = 'Information' },
+        [libraries] = { 'client-lib' },
+        ['diagnostics.groupSeverity'] = { unused = 'Error' },
+        ['diagnostics.enable'] = false,
+        ['runtime.unicodeName'] = true,
+    }
+    config.overrides = {
+        [path] = { 'base/?.lua' },
+        [severity] = { ['unused-vararg'] = 'Warning' },
+        ['Lua.runtime.unicodeName'] = false,
+    }
+    config:applyRC(sub / '.luarc.json', {
+        [libraries] = { 'ignored' },
+        ['[./a.lua]'] = {
+            [path] = { '...', 'lib/?.lua' },
+            [severity] = { ['unused-local'] = 'Hint' },
+        },
+    })
+    lt.assertEquals(config:get(other, path), { 'base/?.lua' })
+    lt.assertEquals(config:get(other, severity), { ['unused-vararg'] = 'Warning' })
+    lt.assertEquals(config:get(file, path), { 'lib/?.lua' })
+    lt.assertEquals(config:get(file, severity), { ['unused-local'] = 'Hint' })
+    lt.assertEquals(config:getDiagnostic(file, severity, 'unused-vararg'), nil)
+    lt.assertEquals(config:getDiagnostic(file, severity, 'unused-local', 'unused'), 'Hint')
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.enable'), false)
+    lt.assertEquals(config:get(file, 'Lua.runtime.unicodeName'), false)
+    lt.assertEquals(config:get(file, libraries), { root / 'client-lib' })
+    config:applyRC(root / '.luarc.json', { [path] = { 'src/?.lua' }, [severity] = { ['unused-label'] = 'Error' } })
+    lt.assertEquals(config:get(file, path), { 'src/?.lua', 'lib/?.lua' })
+    lt.assertEquals(config:get(file, severity), { ['unused-local'] = 'Hint', ['unused-label'] = 'Error' })
+    config:removeRC(sub / '.luarc.json')
+    config:applyRC(root / '.luarc.json', { [path] = {}, [severity] = {}, [libraries] = {} })
+    lt.assertEquals(config:get(file, path), {})
+    lt.assertEquals(config:get(file, severity), {})
+    lt.assertEquals(config:getDiagnostic(file, severity, 'unused-vararg'), nil)
+    lt.assertEquals(config:get(file, libraries), {})
+    config:setClient(libraries, { 'updated-lib' })
+    lt.assertEquals(config:get(file, libraries), {})
+    config:removeRC(root / '.luarc.json')
+    lt.assertEquals(config:get(file, path), { 'base/?.lua' })
+    lt.assertEquals(config:get(file, libraries), { root / 'updated-lib' })
+    lt.assertEquals(config:getDiagnostic(file, severity, 'unused-vararg'), 'Warning')
 end
 
 do

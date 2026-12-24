@@ -88,6 +88,7 @@ function GC:zip()
                 break
             end
             objects[index] = objects[#objects]
+            objects[#objects] = nil
         else
             index = index + 1
         end
@@ -111,6 +112,7 @@ function GCNode:__close()
     Delete(self)
 end
 
+---@class GC.API
 local API = {}
 
 ---@return GCHost

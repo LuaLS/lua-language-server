@@ -16,6 +16,14 @@ local overloadSetKind = {}
 ---@type VM.AnnotationHelpers
 local annotation = require 'vm.annotation'
 
+--- 判断值是否为 LuaCats 重载集合。
+---@generic T: VM.Value?
+---@param value T
+---@return Is<T, VM.OverloadSet>
+function ls.vm.isOverloadSet(value)
+    return type(value) == 'table' and value[overloadSetKind] == true
+end
+
 ---@async
 ---@param signatures VM.Signature[]
 ---@param vm VM
@@ -43,15 +51,15 @@ local function appendOverload(signatures, vm, uri, node, bindings, generics, gen
         return false
     end
     value, complete = ls.vm.expandAliases(value)
-    if not complete or not ls.vm.isFunctionSignature(value) then
-        return false
-    end
+    if not complete then return false end
     if ls.vm.isSignature(value) then
         signatures[#signatures+1] = ls.util.tableMerge({}, value)
-    else
+    elseif ls.vm.isOverloadSet(value) then
         for _, signature in ipairs(value.signatures) do
             signatures[#signatures+1] = ls.util.tableMerge({}, signature)
         end
+    else
+        return false
     end
     return true
 end
@@ -183,16 +191,10 @@ function ls.vm.createOverloadSet(signatures)
     return { [overloadSetKind] = true, signatures = signatures }
 end
 
---- 判断值是否为 LuaCats 重载集合。
----@param value? VM.Value
----@return boolean
-function ls.vm.isOverloadSet(value)
-    return type(value) == 'table' and value[overloadSetKind] == true
-end
-
 --- 判断值是否为函数签名或重载集合。
----@param value? VM.Value
----@return boolean
+---@generic T: VM.Value?
+---@param value T
+---@return Is<T, VM.Signature | VM.OverloadSet>
 function ls.vm.isFunctionSignature(value)
     return ls.vm.isSignature(value) or ls.vm.isOverloadSet(value)
 end
@@ -212,7 +214,6 @@ function ls.vm.resolveCallable(vm, value)
     end
     value = ls.vm.accessValue(value)
     if ls.vm.isFunctionSignature(value) then
-        ---@cast value VM.Signature|VM.OverloadSet
         if value.parameterAlternatives then
             local group = ls.vm.createOverloadSet(ls.vm.parameterSignatures(value))
             group.groupedParameters = true
@@ -496,7 +497,6 @@ local function eachLiteralOverload(callee, visit, allowClasses, booleanTest)
     if not ls.vm.isOverloadSet(callee) then
         return false
     end
-    ---@cast callee VM.OverloadSet
     local count = #callee.signatures
     if count < 2 or booleanTest and count > maxGuardOverloads then
         return false
@@ -734,10 +734,8 @@ end
 ---@return VM.Signature[]
 local function signatureList(value)
     if ls.vm.isOverloadSet(value) then
-        ---@cast value VM.OverloadSet
         return value.signatures
     end
-    ---@cast value VM.Signature
     return { value }
 end
 
@@ -1316,9 +1314,9 @@ local function hasUnknownRecordField(actual, expected, seen)
             end
         end
     end
-    if not source or not target or not source.fields or not target.fields then
-        return false
-    end
+    if not source or not target then return false end
+    local sourceFields, targetFields = source.fields, target.fields
+    if not sourceFields or not targetFields then return false end
     local targets = seen[source]
     if not targets then
         targets = {}
@@ -1327,8 +1325,8 @@ local function hasUnknownRecordField(actual, expected, seen)
         return false
     end
     targets[target] = true
-    for _, field in ipairs(target.fields) do
-        for _, candidate in ipairs(source.fields) do
+    for _, field in ipairs(targetFields) do
+        for _, candidate in ipairs(sourceFields) do
             if candidate.name == field.name and hasUnknownRecordField(candidate.value, field.value, seen) then
                 return true
             end
@@ -1474,10 +1472,8 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
                 collect(union[index])
             end
         elseif ls.vm.isOverloadSet(value) then
-            ---@cast value VM.OverloadSet
             groups[#groups+1] = value.signatures
         elseif ls.vm.isSignature(value) then
-            ---@cast value VM.Signature
             groups[#groups+1] = value.parameterAlternatives and ls.vm.parameterSignatures(value) or { value }
         else
             local overloads, ok = ls.vm.classCallOverloads(context.vm, value)
@@ -1611,16 +1607,17 @@ end
 ---@return boolean complete
 local function evaluateCallableValue(context, uri, ast, callee, callable, call)
     local overloads
+    ---@type VM.Signature[]
+    local signatures
     if ls.vm.isOverloadSet(callable) then
-        ---@cast callable VM.OverloadSet
         overloads = callable.signatures
-    elseif not ls.vm.isSignature(callable) then
+    elseif ls.vm.isSignature(callable) then
+        signatures = { callable }
+    else
         return nil, false
     end
     local packs = {}
     for _, alternative in ipairs(call.arguments.alternatives or { call.arguments }) do
-        ---@type VM.Signature[]
-        local signatures
         if overloads then
             local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, overloads, {
                 arguments = alternative,
@@ -1632,9 +1629,6 @@ local function evaluateCallableValue(context, uri, ast, callee, callable, call)
                 return nil, false
             end
             signatures = selected
-        else
-            ---@cast callable VM.Signature
-            signatures = { callable }
         end
         for _, signature in ipairs(signatures) do
             local results, resolved = ls.vm.evaluateSignatureCall(
@@ -1846,6 +1840,8 @@ end
 
 ---@class VM.SignatureOverloadAPI
 ---@field evaluateCallParameterValues async fun(context: VM.Evaluation, uri: Uri, ast: LuaParser.Ast, callNode: integer, argumentIndex: integer, incompleteArgument?: integer, completionCallable?: VM.Value): VM.ValuePack?, boolean
-return {
+local api = {
     evaluateCallParameterValues = evaluateCallParameterValues,
 }
+
+return api

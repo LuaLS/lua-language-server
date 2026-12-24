@@ -116,7 +116,7 @@ return Item.inherited
         lt.assertEquals(ls.vm.viewValue(field), expected, name)
         local base = vm:getTypeDeclarations('make.lua', 'Shared.Base')[1]
         lt.assertEquals(vm:findAncestor(value, base) ~= nil, inherits, name)
-        local parent = ls.vm.evaluateNamedType(vm, 'make.lua', 'Shared.Base')
+        local parent = assert(ls.vm.asType(ls.vm.evaluateNamedType(vm, 'make.lua', 'Shared.Base')))
         lt.assertEquals(ls.vm.classBase(value, parent) ~= nil, inherits, name)
         assert(vm:getClassFieldDefinitions('make-use.lua', name, 'tag')?['make.lua'])
     end
@@ -164,14 +164,12 @@ end
     publish('a-wrap.lua', wrapper .. 'return M.create')
     local wrapped, ready = vm:getMainReturn('a-wrap.lua')
     assert(ready and ls.vm.isSignature(wrapped))
-    ---@cast wrapped VM.Signature
     lt.assertEquals(wrapped.parameters[1].name, 'data')
     lt.assertEquals(wrapped.parameters[1].type, 'any')
     local annotated = wrapper:gsub('M%.create\nfunction', "M['create']\n---@type $old\nfunction")
     publish('a-wrap.lua', annotated .. 'return M.create')
     local copied, complete = vm:getMainReturn('a-wrap.lua')
     assert(complete and ls.vm.isSignature(copied))
-    ---@cast copied VM.Signature
     lt.assertEquals(copied.parameters[1].name, 'input')
     lt.assertEquals(copied.parameters[1].type, 'string')
     publish('a-wrap.lua', annotated .. "return M.create('x')")
@@ -416,6 +414,10 @@ local M = Define 'First'
 M.x = nil
 ---@class Second
 local N = Define 'Second'
+function N.__getter:value()
+    self.value = 'sentinel'
+    return self
+end
 return M
 ]])
 ---@async
@@ -433,6 +435,17 @@ local function getter(name)
 end
 local first = getter('First')
 getter('Second')
+do
+    local ast = assert(vm.files['source.lua'])
+    local reads = 0
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'read' and ast.data[node] == 'self' then
+            lt.assertEquals(ls.vm.viewValue(vm:evaluate('source.lua', node)), 'Second')
+            reads = reads + 1
+        end
+    end
+    lt.assertEquals(reads, 2)
+end
 local field, found = ls.vm.evaluateTypeField(vm, first, 'x', 'source.lua')
 assert(found)
 lt.assertEquals(ls.vm.viewValue(field), 'integer')

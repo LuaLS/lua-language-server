@@ -156,6 +156,7 @@ local function match(context, uri, declarations, arguments)
     if #candidates == 0 then
         return nil, false
     end
+    ---@type VM.CallArguments
     local call = { arguments = arguments, tableLiterals = {}, tableValueNodes = {} }
     local ast = assert(vm.files[uri])
     local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, nil, candidates, call, true)

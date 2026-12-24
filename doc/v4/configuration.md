@@ -123,16 +123,19 @@ local getLimit = obj -> obj?.limit ?? limit
 
 ## 配置顺序
 
-1. 读取客户端设置。对同一个配置项，`--config-path` 指定的 JSON 或 JSONC 值整体覆盖客户端值。
-2. 应用从外到内的普通目录配置。标量取后值，映射逐键合并，数组按下节合并。映射中的 `null` 可撤销继承项。
-3. 最后处理命中目标的路径规则。**外层文件中的规则优先于内层文件中的规则**。同一份配置内依次应用宽目录、窄目录、精确文件。JSON 键的书写顺序无关。
-4. 尚未设置的选项使用默认值。
+1. 从外到内合并普通目录配置。标量取后值，映射逐键合并，数组按下节合并。映射中的 `null` 可撤销继承项。
+2. 应用命中目标的路径规则。**外层文件中的规则优先于内层文件中的规则**。同一份配置内依次应用宽目录、窄目录、精确文件。JSON 键的书写顺序无关。
+3. 如果目录配置和路径规则都没设置某一项，LuaLS 依次查找 `--config-path` 指定的 JSON 或 JSONC 文件、客户端设置和内置默认值。找到该项就使用整个值。
+
+例如，编辑器设置了 `runtime.path` 和 `runtime.version`，项目只设置了 `"runtime.path": ["script/?.lua"]`。此时只搜索 `script/?.lua`，Lua 版本仍取自编辑器。项目设置了 `diagnostics.severity` 时，编辑器里同一映射中的其他诊断等级也不会自动补进来。
 
 例如，根配置的 `[./server]` 能覆盖 `server/.luarc.json` 里的普通设置。若要区分单文件，可写 `[./server/legacy.lua]`，其中只放允许按文件改变的选项，例如 `diagnostics.enable`。
 
 ## 数组继承
 
-假设上层 `diagnostics.disable` 为 `["unused-local", "unused-function"]`。
+这里的上层只包括之前已生效的目录配置和路径规则。`...` 无法引入启动配置或客户端的列表。需要跨目录共享的条目可以放在共同的父目录配置里。
+
+假设父目录的 `diagnostics.disable` 为 `["unused-local", "unused-function"]`。
 
 | 下层填写的数组 | 生效的禁用列表 |
 | --- | --- |

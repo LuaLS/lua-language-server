@@ -194,7 +194,6 @@ local function declarations(vm, value)
     if not ls.vm.isFunctionSignature(value) then
         return results
     end
-    ---@cast value VM.Signature|VM.OverloadSet
     for _, signature in ipairs(value.signatures or { value }) do
         local uri = signature.uri
         local ast = vm.files[uri]
@@ -227,7 +226,7 @@ function M.install(env, param, node, range, declaration)
         local indexed = param.nodes?.calls
         for index, item in ipairs(indexed or ast.kind) do
             checkpoint()
-            local id = indexed and item or ls.vm.isCall(item) and index
+            local id = indexed and item or ls.vm.isCall(ast.kind[index]) and index
             local callee = id and ast.first[id]
             if callee then
                 for _, decl in ipairs(declarations(vm, param.getCallable(callee))) do

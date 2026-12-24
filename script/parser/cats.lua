@@ -144,11 +144,21 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
         tokens:next()
         local finish = position + #name
-        while tokens:peek() == '.' and select(2, tokens:peek(1)) == 'Word' do
-            local part, _, partStart = tokens:next()
-            tokens:next()
-            name = name .. '.' .. part
-            finish = partStart + #part
+        while true do
+            if tokens:peek() == '.' and select(2, tokens:peek(1)) == 'Word' then
+                local part, _, partStart = tokens:next()
+                tokens:next()
+                name = name .. '.' .. part
+                finish = partStart + #part
+            elseif kind == 'cat-name' and text:sub(finish + 1, finish + 1) == '.' then
+                local part = text:match('^%.%d[%w_\128-\255]*', finish + 1)
+                if not part then break end
+                name = name .. part
+                finish = finish + #part
+                tokens:fastForward(finish)
+            else
+                break
+            end
         end
         if kind == 'cat-name' and text:sub(finish + 1, finish + 1) == '*' then
             name = name .. '*'

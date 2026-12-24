@@ -55,7 +55,7 @@ end
 local function candidates(vm, uri, graph, node, key, declared)
     local ast = assert(vm.files[uri])
     local receiver = ast.first[node]
-    if ast.kind[receiver] ~= 'read' then return nil end
+    if not receiver or ast.kind[receiver] ~= 'read' then return nil end
     local binding = graph.definitions[receiver]
     local name, members
     if binding then

@@ -8,10 +8,11 @@ local methods = {
 }
 
 local function refresh(server) ---@async
-    if ls.args.SERVE_PATH and server.scopes[1]?.standalone then
+    local path = ls.args.SERVE_PATH
+    if path and server.scopes[1]?.standalone then
         local uri = server.scopes[1].uri
-        local text = ls.util.loadFile(ls.args.SERVE_PATH)
-        if not text then return false, 'Cannot read ' .. ls.args.SERVE_PATH end
+        local text = ls.util.loadFile(path)
+        if not text then return false, 'Cannot read ' .. path end
         local file = ls.file.get(uri)
         if file and file.clientText ~= text then
             file:setServerText(text)

@@ -138,7 +138,6 @@ local function formatName(obj)
         end
         return 'string:' .. str
     elseif tp == 'function' then
-        ---@cast obj function
         local info = getinfo(obj, 'S')
         if info.what == 'C' then
             return formatObject(obj, 'function', '=[C]')

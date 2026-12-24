@@ -160,7 +160,6 @@ function M:compileFile(script)
 
     local last = 1
     for start, lua, finish in script:gmatch '()%-%-%-%#([^\n\r]*)()' do
-        ---@cast finish integer
         middleBuf[#middleBuf+1] = ('PUSH [===[%s]===]'):format(script:sub(last, start - 1))
         middleBuf[#middleBuf+1] = lua
         last = finish

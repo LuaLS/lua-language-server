@@ -9,6 +9,28 @@ local function publishCode(vm, uri, code)
     return ast
 end
 
+for _, initializer in ipairs { "{ name = '' }", 'makeOptions()' } do
+    local vm = newVM()
+    publishCode(vm, 'root.lua', '---@class App\napp = {}')
+    publishCode(vm, 'options.lua', [[
+---@class Options
+---@field threads? integer
+app.options = ]] .. initializer)
+    local ast = publishCode(vm, 'usage.lua', 'return app.options.threads')
+    local node = returnRead(ast)
+    for _, code in ipairs { '', "app.options.name = 'changed'", '' } do
+        publishCode(vm, 'other.lua', code)
+        local value, complete = vm:evaluate('usage.lua', node)
+        lt.assertEquals(complete, true)
+        lt.assertEquals(ls.vm.viewValue(value), 'integer | nil')
+        lt.assertEquals(vm:getFieldStatus('usage.lua', node), 'found')
+    end
+    publishCode(vm, 'options.lua', 'app.options = {}')
+    local value, complete = vm:evaluate('usage.lua', node)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, nil)
+end
+
 do
     local vm = newVM()
     publishCode(vm, 'globals.lua', [[
@@ -21,7 +43,7 @@ env = _ENV
     local read = returnRead(ast)
     lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'found')
     lt.assertEquals(vm:evaluate('usage.lua', read), 42)
-    lt.assertEquals(vm:getFieldStatus('usage.lua', ast.next[read]), 'missing')
+    lt.assertEquals(vm:getFieldStatus('usage.lua', assert(ast.next[read])), 'missing')
     publishCode(vm, 'service.lua', '')
     lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'missing')
     publishCode(vm, 'other.lua', 'Available.nested = 42')
@@ -88,11 +110,11 @@ local function initialize()
         publishCode(vm, 'extension.lua', extra)
         local root = returnRead(ast)
         local id = ast.next[root]
-        local items = ast.next[id]
+        local items = assert(ast.next[id])
         lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', root)), 'Manager')
         lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', id)), 'integer')
         lt.assertEquals(vm:getFieldStatus('reader.lua', items), 'found')
-        lt.assertEquals(vm:getFieldStatus('reader.lua', ast.next[items]), 'missing')
+        lt.assertEquals(vm:getFieldStatus('reader.lua', assert(ast.next[items])), 'missing')
     end
 end
 
@@ -151,13 +173,13 @@ engine.tools.helper = unknown()
 ]])
     local nested = publishCode(vm, 'nested-reader.lua', 'return engine.tools.id, engine.tools.helper, engine.tools.typo')
     local id = returnRead(nested)
-    local helper = nested.next[id]
+    local helper = assert(nested.next[id])
     assert(vm:getGraph('nested-reader.lua'))
     local root = nested.first[nested.first[id]]
     lt.assertEquals(ls.vm.viewValue(vm:evaluate('nested-reader.lua', root)), 'Engine')
     lt.assertEquals(vm:evaluate('nested-reader.lua', id), 6)
     lt.assertEquals(vm:getFieldStatus('nested-reader.lua', helper), 'found')
-    lt.assertEquals(vm:getFieldStatus('nested-reader.lua', nested.next[helper]), 'missing')
+    lt.assertEquals(vm:getFieldStatus('nested-reader.lua', assert(nested.next[helper])), 'missing')
     vm:publish('nested.lua', nil)
     publishCode(vm, 'conflict.lua', 'engine.version = false')
     local reader = assert(vm.files['engine.version.lua'])
@@ -414,7 +436,7 @@ App.Pane = {}
     publishCode(vm, 'member.lua', 'App.Pane.ready = true')
     publishCode(vm, 'other.lua', 'Elsewhere.Pane.ready = true')
     publishCode(vm, 'shadow.lua', 'local App = { Pane = {} }\nApp.Pane.ready = false')
-    local declaration = { uri = 'root.lua', node = assert(vm:getClassDeclarations('Pane'))['root.lua'][1] }
+    local declaration = assert(vm:getTypeDeclarations('root.lua', 'Pane')[1])
     local writes = vm:getClassCompletionWrites(declaration, {}, true)
     local ready = assert(writes['field-write:ready'])
     assert(ready['member.lua'] and not ready['other.lua'] and not ready['shadow.lua'])

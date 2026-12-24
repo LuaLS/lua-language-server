@@ -64,7 +64,6 @@ function M.forArguments(param, callee)
     if not ls.vm.isOverloadSet(value) then
         return value
     end
-    ---@cast value VM.OverloadSet
     local selected = ls.vm.literalCallParameters(param.scope.vm, param.uri, param.ast, callee, value)
     param.parameterOverloads = param.parameterOverloads or {}
     param.parameterOverloads[callee] = selected
@@ -78,12 +77,10 @@ end
 ---@return boolean found
 function M.each(value, callback)
     if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         callback(value)
         return true
     end
     if ls.vm.isOverloadSet(value) then
-        ---@cast value VM.OverloadSet
         local checkpoint = ls.await.step(500)
         for _, signature in ipairs(value.signatures) do
             checkpoint()

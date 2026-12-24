@@ -72,7 +72,6 @@ local function resolve(vm, uri, binding)
     if not ls.vm.isSignature(signature) then
         return false
     end
-    ---@cast signature VM.Signature
     local factory = signature.classFactory
     local source = signature.uri
     local literal = ls.vm.factoryNameNode(ast, callee, signature)

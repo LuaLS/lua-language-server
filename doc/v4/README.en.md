@@ -29,7 +29,7 @@ Please help me move this project from V3 to V4. Follow https://github.com/LuaLS/
 | Executable | `lua-language-server` is now `luals`. Use `bin/luals.exe` on Windows or `bin/luals` on Linux and macOS. Archive names and the LSP `serverInfo.name` stay the same |
 | Startup config | `--config-path` reads JSON or JSONC. If you used a Lua script, save its result as JSON. You can generate the file before startup for values that depend on the environment |
 | VS Code | `Lua.*` settings apply to the whole window. Use `.luarc.json` or `.luarc.jsonc` for folder settings. The first wins if you have both in one folder |
-| Order | Each entry in the startup config replaces the whole entry from the client. Folder settings merge next. Path rules apply last. For path rules, the outer config file wins. Missing entries use defaults |
+| Order | Merge folder settings, then apply path rules. For path rules, the outer config file wins. Missing settings come from the startup config, then the client, then built-in defaults. Lists and maps merge only across folder configs |
 | Lists | Lists inherit, append and drop duplicates. `[]` keeps inherited items. `["- ..."]` clears the list. `["- unused-local"]` removes one item. See [list rules](configuration.en.md#lists) |
 | Virtual workspaces | With a nonempty `workspace.folders` list, only the listed projects and their mounts are included. Set `runtime.version` per workspace. Use `workspace.shared` for shared source and `workspace.library` for libraries |
 | Ignored files | Opening an ignored file gives it its own scope. Its globals and types stay out of the project. To use it in the project, change the ignore rules or add the directory explicitly |

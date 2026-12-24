@@ -442,7 +442,6 @@ end
 ls.file.onDidChange:on(function (uri)
     local scope = ls.scope.find(uri)
     if scope?.ready then
-        ---@cast scope -?
         local document = scope:getDocument(uri)
         if document then
             local diagnostic = document.diagnostic

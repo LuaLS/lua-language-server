@@ -503,6 +503,7 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
     for _, call in ipairs(sources) do
         if ls.vm.isCall(ast.kind[call]) then
             local callee = ast.first[call]
+            if not callee then return nil end
             local kind = ast.kind[callee]
             local index = (kind == 'method' or kind == 'safe-method') and 2 or 1
             local argument = ast.next[callee]
@@ -516,13 +517,11 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
 
                         value = ls.vm.callSiteParameters(scope.vm, uri, ast, callee, ls.vm.resolveCallable(scope.vm, value))
                         if ls.vm.isSignature(value) then
-                            ---@cast value VM.Signature
                             local callback = argumentCallback(scope.vm, value, index, event)
                             if callback then
                                 return node, callback
                             end
                         elseif ls.vm.isOverloadSet(value) then
-                            ---@cast value VM.OverloadSet
                             local args = ls.vm.evaluateCallArguments(context, uri, ast, callee)
                             local signatures = args and ls.vm.selectCallOverloadSignatures(
                                 context, uri, ast, callee, value.signatures, args
@@ -719,7 +718,7 @@ function ls.feature.helper.moduleNamePrefix(ast, node, text, offset)
     local start, finish = guide.getRange(ast, node)
     local quote = text:sub(start + 1, start + 1)
     if quote == '"' or quote == "'" then
-        local minor = tonumber(ast.version:match('^Lua 5%.(%d+)$')) or 4
+        local minor = math.tointeger(ast.version:match('^Lua 5%.(%d+)$')) or 4
         local closed = true
         lexer:scanShortString(text, start, quote, minor, function (code)
             if code == 'unfinished-string' then

@@ -165,10 +165,8 @@ local function pushSignatures(items, value, param, target, candidate)
     local signatures
     local overload = ls.vm.isOverloadSet(value)
     if overload then
-        ---@cast value VM.OverloadSet
         signatures = value.signatures
     elseif ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         signatures = { value }
     else
         return
@@ -285,11 +283,9 @@ end
 ---@return string?
 local function methodSignatureName(value)
     if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         return value.name
     end
     if ls.vm.isOverloadSet(value) then
-        ---@cast value VM.OverloadSet
         for _, signature in ipairs(value.signatures) do
             if signature.name then
                 return signature.name
@@ -410,11 +406,11 @@ end
 local function pushClassView(items, param, value, instance, title)
     local vm = param.vm
     local abstract = ls.vm.asType(value)
-    local classes = abstract?.classes
-    if not classes then
+    if not abstract or not abstract.classes then
         return
     end
-    local name = title or abstract?.type or '?'
+    local classes = abstract.classes
+    local name = title or abstract.type or '?'
     if param.preview.fields == 0 then
         if not instance then items[#items+1] = { label = '(class) ' .. name } end
         return

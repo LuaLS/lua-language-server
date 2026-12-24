@@ -197,6 +197,7 @@ expect(contract .. wrapper .. calls .. 'return x', 'table')
 local function signature(text)
     publish(text .. '\nreturn get')
     local fn = vm:getMainReturn(uri)
+    assert(ls.vm.isSignature(fn))
     return ls.vm.signatureForDisplay(vm, fn)
 end
 for _, body in ipairs {
@@ -238,6 +239,7 @@ for _, tail in ipairs {
             lt.assertEquals(ls.vm.viewValue(vm:evaluateDeclaration(uri, node)), expected, tail)
         elseif kind == 'function' then
             local fn = vm:evaluate(uri, node)
+            assert(ls.vm.isSignature(fn))
             if fn.name == 'positive' then
                 local view = ls.vm.signatureForDisplay(vm, fn)
                 lt.assertEquals(view.parameters[1].type, expected, tail)

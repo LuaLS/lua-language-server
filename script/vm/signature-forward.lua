@@ -32,6 +32,9 @@ function ls.vm.forwardingOf(ast, signature)
     return nil
 end
 
+---@param call VM.CallArguments
+---@param first integer
+---@return VM.CallArguments
 local function forwardedCall(call, first)
     local values = call.arguments
     local tail = { n = math.max(0, values.n - first + 1), variadic = values.variadic }
@@ -166,11 +169,11 @@ function ls.vm.callSiteParameters(vm, uri, ast, callee, callable)
     return vm:withEvaluation(function (context) ---@async
         local call = ls.vm.evaluateCallArguments(context, uri, ast, callee)
         if not call then return callable end
-        if not signatures then
+        if ls.vm.isSignature(callable) then
             return ls.vm.forwardedSignature(context, uri, ast, callee, callable, call)
         end
         local result = {}
-        for index, candidate in ipairs(signatures) do
+        for index, candidate in ipairs(callable.signatures) do
             result[index] = ls.vm.forwardedSignature(context, uri, ast, callee, candidate, call)
         end
         return ls.vm.createOverloadSet(result)

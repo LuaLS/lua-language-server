@@ -141,13 +141,15 @@ local function intersectTypeMember(left, right, never, seen, active)
             if not class or not ls.vm.isFunctionSignature(callable) then
                 return nil, false
             end
-            ---@cast callable VM.Signature|VM.OverloadSet
             local result = ls.vm.createType(class.type)
             for key, field in pairs(class) do
                 result[key] = field
             end
-            result.callSignatures = ls.vm.isSignature(callable)
-                and ls.vm.createOverloadSet({ callable }) or callable
+            if ls.vm.isSignature(callable) then
+                result.callSignatures = ls.vm.createOverloadSet({ callable })
+            else
+                result.callSignatures = callable
+            end
             return result, true
         end
         local classes = {}
@@ -892,6 +894,10 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
         local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings, callUri, generics)
         if not keyComplete then
             return nil, false
+        end
+        if ls.vm.asType(key)?.aliases or ls.vm.asUnion(key) then
+            key, keyComplete = ls.vm.expandAliases(key, seen)
+            if not keyComplete then return nil, false end
         end
         return annotationIndex(vm, uri, base, key)
     end

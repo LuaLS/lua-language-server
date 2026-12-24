@@ -56,7 +56,7 @@ local function directLiteral(ast, node, value, graph)
     end
     if constant then
         local abstract = ls.vm.asType(value)
-        if abstract?.type == base and not abstract.classes and not abstract.aliases then return base end
+        if abstract and abstract.type == base and not abstract.classes and not abstract.aliases then return base end
     end
     return nil
 end

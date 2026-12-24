@@ -97,7 +97,6 @@ function M.each(vm, uri, ast, types, callback, getCallable, calls)
             for position = 1, #signature.parameters do
                 if matches(vm, types, signature, position) then
                     if ls.vm.isOverloadSet(callable) then
-                        ---@cast callable VM.OverloadSet
                         selected = selected or ls.util.arrayToHash(selectOverloads(vm, uri, ast, callee, callable) or {})
                         if not selected[signature] then return end
                     end

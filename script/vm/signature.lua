@@ -46,6 +46,14 @@ local groupsBySnapshot = setmetatable({}, { __mode = 'k' })
 ---@class VM.SignatureInference
 local Inference = Class 'VM.SignatureInference'
 
+--- 判断值是否为函数签名。
+---@generic T: VM.Value?
+---@param value T
+---@return Is<T, VM.Signature>
+function ls.vm.isSignature(value)
+    return type(value) == 'table' and value[signatureKind] == true
+end
+
 --- 判断函数类型注解是否显式列出方法接收者。
 ---@param ast LuaParser.Ast
 ---@param signature VM.Signature
@@ -901,6 +909,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         annotation = ast.next[annotation]
         ::continue::
     end
+    ---@type VM.SignatureEntry[]
     local parameters = {}
     local explicitSelf = false
     local parameter = ast.first[ast.first[nodeId]]
@@ -1259,7 +1268,6 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         if not ls.vm.isSignature(expanded) then
             return true
         end
-        ---@cast expanded VM.Signature
         local group = ast.first[nodeId]
         if ast.kind[group] == 'cat-generics' or next(expanded.generics) then
             return true
@@ -1927,6 +1935,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         end
         bindings = combined
     end
+    ---@type VM.Signature
     local instance = {
         [signatureKind] = true,
         uri = uri,
@@ -2220,13 +2229,6 @@ function ls.vm.evaluateSignatureCall(context, uri, ast, callee, signature, call)
     return evaluateSignature(context, uri, ast, callee, signature, call)
 end
 
---- 判断值是否为函数签名。
----@param value? VM.Value
----@return boolean
-function ls.vm.isSignature(value)
-    return type(value) == 'table' and value[signatureKind] == true
-end
-
 ---@async
 ---@param value? VM.Value
 ---@return boolean
@@ -2243,11 +2245,9 @@ function ls.vm.isAsyncCallback(value)
         end
     end
     if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         return value.async == true
     end
     if ls.vm.isOverloadSet(value) then
-        ---@cast value VM.OverloadSet
         for _, signature in ipairs(value.signatures) do
             if signature.async then
                 return true
@@ -2302,7 +2302,6 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId, bindings)
         if not complete or not ls.vm.isFunctionSignature(original) then
             return nil, false
         end
-        ---@cast original VM.Signature|VM.OverloadSet
         return ls.util.tableMerge({}, original), true
     end
     if annotation and ls.vm.hasOverloads(ast, annotation) then
@@ -2426,7 +2425,6 @@ end
 function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode, index)
     local signature = ls.vm.evaluateFunction(vm, uri, ast, graph, functionNode)
     if ls.vm.isOverloadSet(signature) then
-        ---@cast signature VM.OverloadSet
         local values = ls.vm.createUnion()
         local prefixCount = ls.vm.fixedParameterCount(ast, functionNode)
         local method = graph.methodSignatures[functionNode] ~= nil
@@ -2500,7 +2498,6 @@ function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode, index)
     if not ls.vm.isSignature(signature) then
         return nil, false
     end
-    ---@cast signature VM.Signature
     if signature.variadicValue ~= nil then
         return signature.variadicValue, true
     end
@@ -2558,6 +2555,7 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
         while ast.next[tail] do
             tail = ast.next[tail]
         end
+        ---@type { n: integer, unknownFrom?: integer, [integer]: VM.Value? }
         local values = { n = 0 }
         local child = ast.first[statement]
         while child do
@@ -2752,7 +2750,6 @@ end
 function ls.vm.overloadInput(vm, uri, graph, fn, index)
     local overloads, complete = vm:evaluate(uri, fn)
     if not complete or not ls.vm.isOverloadSet(overloads) then return nil, false end
-    ---@cast overloads VM.OverloadSet
     local members = ls.vm.createUnion()
     local colon = graph.methodSignatures[fn] ~= nil
     for _, signature in ipairs(overloads.signatures) do
@@ -2837,10 +2834,8 @@ local function evaluateCallTarget(context, uri, ast, nodeId, signature)
         return ls.vm.speculatePack(pack), true
     end
     if ls.vm.isOverloadSet(callable) then
-        ---@cast callable VM.OverloadSet
         return ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, callable)
     end
-    ---@cast callable VM.Signature
     local results, resolved = evaluateSignature(context, uri, ast, callee, callable)
     if callable.classFactory and callee then
         local literal = ls.vm.factoryNameNode(ast, callee, callable)

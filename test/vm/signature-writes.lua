@@ -14,16 +14,19 @@ end
 local function expect(code, expected, checkEffects)
     publish('main', code)
     if checkEffects then
-        local ast = vm.files.main
-        local graph = vm:getGraph('main')
+        local ast = assert(vm.files.main)
+        local graph = assert(vm:getGraph('main'))
         for node, kind in ipairs(ast.kind) do
             if kind == 'function' then
                 local signature = vm:evaluate('main', node)
-                lt.assertEquals(#(signature.effects or {}), 2)
-                lt.assertEquals(signature.effects[2].fixed, 'name')
+                assert(ls.vm.isSignature(signature))
+                local effects = assert(signature.effects)
+                lt.assertEquals(#effects, 2)
+                lt.assertEquals(effects[2].fixed, 'name')
             elseif kind == 'call' then
-                lt.assertEquals(#(graph.callWrites?[node] or {}), 2)
-                for _, effect in ipairs(graph.callWrites[node]) do
+                local effects = assert(graph.callWrites?[node])
+                lt.assertEquals(#effects, 2)
+                for _, effect in ipairs(effects) do
                     assert(ls.vm.confirmSignatureWrite(vm, 'main', ast, effect))
                 end
             elseif kind == 'field' then
@@ -195,7 +198,7 @@ end
 publish('init', "put(_G, 'Game', { id = 33 })")
 expect('return Game.id', '33')
 do
-    local ast = vm.files.main
+    local ast = assert(vm.files.main)
     for node, kind in ipairs(ast.kind) do
         if kind == 'read' and ast.data[node] == 'Game' then
             local definitions = vm:getDefinitions('main', node)
@@ -237,12 +240,12 @@ return a.id
 ]])
     publish('basic', New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8'):compileFile(basic))
     vm:prepareGraph('main', function () end)
-    local ast = vm.files.main
+    local ast = assert(vm.files.main)
     local seen = 0
     for node, kind in ipairs(ast.kind) do
         if kind == 'field' then
             seen = seen + 1
-            local names = vm:getFieldCompletionNames('main', ast.first[node])
+            local names = vm:getFieldCompletionNames('main', assert(ast.first[node]))
             lt.assertEquals(names.id == true, seen == 2)
         end
     end
@@ -325,7 +328,7 @@ rawset(first, 'id', 18)
     local expected = { '18', 'nil', '1', '18' }
     for _, order in ipairs { { 1, 2, 3, 4 }, { 4, 3, 2, 1 } } do
         publish('main', separate .. "return first.id, rawget(second, 'id'), second.id, rawget(first, 'id')")
-        local tree = vm.files.main
+        local tree = assert(vm.files.main)
         local nodes = { require('test.vm.return-read')(tree) }
         for i = 2, 4 do nodes[i] = tree.next[nodes[i-1]] end
         for _, i in ipairs(order) do
@@ -362,7 +365,7 @@ return t.item
     local returnRead = require 'test.vm.return-read'
     ---@async
     local function checkRead(expected)
-        local ast = vm.files.main
+        local ast = assert(vm.files.main)
         local node = returnRead(ast)
         local read = vm:getGraph('main').flowReads[node]
         local proof = assert(read.reader)
@@ -399,12 +402,14 @@ do
     local graph = assert(source:getGraph('init'))
     local node, write = next(assert(graph.confirmedGlobals))
     assert(node and write and write.confirmedAt == source.generation)
+    local target = assert(write).target
     local bytes = transfer.pack(graph)
+    ---@async
     local function receive(alias)
         local store = workspace(alias)
         assert(source.generation == store.generation)
         local copy = assert(transfer.receive(bytes, 0))
-        local candidate = assert(copy.callWrites?[write.target]?[1])
+        local candidate = assert(copy.callWrites?[target]?[1])
         assert(copy.definiteCalls?[candidate])
         assert(not copy.confirmedGlobals and not candidate.confirmedAt)
         store.graphs.init = copy

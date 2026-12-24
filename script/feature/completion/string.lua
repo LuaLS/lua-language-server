@@ -70,10 +70,8 @@ local function getStringCompletionDocumentation(scope, callable, argumentIndex, 
 
     local signatures
     if ls.vm.isOverloadSet(callable) then
-        ---@cast callable VM.OverloadSet
         signatures = callable.signatures
     elseif ls.vm.isSignature(callable) then
-        ---@cast callable VM.Signature
         signatures = { callable }
     else
         return {}
@@ -184,7 +182,6 @@ return function (param, action, callAnchor) ---@async
             end
         elseif ls.vm.isSignature(expanded) and not stringNode
         and ('function'):sub(1, #codePrefix) == codePrefix then
-            ---@cast expanded VM.Signature
             local parameters, documentationParameters, labels = {}, {}, {}
             for index, entry in ipairs(expanded.parameters) do
                 local name = (entry.variadic or entry.spread) and '...' or entry.name or ('arg{}' % { index })

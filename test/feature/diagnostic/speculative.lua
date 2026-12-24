@@ -36,6 +36,39 @@ local function check(text, expected, views, config)
     end, config)
 end
 
+check([[
+local rows = {}
+for i = 1, 10000 do
+    rows[i] = {}
+    for j = 1, 3 do rows[i][j] = j end
+end
+---@param t table
+local function register(t) end
+register(rows)
+rows[9000].x = -1
+local row = rows[9000]
+register(row)
+]], {})
+
+check([[
+local rows = {}
+for i = 1, 10 do rows[i] = 42 end
+local entry = rows[1]
+print(entry)
+]], {}, { entry = '42 | nil~' })
+
+check([[
+---@param row integer
+local function consume(row) end
+local rows = {}
+for i = 1, 10 do rows[i] = 'wrong' end
+local item = rows[1]
+consume(item)
+if clear then rows[1] = nil end
+local cleared = rows[1]
+print(cleared.name)
+]], { 'type-param-mismatch/item', 'type-need-check-nil/cleared' })
+
 TEST_FRAME([[
 ---@class Unit
 local Unit = {}

@@ -65,7 +65,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@return LuaParser.Ast
 local function parse(text, options, termOnly, destination)
     local version = options?.version or 'Lua 5.5'
-    local minor = tonumber(version:match('^Lua 5%.(%d+)$')) or 4
+    local minor = math.tointeger(version:match('^Lua 5%.(%d+)$')) or 4
     local gotoKeyword = minor >= 2
     ---@param token? string
     ---@return boolean?

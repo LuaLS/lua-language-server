@@ -2,8 +2,8 @@ local constructor = require 'vm.constructor-check'
 local fieldOverload = require 'vm.class-overload'
 
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, classBindings?: table<string, VM.ValuePack> }
----@alias VM.RecordField { name: string|number, value: VM.Value?, optional?: true, sources?: VM.Declarations, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
----@alias VM.IndexField { key: VM.Value?, value: VM.Value?, sources?: VM.Declarations }
+---@alias VM.RecordField { name: string|number, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
+---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, ambiguous?: true, sources?: VM.Declarations }
 
 ---@class VM.Type
 ---@field type string
@@ -825,7 +825,6 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
             end
             local expected = targetField.value
             if receiver and ls.vm.isFunctionSignature(expected) then
-                ---@cast expected VM.Signature|VM.OverloadSet
                 expected = fieldOverload.forReceiver(expected, receiver)
             end
             if targetField.optional then
@@ -1117,7 +1116,6 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             end
         end
     elseif sourceType?.callSignatures and ls.vm.isFunctionSignature(target) then
-        ---@cast target VM.Signature|VM.OverloadSet
         return ls.vm.signatureCanCast(sourceType.callSignatures, target, strict, seen, depth)
     end
     if (targetIndexer or targetType?.indexers) and targetType and ls.vm.hasNeverFallback(targetType) then
@@ -1248,7 +1246,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         end
         return nil
     end
-    if targetClasses then
+    if targetType and targetClasses then
         local from = basicKind(source, sourceType)
         if from == 'any' or from == 'unknown' or from == 'never' then
             return true
@@ -1357,7 +1355,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         return compareRecordFields(source, sourceFields, target, targetFields, strict, false, false, seen, depth)
     end
     local from, to = basicKind(source, sourceType), basicKind(target, targetType)
-    if targetArray then
+    if targetType and targetArray then
         if from == 'any' or from == 'never' then
             return true
         end
@@ -1443,8 +1441,6 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
     end
     if from == 'function' and to == 'function' then
         if ls.vm.isFunctionSignature(source) and ls.vm.isFunctionSignature(target) then
-            ---@cast source VM.Signature|VM.OverloadSet
-            ---@cast target VM.Signature|VM.OverloadSet
             return ls.vm.signatureCanCast(source, target, strict, seen, depth)
         end
         return true

@@ -51,7 +51,7 @@ local function compare()
                 assert(graph.fieldWritesByNode[entry.write.target] == entry.write)
                 for write in pairs(entry.coveredBy or {}) do
                     assert(graph.fieldWritesByNode[write.target] == write)
-                    assert(other.coveredBy[expected.fieldWritesByNode[write.target]])
+                    assert(other.coveredBy?[expected.fieldWritesByNode[write.target]])
                 end
             end
         end

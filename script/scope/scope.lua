@@ -547,7 +547,6 @@ function M:isIgnored(uri)
     if root?.kind == 'builtin' then
         local workspace = self.roots[1]
         if workspace?.kind == 'workspace' then
-            ---@cast workspace Scope.Root
             if ls.uri.relativePath(uri, workspace.uri) then
                 root = workspace
             end

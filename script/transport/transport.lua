@@ -118,7 +118,6 @@ function M:next()
         if not data then
             return nil, nil
         end
-        ---@cast data -?
         if ls.args.TRACE_RPC then
             log.info('RPC <<<', ls.inspect(data))
         end

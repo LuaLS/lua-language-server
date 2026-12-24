@@ -53,6 +53,7 @@ local indexGuard = require 'vm.index-guard'
 ---    comparisons: VM.FlowComparisons,
 ---    types: VM.FlowTypes,
 ---    linkedWrites?: table<integer, VM.FlowLinkedWrite|false>,
+---    pendingConditions?: VM.LinkedCondition[],
 ---    links?: VM.FlowLinks,
 ---    tags?: table<integer, VM.FlowTags>,
 ---    mayRepeat?: true,
@@ -556,6 +557,54 @@ local function shortCircuit(operator)
     end
 end
 
+---@param build VM.FlowBuild
+---@param point VM.FlowPoint
+---@param flag integer
+---@param node? integer
+---@param target? VM.FlowPoint
+---@param expected boolean
+---@param depth integer
+---@return VM.FlowPoint?
+local function conditionTarget(build, point, flag, node, target, expected, depth)
+    if not target or depth > 32 then return target end
+    local ast, graph = build.ast, build.graph
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    local kind, operator = ast.kind[node], ast.data[node]
+    local left = ast.first[node]
+    if kind == 'unary' and (operator == 'not' or operator == '!') then
+        return conditionTarget(build, point, flag, left, target, not expected, depth + 1)
+    end
+    local fact = expected and (truthy | openRead) or falsy
+    if kind == 'binary' then
+        local right = ast.next[left]
+        local logical = shortCircuit(operator)
+        if logical then
+            if expected ~= (logical == 'and') then return target end
+            target = conditionTarget(build, point, flag, right, target, expected, depth + 1)
+            return conditionTarget(build, point, flag, left, target, expected, depth + 1)
+        end
+        if operator ~= '==' and operator ~= '~=' and operator ~= '!=' then return target end
+        while ast.kind[left] == 'paren' do left = ast.first[left] end
+        while ast.kind[right] == 'paren' do right = ast.first[right] end
+        if ast.kind[left] == 'nil' then
+            node = right
+        elseif ast.kind[right] == 'nil' then
+            node = left
+        else
+            return target
+        end
+        fact = expected == (operator == '==') and nilBit or nonNil
+    elseif depth == 0 then
+        return target
+    end
+    local subject = ast.kind[node] == 'read' and graph.definitions[node]
+    if not subject or graph.localOwners[subject] ~= graph.localOwners[flag]
+    or graph.capturedWrites[subject] or graph.castTargets[subject] then
+        return target
+    end
+    return linkedFlow.condition(build, point, flag, target, subject, fact)
+end
+
 ---@type fun(build: VM.FlowBuild, point: VM.FlowPoint, condition?: integer, onTrue?: VM.FlowPoint, onFalse?: VM.FlowPoint, checkFacts?: boolean)
 local branch
 ---@type fun(build: VM.FlowBuild, point: VM.FlowPoint, node?: integer): VM.FlowPoint
@@ -899,8 +948,17 @@ function branch(build, point, condition, onTrue, onFalse, checkFacts)
     if subject then
         if type(subject) == 'table' and onTrue ~= onFalse then
             recordFieldTest(build, condition)
-        elseif type(subject) == 'number' and onTrue ~= onFalse and build.graph.reassignedLocals[subject] then
-            point.truthTest = condition
+        elseif type(subject) == 'number' and onTrue ~= onFalse and not build.unreachable then
+            local graph = build.graph
+            if graph.reassignedLocals[subject] then point.truthTest = condition end
+            local initial = graph.declaredInitializers[subject]
+            local initialKind = ast.kind[initial]
+            if  (initialKind == 'binary' or initialKind == 'unary' or initialKind == 'paren')
+            and graph.localOwners[subject] == graph.readOwners[condition]
+            and not graph.capturedWrites[subject] and not graph.castTargets[subject] then
+                onTrue  = conditionTarget(build, point, subject, initial, onTrue, true, 0)
+                onFalse = conditionTarget(build, point, subject, initial, onFalse, false, 0)
+            end
         end
         connect(point, onTrue, subject, truthy | openRead, nil, checkFacts)
         connect(point, onFalse, subject, falsy, nil, checkFacts)
@@ -1601,6 +1659,7 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
     local invalidReturnFacts = {}
     for _, point in ipairs(reached) do
         for order, read in ls.vm.nextFlowRead, point, 0 do
+            if not read then break end
             local assigned = build.writtenKeys and (ast.kind[read] == 'field' or ast.kind[read] == 'method')
                 and build.writtenKeys[fieldKey(ast, ast.first[read])]
             local readers = build.readers and ls.vm.fieldReaders(build, read)
@@ -1644,6 +1703,9 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                 local origin = ls.vm.packPosition(graph, subject)
                 if origin and not graph.reassignedLocals[subject]
                 and not graph.capturedWrites[subject] and not castOverridden[subject] then
+                    ---@param related VM.FlowValueSubject
+                    ---@return VM.PackCondition?
+                    ---@return integer?
                     local function condition(related)
                         if type(related) ~= 'number' or related == subject
                         or graph.reassignedLocals[related] or graph.capturedWrites[related]
@@ -1658,11 +1720,11 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                         return facts[index], index
                     end
                     for related, relatedFact in pairs(point.facts or {}) do
-                        if relatedFact & all ~= all and type(related) == 'number' then
+                        if relatedFact & all ~= all and type(related) ~= 'table' then
                             local item, index = condition(related)
                             if item then
                                 if item.fact and item.fact ~= relatedFact then
-                                    flowRead.returnFacts[index] = nil
+                                    assert(flowRead.returnFacts)[index] = nil
                                     invalidReturnFacts[read] = invalidReturnFacts[read] or {}
                                     invalidReturnFacts[read][related] = true
                                 else
@@ -2174,7 +2236,7 @@ local function recordCreationFacts(build, reached, predecessors, comparisonInput
                 local closure = assert(event.node)
                 local captured = creationFacts[closure]
                 local needed = castCaptures?[closure]
-                local facts = point.facts or {}
+                local facts = point.facts
                 local restrictions = comparisonInputs[point] or {}
                 ---@param subject integer
                 ---@param fact? integer
@@ -2202,7 +2264,7 @@ local function recordCreationFacts(build, reached, predecessors, comparisonInput
                         end
                     end
                     for declaration, fact in pairs(captured.truth) do
-                        captured.truth[declaration] = mergeFacts(fact, captureTruth(declaration, facts[declaration]))
+                        captured.truth[declaration] = mergeFacts(fact, captureTruth(declaration, facts?[declaration]))
                     end
                     for declaration, calls in pairs(captured.calls) do
                         if graph.castTargets[declaration] and not canCaptureCast(needed, point, declaration) then
@@ -2232,9 +2294,11 @@ local function recordCreationFacts(build, reached, predecessors, comparisonInput
                             end
                         end
                     end
-                    for subject, fact in pairs(facts) do
-                        if type(subject) == 'number' then
-                            captured.truth[subject] = captureTruth(subject, fact)
+                    if facts then
+                        for subject, fact in pairs(facts) do
+                            if type(subject) == 'number' then
+                                captured.truth[subject] = captureTruth(subject, fact)
+                            end
                         end
                     end
                     for subject, restriction in pairs(restrictions) do
@@ -2392,6 +2456,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         return
     end
     resolveJumps(jumps)
+    if build.pendingConditions then linkedFlow.validate(build.pendingConditions, entry) end
     if build.hasIsolatedWrites then
         ls.vm.restrictUnescapedFieldWrites(build, entry, owner, proofs)
     end
@@ -2668,11 +2733,9 @@ end
 ---@return boolean
 local function noReturnSignature(vm, value, proofs, depth)
     if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         return noReturnFunction(vm, value, proofs, depth)
     end
     if ls.vm.isOverloadSet(value) then
-        ---@cast value VM.OverloadSet
         for _, signature in ipairs(value.signatures) do
             if not noReturnFunction(vm, signature, proofs, depth) then
                 return false

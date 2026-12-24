@@ -36,6 +36,7 @@ local native = require 'luals.native'
 ---@field preferredGlobals table<string, VM.GlobalPreference|false>
 ---@field classWriteSources? table<Uri, table<Uri, true>>
 ---@field sharedFieldValues table<string, VM.SharedFieldCache>
+---@field recentFieldPlans? VM.SharedFieldPlanEntry[]
 ---@field externalFieldPlans table<string, VM.ExternalFieldPlan>
 local M = Class 'VM'
 
@@ -143,6 +144,7 @@ local function clearValues(vm)
     vm.classTables = nil
     vm.receiverHints = nil
     vm.sharedFieldValues = {}
+    vm.recentFieldPlans = nil
     vm.externalFieldPlans = {}
     vm.values = {}
 end
@@ -280,6 +282,7 @@ function M:flushPublications()
         self.classWriteSources = nil
         self.latestGlobalWrites = {}
         self.sharedFieldValues = {}
+        self.recentFieldPlans = nil
         self.externalFieldPlans = {}
         if self.meta or self.metaAliases then registry.invalidate(self) end
         if publishing and self.resources then

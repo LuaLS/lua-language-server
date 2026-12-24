@@ -228,6 +228,7 @@ for _, strict in ipairs { false, true } do
     local root = createRoot(scope, 'workspace', scope.uri)
     local first, second = scope.uri / 'lib/config.lua', scope.uri / 'config.lua'
     root.uriSet[second], root.uriSet[first] = true, true
+    scope.config:setClient('Lua.runtime.path', { '?.lua', '?/init.lua' })
     scope.config:set(scope.uri, 'Lua.runtime.pathStrict', strict)
     scope.config:set(scope.uri, 'Lua.runtime.path', { 'lib/?.lua', '?.lua' })
     for _, current in ipairs { 'main.lua', 'lib/main.lua', 'main.lua' } do

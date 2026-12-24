@@ -162,6 +162,14 @@ end
 
 ---@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, injectedOwner?: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type, group?: integer }
 
+---@param value? VM.Value
+---@return integer|false
+local function indexNode(value)
+    if value == false then return false end
+    assert(math.type(value) == 'integer')
+    return value
+end
+
 ---@async
 ---@param vm VM
 ---@param target VM.ClassFieldTarget
@@ -206,8 +214,8 @@ local function declaredIndex(vm, target, key)
         return nil, false, nil, exact, fields, optionalFields
     end
     if found then
-        assert(type(field) == 'number' or field == false)
-        return field, true, field and optionalFields[field], exact, fields, optionalFields, selected
+        local node = indexNode(field)
+        return node, true, node and optionalFields[node], exact, fields, optionalFields, selected
     end
     return nil, true, nil, nil, fields, optionalFields
 end
@@ -1167,8 +1175,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                 if target.shape then
                     value, resolved = field, true
                 else
-                    assert(type(field) == 'number' or field == false)
-                    value, resolved = ls.vm.evaluateType(vm, declaration.uri, field, nil, target.bindings)
+                    value, resolved = ls.vm.evaluateType(vm, declaration.uri, indexNode(field), nil, target.bindings)
                 end
                 if onOptional then
                     onOptional(optional == true)
@@ -1225,8 +1232,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         if owner.target.shape then
             value, resolved = field, true
         else
-            assert(type(field) == 'number' or field == false)
-            value, resolved = ls.vm.evaluateType(vm, owner.target.declaration.uri, field, nil, owner.target.bindings)
+            value, resolved = ls.vm.evaluateType(vm, owner.target.declaration.uri, indexNode(field), nil, owner.target.bindings)
         end
         if onOptional then
             onOptional(owner.optional == true)
@@ -1373,7 +1379,8 @@ local function record(vm, classes, name, arguments, aliasVisits, source, both, p
             local uri = assert(signature.uri)
             local ast = assert(vm.files[uri])
             local target = assert(signature.completionWrite)
-            local sources = { [uri] = { ast.next[ast.first[target]] } }
+            ---@type VM.Declarations
+            local sources = { [uri] = { assert(ast.next[ast.first[target]]) } }
             return { name = name, value = signature, sources = sources }, 'found'
         end
     end

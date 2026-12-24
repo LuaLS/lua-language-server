@@ -416,7 +416,7 @@ function M:get(uri, key)
     local rank = 0
     local layers
     local function apply(value, dir, rule)
-        rank = rank + 1
+        rank = dir and rank + 1 or 0
         if value == nil then
             return
         end
@@ -450,11 +450,6 @@ function M:get(uri, key)
             result = value
         end
     end
-    if self.overrides[key] ~= nil then
-        apply(self.overrides[key])
-    else
-        apply(self.clientMap[key])
-    end
     for _, dir in ipairs(dirs) do
         apply(self.configMap[dir][key], dir)
     end
@@ -465,6 +460,13 @@ function M:get(uri, key)
                 apply(rule.pack[key], dir, rule.target)
             end
         end
+    end
+    if result == nil then
+        local fallback = self.overrides[key]
+        if fallback == nil then
+            fallback = self.clientMap[key]
+        end
+        apply(fallback)
     end
     if result == nil then
         result = unit?.default

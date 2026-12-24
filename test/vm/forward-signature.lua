@@ -142,7 +142,9 @@ lt.assertEquals(ls.vm.viewValue((evaluate(inherited .. "return make('ok')"))), '
 ---@async
 local function constrainedType()
     local factory = signature(inherited .. 'return make')
-    local constraint = ls.vm.evaluateType(vm, factory.uri, factory.generics.V)
+    local node = factory.generics.V
+    assert(type(node) == 'number')
+    local constraint = ls.vm.evaluateType(vm, assert(factory.uri), node)
     return ls.vm.viewValue(constraint)
 end
 lt.assertEquals(constrainedType(), 'string')

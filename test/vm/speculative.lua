@@ -56,6 +56,44 @@ local f
 return f()
 ]], 'integer')
 
+local filled = [[
+local rows = {}
+for i = 1, 10000 do
+    rows[i] = 42
+end
+]]
+check(filled .. 'return rows[9000]', '42 | nil~')
+check(filled .. '---@type integer\nlocal key\nreturn rows[key]', '42 | nil~')
+check(filled .. 'local value = rows[3]\nif value == nil then return value end', 'nil')
+check(filled .. 'local value = rows[3]\nif not value then return end\nreturn value', '42')
+check(filled .. 'if clear then rows[3] = nil end\nreturn rows[3]', '42 | nil')
+check(filled .. 'rows[3] = nil\nreturn rows[3]', '42 | nil')
+check('local rows = {}\nrows[3] = 42\nrows[3] = nil\nreturn rows[3]', 'nil')
+check('local rows = {}\nif flag then rows[1] = 42 end\nreturn rows[1]', '42 | nil~')
+check('local rows = {}\nrows[1] = 42\nreturn rows[1]', '42')
+check('local rows = {}\nreturn rows[1]', 'nil')
+check('local rows = { nil }\nif flag then rows[1] = 42 end\nreturn rows[1]', '42 | nil')
+check([[
+---@type integer
+local key
+local rows = { 42 }
+for i = 1, 10 do rows[i] = 42 end
+return rows[key]
+]], '42')
+check([[
+---@type integer
+local key
+local rows = {}
+if flag then rows[1] = 42 end
+return rows[key]
+]], '42 | nil~')
+check('---@type integer\nlocal i\nlocal rows = {}\nrows[i] = 42\nreturn rows[i]', '42')
+check('---@type integer[]\nlocal rows\nreturn rows[1]', 'integer')
+check('---@type integer?[]\nlocal rows\nreturn rows[1]', 'integer | nil')
+for _, key in ipairs { '0', '-1', '1.5', '"name"' } do
+    check('local t = {}\nif flag then t[' .. key .. '] = 42 end\nreturn t[' .. key .. ']', '42 | nil')
+end
+
 local large = ls.vm.createUnion()
 large:add(maybeNil)
 for i = 1, 64 do large:add(ls.vm.speculate(i)) end

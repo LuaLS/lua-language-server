@@ -845,7 +845,7 @@ do
         file:setClientText(prefix .. 'A', file.clientVersion + 1)
     end), nil)
     lt.assertEquals(query(function ()
-        local version = file.clientVersion
+        local version = assert(file.clientVersion)
         file:removeByClient()
         file:setClientText(prefix, version)
     end), nil)

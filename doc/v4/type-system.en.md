@@ -512,6 +512,28 @@ end
 
 `first` is a `string`. The first call may empty the queue, so `nextItem` is a `string?`. A call between the check and the read can also change the queue. A positive length alone does not guarantee an item at position 2. For `T?[]`, even the first item can be `nil`.
 
+### Test for a fixed class
+
+A test with one argument can name the class directly in `Is<T, C>`. It can also test for several classes. Suppose your existing `isActor` function returns true only for heroes and pets.
+
+```lua
+---@generic T
+---@param value T
+---@return Is<T, Hero | Pet>
+function isActor(value) end
+
+---@param value Hero | Pet | Item
+local function update(value)
+    if isActor(value) then
+        -- value is Hero | Pet
+    else
+        -- value is Item
+    end
+end
+```
+
+To read a field that only heroes have, use a second test with `Is<T, Hero>`. For a method, put the generic parameter on `self`. Use this signature only if a false result rules out every class in the test.
+
 ### Type tests by class name or tag
 
 Use `Is<T, C>` when a function tests whether an object belongs to a class. Suppose `Hero` and `Pet` both extend `Unit`. Add this signature to your existing test function. The backticks let LuaLS read a string as a type name.

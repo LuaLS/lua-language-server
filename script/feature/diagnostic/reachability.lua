@@ -39,8 +39,8 @@ local function excludesReturn(param, graph, signature, call)
     if signature.noReturn then
         return true
     end
-    local narrow = signature.narrowArguments
-    if not narrow or not signature.uri then
+    local narrow, uri = signature.narrowArguments, signature.uri
+    if not narrow or not uri then
         return false
     end
     local vm, ast = param.scope.vm, param.ast
@@ -60,7 +60,7 @@ local function excludesReturn(param, graph, signature, call)
                 end
             end
             for _, typeNode in ipairs(assertion.types or {}) do
-                local target, resolved = ls.vm.evaluateType(vm, signature.uri, typeNode)
+                local target, resolved = ls.vm.evaluateType(vm, uri, typeNode)
                 if resolved then
                     local common, known = ls.vm.intersectTypes(value, target)
                     if known and ls.vm.asType(common)?.type == 'never' then

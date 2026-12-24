@@ -1,5 +1,49 @@
 # 诊断实践纪要
 
+## 局部条件变量的关联收窄（2026-12-24）
+
+DM44 客户端 CLI 同口径检查 1,168 个文件，警告由 82 条降至 80 条，仅移除符文提示的两条判空误报。另有一条元编程耗时提示。单次基线和最终扫描分别耗时 66.66 秒、67.18 秒，进程峰值工作集分别为 348 MiB、350 MiB。详见[局部条件变量与判空](../skills/luals-server-dev/references/facts/narrowing.md#局部条件变量与判空2026-12-24)。
+
+## 同一方法重复访问缓存（2026-12-24）
+
+DM44 客户端 CLI 复扫 1,168 个文件，警告从 85 条降到 82 条，仅去掉两处幻翼缓存和一处装备解封缓存的判空误报。证据与取反条件的对照见[实例缓存](../skills/luals-server-dev/references/facts/eval-context.md#同一方法先读后写实例缓存)。
+
+## 共享全局表和前向类声明（2026-12-24）
+
+同一份 876 个文件的客户端快照在多个文件间反复访问全局表，重复收集、排序写入来源。单独复用写入计划后，工作区诊断从 212.516 秒降到 56.005 秒，1,379 条诊断的完整明细一致。接入前向类声明和数字类型名修复后，在未修改的原工程上复测为 56.356 秒。上述时间不含加载，快照夹具和编辑器使用的诊断范围不同。见[共享环境计划](../skills/luals-server-dev/references/facts/eval-context.md#多文件交替访问共享表2026-12-24)。
+
+## utility 的循环数组读取（2026-12-24）
+
+在 `test/tamper-checker.lua` 第 72 行，循环按下标写入的元素原先与普通空值合并。改为仅对缺少确定写入的下标补入推测空值后，临时副本将读取结果交给局部变量，悬浮显示 `{} | nil~`。明确写入的空值仍参与检查。详见[未注解数组的推测空值](../skills/luals-server-dev/references/facts/type-check.md#未注解数组的推测空值2026-12-24)。
+
+未改 utility 源码或配置。CLI 检查 74 个文件，Information 及以上诊断从 1 条降到 0 条。Insiders 完成 utility 的 87 份诊断和 LuaLS 的 570 份诊断后，两个问题面板均无 Information 及以上诊断。全量测试通过。
+
+## utility 的回调表接收者（2026-12-24）
+
+utility 的 74 个文件在修复前连续四次报告相同的两处警告。回调表中的 getter 把隐式接收者当成函数表，给实例字段赋字符串时触发 `type-assign-mismatch`。修复后原工程 `test/class.lua` 第 827、830 行的接收者均显示为 J12。剩余一条是 `test/tamper-checker.lua` 第 72 行的 `type-need-check-nil`。即使去掉中间的函数调用，数值循环写入后读取固定下标仍会得到可空类型。
+
+[回调表方法的接收者](../skills/luals-server-dev/references/facts/annotations.md#回调表方法的接收者2026-12-24)覆盖点号、冒号、泛型工厂和跨文件修改。全量测试通过。使用相同宿主和相同输入串行检查 LuaLS 的 540 个文件，两个版本均无诊断，单次耗时分别为 56.58 秒和 53.51 秒。
+
+## 移除签名强转后的自检（2026-12-24）
+
+Insiders 和独立 CLI 开始时各有 153 条警告，包括参数类型 76 条、空值检查 35 条、缺失字段 27 条、返回类型 6 条、异步调用和回调 5 条、赋值类型 3 条、字段注入 1 条。
+
+跨文件读取全局表成员时遗漏了赋值目标上的类声明。例如 `script/cli/project.lua` 中的 `ls.args.NUM_THREADS` 原先只得到 `nil`，修复后在 Insiders 会话中悬浮得到 `integer | nil`。见[共享全局表成员上的类声明](../skills/luals-server-dev/references/facts/classes.md#共享全局表成员上的类声明2026-12-24)。
+
+其余改动包括补齐异步调用链和测试夹具、使用类型守卫区分签名与重载集合、在使用可选字段前校验取值。保留严格配置，未新增强转或诊断抑制。全量测试通过，Insiders 完成 570 份诊断后问题面板清零，独立 CLI 检查 540 个文件，Information 及以上为 0 条。
+
+## LuaLS 自身的严格检查
+
+仅在[服务端工作区配置](../../.luarc.json)启用严格类检查，关闭数字到整数的隐式转换以及联合类型和空值的宽松检查。`strict` 组检查整个工作区，移除 `close-non-object` 的单项豁免。其他项目的默认设置不变。
+
+Insiders 完成 569 份工作区诊断后，警告从 0 条增至 21 条。按诊断代码分为参数 12 条、赋值 8 条、返回值 1 条。按原因分为整数类型 12 条、普通表赋给具名类 9 条。CLI 查询同一会话得到相同的分类计数。
+
+在创建导出表和补全计划时绑定已有类型。版本号、转义字节、排序占位值和容量使用整数，补全解析线程回包类型，闭包没有流分析记录时跳过遍历。Insiders 复查 21 → 0。磁盘冷启动另发现悬浮测试重复查表后得到可空字符串，改为复用已断言的译文，复查 539 个文件无警告。没有调整检查规则或抑制诊断。见[严格检查实测](../skills/luals-server-dev/references/facts/type-check.md#自举项目的严格检查)。
+
+### 单独检查无法推断的类型
+
+`cannot-infer-type` 检查未能推断出类型的参数和局部变量。它单独属于旧分组 `strong`，默认关闭。排查推断覆盖情况时可临时把 `diagnostics.neededFileStatus` 中的 `cannot-infer-type` 设为 `Any`。此次单独开启增加 6,269 条警告，撤回后原有 21 条的位置、代码和消息均不变。
+
 ## 表身份与无关写入
 
 ZL1 客户端和云端的 `y3/tools/class.lua` 在第 546、807、818 行把 `M.getConfig` 显示成 `any`。修复后两边各 10 个调用点均显示返回 `Class.Config`，第 818 行接收变量和第 820 行读取也一致。通过别名明确覆盖同一方法时仍读取新值。
@@ -23,10 +67,18 @@ ZL1 客户端和云端的 `y3/tools/class.lua` 在第 546、807、818 行把 `M.
 | 云端 `util/timer.lua:302` | 已移除跨调用共享的临时数组，直接使用原队列。 |
 | 客户端 `object/scene_object/ui_prefab.lua:41` | 访问器找不到 ID 时返回输入的键。给 `M.comp_id` 声明字符串映射后，Insiders 复查客户端 99 → 98，只消除这一条，云端仍为 0。 |
 | 客户端 `develop/helper/attr.lua:121` | 五个字符串均为 `UnitAttrType` 的键。原先只有在副本中声明枚举数组才能消除警告。迭代保留字面量后，原文件中循环变量与回调均得到五项联合，参数警告消失。 |
-| 客户端 `develop/watcher.lua:11` | 模块名推断为三个计时器名的联合，新增一条访问私有字段 `all_timers` 的警告。两项相抵后客户端仍为 98 条，云端为 0 条。仅在副本中改用各模块公开的 `pairs()` 后，98 → 97，只有该条消失。 |
-| 客户端 `develop/watcher.lua:117` | `makeReport` 直接返回空表，注解要求四个必填字段。 |
-| 客户端 `game/py_event_subscribe.lua:222` | 引用创建时缺少必填的 `trg_id`，调用方在第 290 行才写入。 |
-| 客户端 `game/lobby/client.lua:261` | 请求保存到 pending，取消时通过 pending 取出并写入 `cancelled`，初始表中无此字段。 |
+| 客户端 `develop/watcher.lua:11` | 模块名推断为三个计时器名的联合，新增一条访问私有字段 `all_timers` 的警告。公开的 `pairs()` 会排序并复制到数组，调试计数不需要这些开销。保留原遍历，说明原因并仅抑制该行 `invisible`。全量确认客户端 98 → 97，云端仍为 0。 |
+| 客户端 `develop/watcher.lua:118` | `makeReport` 直接返回空表，界面调用的是 `count()`。移除尚未实现的返回值声明后，定义与调用处均显示空表。客户端 97 → 96。 |
+| 客户端 `game/py_event_subscribe.lua:222` | 引用创建时还没有 `trg_id`。为保留参数转换与分配 ID 的原顺序，字段标为可选，最后一个引用注销时断言 ID 存在。回收处悬浮为 `integer`。客户端 96 → 95。 |
+| 客户端 `game/lobby/client.lua:146、261` | 请求保存到 pending，取消时通过 pending 取出并写入 `cancelled`。仅在 247 个文件的副本中给初始表增加 `cancelled` 的假值，96 → 94，只有这两条消失。 |
+
+### 连接请求的取消标记
+
+保留 ZL1 项目原文，Insiders 两个工作区合计 95 → 93 条警告。仅客户端 `game/lobby/client.lua` 第 146、261 行的 `type-undefined-field` 消失。唯一调用的形参和捕获的请求读取 `cancelled` 均显示 `any`，`done` 仍显示 `false`，取消时的写入显示 `true`。见[外部容器实测](../skills/luals-server-dev/references/facts/type-check.md#存入外部容器的局部表)。
+
+### 回调读取同次请求的上下文
+
+ZL1 客户端和云端的 Insiders 全量诊断合计 87 → 85 条警告。客户端 `game/game.lua:628` 的 `context.__time` 从 `nil` 变为 `any`，不再报告未定义字段。`object/runtime_object/player.lua:808` 的随机池结果通过同样的回调参数传递，不再误报将 `nil` 传给 `py.Dict`。没有新增诊断，也没有修改这两个调用点。见[同次调用的空表实测](../skills/luals-server-dev/references/facts/type-check.md#回调捕获同次调用的空表)。
 
 ## 自举项目的表与调用契约
 

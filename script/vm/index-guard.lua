@@ -20,25 +20,30 @@ end
 ---@param uri Uri
 ---@param signature VM.Signature
 ---@param argument? VM.Value
----@param label string
+---@param label? string
 ---@return table<string, VM.ValuePack?>?
 ---@return string? root
 local function bindArguments(vm, uri, signature, argument, label)
     local subject = signature.receiver or signature.parameters[1]
-    local count = signature.receiver and 1 or 2
-    local selector = signature.parameters[count]
-    if #signature.parameters ~= count or not subject?.generic or subject.variadic or subject.optional
-    or not selector or selector.variadic or selector.optional or selector.type == subject.type then
+    local count = label and 2 or 1
+    if #signature.parameters ~= count - (signature.receiver and 1 or 0)
+    or not subject?.generic or subject.variadic or subject.optional then
         return nil
     end
-    local byName = selector.typeNameExpression
-    if not byName and (not selector.generic or signature.generics[selector.type] == true) then return nil end
-
+    local selector = label and signature.parameters[#signature.parameters]
+    if selector then
+        if selector.variadic or selector.optional or selector.type == subject.type then return nil end
+        if not selector.typeNameExpression and (not selector.generic or signature.generics[selector.type] == true) then
+            return nil
+        end
+    end
     local inference = New 'VM.SignatureInference' (vm, signature)
-    local bindings = inference:inferTypeArguments({ argument, label, n = 2 }, {})
+    local bindings = inference:inferTypeArguments({ argument, label, n = count }, {})
     if not bindings then return nil end
     local bound = inference.constraints[subject.type]
     if bound and ls.vm.isSubtype(argument, bound[1]) ~= true then return nil end
+    if not selector then return bindings, subject.type end
+    local byName = selector.typeNameExpression
     if byName then
         local ast = vm.files[uri]
         if not ast or ast.kind[byName] ~= 'cat-name' then return nil end
@@ -69,11 +74,12 @@ local function indexMap(vm, uri, callUri, node, root, bindings)
         local alias, ready = ls.vm.evaluateType(vm, uri, node, nil, bindings, callUri)
         if not ready then return nil end
         local typed = ls.vm.asType(alias)
-        local declarations = typed?.aliases
-        if not declarations or #declarations ~= 1 or not typed.arguments then return nil end
+        if not typed then return nil end
+        local declarations, arguments = typed.aliases, typed.arguments
+        if not declarations or #declarations ~= 1 or not arguments then return nil end
         local declaration = declarations[1]
         local names = generic.genericAliasParameters(vm, declaration)
-        if not names or #names ~= typed.arguments.n then return nil end
+        if not names or #names ~= arguments.n then return nil end
         uri = declaration.uri
         ast = vm.files[uri]
         if not ast then return nil end
@@ -83,7 +89,7 @@ local function indexMap(vm, uri, callUri, node, root, bindings)
         root = names[1]
         bindings = {}
         for i, name in ipairs(names) do
-            bindings[name] = { typed.arguments[i], n = 1 }
+            bindings[name] = { arguments[i], n = 1 }
         end
     end
     if not ast or ast.kind[node] ~= 'cat-index' then return nil end
@@ -107,13 +113,25 @@ local function indexMap(vm, uri, callUri, node, root, bindings)
     return nil
 end
 
---- 用固定标签实例化布尔索引表，从判断结果反查第一个实参的类型。
+---@param key? VM.Value
+---@return boolean
+local function isClassTarget(key)
+    local members = ls.vm.asUnion(key)
+    if not members then return ls.vm.asType(key)?.classes ~= nil end
+    if members.n > 64 then return false end
+    for _, member in members:each() do
+        if not ls.vm.asType(member)?.classes then return false end
+    end
+    return members.n > 0
+end
+
+--- 用被检验对象和可选标签实例化布尔索引表，从判断结果反查对象的类型。
 ---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param signature VM.Signature
 ---@param argument? VM.Value
----@param label string
+---@param label? string
 ---@param result boolean
 ---@return VM.Value? constraint
 ---@return boolean matched
@@ -135,7 +153,7 @@ function M.constraint(vm, uri, signature, argument, label, result)
     local hasTrue, hasFalse = false, false
     for _, entry in ipairs(map.indexers) do
         if entry.value == true then
-            if not ls.vm.asType(entry.key)?.classes then return nil, false end
+            if not isClassTarget(entry.key) then return nil, false end
             hasTrue = true
         elseif entry.value == false then
             hasFalse = true

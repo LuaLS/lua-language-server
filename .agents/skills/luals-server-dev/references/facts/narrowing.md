@@ -3,6 +3,12 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 单参数泛型守卫与类联合（2026-12-24）
+
+- 证据：`test/vm/type-guard.lua`。只有一个泛型实参或方法接收者时，单类判断在分支中区分 Knight 和 Pet。目标为 Hero 与 Pet 的联合时，输入 Knight、Pet 与 nil 的联合在成功分支保留两个具体类，失败分支仅保留 nil。注解索引键中含有联合别名时，先展开键再查询。可空的 Hero 与 Pet 别名用于英雄判断时，返回值可展开为 `true | false`。
+- 反例：泛型约束不满足、实参多余、真假比较使用字符串或成功键混入普通字符串类型时不收窄。函数签名和重载集合都能通过 `isFunctionSignature`，只有前者可直接读取单个签名的返回槽。见 `test/vm/type-compatibility.lua`。
+- 代码：`script/vm/index-guard.lua` 复用签名参数绑定与覆盖检查，`script/vm/semantic.lua` 在布尔条件下应用签名。直接判断签名和重载集合后可移除 81 处手工断言。
+
 ## 标签和类名共用判断签名（2026-12-23）
 
 - 证据：[隔离实验和最小签名](../../../../docs/v4-guard-20261219.md#标签和类名共用判断签名2026-12-23)。在 `aa90485d7` 上，带标签的方法和带类名的函数都保留原联合。隔离原型中两者均能把 Knight 和 Pet 的联合分成两支，开放基类在失败时保留原类型。
@@ -54,6 +60,13 @@
 - 证据：`test/vm/type-guard.lua` 用自定义字面量重载验证提前返回后只剩数字，`test/vm/type-compatibility.lua` 覆盖父类替换、撤回和恢复。utility 的 `big-number-y3.lua` 第 129、132、133、135 行在 Insiders 依次为 `BigNumberY3`、`number | string`、`string`、`number`。
 - 反例：两个类都未指定基础类型时，utility 的 `fs-utility.lua` 第 540 行会得到 `never`。按本地 bee.lua 绑定在 `meta/filesystem.lua` 为 `fs.path` 声明 `userdata` 后，第 536 行为 `fsu.dummyfs`，第 540 行为 `fs.path`。
 - 代码：`script/vm/class-identity.lua` 在继承链查找结束后取默认值，`script/vm/semantic.lua` 对基础类型的守卫按严格子类型求交。
+
+## 共享全局表的嵌套写入冲突（2026-12-24）
+
+- 证据：`test/vm/cache.lua`。两个外部文件分别写入 `Catalog.sub.id`，冲突的读点无法确定值，`Catalog.sub.fetch()` 仍返回 7。带类声明的表上，冲突的函数和数字键保留字段存在性，相邻函数返回 42，相邻数字键返回字符串。撤回和重新发布冲突来源时读点随之更新。
+- 现场：在 LuaLS 自身，`test/vm/cache.lua` 对 `ls.vm.evaluateField` 的临时替换曾令 `ls.vm.isSignature` 在其他文件中求值失败。修复后 `script/feature/async.lua`、`script/vm/class-overload.lua` 和 `script/vm/flow.lua` 的调用目标都能直接取得签名。`script/vm/signature.lua` 内的首次调用早于同文件定义时仍读到 `nil`，将定义移至首次使用之前后，三个调用点均能直接求值。
+- 性能：`test/vm/cache.lua` 的嵌套字段读取加入五组列表追加后，在同一夹具上关闭和开启按键预筛时均返回 12，字段求值次数分别为 503 和 3。读取固定字符串键时不必先求出其他固定键写入或列表追加的接收者，动态键与签名写入仍走原有匹配。
+- 边界：当前文件在读点之前的同路径写入仍优先。不能用一份局部结果声称整张表已知，也不把未解析的导航候选当作实际调用目标。
 
 ## 局部副本与互斥类型守卫（2026-12-23）
 
@@ -1510,3 +1523,10 @@
 - 在键或值表达式中当场调用、局部函数直接调用传入表的具名成员或数组项、注册后又提前显式调用时，仍保留判空检查。
 - 实测 utility 的两个构造函数恢复联合声明后，声明、回调内调用和导出三处签名一致。判空警告从两条降至零，两个声明各保留一条 `type-assumed-initialized` 提示。
 - 证据：`test/vm/narrowing.lua`、`test/feature/diagnostic-vm.lua`。
+
+## 局部条件变量与判空（2026-12-24）
+
+- 修复前，局部标记保存了其他条件或变量为空的判断。标记为真时提前返回，之后读取仍得到 `string | nil`。循环夹具在分支内两次和合流后一次报告判空。修复后返回值为 `string`，只有合流后的警告保留。非空比较仍保留布尔值 `false`。
+- 反例：仅知析取为真或合取为假、条件判断前可能重写标记或来源、循环回边重写、闭包清空来源时仍保留可空类型。进入分支后仅重写标记不撤销原事实，清空来源则重新报警。
+- DM44 副本给两份幻翼等级缓存和装备解封缓存补显式可空类型，初始化悬浮均含 `nil`，取反后的循环读取均去掉 `nil`。原工程 `UITooltipHelper.lua` 的 `isFilled` 来自 `runeConfig` 的非空比较，图标和名称两处读取都仅在该标记为真时发生。
+- 证据：`test/vm/narrowing.lua`、`test/feature/diagnostic-vm.lua`。实现见 `script/vm/flow.lua` 和 `script/vm/flow-linked.lua`。

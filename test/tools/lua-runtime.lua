@@ -75,7 +75,7 @@ do
     for _ = 1, 3 do
         local tables = {}
         for i = 1, 256 do
-            local t = table.create(0, 2 ^ (i % 7))
+            local t = table.create(0, 1 << (i % 7))
             for j = 1, 80 do
                 t['key{}' % { j }] = i + j
             end

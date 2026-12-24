@@ -400,6 +400,97 @@ function child:f(input) return input end
 ]], 'any')
 
 do
+    local registry = [[
+---@class Item
+---@field title string
+---@field handlers { [any]: fun(self: Item, value: integer): string }
+local item = {}
+]]
+    ---@async
+    local function expectSelf(code, expected)
+        local tree = publish(code)
+        local seen = 0
+        for node, kind in ipairs(tree.kind) do
+            if kind == 'read' and tree.data[node] == 'self' then
+                local value, complete = vm:evaluate(uri, node)
+                lt.assertEquals(complete, true, code)
+                lt.assertEquals(ls.vm.viewValue(value), expected, code)
+                seen = seen + 1
+            end
+        end
+        assert(seen > 0, code)
+    end
+    expectSelf(registry .. [[
+function item.handlers:name()
+    self.title = 'sentinel'
+    return function () return self.title end
+end
+]], 'Item')
+    expectSelf(registry .. 'function item.handlers.name(self) return self.title end', 'Item')
+    expectSelf(registry .. 'local map = item.handlers\nfunction map:name() return self.title end', 'Item')
+    expectInput(registry .. 'function item.handlers:name(input) print(input) end', 'integer')
+    expectInput(registry .. 'function item.handlers.name(self, input) print(input) end', 'integer')
+    expectSelf(registry .. '---@param self any\nfunction item.handlers:name() return self end', 'any')
+    expectSelf(registry .. 'function item.handlers:name() local self = 1 return self end', '1')
+    expectSelf([[
+---@class Owner
+---@field hooks { run: (fun(self: string)) | (fun(self: integer)) }
+local owner = {}
+function owner.hooks:run() return self end
+]], '{ run: function }')
+    local inherited = publish [[
+---@class Parent
+---@field run fun(self: Parent)
+local parent = {}
+---@class Child: Parent
+---@field title string
+local child = {}
+function child:run() return self.title end
+]]
+    local title
+    for node, kind in ipairs(inherited.kind) do
+        if kind == 'field' then title = node end
+    end
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate(uri, assert(title))), 'string')
+    expectSelf([[
+---@class EventSource
+---@field handlers { invoke: fun(value: integer) }
+local source = {}
+function source.handlers:invoke() return self end
+]], '{ invoke: function }')
+    expectInput([[
+---@class EventSource
+---@field handlers { invoke: fun(value: integer) }
+local source = {}
+function source.handlers:invoke(input) print(input) end
+]], 'integer')
+end
+
+do
+    local tree = publish [[
+---@type RemoteRegistry
+local remote
+function remote.handlers:run() return self end
+]]
+    local read
+    for node, kind in ipairs(tree.kind) do
+        if kind == 'read' and tree.data[node] == 'self' then read = node end
+    end
+    assert(read)
+    for _, name in ipairs { 'First', 'Second', false, 'First' } do
+        local receiver = name and 'self: ' .. name or 'input: string'
+        vm:publish('handlers.lua', parse([[
+---@class First
+---@class Second
+---@class RemoteRegistry
+---@field handlers { [any]: fun({}) }
+]] % { receiver }))
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate(uri, read)), name or '{ [any]: function }')
+    end
+    vm:publish('handlers.lua', nil)
+end
+
+do
     local factory = [[
 ---@class EventSink: userdata
 ---@field on_event fun(sender: table, event: string, data)

@@ -84,7 +84,6 @@ function M.collect(methods, target, value, optional, aliasVisits)
         if not complete then return nil end
     end
     if not ls.vm.isFunctionSignature(callable) then return nil end
-    ---@cast callable VM.Signature|VM.OverloadSet
     local depth = 0
     local parent = target.parent
     while parent do
@@ -130,10 +129,8 @@ end
 ---@return VM.Signature|VM.OverloadSet
 function M.forReceiver(value, receiver)
     if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         return bindSelf(value, receiver)
     end
-    ---@cast value VM.OverloadSet
     local signatures
     for index, signature in ipairs(value.signatures) do
         local bound = bindSelf(signature, receiver)

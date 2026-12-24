@@ -85,12 +85,10 @@ local function formatDetail(values)
                 detailSet[ls.vm.viewValue(member)] = true
             end
         elseif ls.vm.isOverloadSet(value) then
-            ---@cast value VM.OverloadSet
             for _, signature in ipairs(value.signatures) do
                 detailSet[ls.vm.viewSignatureHead(signature)] = true
             end
         elseif ls.vm.isSignature(value) then
-            ---@cast value VM.Signature
             detailSet[ls.vm.viewSignatureHead(value)] = true
         else
             detailSet[ls.vm.viewValue(value)] = true
@@ -136,11 +134,10 @@ end
 
 ---@async
 ---@param vm VM
----@param value VM.Value
----@return VM.Value
+---@param value? VM.Value
+---@return VM.Value?
 local function resolveFunction(vm, value)
     if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         if value.completionWrite then
             local resolved, complete = vm:evaluateFieldWrite(assert(value.uri), value.completionWrite)
             if complete and resolved ~= nil then return resolved end
@@ -168,7 +165,6 @@ local function resolve(scope, info, detail, documentation, markdown, uri)
     if info.contextLines and not info.definition then
         for _, value in ipairs(info.values) do
             if ls.vm.isSignature(value) then
-                ---@cast value VM.Signature
                 info.definition = context.definition(scope, value)
             elseif ls.vm.isOverloadSet(value) then
                 for _, signature in ipairs(value.signatures) do
@@ -287,7 +283,6 @@ local function getFieldCompletionMetadata(fields, vm)
         local field = fields[1]
         local signature = field.value
         if ls.vm.isSignature(signature) then
-            ---@cast signature VM.Signature
             if signature.completionWrite then
                 local sources = { [assert(signature.uri)] = { assert(signature.node) } }
                 addFieldSources(sources, field)
@@ -430,7 +425,7 @@ local function getLocalCompletionMetadata(uri, sourceStatement, values)
     local sources = {}
     addCompletionSource(sources, uri, sourceStatement)
     local seen = {}
-    ---@param value VM.Value
+    ---@param value? VM.Value
     local function collectTypeSources(value)
         if type(value) ~= 'table' or seen[value] then
             return

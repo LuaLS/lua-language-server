@@ -142,7 +142,7 @@ function M:getTimeStamp()
     local deltaClock = self.clock() - self.startClock
     local deltaSec, ms = math.modf(deltaClock)
     local sec = self.startTime + deltaSec
-    local timeStamp = os.date('%m-%d %H:%M:%S', sec) --[[@as string]]
+    local timeStamp = os.date('%m-%d %H:%M:%S', sec)
     timeStamp = ('%s.%03.f'):format(timeStamp, ms * 1000)
     return timeStamp
 end

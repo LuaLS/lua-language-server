@@ -534,6 +534,64 @@ end
 
 do
     local declarations = [=[
+---@alias(transparent) Matches<T, C> { [C]: true, [T - C]: false }[T]
+---@generic T: Unit
+---@param value T
+---@return Matches<T, Hero>
+local function matches(value) end
+---@generic T: Unit
+---@param self T
+---@return Matches<T, Hero>
+function Unit:isChampion() end
+]=]
+    for _, call in ipairs { 'matches(x)', 'x:isChampion()', 'Unit.isChampion(x)' } do
+        check(declarations .. ([=[
+---@param x Knight | Pet
+local function test(x)
+    if {} then return x else return x end
+end
+---@param x Hero | Pet
+local function inverted(x)
+    if {} == false then return x end
+    return x
+end
+]=]) % { call, call }, { 'Knight', 'Pet', 'Pet', 'Hero' })
+    end
+    check(declarations .. [=[
+---@generic T
+---@param value T
+---@return Matches<T, Hero | Pet>
+local function supported(value) end
+---@param x Knight | Pet | nil
+local function test(x)
+    if not supported(x) then return x end
+    return x
+end
+---@param box { value: Hero | Pet }
+local function field(box)
+    if matches(box.value) then return box.value else return box.value end
+end
+]=], { 'nil', 'Knight | Pet', 'Hero', 'Pet' })
+    check(declarations .. [=[
+---@generic T
+---@param value T
+---@return Matches<T, Hero | string>
+local function mixed(value) end
+---@param x Hero | string
+local function outside(x)
+    if matches(x) then return x end
+end
+---@param x Hero | Pet
+local function uncertain(x)
+    if mixed(x) then return x end
+    if matches(x, 'extra') then return x end
+    if matches(x) == 'yes' then return x end
+end
+]=], { 'Hero | string', 'Hero | Pet', 'Hero | Pet', 'Hero | Pet' })
+end
+
+do
+    local declarations = [=[
 ---@alias(transparent) Matches<Value, Class> { [Class]: true, [Value - Class]: false }[Value]
 ---@alias ByKind { hero: Hero, pet: Pet }
 ---@generic T: Unit, K: 'hero' | 'pet'
@@ -701,4 +759,20 @@ return belongs(x, {})
     result('Pet | nil', "'Hero'", 'false')
     result('Hero | Pet', "'UnknownClass'", 'true | false')
     result('Hero | Pet', 'dynamic', 'true | false')
+
+    vm:publish('main', parser.parse(types .. [[
+---@alias Input Hero | Pet
+---@generic T: Input?
+---@param value T
+---@return Is<T, Hero>
+local function matches(value) end
+---@type Input?
+local value
+return matches(value)
+]]))
+    local value, complete = vm:getMainReturn('main')
+    lt.assertEquals(complete, true)
+    local expanded, ready = ls.vm.expandAliases(value)
+    lt.assertEquals(ready, true)
+    lt.assertEquals(ls.vm.viewValue(expanded), 'true | false')
 end

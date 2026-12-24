@@ -136,13 +136,20 @@ value:x
 end
 
 do
-    local earlier = { finish = 1 }
-    local later = { finish = 2 }
-    local entry = { events = {} }
-    local first = { events = { { kind = 'field-write', write = earlier } } }
-    local loop  = { events = {} }
-    local exit  = { events = { { kind = 'field-write', write = later } } }
-    local read  = { events = { { kind = 'read', node = 1 } } }
+    ---@type VM.FieldWrite
+    local earlier = { finish = 1, target = 1, initializer = false, scope = 1 }
+    ---@type VM.FieldWrite
+    local later = { finish = 2, target = 2, initializer = false, scope = 1 }
+    ---@param events VM.FlowEvent[]
+    ---@return VM.FlowPoint
+    local function flowPoint(events)
+        return { edges = {}, events = events }
+    end
+    local entry = flowPoint {}
+    local first = flowPoint { { kind = 'field-write', write = earlier } }
+    local loop  = flowPoint {}
+    local exit  = flowPoint { { kind = 'field-write', write = later } }
+    local read  = flowPoint { { kind = 'read', node = 1 } }
     local points = { entry, first, loop, exit, read }
     local predecessors = {
         [first] = { entry },
@@ -163,8 +170,8 @@ do
 
     -- 异名写入不保留覆盖关系。动态键在任意一侧都可能命中，false 也是固定键。
     local function checkCoverage(firstKey, lastKey, expected)
-        first.events[1].key = firstKey
-        exit.events[1].key = lastKey
+        assert(first.events)[1].key = firstKey
+        assert(exit.events)[1].key = lastKey
         ls.vm.readFieldWrites(build, entry, points, predecessors, {})
         local current = assert(graph.fieldReadWrites[1])
         lt.assertEquals(current[1].coveredBy?[later], expected)
@@ -243,9 +250,10 @@ end
 
 -- 同一段内只有发生重绑定的接收者需要独立的候选信息。
 do
-    local point = { events = {
+    ---@type VM.FlowPoint
+    local point = { edges = {}, events = {
         { kind = 'read', node = 2 },
-        { kind = 'field-write', write = { finish = 1, target = 1 }, key = 'x' },
+        { kind = 'field-write', write = { finish = 1, target = 1, initializer = false, scope = 1 }, key = 'x' },
         { kind = 'read', node = 3 },
         { kind = 'write', declaration = 10, source = 20 },
         { kind = 'read', node = 5 },
@@ -408,10 +416,11 @@ do
     local ast = { kind = { 'field', 'read', 'field', 'field', 'field' }, first = { [1] = 2, [4] = 2 } }
     local build = { ast = ast, graph = graph }
     ---@cast build VM.FlowBuild
-    local point = { events = {
-        { kind = 'field-write', key = 'x', write = { target = 1, finish = 1 } },
+    ---@type VM.FlowPoint
+    local point = { edges = {}, events = {
+        { kind = 'field-write', key = 'x', write = { target = 1, finish = 1, initializer = false, scope = 1 } },
         { kind = 'read', node = 3 },
-        { kind = 'field-write', key = 'x', write = { target = 4, finish = 4 } },
+        { kind = 'field-write', key = 'x', write = { target = 4, finish = 4, initializer = false, scope = 1 } },
         { kind = 'read', node = 5 },
     } }
     ls.vm.readFieldWrites(build, point, { point }, {}, {})
@@ -427,13 +436,14 @@ end
 
 -- 同一点内可达写入在写入事件处分段。调用和普通读取不产生新的字段写入。
 do
-    local point = { events = {
+    ---@type VM.FlowPoint
+    local point = { edges = {}, events = {
         { kind = 'read', node = 1 },
-        { kind = 'field-write', write = { finish = 2 } },
+        { kind = 'field-write', write = { finish = 2, target = 2, initializer = false, scope = 1 } },
         { kind = 'read', node = 3 },
         { kind = 'call' },
         { kind = 'read', node = 4 },
-        { kind = 'field-write', write = { finish = 5 } },
+        { kind = 'field-write', write = { finish = 5, target = 5, initializer = false, scope = 1 } },
         { kind = 'read', node = 6 },
     } }
     local graph = { definitions = {}, fieldReadWrites = {} }

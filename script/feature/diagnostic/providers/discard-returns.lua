@@ -6,11 +6,9 @@ local blockScope = require 'feature.diagnostic.block-scope'
 ---@return boolean
 local function isNoDiscard(value)
     if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         return value.nodiscard == true
     end
     if ls.vm.isOverloadSet(value) then
-        ---@cast value VM.OverloadSet
         for _, signature in ipairs(value.signatures) do
             if signature.nodiscard then
                 return true

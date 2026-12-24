@@ -197,7 +197,9 @@ function customMethods.fallback(self, base)
     local vm = context.vm
     local parent, resolved = resolve(base)
     if not resolved then return nil end
-    local result = ls.vm.createFallback(vm, context.callUri or context.uri, value, parent)
+    local uri = context.callUri or context.uri
+    if not uri then return nil end
+    local result = ls.vm.createFallback(vm, uri, value, parent)
     return result and wrap(result, context)
 end
 
@@ -518,7 +520,7 @@ function fieldMethods.matchesKey(self, key)
     local field = fieldValues[self]
     local expected, complete = resolve(key)
     if not field or not complete then return false end
-    return ls.vm.isSubtype(field.name, expected)
+    return ls.vm.isSubtype(field.name, expected) == true
 end
 
 ---@async

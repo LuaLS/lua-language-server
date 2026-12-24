@@ -102,6 +102,7 @@ local bytes
             local source = scope.uri / file
             local generated <close> = ls.file.setServerText(source, assert(ls.afs.read(dir / file)))
             local ast = assert(scope:awaitSnapshot(source))
+            ---@type table<string, string?>
             local names = {}
             for id, kind in ipairs(ast.kind) do
                 if kind == 'cat-alias' then
@@ -126,8 +127,9 @@ local bytes
             end
             local name = i == 1 and 'Partial' or 'Lua.StringBytes'
             local use = assert(ls.feature.hover(uri, marks['?'][i][1]), name)
-            lt.assertEquals(use.items[1].description, assert(names[name]), name)
-            assert(use.value:find(names[name], 1, true), name)
+            local description = assert(names[name], name)
+            lt.assertEquals(use.items[1].description, description, name)
+            assert(use.value:find(description, 1, true), name)
             scope.vm:publish(source, nil)
         end
     end

@@ -229,3 +229,51 @@ return M.id
     lt.assertEquals(complete, true)
     lt.assertEquals(ls.vm.viewValue(value), 'integer')
 end)
+
+for _, declaration in ipairs { 'local M', '---@type DeferredService\nlocal M', '---@type DeferredService?\nlocal M' } do
+    local code = [[
+---@generic T
+---@param name `T`
+---@return T
+local function make(name) end
+]] .. declaration .. '\n' .. [[
+local function getClass() return M end
+---@class DeferredService
+M = make('DeferredService')
+function M:setup()
+    self.count = 1
+end
+---@return string
+function M:report() return 'ok' end
+
+---@param value DeferredService
+local function use(value)
+    return value:report(), value.count
+end
+return getClass(), use
+]]
+    TEST_FRAME(code, function (_, uri)
+        for _, name in ipairs { 'value:report()', 'value.count' } do
+            local pos = assert(code:find(name, 1, true)) + 6
+            lt.assertEquals(#ls.feature.definition(uri, pos), 1, name)
+        end
+        for _, d in ipairs(ls.feature.diagnostic(uri)) do
+            assert(d.code ~= 'type-undefined-field' and d.code ~= 'type-inject-field', d.code)
+        end
+    end)
+end
+
+for _, code in ipairs {
+    'local M\n---@class Deferred\nM = {}\nM = {}\nM.other = 1',
+    'local M\nif test then\n---@class Deferred\nM = {}\nend\nM.other = 1',
+    'local M = {}\n---@class Deferred\nM = {}\nM.other = 1',
+    'local M\n---@class Deferred\nM = {}\ndo local M = {}\nM.other = 1 end',
+    'local M\nM.other = 1\n---@class Deferred\nM = {}',
+    'local M\n---@class Deferred\nM = {}\n---@class Other\nM = {}\nM.other = 1',
+} do
+    local source = code .. '\n---@param v Deferred\nlocal function use(v) return v.other end'
+    TEST_FRAME(source, function (_, uri)
+        local pos = assert(source:find('v.other', 1, true)) + 2
+        lt.assertEquals(#ls.feature.definition(uri, pos), 0, code)
+    end)
+end

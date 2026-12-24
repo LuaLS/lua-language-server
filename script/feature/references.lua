@@ -48,9 +48,9 @@ local function collectTypeReferences(param, checkpoint)
     return true
 end
 
----@async checkpoint
+---@async
 ---@param param Feature.References.Param
----@param checkpoint? fun(): boolean
+---@param checkpoint? async fun(): boolean
 ---@return boolean complete
 local function collectGlobalReferences(param, checkpoint)
     local nodeId = param.referenceNode
@@ -63,7 +63,7 @@ local function collectGlobalReferences(param, checkpoint)
     ---@type Range
     local origin = { guide.getRange(ast, nodeId) }
     local results = param.indexed
-    return param.vm:visitSharedGlobalReferences(name, param.includeDeclaration, function (uri, snapshot, nodes)
+    return param.vm:visitSharedGlobalReferences(name, param.includeDeclaration, function (uri, snapshot, nodes) ---@async
         if param.vm:getCurrentSnapshot(uri) then
             for _, node in ipairs(nodes) do
                 results[#results+1] = {
@@ -580,11 +580,9 @@ ls.feature.provider.references(function (param, action) ---@async
                 return false
             end
             if ls.vm.isSignature(expanded) then
-                ---@cast expanded VM.Signature
                 return expanded.node == nodeId
             end
             if ls.vm.isOverloadSet(expanded) then
-                ---@cast expanded VM.OverloadSet
                 for _, signature in ipairs(expanded.signatures) do
                     if signature.node == nodeId then
                         return true

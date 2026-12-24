@@ -23,6 +23,7 @@ for source, row in ipairs {
     end
 end
 
+---@async
 local function directions(left, right, forward, backward)
     lt.assertEquals(canCast(left, right), forward)
     lt.assertEquals(canCast(right, left), backward)
@@ -502,73 +503,72 @@ end
 ---@return VM.Signature
 local function expectSignature(value)
     assert(ls.vm.isSignature(value))
-    ---@cast value VM.Signature
     return value
 end
 
-local nonNilNumber = functionValue [[
+local nonNilNumber = expectSignature(functionValue [[
 ---@return number - nil
 local function value() end
 return value
-]]
+]])
 lt.assertEquals(ls.vm.valueType(nonNilNumber.returns[1].value), 'number')
 lt.assertEquals(canCast('str', nonNilNumber.returns[1].value), false)
 lt.assertEquals(canCast(1, nonNilNumber.returns[1].value), true)
 
-local floatMinusInteger = functionValue [[
+local floatMinusInteger = expectSignature(functionValue [[
 ---@return float - integer
 local function value() return 1.5 end
 return value
-]]
+]])
 lt.assertEquals(ls.vm.valueType(floatMinusInteger.returns[1].value), 'float')
 
 do
-    local signature = functionValue [[
+    local signature = expectSignature(functionValue [[
 ---@alias Payload string | false | table | nil
 ---@alias Other string | table
 ---@return Payload - nil, Payload - table, Other - nil
 local function decode() end
 return decode
-]]
+]])
     lt.assertEquals(ls.vm.viewValue(signature.returns[1].value), 'string | false | table')
     lt.assertEquals(ls.vm.viewValue(signature.returns[2].value), 'string | false | nil')
     lt.assertEquals(ls.vm.viewValue(signature.returns[3].value), 'Other')
 end
 
 do
-    local signature = functionValue [[
+    local signature = expectSignature(functionValue [[
 ---@alias Maybe<T> T | nil
 ---@alias Nested Maybe<string>
 ---@return (Nested | false) - nil, Maybe<string> - (string | nil)
 local function decode() end
 return decode
-]]
+]])
     lt.assertEquals(ls.vm.viewValue(signature.returns[1].value), 'string | false')
     lt.assertEquals(ls.vm.viewValue(signature.returns[2].value), 'never')
 end
 
-local unionRemainder = functionValue [[
+local unionRemainder = expectSignature(functionValue [[
 ---@return (number | string) - number
 local function value() end
 return value
-]]
+]])
 lt.assertEquals(ls.vm.valueType(unionRemainder.returns[1].value), 'string')
 
-local anyMinusString = functionValue [[
+local anyMinusString = expectSignature(functionValue [[
 ---@return any - string
 local function value() end
 return value
-]]
+]])
 lt.assertEquals(ls.vm.valueType(anyMinusString.returns[1].value), 'any')
 lt.assertEquals(ls.vm.valueType(ls.vm.subtractTypes(any, nil)), 'unknown')
 lt.assertEquals(ls.vm.viewValue(ls.vm.subtractTypes(any, truly)), 'false | nil')
 lt.assertEquals(ls.vm.valueType(ls.vm.subtractTypes(any, ls.vm.falsyValue())), 'truly')
 
-local nonNilNumberFunctionType = functionValue [[
+local nonNilNumberFunctionType = expectSignature(functionValue [[
 ---@type fun(): number - nil
 local value
 return value
-]]
+]])
 lt.assertEquals(ls.vm.isSignature(nonNilNumberFunctionType), true)
 lt.assertEquals(ls.vm.valueType(nonNilNumberFunctionType.returns[1].value), 'number')
 

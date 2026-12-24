@@ -590,12 +590,10 @@ local function eachValueSource(value, includeTypeSources, callback, namedTypes)
             eachValueSource(member, includeTypeSources, callback, namedTypes)
         end
     elseif ls.vm.isSignature(expanded) then
-        ---@cast expanded VM.Signature
         if expanded.uri and expanded.node then
             callback(expanded.uri, expanded.node)
         end
     elseif ls.vm.isOverloadSet(expanded) then
-        ---@cast expanded VM.OverloadSet
         for _, signature in ipairs(expanded.signatures) do
             eachValueSource(signature, includeTypeSources, callback, namedTypes)
         end

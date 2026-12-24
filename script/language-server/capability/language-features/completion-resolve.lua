@@ -141,7 +141,6 @@ end
 local function formatDocumentation(batch, item)
     local text = item.documentation
     if batch.markdown and type(text) == 'string' then
-        ---@cast text string
         item.documentation = { kind = 'markdown', value = text }
     end
 end

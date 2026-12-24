@@ -35,7 +35,9 @@ function ls.vm.speculate(value)
         for _, member in members:each() do
             result:add(ls.vm.speculate(member))
         end
-        return result:result()
+        local inferred = result:result()
+        if inferred == nil then return maybeNil end
+        return inferred
     end
     local copy
     local abstract = ls.vm.asType(value)
@@ -224,7 +226,7 @@ end
 ---@return VM.MethodLookup
 local function lookupMethod(vm, key)
     local writes, count = archive.limited(vm.declarations['field-write:' .. key], maxMethodWrites)
-    return { key = key, writes = writes, count = count or math.huge }
+    return { key = key, writes = writes, count = count or math.maxinteger }
 end
 
 ---@async

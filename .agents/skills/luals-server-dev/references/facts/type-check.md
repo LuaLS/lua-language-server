@@ -2,6 +2,24 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 回调捕获同次调用的空表
+
+- `test/vm/evaluation.lua` 验证无参匿名回调和唯一使用的局部回调读取可写空表的缺失字段时为 `unknown` 和 `any`。只读参数、精确写入其他字段和回调内清空仍为 `missing` 和 `nil`，已有数字字段仍为 `42`。
+- `test/feature/diagnostic-vm.lua` 验证同次调用区分只读和可写参数，方法重载按字面量选择。另一张表、同名局部变量、带类型的记录、非空表、回调内重绑和多次使用的回调仍报告缺失字段。跨文件切换只读标记时，回调内及调用后的悬浮同步从 `nil` 变为 `any` 再恢复为 `nil`。
+
+## 存入外部容器的局部表
+
+- `test/vm/evaluation.lua` 中，未注解请求存入外层容器后，直接读取、闭包读取和唯一调用的形参读取缺失字段均得到 `unknown` 和 `any`。已有字段从 `false` 更新为 `true` 后仍为 `true`，显式清空的字段为 `missing` 和 `nil`。
+- 同一套件中，保存前调用、互斥分支直接读取、只存入同函数局部表、遮蔽和重绑仍为 `missing`。移除保存语句后重新发布同一文件也恢复缺失状态。`test/feature/diagnostic-vm.lua` 验证保存前的读取、显式记录和具名类仍报告 `type-undefined-field`。
+
+## 自举项目的严格检查
+
+- `script/vm/generic.lua` 和 `script/vm/signature-overload.lua` 将类声明绑定到局部表后再返回，导出值悬浮分别为 `VM.AnnotationHelpers` 和 `VM.SignatureOverloadAPI`。原先在直接返回的表前声明类，严格检查下共 7 处接收变量缺少类身份。补全计划在建表处标注后，另两处传参通过。
+- `script/vm/flow.lua` 的 `point.facts` 缺失时用空表兜底，`pairs` 的键悬浮为 `any`，数字分支为 `number`。改为有记录时才遍历，键分别为 `VM.FlowSubject` 和 `integer`。闭包创建和合并用例见 `test/vm/flow.lua`。
+- `test/feature/hover/types.lua` 冷启动时曾在重复读取译文处报告可空字符串。字典值显式允许缺项，复用断言后的局部值，悬浮为 `string`。
+- `script/luals.lua` 加载 `tools.locale` 时，Insiders 的首项为根目录的翻译整理脚本 `tools/locale.lua`，`ls.locale` 已为 `any`。独立 CLI 的首项为 `script/tools/locale.lua`，得到 `Locale.API`。在相同上层路径 `["?.lua", "?/init.lua"]` 下，仅将继承标记 `...` 放到项目路径末尾，就能使副本中的 `ls.locale.get` 恢复函数签名，首个定义为 `script/tools/locale.lua`。保留 `test/config/init.lua` 对函数的两次替换和恢复，恢复赋值仍是第二个定义。
+- `test/project/require-path.lua` 加入客户端默认路径后，原先根目录同名文件排在首位。按配置项回退后，严格和宽松模式都按项目路径顺序查找，补全首项一致。Insiders 保留仓库原有 `.luarc.json`，`test/feature/hover/types.lua` 的 `ls.locale.get` 恢复参数签名和字符串返回值，首个定义为 `script/tools/locale.lua` 第 65 行。
+
 ## ZL1 类配置字典与列格式缓存（2026-12-23）
 
 - 断言：`y3/tools/class.lua` 的 `getConfig` 接受字符串或宽泛表。表分支读取 `__name` 得到 any，合流后键仍为 `string | table`。配置字典的键声明为 string，返回处多出 nil。类工厂的声明基类为 `Class.Object`。
@@ -58,6 +76,13 @@
 - 反例：两个类同时匹配、私有方法、只有 `@field` 声明均不推测用户类。局部类所在文件得到 `Unit~`，其他文件得到 `any`，交换查询顺序结果不变。两个方法名各有 33 个写入点时放弃推测且未绑定额外来源文件。只有一个名字超限时仍能通过另一个名字找到符合的类。
 - 代码：`script/vm/speculative.lua`、`script/vm/declaration-archive.lua`、`script/vm/vm.lua`、`script/vm/union.lua`、`script/vm/field.lua`、`script/vm/signature.lua`、`script/feature/hover/preview.lua`。
 - 状态：成立。
+
+## 未注解数组的推测空值（2026-12-24）
+
+- `test/vm/speculative.lua` 中，循环给空表填入 42，之后按固定正整数或动态整数读取，结果为 `42 | nil~`。判空后两条路径分别为 `nil` 和 `42`。同一下标已经确定写入时只得到 42。
+- 构造时显式给出的空槽和可达的空值写入保留 `nil`。已有确定值的字面量表不因循环更新而增加空值。非正整数、非整数和字符串字段不采用此规则。
+- `test/feature/diagnostic/speculative.lua` 确认下标访问、传参和悬浮。已知的错误元素类型仍触发参数不匹配，条件删除后仍触发判空警告。
+- 代码见 `script/vm/field.lua` 的 `evaluateRawField`，只处理读取时推断的缺失值。状态为成立。
 
 ## 推测类型与可空检查（2026-12-22）
 

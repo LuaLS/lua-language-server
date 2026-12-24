@@ -119,12 +119,12 @@ function M.runCommand()
         if arg[i] ~= '--json' then options[#options+1] = arg[i] end
     end
     local parsed = require 'runtime.argparser'.parse(options, true)
+    parsed.CHECKLEVEL = parsed.CHECK_LEVEL or parsed.CHECKLEVEL
+    parsed.CONFIGPATH = parsed.CONFIG or parsed.CONFIG_PATH or parsed.CONFIGPATH
+    parsed.LOGPATH = parsed.LOG_PATH or parsed.LOGPATH
+    parsed.METAPATH = parsed.META_PATH or parsed.METAPATH
+    parsed.LOGLEVEL = parsed.LOG_LEVEL or parsed.LOGLEVEL
     ls.util.tableMerge(ls.args, parsed)
-    ls.args.CHECKLEVEL = parsed.CHECK_LEVEL or ls.args.CHECKLEVEL
-    ls.args.CONFIGPATH = parsed.CONFIG or parsed.CONFIG_PATH or ls.args.CONFIGPATH
-    ls.args.LOGPATH = parsed.LOG_PATH or ls.args.LOGPATH
-    ls.args.METAPATH = parsed.META_PATH or ls.args.METAPATH
-    ls.args.LOGLEVEL = parsed.LOG_LEVEL or ls.args.LOGLEVEL
     ls.args.CHECK = arg[2] or ''
     local code, reason = M.run(json)
     if reason then

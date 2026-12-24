@@ -56,6 +56,7 @@ function Batch:awaitRequest(method, input)
         local _, patterns = require 'vm.member-names'.forFile(self.scope.config, uri)
         input.patterns = patterns
     end
+    ---@type LuaParser.Ast|integer|nil, LuaParser.PackedColumns?, string?, VM.SnapshotDeclarations?
     local ast, packed, owner, declarations = self.pool:awaitRequest(method, input)
     local key, source
     if type(ast) == 'number' then

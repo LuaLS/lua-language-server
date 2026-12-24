@@ -142,7 +142,6 @@ local function forwardsTruthy(vm, callee)
     if not ls.vm.isOverloadSet(callee) then
         return false
     end
-    ---@cast callee VM.OverloadSet
     if #callee.signatures ~= 2 then return false end
     local success, failure = false, false
     for _, signature in ipairs(callee.signatures) do

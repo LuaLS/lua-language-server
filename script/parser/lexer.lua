@@ -50,7 +50,7 @@ local function decodeEscape(text, boundary)
     elseif escape:match('%d') then
         local digits = text:match('^%d%d?%d?', escapeStart)
         cursor = escapeStart + #digits
-        local byte = tonumber(digits)
+        local byte = tonumber(digits, 10)
         if byte and byte <= 255 then
             value = string.char(byte)
         end

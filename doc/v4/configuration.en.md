@@ -123,16 +123,19 @@ The forms `?[`, `?(` and `?:` need their own entries. The switch does not enable
 
 ## Order of settings
 
-1. Start with the client settings. For each key, the JSON or JSONC file passed to `--config-path` replaces the entire client value.
-2. Apply ordinary folder settings from parent to child. A new scalar replaces the old one. Maps merge by key. A `null` map value cancels an inherited entry. Lists follow the rules below.
-3. Apply matching path rules last. **A rule in an outer file wins over a rule in a child file.** Within one file, apply broad directories, narrow directories and then exact file paths. JSON key order has no effect.
-4. Use defaults for missing settings.
+1. Apply ordinary folder settings from parent to child. A new scalar replaces the old one. Maps merge by key. A `null` map value cancels an inherited entry. Lists follow the rules below.
+2. Apply matching path rules. **A rule in an outer file wins over a rule in a child file.** Within one file, apply broad directories, narrow directories and then exact file paths. JSON key order has no effect.
+3. For each setting missing from both steps, LuaLS checks the JSON or JSONC file passed to `--config-path`, then the client, then the built-in defaults. The first source that provides the setting supplies its entire value.
+
+Suppose your editor sets both `runtime.path` and `runtime.version`. Your project sets only `"runtime.path": ["script/?.lua"]`. LuaLS searches only `script/?.lua` and still uses the editor's Lua version. The same rule applies to maps. If the project sets `diagnostics.severity`, LuaLS skips the editor's entire severity map.
 
 For example, `[./server]` in the root config can override a regular entry in `server/.luarc.json`. For a single file use `[./server/legacy.lua]`. Only use settings allowed at file level, such as `diagnostics.enable`.
 
 ## Lists
 
-Suppose the parent sets `diagnostics.disable` to `["unused-local", "unused-function"]`.
+Lists inherit only from earlier folder settings and matching path rules. `...` cannot pull in entries from the editor or `--config-path`. Put shared entries in a common parent folder's config.
+
+Suppose the parent folder sets `diagnostics.disable` to `["unused-local", "unused-function"]`.
 
 | Child list | Disabled after merging |
 | --- | --- |

@@ -64,7 +64,6 @@ function M:location(rangeOrLocation)
         }
     end
 
-    ---@cast rangeOrLocation LSP.Range | Range
     return {
         uri = self.document.file.uri,
         range = self:range(rangeOrLocation),

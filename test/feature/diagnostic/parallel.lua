@@ -79,7 +79,7 @@ do
         local received = serialization.unpack(serialization.packstring(options))
         assert(inputs.open(received, reader, function () end))
         local forward = reader.fileDeclarations[first][name]
-        local inverted = reader.declarations[name]
+        local inverted = assert(reader.declarations[name])
         assert(rawget(forward, 'bytes') and rawget(inverted[first], 'bytes'))
         assert(forward[12] == 13 and inverted[first][1] == 2)
         assert(rawget(inverted[last], 'bytes') and rawget(reader.fileDeclarations[last][name], 'bytes'))
@@ -98,6 +98,7 @@ if native.retainGraphData then
     local inputs = require 'feature.diagnostic.shared-input'
     local serialization = require 'bee.serialization'
     local vm = ls.vm.create()
+    ---@type Uri[]
     local uris = {}
     local name = 'name-use:Shared'
     for i = 1, 2048 do

@@ -402,7 +402,7 @@ end
 ---@param vm VM
 ---@param uri Uri
 ---@param alias integer
----@param report fun(node: integer, name: string, mismatch: VM.AliasMismatch)
+---@param report async fun(node: integer, name: string, mismatch: VM.AliasMismatch)
 function ls.vm.checkAliasDefaults(vm, uri, alias, report)
     local ast = assert(vm.files[uri])
     local group = genericAliasBody(ast, alias)
@@ -598,14 +598,11 @@ local function instantiateClass(vm, name, declarations, arguments, seen, callUri
         return nil, false
     end
     for _, prototype in ipairs(selected) do
-        local candidate = candidates[prototype]
+        local candidate = assert(candidates[prototype])
         local declaration = candidate.declaration
         if #selected > 1 and candidate.bindings then
             -- 同名声明可有不同默认类型，避免借用第一条声明的补全结果。
-            local copy = {}
-            for key, field in pairs(declaration) do
-                copy[key] = field
-            end
+            local copy = ls.util.tableMerge({}, declaration)
             copy.classBindings = candidate.bindings
             declaration = copy
         end
@@ -700,7 +697,7 @@ end
 ---@field selectAliases async fun(vm: VM, candidates: VM.GenericAliasDeclaration[], arguments: VM.ValuePack, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): VM.TypeDeclaration[]?, VM.AliasMismatch?
 ---@field genericAliasDeclarations async fun(vm: VM, uri: Uri, name: string, arity: integer, declarations?: VM.TypeDeclaration[]): VM.GenericAliasDeclaration[]?
 ---@field genericAliasParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?, table<integer, integer>?
-return {
+local helpers = {
     applyFunctionDefaults = applyFunctionDefaults,
     classBindings = classBindings,
     bindTypeArguments = bindTypeArguments,
@@ -716,3 +713,5 @@ return {
     genericAliasDeclarations = genericAliasDeclarations,
     genericAliasParameters = genericAliasParameters,
 }
+
+return helpers

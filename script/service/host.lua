@@ -141,6 +141,9 @@ function M.attach(server)
     local id = ls.args.SERVE_ID
     if not id then id, reason = registry.nextId(root, 'session') end
     if not id then return false, reason end
+    ---@class Service.Host
+    ---@field closing? boolean
+    ---@field progress? { state: string, total: integer, current: integer, id?: integer, error?: string }
     local host = {
         root = root, id = id, server = server, managed = ls.args.SERVE_PATH ~= nil,
         last = time.monotonic(), active = 0, tasks = {}, completed = {},
@@ -170,6 +173,7 @@ end
 ---@return string?
 function M.start(server)
     local path = ls.args.SERVE_PATH
+    if not path then return false, 'Missing session path.' end
     local uri = ls.uri.encode(path)
     local single = require 'bee.filesystem'.is_regular_file(path)
     ---@type LSP.InitializeParams

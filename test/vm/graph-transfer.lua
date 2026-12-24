@@ -139,6 +139,7 @@ if native.packColdData then
         end
 
         local count = 0
+        ---@async
         local function stopAfter(change)
             count = 0
             local complete = vm:visitSharedGlobalReferences(name, true, function ()
@@ -466,7 +467,10 @@ for _, format in ipairs(formats) do
     local vm = ls.vm.create()
     vm:publish('test', parser.parse('return 1'))
     local graph = assert(vm:getGraph('test'))
-    local write, later = { target = 1 }, { target = 2 }
+    ---@type VM.FieldWrite
+    local write = { target = 1, finish = 1, scope = 1, initializer = false }
+    ---@type VM.FieldWrite
+    local later = { target = 2, finish = 2, scope = 1, initializer = false }
     local covered = setmetatable({}, createCoverIndex())
     covered[later] = true
     local history = { { write = write, coveredBy = covered }, { write = later } }

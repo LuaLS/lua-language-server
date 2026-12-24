@@ -79,6 +79,86 @@ function M.source(guards, point, truthy, mask)
     return source
 end
 
+---@alias VM.LinkedCondition { point: VM.FlowPoint, flag: integer, edge: VM.FlowEdge }
+
+--- 将条件结果能证明的局部事实接在对应分支上，可能重写时延后校验。
+---@param build VM.FlowBuild
+---@param point VM.FlowPoint
+---@param flag integer
+---@param target VM.FlowPoint
+---@param subject integer
+---@param fact integer
+---@return VM.FlowPoint
+function M.condition(build, point, flag, target, subject, fact)
+    local edge = { target = target, subject = subject, fact = fact }
+    local mutable = build.graph.reassignedLocals
+    if mutable[flag] or mutable[subject] then
+        local pending = build.pendingConditions or {}
+        build.pendingConditions = pending
+        pending[#pending+1] = { point = point, flag = flag, edge = edge }
+    end
+    return { edges = { edge } }
+end
+
+---@param link VM.LinkedCondition
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@return boolean
+local function stableUntilTest(link, predecessors)
+    local queue, seen = { link.point }, { [link.point] = true }
+    local declared = false
+    for _, point in ipairs(queue) do
+        if #queue > 128 then return false end
+        for _, previous in ipairs(predecessors[point]) do
+            if seen[previous] then goto continue end
+            seen[previous] = true
+            if previous.firstWrite then
+                local events = assert(previous.events)
+                for i = #events, previous.firstWrite, -1 do
+                    local event = events[i]
+                    if event.kind == 'write' then
+                        if event.declaration == link.flag then
+                            if event.source ~= link.flag then return false end
+                            declared = true
+                            goto continue
+                        end
+                        if event.declaration == link.edge.subject then return false end
+                    end
+                end
+            end
+            queue[#queue+1] = previous
+            ::continue::
+        end
+    end
+    return declared
+end
+
+--- 在控制流接好后，仅对可变条件回溯到声明处，排除途中写入和循环回边。
+---@param links VM.LinkedCondition[]
+---@param entry VM.FlowPoint
+function M.validate(links, entry)
+    local points = { entry }
+    ---@type table<VM.FlowPoint, VM.FlowPoint[]>
+    local predecessors = { [entry] = {} }
+    for _, point in ipairs(points) do
+        for _, edge in ipairs(point.edges) do
+            local target = edge.target
+            local incoming = predecessors[target]
+            if not incoming then
+                incoming = {}
+                predecessors[target] = incoming
+                points[#points+1] = target
+            end
+            incoming[#incoming+1] = point
+        end
+    end
+    for _, link in ipairs(links) do
+        if not predecessors[link.point] or not stableUntilTest(link, predecessors) then
+            link.edge.subject = nil
+            link.edge.fact = nil
+        end
+    end
+end
+
 ---@alias VM.FlowTagTest { yes: VM.FlowCallComparison, no: VM.FlowCallComparison }
 ---@alias VM.FlowTags table<integer, table<VM.FlowKey, VM.FlowTagTest>>
 

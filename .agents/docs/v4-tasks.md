@@ -6,6 +6,7 @@
 
 ## 4.0.0 发布
 
+- [x] 2026-12-23 发布 [4.0.2 预览版](https://github.com/LuaLS/vscode-lua/releases/tag/v4.0.2-preview)。服务端 `288c1a18c`，扩展 `65994e6`。[五个平台](https://github.com/LuaLS/vscode-lua/actions/runs/51340420010)均独立发布，已检查 GitHub 的五份附件和市场下载包中的版本、平台及预发布标记。服务端未打标签。
 - [x] 服务端 `changelog.md` 是唯一来源，扩展 `npm run sync` 同步工作树副本，打包直接生成两份日志，CI 解包后分别校验。4.0.0 预览版开头用被动语态，省略重写者，写作 `LuaLS has been rewritten.`。
 
 - [x] 默认启用的内置警告检查未打开的工作区源码。保留显式范围、提示和默认关闭项，说明旧分组兼容与通配符。已对照双工作区的编辑器面板和同版本 CLI，并复测首轮诊断开销。
@@ -77,7 +78,10 @@
 - [x] 云端计时器已直接遍历摘下的队列，复查云端 0 条警告。另记嵌套推进后外层会写回较早的虚拟时刻。
 - [x] 为客户端界面模块的 `M.comp_id` 声明字符串映射，复查仅消除预制体的参数警告。
 - [x] [固定列表的迭代推断](../../openspec/specs/luacats-function-signatures/spec.md#scenario-固定列表按值去重)保留最多 32 个不同字面量。ZL1 属性编辑器无需补注解。
-- [ ] 核对迭代推断新发现的计时器私有字段访问，再处理原批次剩余 3 条客户端警告。
+- [x] ZL1 计时器统计保留直接遍历，局部抑制私有字段警告并说明开销，未改可见性规则。
+- [x] ZL1 触发器报告按实际返回值推断。事件引用允许注册前缺少 ID，最后一次注销时检查 ID。
+- [x] [存入外部容器的局部表](../../openspec/specs/vm-field-lookup/spec.md#requirement-存入外部容器的局部表)允许外部补充字段。ZL1 连接请求的两处取消标记读取已复查。
+- [x] [回调读取同次调用传入的空表](../../openspec/specs/luacats-function-signatures/spec.md#scenario-回调读取同次调用传入的空表)复用签名写入检查，已复查 ZL1 服务器时间和随机池请求。
 - [x] [自举项目的表与调用契约](./diagnostic-history.md#自举项目的表与调用契约)已处理 22 条测试警告和 12 条源码警告，重启后复查通过。
 - [x] [求值链的异步契约](../../openspec/specs/eval-context/spec.md#requirement-可挂起的语义求值)已覆盖元编程别名、VM、功能回调和测试。保留内部类型名的查询仍可同步调用。
 - [x] [跨文件全局声明](../../openspec/specs/ast-snapshot/spec.md#scenario-跨文件全局声明的类型优先级)优先采用明确的类型。项目模块加载函数仅声明返回 `unknown` 时保留标准库的 `Lua.Module<T>` 签名。同文件的覆盖仍按读点生效，VM 不按函数名分派。
@@ -347,7 +351,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [ ] 实施[模块搜索顺序](./v4-design.md#模块搜索顺序)。扩展[模块路径测试](../../test/project/require-path.lua)，在严格和宽松模式下用 `lib/?.lua` 与 `?.lua` 验证较近文件不能越过较早命中的模板。交换模板顺序、文件加载顺序和调用位置，覆盖同一文件命中多个模板时的去重与模板对应关系。
 - [ ] 验证同一模板内距离优先、等距时按 URI 排序。交替从不同目录查询并命中缓存，核对排除调用文件自身、具名 `@meta` 优先、模板变更后的顺序，以及模块返回类型、定义跳转首项和悬浮路径的一致性。
 - [ ] 验证本层重复、跨层重复和显式展开上层数组时的去重。对照普通值和 `"+ xxx"` 指令，检查已有值不会重复加入或改变位置。
-- [ ] 按[配置来源与默认值](./v4-design.md#配置来源与默认值)核对客户端、启动配置、父子目录和默认值。验证启动配置整体替换客户端同名配置项，客户端独有项仍保留。实施时将 [stdio 用例](../../test/lsp/stdio-restoration.mjs#L274)中 `runtime.unicodeName` 的预期改为目录配置的 `false`。分别用 `.luarc.json` 和 `.luarc.jsonc` 验证就近取值、兄弟目录隔离以及移除目录设置后恢复启动配置。
+- [x] 按[配置来源与默认值](./v4-design.md#配置来源与默认值)核对客户端、启动配置、父子目录和默认值。[配置测试](../../test/config/init.lua)覆盖路径规则、显式空值、挂载和撤销。[模块搜索测试](../../test/project/require-path.lua)验证客户端路径不会抢在目录模板之前。[stdio 用例](../../test/lsp/stdio-restoration.mjs)覆盖目录中的 `runtime.unicodeName` 覆盖启动值。Insiders 在原配置下优先解析 `script/tools/locale.lua`。
 - [ ] 在配置值校验前处理目录映射中的 `null`。覆盖保留、删除、恢复继承和下级重设，验证其他键不受影响。区分缺失、显式 `false` 和屏蔽继承后得到的空数组。以配置文件为输入验证 JSON 和 JSONC 两种入口。
 - [ ] 验证[按路径指定配置](./v4-design.md#按路径指定配置)。用项目配置覆盖第三方库自带的普通目录设置，核对单文件、子目录、同名文件和名称前缀相同的兄弟目录。移除规则后恢复库自身设置。检查映射和数组继承，保留根节点专属设置的限制。
 - [ ] 验证[路径规则重叠](./v4-design.md#按路径指定配置)时先按声明目录从内向外合并，同一份配置按目标从父目录到子目录再到文件合并。覆盖外层目录规则与内层精确文件规则冲突，以及项目自己为单个文件开例外。交换键的书写顺序，核对同一结果和未冲突项的保留。
@@ -911,12 +915,18 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 [隔离原型的结果](v4-guard-20261219.md)覆盖以上调研。后续接入了[直接调用的字面量重载反推](v4-design.md#字面量重载的基础类型守卫2026-12-19)。保留标准库重载。大型签名集的构造优化仍留在预研范围。
 
+- [x] [单参数守卫和类联合](../../test/vm/type-guard.lua)使用同一套布尔索引映射。三个签名判断函数采用 `Is`，移除 81 处强转，分别验证单签名和重载集合。
 - [x] [按类名和标签判断对象类型](v4-design.md#固定标签和类名的双向守卫2026-12-23)。全局 `Is` 和类库 `isInstanceOf` 使用同一套泛型索引反推。已核对单向与双向保证、反引号默认值、空键、跨文件别名撤回、子类、动态标签及两端工程诊断。
 
 - [x] 单独修正调研中复现的[类型索引空键](../../openspec/specs/ast-snapshot/spec.md#scenario-类型索引保留显式的空类型键)正向求值，保留运行时表的查找规则。
 - [x] [正向判断与显式注解冲突时收窄为 never](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-正向类型判断与输入注解冲突)。[类型守卫回归](../../test/vm/type-guard.lua)对照反引号泛型、普通形参、局部、字段、联合类型和分支合流。
 - [x] [宽泛表赋给普通类](../../test/feature/diagnostic/class-return.lua)覆盖未注解参数、`any` 经表判断、显式 `table`、无关类和结构已知的表。[类型比较](../../test/vm/type-compatibility.lua)区分相容性与严格子类型。
 - [x] [反引号模板与固定分支组成联合](../../openspec/specs/ast-snapshot/spec.md#scenario-联合形参中的类型名模板)。按 utility 早期 `M.new` 签名验证类或构造函数返回值，并覆盖传表、字面量、已知字符串变量、模板前缀、类型诊断与成员跳转。
+
+## 方法内的实例缓存和条件判断
+
+- [x] [重复调用时读取实例缓存](../../openspec/specs/ast-snapshot/spec.md#scenario-同一方法先读取再填充实例缓存)。覆盖读前重建、清空、不同对象、键类型和显式可空声明。
+- [x] [局部条件变量的关联收窄](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#requirement-局部条件变量保留初始化时的判空事实)。核对组合条件、判断前后重赋值、闭包和循环回边。见[可空缓存的对照](../skills/luals-server-dev/references/facts/eval-context.md#同一方法先读后写实例缓存)。
 
 ## 普通表的稳定局部键
 

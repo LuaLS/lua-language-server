@@ -707,7 +707,6 @@ function m.listDirectory(dir)
         return dir:listDirectory()
     else
         if type(dir) == 'string' then
-            ---@cast dir string
             dir = fs.path(dir)
         end
         ---@cast dir bee.fspath

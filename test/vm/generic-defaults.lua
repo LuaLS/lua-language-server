@@ -42,8 +42,9 @@ for _, declarations in ipairs {
     } do
         local value, ready = evaluate(typed(case[1], declarations))
         assert(ready, case[1])
-        lt.assertEquals(ls.vm.viewValue(value.indexer[1]), case[2])
-        lt.assertEquals(ls.vm.viewValue(value.indexer[2]), case[3])
+        local indexer = assert(value?.indexer)
+        lt.assertEquals(ls.vm.viewValue(indexer[1]), case[2])
+        lt.assertEquals(ls.vm.viewValue(indexer[2]), case[3])
     end
 end
 

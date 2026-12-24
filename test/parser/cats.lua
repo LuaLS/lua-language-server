@@ -58,6 +58,8 @@ return function (TEST, expectRange)
 		expectRange(ast, ast.next[base], 11, 20)
 	end
 	checkType('A<number, boolean>', genericCall('A', name('number'), name('boolean')))
+	checkType('table<Unit, Skill.100332>', genericCall('table', name('Unit'), name('Skill.100332')))
+	checkType('Skill.100332-Other', node('cat-subtract', nil, name('Skill.100332'), name('Other')))
 	checkType('fun():x: number, y: boolean', func(params(), results(
 		result(key('x'), name('number')),
 		result(key('y'), name('boolean'))

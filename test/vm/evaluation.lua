@@ -42,7 +42,7 @@ local dict
         if complete then
             local expanded, ready = ls.vm.expandAliases(value)
             lt.assertEquals(ready, true)
-            local indexer = assert(expanded.indexer)
+            local indexer = assert(expanded?.indexer)
             lt.assertEquals(ls.vm.viewValue(indexer[1]), 'string')
             lt.assertEquals(ls.vm.viewValue(indexer[2]), expected)
         end
@@ -985,7 +985,6 @@ return resolve
 ]]
     lt.assertEquals(complete, true)
     assert(ls.vm.isSignature(signature))
-    ---@cast signature VM.Signature
     lt.assertEquals(ls.vm.viewValue(signature.parameters[1].value), 'string[]')
 end
 
@@ -1801,6 +1800,35 @@ do
     check(read, 'missing', 'nil')
     check(read .. 'return m', 'unknown', 'any')
     check(read .. 'return (m)', 'unknown', 'any')
+    local callback = [[
+local t = {}
+request(function () return t.result end, t)
+]]
+    check('---@type fun(cb: function, t: table)\nlocal request\n' .. callback, 'unknown', 'any')
+    check('---@type fun(cb: function, (readonly) t: table)\nlocal request\n' .. callback, 'missing', 'nil')
+    check([[
+local t = {}
+local function receive() return t['result'] end
+request((t), receive)
+]], 'unknown', 'any')
+    check([[
+---@writes t result integer
+local function request(cb, t) end
+local t = {}
+request(function () return t.typo end, t)
+]], 'missing', 'nil')
+    check([[
+local t = {}
+request(function ()
+    t.result = nil
+    return t.result
+end, t)
+]], 'missing', 'nil')
+    check([[
+local t = {}
+t.result = 42
+request(function () return t.result end, t)
+]], 'found', '42')
     check('---@class table\n---@field watch integer\n\n' .. read .. 'return m', 'found', 'integer')
     check(read .. 'local other = {}\nother.watch = false\nreturn m', 'unknown', 'any')
     check(read .. 'return {}', 'missing', 'nil')
@@ -1808,6 +1836,47 @@ do
     check(read .. 'local m = {}\nreturn m', 'missing', 'nil')
     check(read .. 'return m', 'unknown', 'any')
     check(read, 'missing', 'nil')
+    local store = 'local item = { done = false }\npending[id] = item\n'
+    check(store .. 'return item.cancelled', 'unknown', 'any')
+    check(store .. 'return item.done', 'found', 'false')
+    check(store .. 'item.done = true\nreturn item.done', 'found', 'true')
+    check(store .. 'item.cancelled = nil\nreturn item.cancelled', 'missing', 'nil')
+    check('local pending = {}\n' .. store .. 'return item.cancelled', 'missing', 'nil')
+    check(store .. 'local item = {}\nreturn item.cancelled', 'missing', 'nil')
+    check(store .. 'item = {}\nreturn item.cancelled', 'missing', 'nil')
+    check([[
+local item = {}
+if flag then
+    pending[id] = item
+else
+    print(item.cancelled)
+end
+]], 'missing', 'nil')
+    check('local item = {}\nshared = item\nreturn item.cancelled', 'unknown', 'any')
+    check('local item = {}\nreturn item.cancelled', 'missing', 'nil')
+    check([[
+local function active(item) return item.cancelled end
+local request = {}
+active(request)
+pending[id] = request
+]], 'missing', 'nil')
+    check([[
+local function active(item) return item.cancelled end
+local pending = {}
+local function connect(id)
+    local request = { done = false }
+    pending[id] = request
+    return function () return active(request) end
+end
+]], 'unknown', 'any')
+    check([[
+local function connect(pending, id)
+    local request = { done = false }
+    pending[id] = request
+    return function () return request['cancelled'] end
+end
+]], 'unknown', 'any')
+    check('local item = { done = false }\nreturn item.cancelled', 'missing', 'nil')
     check([[
 local m = {}
 local function run() return m['watch'] end
@@ -3529,8 +3598,7 @@ do
     local callback, resolved, found = ls.vm.findIndexField(record, 'script')
     lt.assertEquals(resolved, true)
     lt.assertEquals(found, true)
-    lt.assertEquals(ls.vm.isSignature(callback), true)
-    ---@cast callback VM.Signature
+    assert(ls.vm.isSignature(callback))
     lt.assertEquals(callback.parameters[1].name, 'key')
 end
 

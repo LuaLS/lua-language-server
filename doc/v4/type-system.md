@@ -528,6 +528,28 @@ end
 
 `first` 是 `string`。第一次调用可能取走最后一个元素，所以 `nextItem` 是 `string?`。检查长度与取值之间的其他调用也可能改变队列。只知道长度大于零时，无法保证第 2 项存在。对于允许空洞的 `T?[]`，第 1 项也可能是 `nil`。
 
+### 判断一个值是否属于指定的类
+
+如果函数只检查一种类型，可以把目标类直接写进 `Is<T, C>`。目标也可以是几个类的联合。下面假设已有的 `isActor` 只对英雄和宠物返回真。
+
+```lua
+---@generic T
+---@param value T
+---@return Is<T, Hero | Pet>
+function isActor(value) end
+
+---@param value Hero | Pet | Item
+local function update(value)
+    if isActor(value) then
+        -- value 是 Hero | Pet
+    else
+        -- value 是 Item
+    end
+end
+```
+
+要访问英雄独有的字段，还需要用 `Is<T, Hero>` 再判断一次。方法也能这样写，把泛型参数标在 `self` 上即可。声明要符合实际行为，尤其是返回假时必须能排除所有目标类。
+
 ### 按类名或标签判断类型
 
 用 `Is<T, C>` 描述判断对象是否属于某个类的函数。假设 `Hero` 和 `Pet` 都继承 `Unit`，下面给已有的判断函数补上声明。反引号把类名字符串解析为类型。

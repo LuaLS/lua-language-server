@@ -119,7 +119,9 @@ Did you pass a Lua script to `--configpath`? Save the table it returns as JSON f
 
 In VS Code, `Lua.*` settings apply to the whole window. For each folder, use `.luarc.json` or `.luarc.jsonc`.
 
-The command line config overrides the editor. Then LuaLS merges the folder settings. So your `.luarc.json` can override the command line. Normal settings go from parent to child. Path rules come last. For those, the outer file wins.
+LuaLS reads your folder configs first, from parent to child. Path rules come last. For those, the outer file wins. If a setting is missing, LuaLS checks the command line config, then the editor, then the defaults.
+
+If your project sets `runtime.path`, the editor's paths won't be added. Put any paths you still need in your project config.
 
 Lists keep the old items and add new ones once. Say I turned off `unused-local` in the parent folder. This won't turn it back on.
 

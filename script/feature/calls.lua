@@ -41,10 +41,8 @@ local function signatures(scope, uri, ast, callee, allowCandidate, incompleteArg
         end
         local candidates
         if ls.vm.isSignature(value) then
-            ---@cast value VM.Signature
             candidates = { value }
         elseif ls.vm.isOverloadSet(value) then
-            ---@cast value VM.OverloadSet
             candidates = value.signatures
         else
             return {}, 1

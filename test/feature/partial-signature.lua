@@ -238,7 +238,7 @@ return <?echo?>
     assert(not docs.markdown(scope, uri, ast.comments[#ast.comments], runs))
     local name = assert(doc:findSnapshotNode(marks['?'][1][1] + 1, 'read'))
     local signature = scope.vm:evaluate(uri, name)
-    ---@cast signature VM.Signature
+    assert(ls.vm.isSignature(signature))
     local description, params = docs.signature(scope, signature, true, runs)
     assert(not description)
     lt.assertEquals(assert(params).value, '参数说明')

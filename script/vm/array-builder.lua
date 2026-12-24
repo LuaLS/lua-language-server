@@ -42,7 +42,8 @@ local function widen(value, sources, literal, seen)
     if value == nil then return nil end
     if type(value) ~= 'table' then return ls.vm.typeValue(ls.vm.valueType(value)) end
     local record = ls.vm.asType(value)
-    if record and sources[record] and record.fields and not record.classes then
+    local fields = record?.fields
+    if record and sources[record] and fields and not record.classes then
         seen = seen or {}
         if seen[value] then return seen[value] end
         local entries = {}
@@ -50,7 +51,7 @@ local function widen(value, sources, literal, seen)
         seen[value] = result
         result.inferredFields = literal and 'append' or true
         sources[result] = sources[record]
-        for i, field in ipairs(record.fields) do
+        for i, field in ipairs(fields) do
             entries[i] = {
                 name = field.name, value = widen(field.value, sources, literal, seen),
                 sources = field.sources, optional = field.optional,

@@ -77,7 +77,6 @@ ls.feature.provider.completion(function (param, action) ---@async
     if not complete or not ls.vm.isSignature(signature) then
         return
     end
-    ---@cast signature VM.Signature
     local lines = { '${1:comment}' }
     local function placeholder(typeText)
         local escaped = typeText:gsub('[\\$}]', '\\%0')

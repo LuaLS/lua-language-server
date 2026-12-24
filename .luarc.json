@@ -1,7 +1,6 @@
 {
     "diagnostics": {
         "disable": [
-            "close-non-object",
             "missing-local-export-doc"
         ],
         "groupFileStatus": {
@@ -59,8 +58,10 @@
         "expandAlias": false
     },
     "type": {
-        "castNumberToInteger": true,
-        "weakUnionCheck": false
+        "castNumberToInteger": false,
+        "strictClassCheck": true,
+        "weakUnionCheck": false,
+        "weakNilCheck": false
     },
     "doc": {
         "privateName": [

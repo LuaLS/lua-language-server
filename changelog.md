@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+* `BREAKING` Folder settings now inherit only from other folder settings. If your `.luarc.json` relied on list or map entries from the editor or `--config-path`, add those entries to the project config.
+* `NEW` Use `Is<T, C>` with a single argument or method receiver. `C` can also be a union of classes.
+* `NEW` LuaLS now narrows local variables when you save a nil check in a local flag.
+* `CHG` Faster workspace diagnostics for projects that extend the same global tables across many files.
+* `FIX` Fixed missing members on forward-declared classes and type names such as `Skill.100332` in annotations.
+* `FIX` Fixed missing return types when an indexed type used a union alias as its key.
+* `FIX` Fixed false warnings when reading fields added through a shared container or a callback's context table.
+* `FIX` Fixed missing types for nested functions when other files overwrote a sibling field.
+* `FIX` Fixed missing class fields when reading a global table member from another file.
+* `FIX` Fixed the type of `self` in methods defined on a table of callbacks.
+* `FIX` Fixed false nil warnings when reading array elements filled in a loop or a conditional.
+* `FIX` Fixed a duplicate reference left behind when cleaning up a group of objects.
+* `FIX` Fixed false nil warnings when a method reads a cache populated by an earlier call.
+
 ## 4.0.2 (Preview)
 `2026-12-23`
 

@@ -1,5 +1,11 @@
 # 事实台账：注解诊断
 
+## 注解类型名的数字分段（2026-12-24）
+
+- 断言：`table<Unit, Skill.100332>` 的第二个实参是完整类型名。减去另一个类型时，减号不属于名称。
+- 证据：`test/parser/cats.lua` 的泛型和差集快照。修改前泛型断言失败，修改后两项均通过。
+- 代码：`script/parser/cats.lua`。
+
 ## 基础表与泛型索引表（2026-12-22）
 
 - 断言：关闭全部运行时库时，泛型表仍可跳转到全局工具声明。字符串键、整数值的表读取具名字段得到整数。裸表不跳转到泛型别名。注解传入一个或三个类型实参都报告数量错误。
@@ -61,6 +67,13 @@
 - 证据：`test/feature/stdlib.lua`。使用标准库和自定义迭代器，按声明顺序和反序读取循环变量。
 - 代码：`script/vm/table.lua`、`script/vm/field.lua`、`script/vm/flow-append.lua`、`script/vm/signature-context.lua`、`script/vm/signature.lua`、`script/vm/signature-overload.lua`。
 - 状态：成立。
+
+## 回调表方法的接收者（2026-12-24）
+
+- `test/vm/function-context.lua` 验证点号、冒号和局部别名上的方法定义均取得字段签名中的 Item，冒号方法的首个显式形参取得 integer。捕获同一接收者的闭包沿用 Item，显式 any 和局部遮蔽优先。
+- 声明没有显式接收者或有多个签名时，隐式 self 仍指向回调表。跨文件修改签名首参时，读点依次得到 First、Second、回调表、First。普通继承方法仍可读到子类独有字段。
+- `test/vm/class-factory.lua` 中工厂绑定的泛型 getter 原先把 self 视为函数表，改后两处读点均为 Second。utility 的 `test/class.lua` 第 827 行不再报告赋值不匹配。
+- 代码见 `script/vm/signature-context.lua`、`script/vm/semantic.lua`。状态为成立。
 
 ## 直接赋给字段的匿名回调
 

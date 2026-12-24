@@ -30,10 +30,25 @@ local function deletesElement(ast, key, value)
     return ast.kind[value] == 'nil'
 end
 
-local function stableLocal(graph, owner, binding)
-    return graph.localOwners[binding] == owner and not graph.reassignedLocals[binding]
+local function stableLocal(graph, binding)
+    return not graph.reassignedLocals[binding]
        and not graph.declaredTypes[binding] and not graph.classTypes[binding]
        and not graph.capturedWrites[binding] and not graph.castTargets[binding]
+end
+
+--- 取回调捕获的未注解局部空表绑定。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param receiver integer
+---@return integer?
+function M.capturedEmptyTable(ast, graph, receiver)
+    local binding = graph.definitions[receiver]
+    if not binding or graph.localOwners[binding] == graph.readOwners[receiver] then return nil end
+    local init = graph.declaredInitializers[binding]
+    if ast.kind[init] == 'table' and not ast.first[init] and stableLocal(graph, binding) then
+        return binding
+    end
+    return nil
 end
 
 local function argumentBinding(ast, graph, owner, node)
@@ -45,7 +60,7 @@ local function argumentBinding(ast, graph, owner, node)
         local init = graph.declaredInitializers[binding]
         local kind = ast.kind[init]
         if kind ~= 'table' and kind ~= 'read' and kind ~= 'paren' then return nil end
-        if not stableLocal(graph, owner, binding) then return nil end
+        if graph.localOwners[binding] ~= owner or not stableLocal(graph, binding) then return nil end
         if kind == 'table' then
             local first = ast.first[init]
             if depth == 1 and not first or ast.kind[first] == 'table-item' then return binding end
@@ -168,7 +183,8 @@ function M.collect(build, owner, entry, reached)
     local function record(binding, event, node, slot)
         if plans[binding] == false then return end
         local init = graph.declaredInitializers[binding]
-        if not node or ast.kind[init] ~= 'table' or ast.first[init] or not stableLocal(graph, owner, binding) then
+        if not node or ast.kind[init] ~= 'table' or ast.first[init]
+        or graph.localOwners[binding] ~= owner or not stableLocal(graph, binding) then
             plans[binding] = false
             return
         end

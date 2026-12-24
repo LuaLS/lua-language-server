@@ -90,10 +90,11 @@ function ls.vm.expandSignaturePacks(signature)
         end
         if pack then
             entries = entries or table.move(signature.parameters, 1, index-1, 1, {})
-            if pack.alternatives and ls.vm.canCombinePacks(variants, pack.alternatives) then
+            local alternatives = pack.alternatives
+            if alternatives and ls.vm.canCombinePacks(variants, alternatives) then
                 local nextVariants = {}
                 for _, prefix in ipairs(variants or { entries }) do
-                    for _, alternative in ipairs(pack.alternatives) do
+                    for _, alternative in ipairs(alternatives) do
                         local expanded = table.move(prefix, 1, #prefix, 1, {})
                         appendEntries(expanded, alternative, entry)
                         nextVariants[#nextVariants+1] = expanded
@@ -217,8 +218,9 @@ function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
     local facts = graph.flowReads[nodeId]?.returnFacts
     if not facts or graph.castReads[nodeId] then return value end
     local declaration = graph.definitions[nodeId]
+    if not declaration then return value end
     local origin, index, parameter = ls.vm.packPosition(graph, declaration)
-    if not origin then return value end
+    if not origin or not index then return value end
     local alternatives = alternativesOf(vm, uri, graph, origin, parameter)
     if not alternatives then return value end
     local members = ls.vm.createUnion()

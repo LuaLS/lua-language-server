@@ -15,7 +15,6 @@ local function callbackView(value)
         end
     end
     if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         return (ls.vm.viewSignature(value):gsub('%s*\n%s*', ' '))
     end
     return nil

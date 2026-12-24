@@ -29,7 +29,7 @@
 | 可执行文件 | `lua-language-server` 改为 `luals`。Windows 使用 `bin/luals.exe`，Linux 和 macOS 使用 `bin/luals`。发布包名称及 LSP 的 `serverInfo.name` 保持不变 |
 | 启动配置 | `--config-path` 读取 JSON 或 JSONC。V3 使用 Lua 脚本时，先将返回的配置表转换为静态配置。依赖运行环境的值可在启动前生成 |
 | VS Code | `Lua.*` 设置按窗口生效。目录差异放到 `.luarc.json` 或 `.luarc.jsonc`。同一目录内优先使用前者 |
-| 合并顺序 | 启动配置按整个配置项覆盖客户端值。随后合并普通目录配置，再应用路径规则。路径规则以外层配置文件为优先。未提供的项使用默认值 |
+| 合并顺序 | 先合并普通目录配置，再应用路径规则。路径规则以外层配置文件为优先。项目未设置的项依次取启动配置、客户端设置、内置默认值。列表和映射只在目录配置之间合并 |
 | 数组 | 默认继承、追加并去重。`[]` 保留上层，`["- ..."]` 清空，`["- unused-local"]` 移除单项。参见[数组继承](configuration.md#数组继承) |
 | 虚拟工作区 | `workspace.folders` 列出项目后，只分析清单中的项目及其挂载目录。`runtime.version` 按工作区设置。共享业务代码使用 `workspace.shared`，依赖库使用 `workspace.library` |
 | 被忽略的文件 | 主动打开时独立分析。其全局变量和类型不会进入项目。需要项目引用的文件应调整排除规则或显式挂载 |

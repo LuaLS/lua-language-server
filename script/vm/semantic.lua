@@ -296,13 +296,11 @@ end
 ---@return boolean
 local function hasTruthAssertion(callee, index)
     if ls.vm.isSignature(callee) then
-        ---@cast callee VM.Signature
         return callee.narrowArguments?[index]?.truthy == true
     end
     if not ls.vm.isOverloadSet(callee) then
         return false
     end
-    ---@cast callee VM.OverloadSet
     for _, signature in ipairs(callee.signatures) do
         if not signature.narrowArguments?[index]?.truthy then
             return false
@@ -332,7 +330,8 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
         end
         local callee, complete = vm:evaluate(uri, assert(ast.first[fact.call]))
         local _, selector = indexGuard.arguments(ast, fact.call)
-        if complete and (selector and ls.vm.isSignature(callee) or not selector and ls.vm.isOverloadSet(callee))
+        if complete and (type(fact.value) == 'boolean' and ls.vm.isSignature(callee)
+                      or not selector and ls.vm.isOverloadSet(callee))
         and (not fact.guard or ls.vm.isTerminalCall(vm, uri, fact.guard)) then
             local input = value
             if graph.implicitMethodReads[nodeId] and type(value) == 'table' and vm.tableSources[value] then
@@ -355,9 +354,9 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
                 argument = possible:result()
             end
             local constraint, matched
-            if selector then
-                ---@cast callee VM.Signature
-                constraint, matched = indexGuard.constraint(vm, uri, callee, argument, ast.data[selector], fact.value == fact.equal)
+            if ls.vm.isSignature(callee) then
+                local label = selector and ast.data[selector]
+                constraint, matched = indexGuard.constraint(vm, uri, callee, argument, label, fact.value == fact.equal)
             else
                 constraint, matched = ls.vm.comparedCallParameter(callee, argument, fact.value, fact.equal, fact.booleanTest)
             end
@@ -801,7 +800,6 @@ local function evaluateNamedVariadicValue(context, uri, ast, graph, functionNode
         end
         return packs:result(), true
     end
-    ---@cast signature VM.Signature
     return makePack(signature), true
 end
 
@@ -959,7 +957,6 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
         end
         local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
         if complete and signature and not ls.vm.isOverloadSet(signature) then
-            ---@cast signature VM.Signature
             if signature.canInferReturns and ast.kind[graph.signatures[nodeId]] ~= 'cat-reference' then
                 ls.vm.inferFunctionReturns(context, uri, ast, assert(vm:getGraph(uri)), nodeId, signature)
             end
@@ -986,6 +983,19 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     local slot = declaration and graph.parameters[declaration]
     local assigned = slot and graph.valueReads[nodeId] and graph.reassignedLocals[declaration]
                  and not graph.signatures[slot.functionNode]
+    if declaration and graph.implicitMethodReads[nodeId] and not graph.classTypes[declaration]
+    and (ast.kind[declaration] == 'field' or annotation or ast.kind[graph.declaredInitializers[declaration]] == 'field') then
+        local fn = graph.readOwners[nodeId]
+        while fn and not graph.methodSignatures[fn] do
+            fn = graph.functionParents[fn]
+        end
+        if fn then
+            local receiver = ls.vm.contextParameter(vm, uri, ast, graph, fn, 0)
+            if receiver ~= nil then
+                return narrowDeclaredLocalAtRead(context, uri, graph, nodeId, declaration, receiver), true
+            end
+        end
+    end
     if declaration and (annotation or slot and not assigned) then
         local declared, complete
         if annotation then
@@ -1027,7 +1037,7 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
         for _, source in ipairs(sources) do
             local value, complete
             if slot and source == declaration then
-                value, complete = ls.vm.evaluateParameter(vm, uri, ast, graph, declaration)
+                value, complete = ls.vm.evaluateParameter(vm, uri, ast, graph, source)
             else
                 value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
             end
@@ -1268,8 +1278,8 @@ local function evaluateWrittenRecord(context, uri, nodeId, fieldKey)
         local array = ls.vm.arrayAtRead(context, uri, graph, nodeId)
         if array then return array, true end
     end
-    if complete and not skip and graph?.callWrites and graph.fieldReadWrites[nodeId] and ls.vm.asType(value) then
-        return ls.vm.recordAfterCallWrites(context, uri, vm.files[uri], graph, nodeId, value)
+    if complete and not skip and graph?.callWrites and graph.fieldReadWrites[nodeId] and value and ls.vm.asType(value) then
+        return ls.vm.recordAfterCallWrites(context, uri, assert(vm.files[uri]), graph, nodeId, value)
     end
     return value, complete, skip
 end
@@ -1502,7 +1512,6 @@ function ls.vm.evaluateDeclaration(context, uri, nodeId)
             return nil, false
         end
         local initializer = write.initializer
-        ---@cast initializer integer
         return ls.vm.evaluateNode(context, uri, initializer, write.returnIndex)
     end
     local slot = graph.declaredReturnSlots[nodeId]

@@ -25,7 +25,7 @@ end
 ---@async
 local function overloads(expression, count)
     local value = valueOf(expression)
-    lt.assertEquals(ls.vm.isOverloadSet(value), true, expression)
+    assert(ls.vm.isOverloadSet(value), expression)
     lt.assertEquals(#value.signatures, count, expression)
 end
 

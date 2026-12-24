@@ -38,13 +38,11 @@ function M.inspect(vm, uri, ast, call, getCallable, visit, follow)
     local value = getCallable(callee)
     local signatures
     if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
         if not visit and not value.asyncParameters and not follow then
             return value.async == true
         end
         signatures = { value }
     elseif ls.vm.isOverloadSet(value) then
-        ---@cast value VM.OverloadSet
         signatures = candidates(vm, uri, ast, callee, value)
     else
         return false

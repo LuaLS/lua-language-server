@@ -1,5 +1,3 @@
----@diagnostic disable: deprecated
-
 local rawset = rawset
 local rawget = rawget
 
@@ -38,14 +36,16 @@ M._classConfig = {}
 ---@private
 M._errorHandler = error
 
----@class Class.Base
+---@class Class.Base: Class.Object
 ---@field public  __init?  fun(self: any, ...)
 ---@field public  __del?   fun(self: any)
 ---@field public  __alloc? fun(self: any)
+
+---@class Class.Object
 ---@field package __call   fun(self: any, ...)
----@field package __name string
----@field(private, package) __getter table
----@field(private, package) __setter table
+---@field(protected, package) __name string
+---@field(protected, package) __getter table
+---@field(protected, package) __setter table
 ---@field package __getterKeys? any[]
 ---@field package __preset__?  table<any, true>
 ---@field package __keyMap?    table<any, integer|false>
@@ -72,7 +72,7 @@ M._errorHandler = error
 ---@field private mergedCompress? string[]
 local Config = {}
 
----@param name string | { __name: string }
+---@param name string | Class.Object
 ---@return Class.Config
 function M.getConfig(name)
     local className = type(name) == 'string' and name or name.__name
@@ -124,10 +124,9 @@ end
 
 -- 定义一个类
 ---@generic T, Super
----@declareclass name
----@field private __getter { [any]: fun(self: T): (any, boolean?) }
----@field private __setter table
----@param name  `T`
+---@declareclass name: Class.Object
+---@field(protected, package) __getter { [any]: fun(self: T): (any, boolean?) }
+---@param name `T`
 ---@param super? `Super`
 ---@param superInit? fun(self: T, super: fun(...), ...)
 ---@return T
@@ -142,10 +141,8 @@ function M.declare(name, super, superInit)
     local class  = {}
     local getter = {}
     local setter = {}
-    ---@type table<any, integer|false>?
     local keyMap
-    ---@type table<integer, string>?
-    local keyMapRev
+    local keyMapRev -- integer slot -> 原始 key，仅用于 __pairs
     class.__name        = name
     class.__getter      = getter
     class.__setter      = setter
@@ -155,22 +152,18 @@ function M.declare(name, super, superInit)
         if keyMap then
             return
         end
-        ---@type table<any, integer|false>
-        local slots = {}
-        ---@type table<integer, string>
-        local keys = {}
-        keyMap = slots
-        keyMapRev = keys
+        keyMap = {}
+        keyMapRev = {}
         for i, k in ipairs(config:getCompress()) do
-            slots[k] = i
-            keys[i] = k
+            keyMap[k] = i
+            keyMapRev[i] = k
         end
-        setmetatable(slots, { __index = function (t, k)
+        setmetatable(keyMap, { __index = function (t, k)
             t[k] = false
             return false
         end })
-        class.__keyMap    = slots
-        class.__keyMapRev = keys
+        class.__keyMap    = keyMap
+        class.__keyMapRev = keyMapRev
     end
     class.__buildKeyMap = buildKeyMap
 
@@ -185,7 +178,7 @@ function M.declare(name, super, superInit)
     ---@param k any
     ---@return any
     local function getterFuncWithCompress(self, k)
-        local ik = assert(keyMap)[k]
+        local ik = keyMap and keyMap[k]
         if ik then
             local v = rawget(self, ik)
             if v ~= nil then
@@ -231,8 +224,9 @@ function M.declare(name, super, superInit)
     ---@param self any
     ---@param k any
     ---@param v any
+    ---@return any
     local function setterFuncWithCompress(self, k, v)
-        local ik = assert(keyMap)[k]
+        local ik = keyMap and keyMap[k]
         if ik then
             if rawget(self, ik) ~= nil then
                 rawset(self, ik, v)
@@ -253,6 +247,7 @@ function M.declare(name, super, superInit)
     ---@param self any
     ---@param k any
     ---@param v any
+    ---@return any
     local function setterFunc(self, k, v)
         local f = setter[k]
         if f then
@@ -313,7 +308,7 @@ function M.declare(name, super, superInit)
                 if #compress > 0 then
                     buildKeyMap()
                     class.__newindex = setterFuncWithCompress
-                    setterFuncWithCompress(self, k, v)
+                    return setterFuncWithCompress(self, k, v)
                 else
                     class.__newindex = setterFunc
                     setterFunc(self, k, v)
@@ -334,18 +329,15 @@ function M.declare(name, super, superInit)
                 local ik
                 if k == nil then
                     ik = nil
-                elseif type(k) == 'string' then
+                elseif type(k) == 'string' and keyMap and keyMap[k] then
                     -- 上一次返回的是原始压缩 key，需要换回 integer slot
-                    ik = assert(keyMap)[k] or k
+                    ik = keyMap[k]
                 else
                     ik = k
                 end
                 local nk, nv = next(self, ik)
-                if type(nk) == 'number' then
-                    local key = assert(keyMapRev)[nk]
-                    if key then
-                        return key, nv
-                    end
+                if type(nk) == 'number' and keyMapRev and keyMapRev[nk] then
+                    return keyMapRev[nk], nv
                 end
                 return nk, nv
             end, self, nil
@@ -366,7 +358,6 @@ function M.declare(name, super, superInit)
         return self
     end
 
-    ---@cast class Class.Base
     M._classes[name] = class
 
     setmetatable(class, mt)
@@ -387,7 +378,6 @@ function M.declare(name, super, superInit)
 end
 
 -- 获取一个类
---- 获取已注册的类，不存在时返回 nil。
 ---@generic T
 ---@param name `T`
 ---@return T?
@@ -402,11 +392,19 @@ function M.alias(name, creator)
     M._alias[name] = creator
 end
 
+--[[@@@ alias(transparent) Class.Resolve<T: string | table>
+    local name = T:valueType()
+    if name == 'string' then return lua.type(T) end
+    if name == 'table' then return T end
+    return lua.type(name) or T
+]]
+---@alias(transparent) Class.Instance<T: table> T & Lua.Constructor<T, '__init', fun(): T>
+
 -- 实例化一个类
----@generic T
----@param name `T`
+---@generic T: string | table
+---@param name T
 ---@param tbl? table
----@return T & Lua.Constructor<T, '__init', fun(): T>
+---@return Class.Instance<Class.Resolve<T>>
 function M.new(name, tbl)
     local class = M._classes[name]
     if not class then
@@ -418,7 +416,6 @@ function M.new(name, tbl)
                 return instance
             end
         elseif type(name) == 'table' then
-            ---@cast name Class.Base
             class = name
             name = class.__name
         else
@@ -494,13 +491,12 @@ end
 
 ---@class Class.ExtendsInfo
 ---@field name string
----@field init? fun(self: any, super: (fun(...): Class.Base), ...)
+---@field init? fun(self: any, super: fun(...), ...)
 
----@generic Class
----@generic Extends
----@param name `Class` | table
+---@generic Name: string | table, Extends
+---@param name Name
 ---@param extendsName `Extends`
----@param init? fun(self: Class, super: Extends, ...)
+---@param init? fun(self: Class.Resolve<Name>, super: fun(...), ...)
 function M.extends(name, extendsName, init)
     local config = M.getConfig(name)
     config:extends(extendsName, init)
@@ -539,7 +535,7 @@ end
 
 ---@generic Extends
 ---@param extendsName `Extends`
----@param init? fun(self: self, super: Extends, ...)
+---@param init? fun(self: any, super: fun(...), ...)
 function Config:extends(extendsName, init)
     if type(init) ~= 'nil' and type(init) ~= 'function' then
         M._errorHandler('init must be nil or function')
@@ -716,8 +712,7 @@ function Config:getInitOrder()
 end
 
 ---@package
----@param self Class.Config
-function Config.init(self)
+function Config:init()
     if self.inited then
         return
     end
@@ -861,13 +856,12 @@ end
 --- 清理一个对象的临时缓存。
 --- 所有 getter 字段上的值都会被清空，下次访问时重新计算。
 --- `class.preset` 写入的值与类默认值不会被清理。
----@param obj Class.Base
+---@param obj Class.Object
 function M.flush(obj)
     local class = getmetatable(obj)
     if not class or not class.__getter then
         return
     end
-    ---@cast class Class.Base
     local keys = getterKeys(class)
     local presets = rawget(obj, '__preset__')
     if presets then
@@ -886,7 +880,7 @@ end
 
 --- 写入一个固定值：该字段不会被 `flush` 清理，getter 也不会再被调用。
 --- 用于给个别实例预置答案（如常量节点的固定推导结果）。
----@param obj Class.Base
+---@param obj Class.Object
 ---@param key any # 字段名
 ---@param value any
 function M.preset(obj, key, value)
@@ -895,7 +889,6 @@ function M.preset(obj, key, value)
     if not class or not class.__getter then
         return
     end
-    ---@cast class Class.Base
     local presets = rawget(obj, '__preset__')
     if not presets then
         presets = {}
@@ -917,6 +910,8 @@ function M.compressKeys(name, keys)
     config:reset()
 end
 
+---@param name string | table
+---@param nreq integer
 function M.presize(name, nreq)
     local config = M.getConfig(name)
     config.presize = nreq

@@ -19,7 +19,6 @@ function API.invoke(method, params, encoding, server)
         positionEncoding = encoding,
         client = { capabilities = {} },
     }
-    ---@cast server LanguageServer
     local task <close> = ls.task.create({ method = method, params = params })
     registered.callback(server, params, task)
     task:resolve(nil)

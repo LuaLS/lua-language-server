@@ -883,8 +883,7 @@ local function expectSignature(code, expected)
     lt.assertEquals(complete, true, code)
     value, complete = ls.vm.expandAliases(value)
     lt.assertEquals(complete, true, code)
-    lt.assertEquals(ls.vm.isSignature(value), true, code)
-    ---@cast value VM.Signature
+    assert(ls.vm.isSignature(value), code)
     lt.assertEquals(#value.parameters, expected.parameters, code)
     lt.assertEquals(#value.returns, expected.returns, code)
     if expected.parameters >= 3 then
@@ -915,7 +914,6 @@ return f
     local value, complete = vm:evaluate('test.lua', returnRead(ast))
     lt.assertEquals(complete, true, code)
     lt.assertEquals(ls.vm.isSignature(value), true, code)
-    ---@cast value VM.Signature
     lt.assertEquals(ls.vm.viewValue(value.parameters[1].value), 'float[]', code)
 end
 

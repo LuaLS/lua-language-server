@@ -180,6 +180,11 @@ do
     for index = 1, 12 do
         lines[#lines+1] = 'object.child.key{} = {}' % { index, index }
     end
+    for index = 1, 5 do
+        lines[#lines+1] = 'local list = object.child.list{} or { }' % { index }
+        lines[#lines+1] = 'list[#list+1] = 1'
+        lines[#lines+1] = 'object.child.list{} = list' % { index }
+    end
     lines[#lines+1] = 'return object.child.key12'
     local _, read = publishCode(vm, 'nested.lua', table.concat(lines, '\n'))
     local evaluateField = ls.vm.evaluateField
@@ -442,6 +447,51 @@ do
     expectType(vm, 'a.lua', a, '3')
 end
 
+local function secondInitializer(vm, uri, ast)
+    local statement = ast.next[ast.first[ast.root]]
+    local name = ast.first[statement]
+    return assert(vm:getBindings(uri)).declaredInitializers[name]
+end
+
+-- 交替读取多个写入文件，计划按读点复用，值不跨文件共享。
+do
+    local vm = newVM()
+    vm:publish('noise.lua', snapshot.parse('local t = {}\nt.Catalog = 0'))
+    vm:publish('base.lua', snapshot.parse('Catalog = {}\nCatalog.title = 5\nfunction Catalog.init() end'))
+    local owner, a = publishCode(vm, 'a.lua', 'Catalog.id = 1\nlocal first = Catalog.title\nreturn Catalog.title')
+    local _, b = publishCode(vm, 'b.lua', 'Catalog.id = 2\nreturn Catalog.title')
+    local _, c = publishCode(vm, 'c.lua', 'Catalog.id = 3\nreturn Catalog.title')
+    local first = secondInitializer(vm, 'a.lua', owner)
+    expectType(vm, 'a.lua', first, '5')
+    local recent = assert(vm.recentFieldPlans)
+    local plan = assert(recent[1].plan)
+    expectType(vm, 'b.lua', b, '5')
+    assert(recent[1].plan ~= plan)
+    expectType(vm, 'c.lua', c, '5')
+    expectType(vm, 'a.lua', a, '5')
+    assert(recent[1].plan == plan)
+    assert(not vm.sharedFieldValues.Catalog)
+    vm:resetValues()
+    assert(not vm.recentFieldPlans)
+    expectType(vm, 'a.lua', a, '5')
+    vm:publish('b.lua', nil)
+    assert(not vm.recentFieldPlans)
+    expectType(vm, 'c.lua', c, '5')
+end
+
+do
+    local vm = newVM()
+    vm:publish('base.lua', snapshot.parse('Catalog = {}\nfunction Catalog.init() end'))
+    local ast, last = publishCode(vm, 'orders.lua', 'Catalog.id = 1\nlocal first = Catalog.id\nCatalog.id = 2\nreturn Catalog.id')
+    local first = secondInitializer(vm, 'orders.lua', ast)
+    expectType(vm, 'orders.lua', last, '2')
+    expectType(vm, 'orders.lua', first, '1')
+    vm:publish('noise.lua', snapshot.parse('local t = {}\nt = _ENV\nt.Catalog = {}'))
+    expectType(vm, 'orders.lua', last, '2')
+    assert(not vm.sharedFieldValues.Catalog)
+    assert(not vm.recentFieldPlans)
+end
+
 -- 不同文件写入相同路径时，只影响有冲突的分支。当前文件的同路径写入优先。
 do
     local vm = newVM()
@@ -455,11 +505,55 @@ do
     assert(not whole)
     local _, call = publishCode(vm, 'other.lua', 'return Catalog.lookup()')
     expectType(vm, 'other.lua', call, '42')
+    vm:publish('sibling.lua', snapshot.parse('function Catalog.sub.fetch() return 7 end'))
+    local _, sibling = publishCode(vm, 'sibling-reader.lua', 'return Catalog.sub.fetch()')
+    expectType(vm, 'sibling-reader.lua', sibling, '7')
     local _, own = publishCode(vm, 'local.lua', 'Catalog.sub.id = 3\nreturn Catalog.sub.id')
     expectType(vm, 'local.lua', own, '3')
     vm:publish('local.lua', nil)
     vm:publish('b.lua', nil)
     expectType(vm, 'reader.lua', field, '1')
+end
+
+do
+    local vm = newVM()
+    vm:publish('base.lua', snapshot.parse('---@class Catalog\nCatalog = {}'))
+    vm:publish('tools.lua', snapshot.parse('---@class Tools\nCatalog.tools = {}'))
+    vm:publish('functions.lua', snapshot.parse([[
+function Catalog.tools.lookup() return 42 end
+function Catalog.tools.wrap() return 1 end
+Catalog.tools.slots[1] = 'a'
+Catalog.tools.slots[2] = 'b'
+]]))
+    local uri = 'reader.lua'
+    local ast, lookup = publishCode(vm, uri, [[
+return Catalog.tools.lookup(), Catalog.tools.wrap, Catalog.tools.slots[1], Catalog.tools.slots[2]
+]])
+    local wrap = ast.next[lookup]
+    local first = ast.next[wrap]
+    local second = ast.next[first]
+    expectType(vm, uri, lookup, '42')
+    local replacement = snapshot.parse([[
+local saved = Catalog.tools.wrap
+Catalog.tools.wrap = function () return 2 end
+Catalog.tools.wrap = saved
+Catalog.tools.slots[1] = 'x'
+]])
+    vm:publish('override.lua', replacement)
+    expectType(vm, uri, lookup, '42')
+    expectType(vm, uri, second, '"b"')
+    for _, node in ipairs { wrap, first } do
+        local _, complete = vm:evaluate(uri, node)
+        assert(not complete)
+        lt.assertEquals(vm:getFieldStatus(uri, node), 'found')
+    end
+    vm:publish('override.lua', nil)
+    assert(ls.vm.isSignature((vm:evaluate(uri, wrap))))
+    expectType(vm, uri, first, '"a"')
+    vm:publish('override.lua', replacement)
+    local _, again = vm:evaluate(uri, wrap)
+    assert(not again)
+    expectType(vm, uri, lookup, '42')
 end
 
 -- 只读取固定键，独立字段的失败不能污染该读点或把部分结果当成整表。

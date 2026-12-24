@@ -292,6 +292,48 @@ print(t)
 local y = t.missing
 ]], { code }, nil, code, true)
 
+    expectDiagnostics([[
+---@param cb function
+---@param (readonly) source table
+---@param target table
+local function request(cb, source, target) end
+local a, b, c = {}, {}, {}
+local before = b.<?missing?>
+request(function ()
+    local x, y, z = a.<?missing?>, b.result, c.<?missing?>
+    local b = {}
+    return b.<?missing?>
+end, a, b)
+local function elsewhere() return c.<?missing?> end
+request(elsewhere, a, b)
+]], { code, code, code, code, code }, nil, code, true)
+
+    expectDiagnostics([[
+local lib = {}
+---@overload fun(mode: 'view', (readonly) t: table, cb: function)
+---@overload fun(mode: 'edit', t: table, cb: function)
+function lib:run(mode, t, cb) end
+local a, b = {}, {}
+lib:run('view', a, function () return a.<?missing?> end)
+lib:run('edit', b, function () return b.changed end)
+]], { code }, nil, code, true)
+
+    expectDiagnostics([[
+---@type { id?: integer }
+local typed = {}
+local known = { id = 1 }
+local shared = {}
+local function usedTwice() return shared.<?missing?> end
+usedTwice()
+request(usedTwice, shared)
+request(function () return typed.<?missing?>, known.<?missing?> end, typed, known)
+local replaced = {}
+request(function ()
+    replaced = {}
+    return replaced.<?missing?>
+end, replaced)
+]], { code, code, code, code }, nil, code, true)
+
     local repeated = ([[
 ---@param (readonly) t table
 local function inspect(t) end
@@ -314,17 +356,19 @@ local typo = other.<?unknown?>
 
     TEST_FRAME([[
 local t = {}
-inspect(t)
+inspect(t, function () return t.<?missing?> end)
 return t.<?missing?>
 ]], function (marks, uri, scope)
         local target = scope.uri / 'inspect.lua'
         local source <close> = ls.file.setServerText(target, '')
         for _, attr in ipairs { '(readonly) ', '', '(readonly) ' } do
-            source:setServerText('---@param ' .. attr .. 't table\nfunction inspect(t) end')
+            source:setServerText('---@param ' .. attr .. 't table\nfunction inspect(t, cb) end')
             assert(scope:awaitSnapshot(target))
-            local item = assert(ls.feature.hover(uri, marks['?'][1][1])).items[1]
             local expected = attr == '' and 'any' or 'nil'
-            lt.assertEquals(item.label, '(field) t.missing: ' .. expected)
+            for _, mark in ipairs(marks['?']) do
+                local item = assert(ls.feature.hover(uri, mark[1])).items[1]
+                lt.assertEquals(item.label, '(field) t.missing: ' .. expected)
+            end
         end
         scope.vm:publish(target, nil)
     end)
@@ -1654,6 +1698,33 @@ end
 ]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
 
 expectDiagnostics([[
+local function active(item)
+    return not item.done and not item.cancelled
+end
+local state = { pending = {} }
+local function connect(id)
+    local request = { done = false }
+    local before = request.<?cancelled?>
+    state.pending[id] = request
+    local function done()
+        if active(request) then return request.cancelled end
+    end
+    return done
+end
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+---@type { done: boolean }
+local request = { done = false }
+pending[id] = request
+local function check() return request.<?cancelled?> end
+---@class KnownRequest
+local other = { done = false }
+pending[id] = other
+return other.<?cancelled?>
+]], { 'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
 local m = {}
 local duringLoad = m.<?watch?>
 local function read()
@@ -2428,6 +2499,75 @@ local function read(flag)
     return cache.item
 end
 ]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+---@param levels { slot: integer }?
+local function compare(levels, other)
+    local changed = other or levels == nil
+    if not changed then
+        for i = 1, 3 do
+            if levels.slot ~= i then
+                changed = true
+                break
+            end
+        end
+        print(levels.slot)
+    end
+    return <?levels?>.slot
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+---@param data { id: integer }?
+local function read(data, other)
+    while other() do
+        data = other()
+        local valid = data ~= nil
+        if valid then
+            print(data.id)
+            valid = false
+            print(data.id)
+            data = nil
+            print(<?data?>.id)
+        end
+    end
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+---@param data { id: integer }?
+local function read(data, other)
+    local active = data ~= nil
+    while other do
+        if active then print(<?data?>.id) end
+        active = true
+    end
+end
+---@param data { id: integer }?
+local function capture(data)
+    local valid = data ~= nil
+    local function clear() data = nil end
+    clear()
+    if valid then print(<?data?>.id) end
+end
+]], { 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+---@param data { id: integer }?
+local function check(data, other)
+    local present = data ~= nil
+    if other then present = true end
+    if present then print(<?data?>.id) end
+    local valid = data ~= nil
+    if other then data = nil end
+    if valid then print(<?data?>.id) end
+    local ready = data ~= nil
+    while ready do
+        print(<?data?>.id)
+        data = nil
+    end
+end
+]], { 'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 
 expectDiagnostics([[
 local cache
@@ -10164,6 +10304,72 @@ function Empty:get(k)
     return <?item?>.value
 end
 ]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+---@declareclass name
+---@generic T
+---@param name `T`
+---@return T
+function Define(name) end
+local Cache = Define('Cache')
+function Cache:init()
+    self.items = {}
+    self.cleared = {}
+    self.fresh = {}
+    self.separate = {}
+    self.unrelated = {}
+    self.reserved = {}
+    self.typed = {} ---@type table<integer, { value: boolean } | nil>
+end
+---@param id integer
+function Cache:refresh(id)
+    local old = self.items[id]
+    local changed = old == nil
+    if not changed then
+        Consume(old.value)
+    end
+    local snapshot = { value = true }
+    self.items[id] = snapshot
+end
+---@param id integer
+function Cache:clear(id)
+    self.cleared[id] = nil
+    local old = self.cleared[id]
+    self.cleared[id] = { value = true }
+    return <?old?>.value
+end
+---@param id integer
+function Cache:rebuild(id)
+    self.fresh = {}
+    local old = self.fresh[id]
+    self.fresh[id] = { value = true }
+    return <?old?>.value
+end
+---@param id integer
+---@param key string
+function Cache:check(id, key)
+    local previous = self.separate[id]
+    local another = { separate = {} }
+    another.separate[id] = { value = true }
+    Consume(<?previous?>.value)
+    local other = self.unrelated[id]
+    self.unrelated[key] = { value = true }
+    Consume(<?other?>.value)
+    local empty = self.reserved[id]
+    self.reserved[id] = nil
+    Consume(<?empty?>.value)
+    local typed = self.typed[id]
+    self.typed[id] = { value = true }
+    Consume(<?typed?>.value)
+end
+]], {
+    'type-need-check-nil',
+    'type-need-check-nil',
+    'type-need-check-nil',
+    'type-need-check-nil',
+    'type-need-check-nil',
+    'type-need-check-nil',
+}, nil, 'type-need-check-nil', true)
 
 do
     local diagnostics = expectDiagnostics([[

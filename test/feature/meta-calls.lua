@@ -21,7 +21,7 @@ local function setup(code, library)
     end
     ---@async
     local function node(file, id, slot)
-        local result = range(file, guide.getRange(vm.files[file], id))
+        local result = range(file, guide.getRange(assert(vm.files[file]), id))
         result.value, result.complete = vm:withEvaluation(ls.vm.evaluateNode, file, id, slot)
         return result
     end

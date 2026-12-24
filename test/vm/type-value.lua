@@ -1695,22 +1695,22 @@ local t
     local pending = [[
 local t = { x = unresolved() }
 ]]
-    query("rawget(t, 'x')", nil, pending)
+    query("rawget(t, 'x')", 'any', pending)
     vm:publish('provider', snapshot.parse 'function unresolved() return 42 end')
     checkResult('42', pending)
     vm:publish('provider', nil)
-    checkResult(nil, pending)
+    checkResult('any', pending)
     local pendingWrite = [[
 local t = setmetatable({}, { __index = { x = 'default' } })
 rawset(t, 'x', unresolved())
 ]]
     query("rawget(t, 'x')", '9', pendingWrite .. "rawset(t, 'x', 9)\n")
     query('t.x', nil, pendingWrite)
-    query("rawget(t, 'x')", nil, pendingWrite)
+    query("rawget(t, 'x')", 'any', pendingWrite)
     vm:publish('provider', snapshot.parse 'function unresolved() return 42 end')
     checkResult('42', pendingWrite)
     vm:publish('provider', nil)
-    checkResult(nil, pendingWrite)
+    checkResult('any', pendingWrite)
     local choice = [[
 ---@type Lua.WithFallback<{ x: integer }, { y: string }>|Lua.WithFallback<{ y: boolean }, { x: string }>
 local t

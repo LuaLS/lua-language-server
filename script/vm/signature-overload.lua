@@ -856,9 +856,10 @@ end
 ---@param ast LuaParser.Ast
 ---@param callee? integer
 ---@param incompleteArgument? integer
+---@param singleGeneric? boolean 仅为唯一泛型签名补齐无法求值的单个实参
 ---@return VM.CallArguments? call
 ---@return boolean complete
-function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgument)
+function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgument, singleGeneric)
     local tableValueNodes = {}
     local arguments = { n = 0 }
     local tableLiterals = {}
@@ -882,11 +883,13 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
         recordTableValue(ast, tableValueNodes, receiver, receiverNode)
     end
     local offset = arguments.n
+    local unresolved = 0
     local argument = ast.next[callee]
     while argument do
         local following = ast.next[argument]
         local expand = not following and ls.vm.isCall(ast.kind[argument])
         local value, complete
+        local recursionCount = context.recursionCount
         if arguments.n + 1 == incompleteArgument then
             value, complete = ls.vm.typeValue('any'), true
             expand = false
@@ -894,7 +897,12 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
             value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
         end
         if not complete then
-            return nil, false
+            if not singleGeneric or context.recursionCount ~= recursionCount
+            or expand or not following and ast.kind[argument] == 'varargs' then
+                return nil, false
+            end
+            unresolved = unresolved + 1
+            value = ls.vm.typeValue('any')
         end
         if expand then
             if type(value) ~= 'table' then
@@ -922,6 +930,9 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
             recordTableValue(ast, tableValueNodes, value, argument)
         end
         argument = following
+    end
+    if unresolved > 0 and arguments.n == offset + unresolved then
+        return nil, false
     end
     if not incompleteArgument then
         arguments = ls.vm.projectPackReads(context.vm, uri, ast, ast.next[callee], offset, arguments)
@@ -1650,7 +1661,7 @@ function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
     if #signatures == 1 and not next(signatures[1].generics) then
         return ls.vm.evaluateSignatureCall(context, uri, ast, callee, signatures[1])
     end
-    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, nil, #signatures == 1)
     if not complete or not call then
         return nil, false
     end

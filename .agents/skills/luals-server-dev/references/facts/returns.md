@@ -53,6 +53,14 @@
 - 代码：`script/parser/cats.lua`、`script/vm/signature.lua`、`script/vm/signature-pack.lua`、`script/feature/diagnostic/signature-info.lua`、`script/feature/diagnostic/providers/return-type-mismatch.lua`。
 - 状态：成立。
 
+## 唯一泛型签名与部分未知的实参（2026-12-24）
+
+- 断言：其余实参独立绑定的泛型在普通函数、方法和单签名可调用对象上保留字面量，未知的单值实参原位补 `any`。
+- 证据：`test/vm/evaluation.lua` 的 `first(1121, options)` 在修复前求值未完成，修复后为 `1121`。`test/feature/partial-signature.lua` 验证调用处悬浮和签名帮助的形参与返回值。`test/vm/type-value.lua` 验证 `rawget` 在提供方发布前、发布后和撤销后依次得到 `any`、`42`、`any`。
+- 反例：多候选重载、所有显式实参求值失败和无法确定长度的末尾调用仍不完整。`test/vm/cache.lua` 模拟字段求值递归，解除后同一调用能重新得到 `1121`。
+- 代码：`script/vm/signature-overload.lua`、`script/vm/signature.lua` 和 `script/vm/semantic.lua`。
+- 状态：成立。
+
 ## 唯一非泛型调用签名与未完成的实参（2026-12-19）
 
 - 证据：`test/vm/evaluation.lua` 的 Factory 只有一个非泛型签名时，未能求值的末位调用在改前使整个结果未完成，改后保留 integer。返回值取决于泛型参数或多个重载时仍未完成。

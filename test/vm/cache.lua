@@ -1112,6 +1112,29 @@ do
     lt.assertEquals(next(vm.values), nil)
 end
 
+-- 实参因递归暂时不可用时，不能将回退的 any 缓存为调用结果。
+do
+    local vm = newVM()
+    local uri = 'generic.lua'
+    local ast, call = publishCode(vm, uri, [[
+---@generic T
+---@param id T
+---@param options table
+---@return T
+local function first(id, options) return id end
+local entry = { id = 1121 }
+return first(entry.id, {})
+]])
+    local argument = assert(ast.next[ast.first[call]])
+    vm:withEvaluation(function (context) ---@async
+        context.active[uri] = { [argument] = true }
+        local _, complete = vm:evaluate(uri, call)
+        context.active[uri] = nil
+        lt.assertEquals(complete, false)
+        expectType(vm, uri, call, '1121')
+    end)
+end
+
 -- 循环依赖不写入求值缓存，修复依赖后可以重新求值。
 do
     local vm = newVM()

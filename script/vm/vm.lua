@@ -13,7 +13,7 @@ local native = require 'luals.native'
 ---@alias VM.Declarations table<Uri, integer[]>
 ---@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, returns?: integer[], iterationIndex?: VM.Type, iterationArray?: VM.Type }
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
----@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, forwarding?: table<VM.Signature, true>, inferring: table<Uri, table<integer, true>> }
+---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, recursionCount?: integer, forwarding?: table<VM.Signature, true>, inferring: table<Uri, table<integer, true>> }
 
 ---@class VM
 ---@field parseStates table<Uri, VM.ParseState?>

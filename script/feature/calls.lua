@@ -48,7 +48,8 @@ local function signatures(scope, uri, ast, callee, allowCandidate, incompleteArg
             return {}, 1
         end
         local pending = #candidates > 1 and incompleteArgument or nil
-        local args = ls.vm.evaluateCallArguments(context, uri, ast, callee, pending)
+        local singleGeneric = #candidates == 1 and next(candidates[1].generics) ~= nil
+        local args = ls.vm.evaluateCallArguments(context, uri, ast, callee, pending, singleGeneric)
         if not args then
             return candidates, 1, fallback
         end

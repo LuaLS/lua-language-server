@@ -524,3 +524,27 @@ TEST_FRAME('a={"😀",1} b()', function (_, uri, scope)
         { pos = hints[2].position, kind = 0, text = ';' },
     })
 end, { ['Lua.hint.enable'] = false, ['Lua.hint.arrayIndex'] = 'Enable' })
+
+TEST_FRAME([[
+---@generic T
+---@param id T
+---@param options table
+---@return T
+local function first(id, options) return id end
+---@type any
+local data
+local options = { duration = data.duration }
+return first(1121, options)
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local offset = assert(doc.text:find('first(1121', 1, true))
+    local hover = assert(ls.feature.hover(uri, offset))
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, offset + 6))
+    for _, label in ipairs { hover.value, help.signatures[1].label } do
+        assert(label:find('id: 1121', 1, true), label)
+        assert(label:find('-> 1121', 1, true), label)
+    end
+    local value, complete = scope.vm:getMainReturn(uri)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 1121)
+end)

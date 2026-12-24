@@ -3,6 +3,7 @@
 ## Unreleased
 
 * `FIX` Keep the converted type when a value is assigned back to a parameter or local.
+* `FIX` Keep known generic types when another argument cannot be resolved.
 
 ## 4.0.3 (Preview)
 `2026-12-24`

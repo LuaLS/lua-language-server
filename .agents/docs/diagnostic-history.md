@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 中部分实参未知的泛型调用（2026-12-24）
+
+`buff_1120.lua` 的 `fearData` 含有无法求值的字段。改前传入该表会丢失 `AddNewBuff` 的编号绑定，改后 CLI 悬浮显示编号 `1121`，`fear` 在查询、新建和后续判断处均为 `buff_1121 | nil`。DM44 客户端 1168 个文件仍为 56 条警告和 1 条信息，警告逐项一致。LuaLS 自检曾因完全未知的迭代器输入新增两条诊断，限定为部分实参已知后归零。详见[返回值台账](../skills/luals-server-dev/references/facts/returns.md)。
+
 ## DM44 的 Buff 编号归一化（2026-12-24）
 
 `CBaseUnit.lua` 的 `AddNewBuff` 允许不同形式的编号，转换后复用原参数。修复前传入 `CreateBuff` 时仍按完整的泛型约束检查，修复后悬浮为 `integer`。DM44 客户端 1168 个文件复扫，警告由 57 条降到 56 条，只消除了该处误报，另有 1 条信息。详见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md)。

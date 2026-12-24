@@ -113,7 +113,8 @@ end
 local function callSignatures(param, callee, signatures, overload)
     local ast = param.snapshot
     return param.vm:withEvaluation(function (context) ---@async
-        local call, complete = ls.vm.evaluateCallArguments(context, param.uri, ast, callee)
+        local singleGeneric = #signatures == 1 and next(signatures[1].generics) ~= nil
+        local call, complete = ls.vm.evaluateCallArguments(context, param.uri, ast, callee, nil, singleGeneric)
         if not complete or not call then
             return nil
         end

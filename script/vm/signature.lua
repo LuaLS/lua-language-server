@@ -2154,7 +2154,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
     end
     if not call then
         local complete
-        call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+        call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, nil, true)
         if not complete or not call then
             return nil, false
         end

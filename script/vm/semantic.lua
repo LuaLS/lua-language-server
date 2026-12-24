@@ -53,6 +53,11 @@ function M:getMainReturn(uri)
     return self:evaluate(uri, result)
 end
 
+---@param context VM.Evaluation
+local function markRecursion(context)
+    context.recursionCount = (context.recursionCount or 0) + 1
+end
+
 local moduleReturnGuard = {
     __close = function (guard)
         guard.active[guard.uri] = nil
@@ -118,7 +123,10 @@ function M:getFileReturns(uri)
     if not ast or ast.errors[1] then return nil end
     return self:withEvaluation(function (context) ---@async
         local active = context.activeModules
-        if active[uri] then return nil end
+        if active[uri] then
+            markRecursion(context)
+            return nil
+        end
         active[uri] = true
         local guard <close> = setmetatable({ active = active, uri = uri }, moduleReturnGuard)
         local flow = self:getGraph(uri)?.returnFlows[ast.root]
@@ -158,6 +166,7 @@ function M:getModuleReturn(uri)
     return self:withEvaluation(function (context) ---@async
         local active = context.activeModules
         if active[uri] then
+            markRecursion(context)
             return nil, false
         end
         active[uri] = true
@@ -1443,6 +1452,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
         end
         local active = context.active[uri] or {}
         if active[nodeId] then
+            markRecursion(context)
             return nil, false
         end
         context.active[uri] = active
@@ -1481,6 +1491,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     end
     local active = context.active[uri] or {}
     if active[nodeId] then
+        markRecursion(context)
         return nil, false
     end
     context.active[uri] = active
@@ -1632,6 +1643,7 @@ function M:evaluateFieldWrite(uri, nodeId, bindings)
     return self:withEvaluation(function (context) ---@async
         local active = context.active[uri] or {}
         if active[nodeId] then
+            markRecursion(context)
             return nil, false
         end
         context.active[uri] = active

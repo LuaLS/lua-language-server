@@ -7312,6 +7312,67 @@ function require(name) end
 return require 'model'
 ]], 'integer')
 
+do
+    local first = [[
+---@generic T
+---@param id T
+---@param options table
+---@return T
+local function first(id, options) return id end
+---@type any
+local data
+local options = { duration = data.duration }
+]]
+    expectReturn(first .. 'return first(1121, options)', 1121)
+    expectReturn(first .. 'return first(1121, (missing()))', 1121)
+    expectReturnType(first .. 'return first(data.duration, {})', 'any')
+    expectReturn(first .. 'return first(false, options)', false)
+    expectIncomplete(first .. 'return first(data.id, options)')
+    expectIncomplete(first .. 'return first(1121, missing())')
+    expectIncomplete([[
+---@generic T
+---@param x T
+---@return T
+local function identity(x) return x end
+return identity(Host.value)
+]])
+    expectReturn([[
+---@generic T
+---@param a any
+---@param b any
+---@param id T
+---@return T
+local function last(a, b, id) end
+return last(missing(), Host.value, 1121)
+]], 1121)
+    expectReturn([[
+---@class Unit
+local Unit = {}
+---@generic T: integer | string | table
+---@param id T
+---@param options table
+---@param source Unit
+---@return T
+function Unit:add(id, options, source) end
+return Unit:add(1121, { duration = Host.data }, Unit)
+]], 1121)
+    expectReturn([[
+---@class Factory
+---@overload fun<T>(arg: T, options: table): T
+---@type Factory
+local factory
+return factory(1121, { duration = Host.data })
+]], 1121)
+    expectIncomplete([[
+---@class Factory
+---@overload fun<T>(arg: T, options: string): T
+---@overload fun<T>(arg: T, options: number): boolean
+---@type Factory
+local factory
+return factory(1121, Host.data)
+]])
+end
+
 -- 类声明上的 @overload（含父类继承、泛型类与可选调用）
 expectReturnType([[
 ---@class Factory

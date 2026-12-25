@@ -173,9 +173,9 @@ function ls.vm.applyDeferredRootFieldWrites(ast, graph)
                 end
             elseif readMethod then
                 readMethod.firstObservation = math.min(readMethod.firstObservation or offset, offset)
-            elseif field or returns[receiver] then
+            elseif returns[receiver] or field and (key == nil or declared == false) then
                 root.firstObservation = math.min(root.firstObservation or offset, offset)
-            else
+            elseif not field then
                 root.escaped = true
             end
         end

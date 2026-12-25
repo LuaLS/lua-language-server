@@ -483,3 +483,29 @@ App.Pane = {}
     vm:publish('member.lua', nil)
     assert(not vm:getClassFieldWrites(declaration, 'ready', true))
 end
+
+do
+    local vm = newVM()
+    local root = '---@class Context\nctx = {}\n'
+    local config = '---@class Config\nctx.config = {}\n'
+    local clock = '---@class Clock\nctx.clock = {}\n'
+    local usage = publishCode(vm, 'read.lua', 'return ctx, ctx.config')
+    for _, fields in ipairs { config .. clock, clock .. config, config .. clock .. 'ctx.flag = true\n' } do
+        local source = publishCode(vm, 'meta.lua', root .. fields .. 'return ctx')
+        local context = ls.vm.evaluateNamedType(vm, 'read.lua', 'Context')
+        local configType = ls.vm.evaluateNamedType(vm, 'read.lua', 'Config')
+        local clockType = ls.vm.evaluateNamedType(vm, 'read.lua', 'Clock')
+        for uri, ast in pairs { ['read.lua'] = usage, ['meta.lua'] = source } do
+            local node = returnRead(ast)
+            local value, ready = vm:evaluate(uri, node)
+            lt.assertEquals(ready, true)
+            lt.assertEquals(ls.vm.canAssign(vm, uri, node, value, context, {}), true, uri)
+            lt.assertEquals(ls.vm.canAssign(vm, uri, node, value, configType, {}), false, uri)
+            lt.assertEquals(ls.vm.canAssign(vm, uri, node, value, clockType, {}), false, uri)
+        end
+        local field = assert(usage.next[returnRead(usage)])
+        local value = vm:evaluate('read.lua', field)
+        lt.assertEquals(ls.vm.canAssign(vm, 'read.lua', field, value, configType, {}), true)
+        lt.assertEquals(ls.vm.canAssign(vm, 'read.lua', field, value, context, {}), false)
+    end
+end

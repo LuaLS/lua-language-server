@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 服务端模块方法与全局表传参（2026-12-25）
+
+补充宿主方法声明后剩 50 条。读取模块常量不再让 `bind` 提前可见，447 个文件中只消除了第 141 行的 `unbind` 误报。另用原始 `CTX` 声明验证，交换子字段写入顺序不再改变根表能传给哪些参数。详见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#普通模块表的方法与全局表的类来源2026-12-25)。
+
 ## DM44 服务端返回角色的属性判空（2026-12-25）
 
 `AntiCheatAttrManager.lua` 的 `_GetCurrentCharacter` 已排除没有属性的角色。调用方第 705 行原来仍要求判空。保留原注解，CLI 与 Insiders 扫描 447 个文件都由 52 条降到 51 条，仅消除此处误报。函数体内动态读取仍为 `any`，调用点的属性恢复为 `ServerCharacterAttributes`，快照方法返回字符串到数字的映射。另用副本测试显式交集，核对了相同的字段和方法类型。详见[返回字段](../skills/luals-server-dev/references/facts/returns.md#返回局部对象时保留共同的非空字段2026-12-25)和[类与记录](../skills/luals-server-dev/references/facts/classes.md#类与具名记录的交集2026-12-25)。

@@ -1566,15 +1566,10 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
     end
     local origin = type(value) == 'table' and vm.tableSources[value]
     if ast.kind[node] == 'read' and ls.vm.asType(target)?.classes and type(value) == 'table' then
-        local name = ls.vm.sharedGlobalName(assert(vm:getBindings(uri)), ast, node)
-        if name then
-            local writes = vm:getSharedEnvironmentWrites(uri, node, name)
-            local source, binding = next(writes or {})
-            if source and not next(writes, source) then
-                local class = vm:getBindings(source)?.classTypes[binding]
-                if class then
-                    value = ls.vm.evaluateNamedType(vm, source, vm.files[source].data[class]) or value
-                end
+        if ls.vm.sharedGlobalName(assert(vm:getBindings(uri)), ast, node) then
+            local source, class = vm:getClassTypeDeclaration(uri, node)
+            if source and class then
+                value = ls.vm.evaluateNamedType(vm, source, vm.files[source].data[class]) or value
             end
         end
     end

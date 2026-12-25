@@ -3865,6 +3865,49 @@ return module
 
 expectDiagnostics([[
 local module = {}
+module.codes = { ok = 1 }
+module.reasons = { [module.codes.ok] = 'ok' }
+function module.run()
+    return module.step(1)
+end
+function module.step(id) end
+return module
+]], {}, nil, 'type-undefined-field')
+
+expectDiagnostics([[
+local module = { code = 1 }
+local code = module['code']
+function module.run()
+    return module.step(<?false?>)
+end
+---@param id integer
+function module.step(id) end
+return module
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+for _, use in ipairs {
+    'module.run()',
+    'register(module[key])',
+    'register(module)',
+    'register(module.forward)',
+} do
+    expectDiagnostics([[
+local module = {}
+function module.run()
+    return module.<?step?>()
+end
+function module.forward()
+    return module.run()
+end
+]] .. use .. [[
+
+function module.step() end
+return module
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+end
+
+expectDiagnostics([[
+local module = {}
 function module.run()
     return module.<?step?>()
 end

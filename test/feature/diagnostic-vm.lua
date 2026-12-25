@@ -3923,6 +3923,27 @@ return module
 end
 
 expectDiagnostics([[
+app = {}
+local M = {}
+function M:login()
+    return app.client.current(<?false?>)
+end
+---@class ClientAPI
+app.client = app.client or {}
+---@param id integer
+function app.client.current(id) end
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+app = { client = {} }
+local function run()
+    return app.client:lookup(<?false?>)
+end
+---@param id integer
+function app.client:lookup(id) end
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
 local module = {}
 module.codes = { ok = 1 }
 module.reasons = { [module.codes.ok] = 'ok' }

@@ -98,6 +98,14 @@ function ls.vm.viewArrayElement(value, text)
     return '(' .. text .. ')'
 end
 
+---@param name string|number
+---@param singleQuoted? boolean
+---@return string
+local function viewRecordKey(name, singleQuoted)
+    if type(name) == 'number' then return '[' .. name .. ']' end
+    return ls.vm.viewFieldName(name, singleQuoted)
+end
+
 --- 展示联合或结构化表值，递归时传递当前路径上的已展示表。
 ---@async expand
 ---@param value table
@@ -187,7 +195,7 @@ local function viewTableValue(value, seen, expand, singleQuoted, multiline)
         end
         for _, field in ipairs(fields) do
             entries[#entries+1] = '{}{}: {}' % {
-                ls.vm.viewFieldName(field.name, singleQuoted),
+                viewRecordKey(field.name, singleQuoted),
                 field.optional and '?' or '',
                 viewValue(field.value, seen, expand, singleQuoted, multiline),
             }
@@ -223,7 +231,7 @@ local function viewTableValue(value, seen, expand, singleQuoted, multiline)
         end
         for _, field in ipairs(fields) do
             entries[#entries+1] = '{}{}: {}' % {
-                ls.vm.viewFieldName(field.name, singleQuoted),
+                viewRecordKey(field.name, singleQuoted),
                 field.optional and '?' or '',
                 viewValue(field.value, seen, expand, singleQuoted, multiline),
             }

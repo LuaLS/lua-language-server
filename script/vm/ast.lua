@@ -5,6 +5,7 @@ local guide = require 'parser.guide'
 local snapshots = require 'parser.shared-snapshot'
 local classInitializer = require 'vm.class-initializer'
 local globalPreference = require 'vm.global-preference'
+local fieldKeys = require 'vm.field-key'
 
 local declaredTypeKinds = {
     ['cat-name'] = true,
@@ -1968,19 +1969,15 @@ local function matchesPath(write, name, path, depth)
     return true
 end
 
---- 查找全局静态路径上唯一的函数字面量，路径上有条件写入或别名时放弃。
+---@param self VM
 ---@param uri Uri
----@param nodeId integer
+---@param name string
+---@param path (string|number|boolean)[]
+---@param offset integer
+---@param later? VM.GlobalFieldWrite
 ---@return Uri? owner
 ---@return integer? initializer
-function VM:findStaticFunction(uri, nodeId)
-    local ast = assert(self.files[uri])
-    local root, path = environmentRoot(ast, nodeId)
-    local name = root and ls.vm.sharedGlobalName(assert(self:getBindings(uri)), ast, root)
-    if not name or not path or #path == 0 then
-        return nil
-    end
-    local offset = guide.getRange(ast, nodeId)
+local function staticFunction(self, uri, name, path, offset, later)
     local owner, initializer
     for depth = 0, #path do
         local candidates
@@ -2014,10 +2011,15 @@ function VM:findStaticFunction(uri, nodeId)
                         return nil
                     end
                     if depth < #path then
-                        if sourceAst.kind[value] ~= 'table' then
+                        local tableNode = value
+                        if later then
+                            if source == uri and write.finish > later.finish then return nil end
+                            tableNode = fieldKeys.defaultInitializer(sourceAst, graph, target, value)
+                        end
+                        if sourceAst.kind[tableNode] ~= 'table' then
                             return nil
                         end
-                        local _, member = findTableField(sourceAst, value, { table.unpack(path, depth + 1) }, true)
+                        local _, member = findTableField(sourceAst, tableNode, { table.unpack(path, depth + 1) }, true)
                         value = member
                     end
                     if value then
@@ -2035,6 +2037,58 @@ function VM:findStaticFunction(uri, nodeId)
         return owner, initializer
     end
     return nil
+end
+
+--- 查找全局静态路径上唯一的函数字面量，路径上有条件写入或别名时放弃。
+---@param uri Uri
+---@param nodeId integer
+---@return Uri? owner
+---@return integer? initializer
+function VM:findStaticFunction(uri, nodeId)
+    local ast = assert(self.files[uri])
+    local root, path = environmentRoot(ast, nodeId)
+    local name = root and ls.vm.sharedGlobalName(assert(self:getBindings(uri)), ast, root)
+    if not name or not path or #path == 0 then
+        return nil
+    end
+    local offset = guide.getRange(ast, nodeId)
+    return staticFunction(self, uri, name, path, offset)
+end
+
+--- 查询函数体中静态路径的后续顶层写入，仅返回无冲突的无条件方法。
+---@param uri Uri
+---@param node integer
+---@return boolean later
+---@return integer? initializer
+function VM:getLaterGlobalField(uri, node)
+    local ast = assert(self.files[uri])
+    local key = ls.vm.getFixedFieldKey(ast, ast.first[node])
+    if type(key) ~= 'string' then return false end
+    local candidates = self.fileDeclarations[uri]?['field-write:' .. key]
+    if not candidates then return false end
+    local graph = assert(self:getBindings(uri))
+    local scope = graph.fieldReadScopes[node]
+    if not scope or scope == ast.root or not graph.globalFieldWritesByNode then return false end
+    local root, path = environmentRoot(ast, node)
+    local name = root and ls.vm.sharedGlobalName(graph, ast, root)
+    if not name or not path then return false end
+    local offset = guide.getRange(ast, node)
+    for _, target in ipairs(candidates) do
+        local field = graph.globalFieldWritesByNode[target]
+        if  field and field.name == name and field.finish > offset
+        and graph.fieldWritesByNode[target]?.scope == ast.root
+        and fieldPathsEqual(field.path, path) then
+            local value = field.initializer
+            if  type(value) ~= 'number' or ast.kind[value] ~= 'function'
+            or  graph.fieldWritesByNode[target].loop or guide.getRange(ast, target) <= offset then
+                return true
+            end
+            local owner, initializer = staticFunction(self, uri, name, path, math.maxinteger, field)
+            if owner == uri and initializer == value then return true, value end
+            return true
+        end
+    end
+    return false
 end
 
 --- 交互查询只接受静态路径上唯一的函数声明，不把导航来源用作调用值。

@@ -121,6 +121,13 @@ do
 end
 
 do
+    local record = ls.vm.createRecord { { name = 1, value = true }, { name = '1', value = false } }
+    lt.assertEquals(ls.vm.viewValue(record), '{ [1]: true, 1: false }')
+    record.indexers = { { key = 2, value = 3 } }
+    lt.assertEquals(ls.vm.viewValue(record), '{ [2]: 3, [1]: true, 1: false }')
+end
+
+do
     local leftSources = { ['left.lua'] = { 1 } }
     local rightSources = { ['right.lua'] = { 2 } }
     local left = ls.vm.createRecord { { name = 'x', value = 1, sources = leftSources } }

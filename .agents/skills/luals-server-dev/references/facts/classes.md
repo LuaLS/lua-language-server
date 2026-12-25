@@ -2,6 +2,14 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 函数内引用稍后定义的全局表方法（2026-12-25）
+
+- 断言：默认共享环境中，函数通过固定路径读取同文件稍后定义的唯一顶层方法时，可以取得其签名和返回类型。其他文件只写入兄弟字段不影响该结论。
+- 证据：`test/vm/global-class.lua` 中调用结果在其他文件增加和撤回同路径定义时依次为 `string`、`integer`、`string`。顶层立即读取、局部遮蔽、私有环境、条件和循环定义、多次写入、父表重绑、不同路径均不借用该方法。`test/feature/diagnostic-vm.lua` 中点号和冒号调用均能检查实参。
+- 实测：DM44 服务端 `client/client.lua` 第 129 行的 `current` 从 `nil` 恢复为返回 `Client` 的函数，链式调用的 `login` 从 `any` 恢复为七参数方法。单独读取父表仍只有当时可见的 `GMMap`。在四文件副本中传入布尔值时恢复一条 `type-param-mismatch`。
+- 代码：`script/vm/ast.lua`、`script/vm/field.lua`、`script/vm/field-key.lua`、`script/vm/environment-field.lua`。
+- 状态：成立。
+
 ## 共享表补默认值后的跨文件成员（2026-12-25）
 
 - 断言：共享字段用自身旧值或默认表、工厂结果初始化时，其他文件可按显式类声明读取方法。已有普通记录可继续合并子字段，未覆盖的可选字段和其他导出路径保持原状。

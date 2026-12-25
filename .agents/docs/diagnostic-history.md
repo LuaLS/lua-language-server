@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 服务端登录方法的前向引用（2026-12-25）
+
+Insiders 完成 447 个文件诊断。第 129 行的调用链恢复签名，原有 7 条警告位置和内容不变。LuaLS 自检新识别出两处数字字段名传给字符串参数，区分数字和字符串键后 546 个文件诊断清零。见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#函数内引用稍后定义的全局表方法2026-12-25)和[视图台账](../skills/luals-server-dev/references/facts/view.md#记录中的数字键2026-12-25)。
+
 ## DM44 服务端共享表方法签名（2026-12-25）
 
 Insiders 完成 447 个文件诊断，仍为同位置的 7 条警告。`ac.client.current`、`get` 和 `getByPlayerID` 恢复签名，未修改业务代码。`client/client.lua` 第 129 行在初始化之前读取方法，仍显示 `nil`，单独排查。见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#共享表补默认值后的跨文件成员2026-12-25)。

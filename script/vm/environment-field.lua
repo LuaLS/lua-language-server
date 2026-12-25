@@ -211,12 +211,7 @@ local function sharedMemberValue(context, uri, source, entry)
     local graph = assert(context.vm:getBindings(source))
     local class = graph.classTypes[entry.target]
     if source ~= uri and class then
-        local initial = node
-        local left = ast.first[node]
-        if  ast.kind[node] == 'binary' and ast.data[node] == 'or'
-        and left and fieldKeys.samePath(ast, graph, left, entry.target) then
-            initial = ast.next[left]
-        end
+        local initial = fieldKeys.defaultInitializer(ast, graph, entry.target, node)
         if ast.kind[initial] == 'table' or ls.vm.isCall(ast.kind[initial]) then
             return ls.vm.evaluateType(context.vm, source, class)
         end

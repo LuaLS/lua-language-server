@@ -39,6 +39,66 @@ end
 do
     local vm = newVM()
     publishCode(vm, 'root.lua', '---@class App\napp = {}')
+    publishCode(vm, 'extra.lua', 'app.service.cache = {}')
+    local declaration = [[
+---@class Service
+app.service = app.service or {}
+---@param id integer
+---@return string
+function app.service.lookup(id) end
+]]
+    ---@async
+    local function firstReturn(source)
+        local ast = publishCode(vm, 'api.lua', source)
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'return' then
+                return assert(ast.first[node])
+            end
+        end
+        error('expected a return statement')
+    end
+    local read = [[
+local M = {}
+function M:run()
+    return app.service.lookup
+end
+]]
+    local call = firstReturn([[
+local M = {}
+function M:run()
+    return app.service.lookup(1)
+end
+]] .. declaration)
+    local method = assert(vm.files['api.lua'].first[call])
+    ---@async
+    local function checkMethod()
+        lt.assertEquals(vm:getFieldStatus('api.lua', method), 'found')
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('api.lua', call)), 'string')
+    end
+    checkMethod()
+    publishCode(vm, 'other.lua', '---@return integer\nfunction app.service.lookup() end')
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('api.lua', call)), 'integer')
+    vm:publish('other.lua', nil)
+    checkMethod()
+    for _, source in ipairs {
+        'local early = app.service.lookup\n' .. declaration .. 'return early',
+        read .. 'if enabled then function app.service.lookup() end end',
+        read .. 'function app.service.lookup() end\nfunction app.service.lookup() end',
+        read .. 'function app.service.lookup() end\napp.service = {}',
+        read .. 'function app.other.lookup() end',
+        read .. 'repeat function app.service.lookup() end until true',
+        read .. 'app.service = app.other or {}\nfunction app.service.lookup() end',
+        'local app = { service = {} }\n' .. read .. declaration,
+        'local _ENV = { app = { service = {} } }\n' .. read .. declaration,
+    } do
+        local target = firstReturn(source)
+        assert(not ls.vm.isFunctionSignature(vm:evaluate('api.lua', target)), source)
+    end
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'root.lua', '---@class App\napp = {}')
     local api = publishCode(vm, 'api.lua', [[
 ---@class Service
 ---@field version integer
@@ -404,7 +464,7 @@ function engine.tools.start() end
             end
         end
     end
-    lt.assertEquals(status, { 'missing', 'unknown', 'missing', 'missing' })
+    lt.assertEquals(status, { 'missing', 'found', 'missing', 'missing' })
 end
 
 do

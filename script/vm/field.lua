@@ -2545,7 +2545,6 @@ function ls.vm.evaluateModuleValue(context, uri, ast, value, result)
     return fields, complete
 end
 
---- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -2556,7 +2555,7 @@ end
 ---@return boolean complete
 ---@return VM.FieldStatus status
 ---@return boolean? skipNarrowing
-function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
+local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
     local receiver = ast.first[nodeId]
     local fieldKey
     if receiver and ast.kind[receiver] == 'read' then
@@ -2709,33 +2708,29 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     return value, resolved, status, skipNarrowing
 end
 
----@param vm VM
+--- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
+---@async
+---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
----@param node integer
----@return boolean
-local function hasLaterGlobalField(vm, uri, ast, node)
-    local graph = assert(vm:getBindings(uri))
-    local scope = graph.fieldReadScopes[node]
-    if not scope or scope == ast.root or not graph.globalFieldWritesByNode then
-        return false
-    end
-    local root, path = ls.vm.fieldPathRoot(ast, node)
-    local name = root and ls.vm.sharedGlobalName(graph, ast, root)
-    if not name or not path then
-        return false
-    end
-    local candidates = vm.fileDeclarations[uri]?['field-write:' .. tostring(path[#path])]
-    local offset = guide.getRange(ast, node)
-    for _, target in ipairs(candidates or {}) do
-        local write = graph.globalFieldWritesByNode[target]
-        if  write and write.name == name and write.finish > offset
-        and graph.fieldWritesByNode[target]?.scope == ast.root
-        and ls.vm.fieldPathsEqual(write.path, path) then
-            return true
+---@param nodeId integer
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+---@return boolean? skipNarrowing
+function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
+    local value, complete, status, skip = evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
+    if value == nil and status ~= 'found' and (ast.kind[nodeId] == 'field' or ast.kind[nodeId] == 'method') then
+        local later, initializer = context.vm:getLaterGlobalField(uri, nodeId)
+        if initializer then
+            if queryStatus then return nil, false, 'found' end
+            value, complete = ls.vm.evaluateNode(context, uri, initializer)
+            return value, complete, 'found'
         end
+        if later and status == 'missing' then status = 'unknown' end
     end
-    return false
+    return value, complete, status, skip
 end
 
 ---@param vm VM
@@ -2773,8 +2768,7 @@ local function getFieldStatus(context, uri, nodeId)
         return 'unknown'
     end
     local _, _, status = ls.vm.evaluateField(context, uri, ast, nodeId, true)
-    if  status == 'missing'
-    and (hasLaterGlobalField(context.vm, uri, ast, nodeId) or readsOwnFallback(context.vm, uri, ast, nodeId)) then
+    if status == 'missing' and readsOwnFallback(context.vm, uri, ast, nodeId) then
         return 'unknown'
     end
     return status

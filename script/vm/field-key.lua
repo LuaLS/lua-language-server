@@ -41,8 +41,25 @@ local function samePath(ast, graph, left, right)
        and ls.vm.fieldPathsEqual(path, written)
 end
 
+--- 取同路径初始化的默认值节点，其他表达式保留原节点。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param target integer
+---@param node integer
+---@return integer
+local function defaultInitializer(ast, graph, target, node)
+    if ast.kind[node] == 'binary' and ast.data[node] == 'or' then
+        local left = ast.first[node]
+        if left and samePath(ast, graph, left, target) then
+            return ast.next[left] or node
+        end
+    end
+    return node
+end
+
 return {
     samePath            = samePath,
+    defaultInitializer  = defaultInitializer,
     matchesDynamicField = matchesDynamicField,
     isDynamicFieldKey   = isDynamicFieldKey,
 }

@@ -169,4 +169,84 @@ function M.constraint(vm, uri, signature, argument, label, result)
     return matched:result(), true
 end
 
+---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@param param integer
+---@param argument? VM.Value
+---@param budget integer
+---@return VM.Value? constraint
+---@return boolean matched
+---@return integer remaining
+local function truthConstraint(vm, uri, ast, graph, node, param, argument, budget)
+    if budget == 0 then return nil, false, 0 end
+    budget = budget - 1
+    local kind, first = ast.kind[node], ast.first[node]
+    if not first then return nil, false, budget end
+    if kind == 'paren' then
+        return truthConstraint(vm, uri, ast, graph, first, param, argument, budget)
+    end
+    if kind == 'binary' and ast.data[node] == 'and' then
+        local right = ast.next[first]
+        if not right then return nil, false, budget end
+        local constraint, matched
+        constraint, matched, budget = truthConstraint(vm, uri, ast, graph, first, param, argument, budget)
+        if matched then return constraint, true, budget end
+        return truthConstraint(vm, uri, ast, graph, right, param, argument, budget)
+    end
+    if kind ~= 'call' then return nil, false, budget end
+    local subject, extra = M.arguments(ast, node)
+    if extra or ast.kind[subject] ~= 'read' or graph.definitions[subject] ~= param or graph.castReads[subject] then
+        return nil, false, budget
+    end
+    local callee, ready = vm:evaluate(uri, first)
+    if not ready then return nil, false, budget end
+    local constraint, matched
+    if ls.vm.isOverloadSet(callee) then
+        constraint, matched = ls.vm.comparedCallParameter(callee, argument, true, true, true)
+    elseif ls.vm.isSignature(callee) then
+        constraint, matched = M.constraint(vm, uri, callee, argument, nil, true)
+    else
+        return nil, false, budget
+    end
+    return constraint, matched, budget
+end
+
+--- 从稳定局部函数直接返回的合取条件中提取一层真值守卫。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param call integer
+---@param signature VM.Signature
+---@param argument? VM.Value
+---@return VM.Value? constraint
+---@return boolean matched
+function M.wrappedConstraint(vm, uri, graph, call, signature, argument)
+    local fn = signature.node
+    if not fn or signature.uri ~= uri or graph.signatures[fn] then return nil, false end
+    local ast = assert(vm.files[uri])
+    local callee = ast.first[call]
+    if ast.kind[callee] ~= 'read' or ast.kind[fn] ~= 'function' then return nil, false end
+    local binding = graph.definitions[callee]
+    if not binding or graph.declaredInitializers[binding] ~= fn or graph.reassignedLocals[binding]
+    or graph.capturedWrites[binding] or graph.castReads[callee] then
+        return nil, false
+    end
+    local params = ast.first[fn]
+    local param = ast.first[params]
+    if not param or ast.kind[param] ~= 'param' or ast.next[param] or graph.capturedWrites[param] then
+        return nil, false
+    end
+    local statement = ast.first[ast.next[params]]
+    if ast.kind[statement] ~= 'return' or ast.next[statement] then return nil, false end
+    local expr = ast.first[statement]
+    if not expr or ast.next[expr] then return nil, false end
+    local constraint, matched = truthConstraint(vm, uri, ast, graph, expr, param, argument, 16)
+    return constraint, matched
+end
+
 return M

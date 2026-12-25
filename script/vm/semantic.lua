@@ -367,6 +367,9 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
             if ls.vm.isSignature(callee) then
                 local label = selector and ast.data[selector]
                 constraint, matched = indexGuard.constraint(vm, uri, callee, argument, label, fact.value == fact.equal)
+                if not matched and not selector and fact.value == true and fact.equal then
+                    constraint, matched = indexGuard.wrappedConstraint(vm, uri, graph, fact.call, callee, argument)
+                end
             else
                 constraint, matched = ls.vm.comparedCallParameter(callee, argument, fact.value, fact.equal, fact.booleanTest)
             end

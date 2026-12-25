@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 召唤物判断的单向收窄（2026-12-25）
+
+`MonsterActor.lua` 的 `IsMercSummon` 先用已有方法判断召唤物，再检查技能编号。调用者提前返回后可直接访问 `m_iConfigId`，失败分支仍可能包含其他召唤物。无需改动项目源码或增加包装函数注解。DM44 客户端复扫 1168 个文件，警告从 56 条降至 55 条，只有第 21 行的未定义字段警告消失，另有 1 条信息。详见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md)。
+
 ## DM44 中部分实参未知的泛型调用（2026-12-24）
 
 `buff_1120.lua` 的 `fearData` 含有无法求值的字段。改前传入该表会丢失 `AddNewBuff` 的编号绑定，改后 CLI 悬浮显示编号 `1121`，`fear` 在查询、新建和后续判断处均为 `buff_1121 | nil`。DM44 客户端 1168 个文件仍为 56 条警告和 1 条信息，警告逐项一致。LuaLS 自检曾因完全未知的迭代器输入新增两条诊断，限定为部分实参已知后归零。详见[返回值台账](../skills/luals-server-dev/references/facts/returns.md)。

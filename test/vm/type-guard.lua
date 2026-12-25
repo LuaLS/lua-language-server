@@ -22,14 +22,15 @@ local function isHero(value) end
 ]]
 
 ---@async
-local function check(source, expected)
+local function check(source, expected, returnedName)
     local vm = ls.vm.create()
     local ast = parser.parse(types .. source)
     lt.assertEquals(#ast.errors, 0, source)
     vm:publish('guard', ast)
     local found = {}
     for node, kind in ipairs(ast.kind) do
-        if kind == 'return' and ast.first[node] then
+        if kind == 'return' and ast.first[node]
+        and (not returnedName or ast.data[ast.first[node]] == returnedName) then
             local value, complete = vm:evaluate('guard', ast.first[node])
             lt.assertEquals(complete, true, source)
             local members = ls.vm.asUnion(value) or { value, n = 1 }
@@ -775,4 +776,87 @@ return matches(value)
     local expanded, ready = ls.vm.expandAliases(value)
     lt.assertEquals(ready, true)
     lt.assertEquals(ls.vm.viewValue(expanded), 'true | false')
+end
+
+do
+    ---@async
+    local function wrapper(expression, success, before, after)
+        local source = [[
+local function ready(x) return true end
+]] .. (before or '') .. 'local function matches(x) return ' .. expression .. ' end\n' .. (after or '') .. [[
+---@param unit Unit
+local function use(unit)
+    if not matches(unit) then return unit end
+    return unit
+end
+]]
+        check(source, { 'Unit', success }, 'unit')
+    end
+    wrapper('x and x.isHero and x:isHero() and x.id == 5', 'Hero')
+    wrapper('ready(x) and (x:isHero() and x.id == 5)', 'Hero')
+    wrapper('x:isHero() or x.id == 5', 'Unit')
+    wrapper('not x:isHero()', 'Unit')
+    wrapper('other:isHero() and x.id == 5', 'Unit', '---@type Unit\nlocal other\n')
+    wrapper('x:isHero()', 'Unit', '---@return boolean\n')
+    wrapper('x:isHero()', 'Unit', nil, 'matches = replacement\n')
+    wrapper('inner(x)', 'Unit', 'local function inner(y) return y:isHero() end\n')
+    wrapper('x:isHero(), true', 'Unit')
+    wrapper(('ready(x) and '):rep(12) .. 'x:isHero()', 'Unit')
+    wrapper('x:isHero() and matches(x)', 'Hero')
+    wrapper('matches(x)', 'Unit')
+    wrapper('matched(x)', 'Hero', [[
+---@generic T: Unit
+---@param value T
+---@return { [Hero]: true, [Unit]: false }[T]
+local function matched(value) end
+]])
+end
+
+check([[
+local function matches(x) return isHero(x) and x.id == 5 end
+---@param unit Knight | Pet
+local function use(unit)
+    if matches(unit) == true then return unit end
+    return unit
+end
+]], { 'Knight', 'Knight | Pet' }, 'unit')
+
+check([[
+local function matches(x) return x:isHero() and x.tag end
+---@param unit Unit
+local function use(unit)
+    if matches(unit) ~= false then return unit end
+    return unit
+end
+]], { 'Unit', 'Unit' }, 'unit')
+
+do
+    local vm = ls.vm.create()
+    ---@async
+    local function verify(operator, expected, reverse)
+        local source = types .. ([[
+local function matches(x) return x:isHero() {} x.id == 5 end
+---@param unit Unit
+local function use(unit)
+    if matches(unit) then return unit end
+    return unit
+end
+]]) % { operator }
+        local ast = parser.parse(source)
+        vm:publish('wrapper', ast)
+        local reads = {}
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'return' and ast.data[ast.first[node]] == 'unit' then
+                reads[#reads+1] = ast.first[node]
+            end
+        end
+        for _, index in ipairs(reverse and { 2, 1 } or { 1, 2 }) do
+            local value, ready = vm:evaluate('wrapper', assert(reads[index]))
+            lt.assertEquals(ready, true)
+            lt.assertEquals(ls.vm.viewValue(value), index == 1 and expected or 'Unit')
+        end
+    end
+    verify('and', 'Hero', true)
+    verify('or', 'Unit', false)
+    verify('and', 'Hero', false)
 end

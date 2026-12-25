@@ -1732,6 +1732,25 @@ end
 ]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
 
 expectDiagnostics([[
+---@class Actor
+local Actor = {}
+---@class Summon: Actor
+---@field configId integer
+---@field abilityId integer
+---@overload fun(self: Summon): true
+---@overload fun(self: Actor): false
+function Actor:isSummon() end
+local function isMercenary(unit)
+    return unit and unit.isSummon and unit:isSummon() and unit.abilityId == 5
+end
+---@param unit Actor
+local function config(unit)
+    if not isMercenary(unit) then return unit.<?configId?> end
+    return unit.configId
+end
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
 local function active(item)
     return not item.done and not item.cancelled
 end

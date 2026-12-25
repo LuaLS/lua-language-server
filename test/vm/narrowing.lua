@@ -1276,6 +1276,26 @@ return box.uri
 end
 
 expectFieldReturnType(maybeField .. [[
+local function replace(other) box = other end
+if not box.uri then return end
+return box['uri']
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+local function replace(other) box = other end
+if not box.uri then return end
+replace(other)
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+local function replace(other) box = other end
+if not box.uri then return end
+box[key] = nil
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
 if box.uri == nil then return end
 box[key] = nil
 return box.uri

@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 服务端魔魂返还回执（2026-12-25）
+
+同一闭包内给外层变量赋值，检查回执字段后立即取下标。Insiders 完成 447 个文件诊断，警告从 18 条降到 16 条，仅消除 `EquipEvilsoulTransaction.lua` 第 154、155 行的误报。未修改项目代码。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#闭包写入外层变量后的字段判空2026-12-25)。
+
 ## DM44 服务端邮件视图（2026-12-25）
 
 延迟创建邮件视图后立即定义保存方法，隐式接收者曾混入外层变量的初始空值。Insiders 完成 447 个文件诊断，警告从 19 条降到 18 条，只消除第 119 行的误报。未修改项目代码。详见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#冒号方法定义处的接收者2026-12-25)。

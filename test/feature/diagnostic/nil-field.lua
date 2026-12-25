@@ -539,6 +539,44 @@ end
 ]], { 'same.item', 'dynamic.item', 'fixed.item', 'optional.item' })
 
 check([[
+local result
+---@param value Owner
+local function update(value)
+    result = value
+    local id = result and result.item and consume(result.item.id) or 0
+    if result.item then
+        return result['item'].id
+    end
+end
+]], {})
+
+check([[
+---@param current Owner
+---@param other Owner
+local function run(current, other)
+    local function replace() current = other end
+    if current.item then
+        consume(current['item'].id, replace(), current.item.id)
+    end
+    if current.item then
+        replace()
+        consume(current.item.id)
+    end
+    if current.item then
+        current = other
+        consume(current.item.id)
+    end
+    if current.item then
+        current.item = nil
+        consume(current.item.id)
+    end
+    if current.item then
+        return function () return current.item.id end
+    end
+end
+]], { 'current.item', 'current.item', 'current.item', 'current.item', 'current.item' })
+
+check([[
 ---@param captured Owner
 ---@param changed Owner
 ---@param replaced Owner

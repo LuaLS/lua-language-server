@@ -7,6 +7,7 @@
 * `NEW` When two locals are assigned together, checking one can narrow the other.
 * `NEW` Keep field checks when a function returns an object. You can also combine a class with a record using `&`.
 * `CHG` Allow other code to add keys to unannotated tables stored in instance fields.
+* `FIX` Respect field nil checks when a closure assigns to an outer variable.
 * `FIX` Infer `self` from the receiver where a method is defined.
 * `FIX` Keep nil checks valid after writing to an unrelated table.
 * `FIX` Prefer fields from more specific base classes in multiple inheritance.

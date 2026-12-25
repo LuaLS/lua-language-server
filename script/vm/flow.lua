@@ -12,7 +12,7 @@ local returnFields = require 'vm.return-fields'
 ---@alias VM.FlowKey string|number|boolean
 ---@alias VM.FlowFieldEffects true|{ keys?: table<VM.FlowKey, true|'private'>, numeric?: true, nonNil?: true }
 ---@alias VM.FlowCallback { callee: integer, position: integer, write?: VM.FlowRead }
----@alias VM.FlowKeyedSubject { root: integer, global?: string, key: VM.FlowKey, hasFieldTests?: true, hasFieldAssertions?: true, assertedField?: VM.FlowKeyedSubject, callback?: VM.FlowCallback, inherited?: VM.FlowKeyedSubject, fieldCall?: integer, booleanTest?: true, shortCircuit?: true, arrayKeys?: VM.FlowKey[], typeNode?: integer, call?: integer, argument?: integer, noReturn?: true, wrapper?: true, guardedComparison?: VM.FlowCallComparison }
+---@alias VM.FlowKeyedSubject { root: integer, global?: string, key: VM.FlowKey, captured?: true, hasFieldTests?: true, hasFieldAssertions?: true, assertedField?: VM.FlowKeyedSubject, callback?: VM.FlowCallback, inherited?: VM.FlowKeyedSubject, fieldCall?: integer, booleanTest?: true, shortCircuit?: true, arrayKeys?: VM.FlowKey[], typeNode?: integer, call?: integer, argument?: integer, noReturn?: true, wrapper?: true, guardedComparison?: VM.FlowCallComparison }
 ---@alias VM.FlowFields table<integer|string, table<VM.FlowKey, VM.FlowKeyedSubject>>
 ---@alias VM.FlowTypes table<integer, table<string, VM.FlowKeyedSubject>>
 ---@alias VM.FlowValueSubject integer|VM.FlowKeyedSubject
@@ -204,6 +204,7 @@ local function subjectOf(build, node, create, executedChain)
     if not field and create then
         known = known or {}
         field = { root = root or 0, global = global, key = key }
+        if root and graph.capturedWrites[root] then field.captured = true end
         known[key] = field
         fields[owner] = known
     end
@@ -1334,7 +1335,7 @@ local function mutatesBefore(point, subject, limit, retainNonNil)
     else
         root = subject.root
         if not subject.typeNode and not subject.call then
-            if not retainNonNil and (root == 0 and not subject.global or subject.fieldCall)
+            if not retainNonNil and (root == 0 and not subject.global or subject.fieldCall or subject.captured)
             and point.firstCall and (not limit or point.firstCall < limit) then
                 return true
             end
@@ -3078,7 +3079,6 @@ function ls.vm.isGuardedFieldRead(graph, node)
     if read.fieldTest then return true end
     local fact = read.fact
     return fact ~= nil and fact & nilBit == 0 and fact & nonNil ~= 0
-       and not graph.capturedWrites[read.root]
 end
 
 --- 按读点仍有效的流事实收窄类型，冲突时保留原值。
@@ -3090,8 +3090,7 @@ end
 ---@return boolean? matches # nil 表示展开未完成
 function ls.vm.narrowRead(graph, nodeId, value)
     local read = graph.flowReads[nodeId]
-    if not read
-    or read.root and graph.capturedWrites[read.root] and graph.definitions[nodeId] ~= read.root then
+    if not read then
         return value, true
     end
     if read.fact then

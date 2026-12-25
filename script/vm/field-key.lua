@@ -24,7 +24,25 @@ local function isDynamicFieldKey(key)
         or keyType == 'lightuserdata' or keyType == 'cdata' or keyType == 'truly'
 end
 
+--- 比较两个字段表达式的根绑定、词法环境和逐级固定键。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param left integer
+---@param right integer
+---@return boolean
+local function samePath(ast, graph, left, right)
+    local root, path = ls.vm.fieldPathRoot(ast, left)
+    local owner, written = ls.vm.fieldPathRoot(ast, right)
+    return root ~= nil and owner ~= nil and path ~= nil and written ~= nil
+       and ast.data[root] == ast.data[owner]
+       and graph.definitions[root] == graph.definitions[owner]
+       and graph.environments[root] == graph.environments[owner]
+       and graph.environmentBindings[root] == graph.environmentBindings[owner]
+       and ls.vm.fieldPathsEqual(path, written)
+end
+
 return {
+    samePath            = samePath,
     matchesDynamicField = matchesDynamicField,
     isDynamicFieldKey   = isDynamicFieldKey,
 }

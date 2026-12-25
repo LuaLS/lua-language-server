@@ -1327,6 +1327,26 @@ engine.players = require 'players'
         end
     end
     lt.assertEquals(warnings, { 'other.owner' })
+
+    players:setServerText([[
+---@class Player
+---@field id integer
+local Player = {}
+local api = {}
+function api.current() return 1 end
+return api
+]])
+    patch:setServerText([[
+engine.players.current = function() return 2 end
+local api = require 'players'
+function api.find() end
+function api.tryFind() end
+]])
+    assert(scope:awaitSnapshot(module))
+    assert(scope:awaitSnapshot(mock))
+    for _, d in ipairs(ls.feature.diagnostic(uri)) do
+        assert(d.code ~= 'type-undefined-field', d.message)
+    end
     for _, file in ipairs { module, main, mock } do
         root.uriSet[file] = nil
         scope.vm:publish(file, nil)

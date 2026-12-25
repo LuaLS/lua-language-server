@@ -2751,16 +2751,8 @@ local function readsOwnFallback(vm, uri, ast, node)
     for _, target in ipairs(candidates) do
         local init = graph.fieldWritesByNode[target]?.initializer
         if  type(init) == 'number' and ast.kind[init] == 'binary' and ast.data[init] == 'or'
-        and ast.first[init] == node then
-            local root, path = ls.vm.fieldPathRoot(ast, node)
-            local owner, written = ls.vm.fieldPathRoot(ast, target)
-            if  root and owner and path and written and ast.data[root] == ast.data[owner]
-            and graph.definitions[root] == graph.definitions[owner]
-            and graph.environments[root] == graph.environments[owner]
-            and graph.environmentBindings[root] == graph.environmentBindings[owner]
-            and ls.vm.fieldPathsEqual(path, written) then
-                return true
-            end
+        and ast.first[init] == node and fieldKey.samePath(ast, graph, node, target) then
+            return true
         end
     end
     return false

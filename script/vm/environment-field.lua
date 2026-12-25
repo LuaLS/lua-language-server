@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local fieldKeys = require 'vm.field-key'
 local classInitializer = require 'vm.class-initializer'
 local globalPreference = require 'vm.global-preference'
 
@@ -48,7 +49,7 @@ local function seedFieldTree(tree, value)
     return true
 end
 
-local classKey = {}
+local baseKey = {}
 local ambiguous = {}
 
 --- 沿写入路径取下层节点；遇到基础表值的叶节点时展开为子节点。
@@ -60,8 +61,8 @@ local ambiguous = {}
 ---@return table?
 local function descendFieldTree(vm, uri, node, key)
     local child = node[key]
-    if not child and node[classKey] then
-        local value, known, status = ls.vm.evaluateTypeField(vm, node[classKey], key, uri)
+    if not child and node[baseKey] then
+        local value, known, status = ls.vm.evaluateTypeField(vm, node[baseKey], key, uri)
         if known and status == 'found' then
             child = { value = value, leaf = true }
         end
@@ -82,11 +83,16 @@ local function descendFieldTree(vm, uri, node, key)
     if getmetatable(value) ~= nil then
         local base, known = ls.vm.expandAliases(value)
         if not known then return nil end
-        local class = ls.vm.asType(base)
-        if not class?.classes or class.fallback then
-            return nil
+        local abstract = ls.vm.asType(base)
+        if not abstract or abstract.fallback then return nil end
+        if not abstract.classes then
+            if  not rawequal(base, value) or abstract.type ~= 'table'
+            or  abstract.array or abstract.tuple or abstract.indexer
+            or  not abstract.fields and not abstract.indexers then
+                return nil
+            end
         end
-        expanded[classKey] = class
+        expanded[baseKey] = abstract
     elseif not seedFieldTree(expanded, value) then
         return nil
     end
@@ -94,15 +100,22 @@ local function descendFieldTree(vm, uri, node, key)
     return expanded
 end
 
----@param class VM.Type
+---@param base VM.Type
 ---@param node table
 ---@param fields VM.RecordField[]
 ---@param indexers VM.IndexField[]
 ---@return VM.Type
-local function withClassWrites(class, node, fields, indexers)
-    local copy = ls.util.tableMerge(ls.vm.createType(class.type), class)
-    local record = ls.vm.createRecord(fields)
-    local extra = class.exportRecord
+local function withBaseWrites(base, node, fields, indexers)
+    local copy = ls.util.tableMerge(ls.vm.createType(base.type), base)
+    local record = copy
+    local extra = base.exportRecord
+    if base.classes then
+        record = ls.vm.createRecord(fields)
+        copy.exportRecord = record
+    else
+        extra = base
+        record.fields = fields
+    end
     if extra then
         for _, field in ipairs(extra.fields or {}) do
             if not node[field.name] then
@@ -116,8 +129,7 @@ local function withClassWrites(class, node, fields, indexers)
         end
         record.tuple = extra.tuple
     end
-    if #indexers > 0 then record.indexers = indexers end
-    copy.exportRecord = record
+    record.indexers = #indexers > 0 and indexers or nil
     return copy
 end
 
@@ -198,8 +210,16 @@ local function sharedMemberValue(context, uri, source, entry)
     local ast = assert(context.vm.files[source])
     local graph = assert(context.vm:getBindings(source))
     local class = graph.classTypes[entry.target]
-    if source ~= uri and class and (ast.kind[node] == 'table' or ls.vm.isCall(ast.kind[node])) then
-        return ls.vm.evaluateType(context.vm, source, class)
+    if source ~= uri and class then
+        local initial = node
+        local left = ast.first[node]
+        if  ast.kind[node] == 'binary' and ast.data[node] == 'or'
+        and left and fieldKeys.samePath(ast, graph, left, entry.target) then
+            initial = ast.next[left]
+        end
+        if ast.kind[initial] == 'table' or ls.vm.isCall(ast.kind[initial]) then
+            return ls.vm.evaluateType(context.vm, source, class)
+        end
     end
     if ast.kind[node] == 'read' then
         local binding = graph.definitions[node]
@@ -565,8 +585,8 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey)
             if child == ambiguous then field.ambiguous = true end
             fields[#fields+1] = field
         end
-        if node[classKey] then
-            return withClassWrites(node[classKey], node, fields, indexers)
+        if node[baseKey] then
+            return withBaseWrites(node[baseKey], node, fields, indexers)
         end
         local result
         if #indexers > 0 then

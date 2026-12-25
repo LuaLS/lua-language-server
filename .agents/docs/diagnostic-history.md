@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 服务端共享表方法签名（2026-12-25）
+
+Insiders 完成 447 个文件诊断，仍为同位置的 7 条警告。`ac.client.current`、`get` 和 `getByPlayerID` 恢复签名，未修改业务代码。`client/client.lua` 第 129 行在初始化之前读取方法，仍显示 `nil`，单独排查。见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#共享表补默认值后的跨文件成员2026-12-25)。
+
 ## DM44 服务端嵌套字段补默认值（2026-12-25）
 
 Insiders 完成 447 个文件诊断，警告由 14 条降至 7 条。仅消除 `records`、`cache`、`onDayMap`、`methods`、`ranks`、`historyRanks` 和 `threadTotalYield` 的同路径初始化误报。未修改项目代码。见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#多层字段使用自身旧值补默认值2026-12-25)。

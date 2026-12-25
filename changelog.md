@@ -7,6 +7,7 @@
 * `NEW` When two locals are assigned together, checking one can narrow the other.
 * `NEW` Keep field checks when a function returns an object. You can also combine a class with a record using `&`.
 * `CHG` Allow other code to add keys to unannotated tables stored in instance fields.
+* `FIX` Keep method signatures when another file adds fields to a shared table.
 * `FIX` Avoid undefined field warnings when setting defaults such as `a.b.c = a.b.c or {}`.
 * `FIX` Resolve module methods defined later when called from nested functions.
 * `FIX` Respect nil checks in inline callbacks when all assignments keep the variable non-nil.

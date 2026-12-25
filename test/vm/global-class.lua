@@ -9,7 +9,12 @@ local function publishCode(vm, uri, code)
     return ast
 end
 
-for _, initializer in ipairs { "{ name = '' }", 'makeOptions()' } do
+for _, initializer in ipairs {
+    "{ name = '' }",
+    'makeOptions()',
+    'app.options or {}',
+    "app['options'] or makeOptions()",
+} do
     local vm = newVM()
     publishCode(vm, 'root.lua', '---@class App\napp = {}')
     publishCode(vm, 'options.lua', [[
@@ -29,6 +34,106 @@ app.options = ]] .. initializer)
     local value, complete = vm:evaluate('usage.lua', node)
     lt.assertEquals(complete, true)
     lt.assertEquals(value, nil)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'root.lua', '---@class App\napp = {}')
+    local api = publishCode(vm, 'api.lua', [[
+---@class Service
+---@field version integer
+app.service = app.service or {}
+---@param id integer
+---@return string
+function app.service.lookup(id) end
+return app.service.lookup(1)
+]])
+    local reader = publishCode(vm, 'reader.lua', [[
+return app.service.lookup(1), app.service.version, app.service.extra.id, app.service.extra.count
+]])
+    local call = returnRead(reader)
+    local version = reader.next[call]
+    local id = assert(reader.next[version])
+    local count = reader.next[id]
+    ---@async
+    local function check()
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('api.lua', returnRead(api))), 'string')
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', call)), 'string')
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', reader.first[version])), 'Service')
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', version)), 'integer')
+    end
+    check()
+    publishCode(vm, 'extra.lua', 'app.service.extra.id = 42\napp.service.extra.count = 3')
+    check()
+    lt.assertEquals(vm:evaluate('reader.lua', id), 42)
+    publishCode(vm, 'other.lua', 'app.service.extra.id = 7')
+    check()
+    local _, known = vm:evaluate('reader.lua', id)
+    assert(not known)
+    lt.assertEquals(vm:getFieldStatus('reader.lua', id), 'found')
+    lt.assertEquals(vm:evaluate('reader.lua', count), 3)
+    vm:publish('other.lua', nil)
+    check()
+    lt.assertEquals(vm:evaluate('reader.lua', id), 42)
+    vm:publish('extra.lua', nil)
+    check()
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'root.lua', 'app = { source = { id = 42 } }')
+    publishCode(vm, 'options.lua', [[
+---@class Options
+---@field marker integer
+app.options = app.source or {}
+]])
+    local reader = publishCode(vm, 'reader.lua', 'return app.options.id')
+    lt.assertEquals(vm:evaluate('reader.lua', returnRead(reader)), 42)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'root.lua', '---@class App\napp = {}')
+    publishCode(vm, 'extra.lua', 'app.service.count = 3')
+    local api = publishCode(vm, 'api.lua', [[
+app.service = app.service or {}
+---@return string
+function app.service.lookup() end
+return app.service.lookup()
+]])
+    local reader = publishCode(vm, 'reader.lua', 'return app.service.lookup(), app.service.count')
+    local call = returnRead(reader)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('api.lua', returnRead(api))), 'string')
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', call)), 'string')
+    lt.assertEquals(vm:evaluate('reader.lua', reader.next[call]), 3)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'root.lua', '---@class App\napp = {}')
+    publishCode(vm, 'service.lua', [[
+---@return { id: integer, child: { count: integer, label?: string } }
+local function create() end
+local data = create()
+app.service = data
+app.mirror = data
+]])
+    local reader = publishCode(vm, 'reader.lua', [[
+return app.service.id, app.service.child.count, app.service.child.label, app.service.child.extra, app.mirror.child.extra
+]])
+    local id = returnRead(reader)
+    local count = reader.next[id]
+    local label = reader.next[count]
+    local extra = reader.next[label]
+    local mirror = assert(reader.next[extra])
+    for _, code in ipairs { '', 'app.service.child.extra = 12', '' } do
+        publishCode(vm, 'extra.lua', code)
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', id)), 'integer')
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', count)), 'integer')
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', label)), 'string | nil')
+        lt.assertEquals(vm:evaluate('reader.lua', extra), code ~= '' and 12 or nil)
+        lt.assertEquals(vm:getFieldStatus('reader.lua', mirror), 'missing')
+    end
 end
 
 do

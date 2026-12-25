@@ -474,6 +474,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 ## 类与普通表的相容性
 
+- [x] [共享表补默认值后的跨文件成员](../../openspec/specs/ast-snapshot/spec.md#scenario-全局类的嵌套成员)保留显式类声明，允许在已有普通记录上继续补写子字段。覆盖方法签名、可选字段、路径隔离和冲突撤回。
 - [x] [固定路径字段的默认值初始化](../../openspec/specs/vm-field-lookup/spec.md#requirement-固定路径字段的默认值初始化)扩展到多层字段。覆盖等价下标、不同根、不同中间键、拼写错误和动态键，复查 DM44 服务端。
 - [x] [嵌套闭包引用稍后定义的模块方法](../../openspec/specs/vm-field-lookup/spec.md#scenario-嵌套闭包引用稍后定义的模块方法)按所属方法的最早调用或传出位置判断。覆盖多层闭包、签名检查、同名遮蔽和提前调用，复查 DM44 服务端。
 - [x] [同步内联回调读取已判空的捕获变量](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-同步内联回调读取已判空的捕获变量)核对所有重赋值。覆盖多写入者、可空工厂、清空、延迟执行和嵌套闭包，复查 DM44 服务端。

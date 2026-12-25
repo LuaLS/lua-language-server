@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 服务端日切回调（2026-12-25）
+
+`OnLogin` 注册的回调读取了稍后定义的 `OnPlayerDayCycle`。按所属方法判断初始化顺序后，Insiders 完成 447 个文件诊断，警告从 15 条降到 14 条，只有 `MoshenRank.lua` 第 1030 行的误报消失。未修改项目代码。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#s17c-首次观察模块表前的前向方法字段)。
+
 ## DM44 服务端同步回调中的回执（2026-12-25）
 
 回执在一个闭包中赋值，外层判空后在另一个内联回调中读取。核对所有重赋值后，Insiders 完成 447 个文件诊断，警告从 16 条降到 15 条，只消除 `EquipEvilsoulTransaction.lua` 第 257 行的误报。未修改项目代码。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#同步内联回调读取已判空的捕获变量2026-12-25)。

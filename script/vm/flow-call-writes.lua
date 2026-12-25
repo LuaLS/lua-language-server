@@ -157,7 +157,12 @@ function ls.vm.applyDeferredRootFieldWrites(ast, graph)
             local declared = field and key ~= nil and root.fields[key]
             local initializer = declared and declared.initializer
             local readMethod = type(initializer) == 'number' and root.methods[initializer]
-            local method = root.methods[graph.readOwners[receiver]]
+            local owner = graph.readOwners[receiver]
+            local method = root.methods[owner]
+            while field and not method and owner and owner ~= ast.root do
+                owner = graph.functionParents[owner]
+                method = root.methods[owner]
+            end
             local offset = guide.getRange(ast, receiver)
             if field and method then
                 if key == nil or declared == false then

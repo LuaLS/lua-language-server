@@ -3876,6 +3876,54 @@ return module
 
 expectDiagnostics([[
 local module = {}
+function module.run()
+    subscribe(function() module.step() end)
+end
+function module.step() end
+return module
+]], {}, nil, 'type-undefined-field')
+
+expectDiagnostics([[
+local module = {}
+function module.run()
+    local function attach()
+        subscribe(function() module.step(<?false?>) end)
+    end
+    attach()
+end
+---@param id integer
+function module.step(id) end
+return module
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+local module = {}
+function module.run()
+    local module = {}
+    subscribe(function() module.<?step?>() end)
+end
+function module.step() end
+return module
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+for _, use in ipairs { 'module.run()', 'register(module.run)', 'module.forward()' } do
+    expectDiagnostics([[
+local module = {}
+function module.run()
+    subscribe(function() module.<?step?>() end)
+end
+function module.forward()
+    subscribe(function() module.run() end)
+end
+]] .. use .. [[
+
+function module.step() end
+return module
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+end
+
+expectDiagnostics([[
+local module = {}
 module.codes = { ok = 1 }
 module.reasons = { [module.codes.ok] = 'ok' }
 function module.run()

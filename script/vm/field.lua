@@ -2970,6 +2970,10 @@ function M:getFieldWriteStatus(uri, target, key)
         return status
     end
     if abstract.fields and not abstract.inferredFields then
+        if self.tableSources[abstract.original or abstract]?.uri == uri
+        and ls.vm.callResultOrigin(ast, graph, receiver) then
+            return 'unknown'
+        end
         local _, _, status = evaluateAbstractField(self, abstract, key, true, uri)
         return status
     end

@@ -11290,6 +11290,23 @@ do
         expectDiagnostics(script, expected, nil, 'type-inject-field', true)
     end
     check([[
+---@alias Identity<T> T
+---@generic T: table
+---@param t T
+---@return Identity<T>
+local function keep(t) return t end
+local m = keep({})
+function m.run() end
+function m.use() m.run() end
+---@type {}
+local declared = {}
+local explicit = keep(declared)
+function explicit.<?run?>() end
+---@type {}
+local target = keep({})
+function target.<?run?>() end
+]], 2)
+    check([[
 Keys = Keys or {}
 Keys.Up = 1
 Keys[1] = 'Up'

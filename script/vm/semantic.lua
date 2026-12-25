@@ -1358,8 +1358,12 @@ local function evaluateWrittenRecord(context, uri, nodeId, fieldKey)
         local array = ls.vm.arrayAtRead(context, uri, graph, nodeId)
         if array then return array, true end
     end
-    if complete and not skip and graph?.callWrites and graph.fieldReadWrites[nodeId] and value and ls.vm.asType(value) then
-        return ls.vm.recordAfterCallWrites(context, uri, assert(vm.files[uri]), graph, nodeId, value)
+    if complete and not skip and graph and type(value) == 'table' then
+        local record = ls.vm.asType(value)
+        if record and (graph.callWrites and graph.fieldReadWrites[nodeId]
+        or graph.fieldWrites[1] and record.aliases and record.arguments) then
+            return ls.vm.recordAfterCallWrites(context, uri, assert(vm.files[uri]), graph, nodeId, record)
+        end
     end
     return value, complete, skip
 end

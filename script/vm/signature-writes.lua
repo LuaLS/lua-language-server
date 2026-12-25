@@ -6,6 +6,7 @@ local guide = require 'parser.guide'
 ---@class VM.Graph
 ---@field arrayCalls? table<integer, table<integer, integer>>
 ---@field callWrites? table<integer, VM.FieldWrite[]>
+---@field callMemberWrites? table<integer, true>
 ---@field definiteCalls? table<VM.FieldWrite, boolean>
 ---@field confirmedGlobals? table<integer, VM.FieldWrite>
 ---@class VM
@@ -287,29 +288,68 @@ function ls.vm.callResultOrigin(ast, graph, read)
     return nil
 end
 
---- 在签名写入后的局部读点，用原表的可达写入重新构造匿名记录。
+---@param vm VM
+---@param uri Uri
+---@param value VM.Type
+---@return boolean
+local function hasTableArgument(vm, uri, value)
+    local args = value.aliases and value.arguments
+    if not args then return false end
+    for i = 1, args.n do
+        if vm.tableSources[args[i]]?.uri == uri then return true end
+    end
+    return false
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param origin integer
+---@return boolean
+local function hasMemberWrite(ast, graph, origin)
+    local origins = graph.callMemberWrites
+    if not origins then
+        origins = {}
+        for _, write in ipairs(graph.fieldWrites) do
+            local receiver = ast.first[write.target]
+            local key = ls.vm.getFixedFieldKey(ast, receiver)
+            if ast.kind[receiver] == 'read' and type(key) == 'string' then
+                local source = ls.vm.callResultOrigin(ast, graph, receiver)
+                if source then origins[source] = true end
+            end
+        end
+        graph.callMemberWrites = origins
+    end
+    return origins[origin] == true
+end
+
+--- 在调用结果的局部读点，用原表的可达写入重新构造匿名记录。
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param node integer
----@param value VM.Value
+---@param value VM.Type
 ---@return VM.Value?
 ---@return boolean complete
 function ls.vm.recordAfterCallWrites(context, uri, ast, graph, node, value)
+    local direct = graph.fieldWrites[1] and hasTableArgument(context.vm, uri, value)
+    local effects = graph.callWrites and graph.fieldReadWrites[node]
+    if not direct and not effects then return value, true end
     local origin = ls.vm.callResultOrigin(ast, graph, node)
     if not origin then return value, true end
-    local hasEffect
-    for _, candidate in ipairs(graph.fieldReadWrites[node]) do
-        local write = candidate.write
-        if write.effect and origin == ls.vm.callResultOrigin(ast, graph, write.receiver)
-        and ls.vm.confirmSignatureWrite(context.vm, uri, ast, write) then
-            hasEffect = true
-            break
+    local written = direct and hasMemberWrite(ast, graph, origin)
+    if not written and effects then
+        for _, candidate in ipairs(effects) do
+            local write = candidate.write
+            if write.effect and origin == ls.vm.callResultOrigin(ast, graph, write.receiver)
+            and ls.vm.confirmSignatureWrite(context.vm, uri, ast, write) then
+                written = true
+                break
+            end
         end
     end
-    if not hasEffect then return value, true end
+    if not written then return value, true end
     local record = ls.vm.asType(ls.vm.expandAliases(value))
     if not record or record.classes then return value, true end
     local vm = context.vm

@@ -193,6 +193,7 @@
 - [x] [唯一索引读点](../../openspec/specs/luacats-function-signatures/spec.md#requirement-从唯一索引读点推断回调键类型)补足内联回调的键形参。[工厂回归](../../test/vm/function-context.lua)覆盖重载、显式注解、写入和跨文件撤回。[标准库回归](../../test/feature/hover/stdlib.lua)核对空表回退、已有字段、悬浮和参数检查。
 - [x] [配置](../../test/config/init.lua)覆盖继承、清空、路径规则、数组去重、逐项移除、映射清除、内置库禁用和弃用。[模块路径](../../test/project/require-path.lua)在严格和宽松模式核对模板优先与排除自身。
 - [x] [独立 stdio 会话](../../test/lsp/stdio-restoration.mjs)覆盖 server、client 分别使用 Lua 5.5 和 5.4、共享文件切换后跳转与推送诊断变化、共享声明三处合并修改、全局名的三个范围和取消。命令为 `lua.workspaceContexts` 和 `lua.selectWorkspace`。此仓库只提供服务端命令。
+- [x] [泛型别名返回原表](../../openspec/specs/vm-field-lookup/spec.md#scenario-泛型别名返回未注解的原表)后允许追加方法，核对闭包、别名、重绑、补全和显式记录的反例。
 - [x] [匿名类型及回退](../../test/vm/type-value.lua)覆盖可选字段、递归、冻结后拒绝改写、原表优先、保留 false、原始读取、类表自引用和独立元表。[写入](../../test/vm/signature-writes.lua)覆盖实参别名、条件流、重绑、静态全局键、声明撤销和局部遮蔽。
 - [x] [时钟](../../test/vm/clock.lua)在主线程和工作线程加载原生模块。20 万次读取含循环平均约 0.12 μs CPU、0.05 μs wall。最小非零步长分别为 15,625 μs 和 1 μs。分段累计、暂停排除、单次超限、峰值和次数已验证。[别名计时](../../test/vm/type-value.lua)覆盖清空缓存保留统计和替换快照撤回统计。
 

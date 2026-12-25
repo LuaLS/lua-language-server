@@ -267,6 +267,49 @@ local function run()
 end
 return run()
 ]], '17')
+    local delegated = [=[
+--[[@@@ alias(transparent) Keep<T>
+    return T
+]]
+---@generic T: table
+---@param t T
+---@return Keep<T>
+local function pass(t) return t end
+local m = pass({ count = 1 })
+local alias = m
+---@return integer
+function alias.run() return 42 end
+]=]
+    expect(delegated .. 'return m.run()', 'integer')
+    expect(delegated .. 'return m.count', '1')
+    expect(delegated .. 'return m.absent', 'nil')
+    expect(delegated .. 'm = pass({})\nreturn m.run', 'nil')
+    expect(delegated .. 'return pass({}).run', 'nil')
+    expect([[
+local m = setmetatable({}, { __newindex = function(t, k, v) rawset(t, k, v) end })
+---@return integer
+function m.run() return 42 end
+local function use()
+    return m.run()
+end
+return use()
+]], 'integer')
+    publish('main', [[
+local m = setmetatable({}, { __newindex = function(t, k, v) rawset(t, k, v) end })
+function m.run() end
+---@type {}
+local declared = {}
+local explicit = setmetatable(declared, {})
+function explicit.run() end
+return m.run
+]])
+    local tree = assert(vm.files.main)
+    local graph = assert(vm:getGraph('main'))
+    lt.assertEquals(vm:getFieldWriteStatus('main', graph.fieldWrites[1].target, 'run'), 'unknown')
+    lt.assertEquals(vm:getFieldWriteStatus('main', graph.fieldWrites[2].target, 'run'), 'missing')
+    local field = require('test.vm.return-read')(tree)
+    lt.assertEquals(vm:getFieldStatus('main', field), 'found')
+    assert(vm:getFieldCompletionNames('main', assert(tree.first[field])).run)
     local rawWrite = [[
 local sink = { id = 1 }
 local t = setmetatable({}, { __newindex = sink })
@@ -284,6 +327,15 @@ local t = setmetatable({}, mt)
 local other = setmetatable({}, mt)
 local a = t
 ]]
+    local withDefault = [[
+local mt = { __index = { id = 'default' } }
+local t = setmetatable({}, mt)
+local other = setmetatable({}, mt)
+local a = t
+]]
+    expect(withDefault .. "a.name = 3\nreturn t.name", '3')
+    expect(withDefault .. "a.name = 3\nreturn t.id", '"default"')
+    expect(withDefault .. "a.name = 3\nreturn other.name", 'nil')
     local changed = inherited .. "rawset(t, 'id', false)\n"
     expect(inherited .. 'return a.id', '"default"')
     expect(inherited .. "return rawget(a, 'id')", 'nil')

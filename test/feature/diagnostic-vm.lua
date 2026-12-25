@@ -10873,6 +10873,26 @@ Consume(env.item)
 ]], { 'type-undefined-field', 'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
 
 expectDiagnostics([[
+local env = { cache = {}, rows = { [1] = { data = {} } } }
+env.cache.records = env.cache.records or {}
+env.cache.names = env['cache'].names or {}
+env.rows[1].data['items'] = env.rows[1].data.items or {}
+Consume(env.cache.records, env.cache.names, env.rows[1].data.items)
+]], {}, nil, 'type-undefined-field')
+
+expectDiagnostics([[
+local env = { left = {}, right = {} }
+local other = { left = {} }
+env.left.records = env.left.<?record?> or {}
+env.left.names = env.right.<?names?> or {}
+env.left.items = other.left.<?items?> or {}
+env.left.state = env.left.<?state?>
+local key = 'left'
+env[key].data = env.left.<?data?> or {}
+]], { 'type-undefined-field', 'type-undefined-field', 'type-undefined-field',
+      'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
 local state, other = {}, {}
 local function read()
     Consume(state.done, other.<?done?>)

@@ -2744,20 +2744,23 @@ end
 ---@param node integer
 ---@return boolean
 local function readsOwnFallback(vm, uri, ast, node)
-    local receiver = ast.first[node]
-    if ast.kind[receiver] ~= 'read' then return false end
-    local key = ast.data[ast.next[receiver]]
+    local key = ast.data[ast.next[ast.first[node]]]
     local candidates = vm.fileDeclarations[uri]?['field-write:' .. tostring(key)]
     if not candidates then return false end
     local graph = assert(vm:getBindings(uri))
     for _, target in ipairs(candidates) do
         local init = graph.fieldWritesByNode[target]?.initializer
-        local owner = ast.first[target]
         if  type(init) == 'number' and ast.kind[init] == 'binary' and ast.data[init] == 'or'
-        and ast.first[init] == node and ast.kind[owner] == 'read' and ast.data[owner] == ast.data[receiver]
-        and graph.definitions[owner] == graph.definitions[receiver]
-        and graph.environments[owner] == graph.environments[receiver] then
-            return true
+        and ast.first[init] == node then
+            local root, path = ls.vm.fieldPathRoot(ast, node)
+            local owner, written = ls.vm.fieldPathRoot(ast, target)
+            if  root and owner and path and written and ast.data[root] == ast.data[owner]
+            and graph.definitions[root] == graph.definitions[owner]
+            and graph.environments[root] == graph.environments[owner]
+            and graph.environmentBindings[root] == graph.environmentBindings[owner]
+            and ls.vm.fieldPathsEqual(path, written) then
+                return true
+            end
         end
     end
     return false

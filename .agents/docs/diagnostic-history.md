@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 服务端嵌套字段补默认值（2026-12-25）
+
+Insiders 完成 447 个文件诊断，警告由 14 条降至 7 条。仅消除 `records`、`cache`、`onDayMap`、`methods`、`ranks`、`historyRanks` 和 `threadTotalYield` 的同路径初始化误报。未修改项目代码。见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#多层字段使用自身旧值补默认值2026-12-25)。
+
 ## DM44 服务端日切回调（2026-12-25）
 
 `OnLogin` 注册的回调读取了稍后定义的 `OnPlayerDayCycle`。按所属方法判断初始化顺序后，Insiders 完成 447 个文件诊断，警告从 15 条降到 14 条，只有 `MoshenRank.lua` 第 1030 行的误报消失。未修改项目代码。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#s17c-首次观察模块表前的前向方法字段)。

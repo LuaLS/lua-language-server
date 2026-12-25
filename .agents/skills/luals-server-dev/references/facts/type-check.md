@@ -2,6 +2,14 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 多层字段使用自身旧值补默认值（2026-12-25）
+
+- 断言：同一次赋值的右侧使用 `or`，左操作数和赋值目标的根名称、绑定、词法环境与完整固定键路径一致时，该处缺失字段的命中状态为未知。求值仍允许读到初始化前的空值。
+- 证据：`test/feature/diagnostic-vm.lua` 中点号、等价的字符串下标和含数字下标的多级路径不再报告未定义字段。不同根、不同中间字段、末级字段拼错、动态下标和没有默认值的直接读取仍报告。
+- 实测：DM44 服务端 `gamePlay2/manager/ItemMonitorManager.lua` 第 20 行赋值右侧的 `records` 悬浮为 `nil`，第 87 行为 `{}`。七个独立用例由四条警告降到三条，仅消除嵌套字段补默认值的误报。
+- 代码：`script/vm/field.lua` 的 `readsOwnFallback` 先按末级键筛选同一赋值，再用 `fieldPathRoot` 和 `fieldPathsEqual` 比较两侧路径。
+- 状态：成立。
+
 ## 推测空值短写与初始化假定（2026-12-24）
 
 - 断言：`test/vm/speculative.lua` 中，`string?~` 不能传给整数参数，`(string?)~` 可以。显式 `nil` 合流后仍为确定空值。`test/feature/partial-signature.lua` 确认普通参数、变参和返回值在悬浮与签名提示中使用同一短写。

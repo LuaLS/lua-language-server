@@ -107,7 +107,9 @@ function Store:fill(key, value, maybe)
     ]] .. body .. [[
 
 end
-function Store:get()
+---@param index integer
+---@param optional integer?
+function Store:get(index, optional)
     ]] .. (read or 'return self.items[1]') .. [[
 
 end
@@ -116,6 +118,10 @@ end
 
     local fill = 'self.items[key] = value'
     checkItem(fill, { 'Entry', 'nil~' })
+    checkItem(fill, { 'Entry', 'nil~' }, 'return self.items[index]')
+    checkItem(fill, { 'Entry', 'nil~' }, 'return self.items[optional]')
+    checkItem('self.items[key] = maybe', { 'Entry', 'nil' }, 'return self.items[optional]')
+    checkItem(fill, { 'Entry', 'nil~' }, 'local items = self.items; return items[index]')
     checkItem('for i = 1, 8 do self.items[i] = { id = 42 } end', { '42' },
         'local item = self.items[1]; if item then return item.id end')
     checkItem('self.items[key] = { id = 42, other = missing() }', { '42' },
@@ -125,16 +131,17 @@ end
     checkItem('self.items[key] = false', { 'false', 'nil~' })
     checkItem('self.items[key] = maybe', { 'Entry', 'nil' })
     checkItem('self.items[key] = 1; self.items[key] = 2', { '1', '2', 'nil~' })
-    checkItem(fill, { 'nil' }, nil, 'string')
+    checkItem(fill, { 'any' }, nil, 'string')
     checkItem(fill, { 'Entry', 'nil~' }, "return self.items['slot']", 'string')
-    checkItem(fill, { 'nil' }, "return self.items['slot']")
+    checkItem(fill, { 'any' }, "return self.items['slot']")
     checkItem('self.items[key] = missing()', { 'any' })
-    checkItem('self.items[2] = value', { 'nil' })
-    checkItem('self.items[key] = nil', { 'nil' })
+    checkItem('self.items[2] = value', { 'any' })
+    checkItem('self.items[key] = nil', { 'any' })
     checkItem(fill, { 'nil' }, 'self.items[1] = nil; return self.items[1]')
     checkItem(fill, { 'nil' }, 'self.items = {}; return self.items[1]')
     checkItem(fill, { '12' }, 'self.items[1] = 12; return self.items[1]')
-    checkItem('', { 'nil' })
+    checkItem('', { 'any' })
+    checkItem('', { 'any' }, 'local old = self.items[1]; self.items[index] = 1; return old')
     checkItem(fill, { 'Entry', 'nil~' })
 end
 

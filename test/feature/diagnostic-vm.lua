@@ -10462,13 +10462,13 @@ end
 ---@param k integer
 function Empty:get(k)
     local item = self.items[k]
-    return <?item?>.value
+    return item.value
 end
 function Empty:first()
     local item = self.items[1]
-    return <?item?>.value
+    return item.value
 end
-]], { 'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+]], { 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 
 expectDiagnostics([[
 ---@declareclass name
@@ -10516,21 +10516,18 @@ function Cache:check(id, key)
     local previous = self.separate[id]
     local another = { separate = {} }
     another.separate[id] = { value = true }
-    Consume(<?previous?>.value)
+    Consume(previous.value)
     local other = self.unrelated[id]
     self.unrelated[key] = { value = true }
-    Consume(<?other?>.value)
+    Consume(other.value)
     local empty = self.reserved[id]
     self.reserved[id] = nil
-    Consume(<?empty?>.value)
+    Consume(empty.value)
     local typed = self.typed[id]
     self.typed[id] = { value = true }
     Consume(<?typed?>.value)
 end
 ]], {
-    'type-need-check-nil',
-    'type-need-check-nil',
-    'type-need-check-nil',
     'type-need-check-nil',
     'type-need-check-nil',
     'type-need-check-nil',

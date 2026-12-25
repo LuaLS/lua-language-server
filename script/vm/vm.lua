@@ -11,12 +11,13 @@ local native = require 'luals.native'
 ---@alias VM.ParseState { version: integer, configRevision: integer, prefix?: integer, session?: integer, edit?: VM.DiagnosticEdit }
 ---@alias VM.ParseWorker Async.Master|Scope.GraphBatch|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): (LuaParser.Ast?, LuaParser.PackedColumns?, VM.SnapshotDeclarations?) }
 ---@alias VM.Declarations table<Uri, integer[]>
----@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, returns?: integer[], iterationIndex?: VM.Type, iterationArray?: VM.Type }
+---@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, exposedField?: integer, returns?: integer[], iterationIndex?: VM.Type, iterationArray?: VM.Type }
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
 ---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, recursionCount?: integer, forwarding?: table<VM.Signature, true>, inferring: table<Uri, table<integer, true>> }
 
 ---@class VM
 ---@field parseStates table<Uri, VM.ParseState?>
+---@field previousFlows table<Uri, VM.PreviousFlow?>
 ---@field fileStates table<Uri, VM.ParseState?>
 ---@field files table<Uri, LuaParser.Ast?>
 ---@field indexAliases? table<string, table<Uri, boolean>>

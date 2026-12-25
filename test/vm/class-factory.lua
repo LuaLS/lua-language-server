@@ -248,7 +248,7 @@ end
 local store
 return store.values[1]
 ]])
-    expect('child-store.lua', 'nil')
+    expect('child-store.lua', 'any')
 end
 
 ---@async

@@ -8,6 +8,7 @@ local appendFlow = require 'vm.flow-append'
 local matchesDynamicField = fieldKey.matchesDynamicField
 local isDynamicFieldKey = fieldKey.isDynamicFieldKey
 local classField = require 'vm.class-field'
+local classTable = require 'vm.class-table'
 local classInitializer = require 'vm.class-initializer'
 local readsExportedTable = require 'vm.table-escape'
 local fieldEntries = classField.fieldEntries
@@ -942,6 +943,49 @@ local function collectInstanceWrites(context, uri, ast, node, base, key, matchin
     return false
 end
 
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param node integer
+---@param base table
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value?
+local function exposedElement(context, uri, node, base, key, queryStatus)
+    local vm = context.vm
+    local origin, published = classTable.origin(vm, uri, node, base)
+    if not origin or not published then return nil end
+    local any = ls.vm.typeValue('any')
+    if queryStatus then return any end
+    local ast = assert(vm.files[origin])
+    local graph = assert(vm:getBindings(origin))
+    local writes = classTable.entries(ast, graph, published)
+    if not writes then return any end
+    local values = ls.vm.createUnion()
+    for _, write in ipairs(writes) do
+        if origin == uri and graph.fieldReadScopes[node] == write.scope then goto continue end
+        local initializer = write.initializer
+        if type(initializer) ~= 'number' or ast.kind[initializer] == 'nil' then goto continue end
+        local index, resolved = evaluateFieldKey(context, origin, ast, ast.first[write.target])
+        if resolved and canMatch(key, index) == false then goto continue end
+        local value, complete
+        if write.declaredType then
+            value, complete = evaluateFieldWriteType(vm, origin, write)
+        else
+            value, complete = vm:evaluateFieldWrite(origin, write.target)
+            if complete then
+                value = classTable.external(vm, origin, ast, graph, write, value, origin == uri and node or nil)
+            end
+        end
+        if not complete then return any end
+        values:add(value)
+        ::continue::
+    end
+    if values.n == 0 then return any end
+    values:add(ls.vm.speculate(nil))
+    return values:result()
+end
+
 ---@alias VM.RawFieldOptions {
 ---    writes?: VM.ReachableFieldWrite[],
 ---    definitions?: VM.Declarations,
@@ -972,6 +1016,9 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
     local union = ls.vm.asUnion(key)
     if union then
         return evaluateFieldKeyUnion(union, queryStatus, function (member) ---@async
+            if member == nil and not options and not queryStatus and classTable.origin(context.vm, uri, nodeId, base) then
+                return ls.vm.speculate(nil), true, 'unknown'
+            end
             local nested = options and { includeNilWrites = includeNilWrites, atReturn = atReturn }
             return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus, nested)
         end)
@@ -1317,21 +1364,28 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 end
             end
         end
-        if next(base) then return nil, true, 'unknown' end
-        local receiver = ast.first[nodeId]
-        local kind = ls.vm.asType(key)?.type
-        if (kind == 'integer' or kind == 'number' or kind == 'float')
-        and ls.vm.mayWriteArrayArgument(context, uri, ast, receiver) then
-            return ls.vm.typeValue('any'), true, 'unknown'
+        local empty = not next(base)
+        if empty then
+            local receiver = ast.first[nodeId]
+            local kind = ls.vm.asType(key)?.type
+            if (kind == 'integer' or kind == 'number' or kind == 'float')
+            and ls.vm.mayWriteArrayArgument(context, uri, ast, receiver) then
+                return ls.vm.typeValue('any'), true, 'unknown'
+            end
+            local captured, inferred = capturedTableRead(context, uri, ast, nodeId, key)
+            if captured then
+                return inferred, inferred ~= nil, 'unknown'
+            end
         end
-        local captured, inferred = capturedTableRead(context, uri, ast, nodeId, key)
-        if captured then
-            return inferred, inferred ~= nil, 'unknown'
+        local element
+        if not options then
+            element = exposedElement(context, uri, nodeId, base, key, queryStatus)
         end
-        if collectInstanceWrites(context, uri, ast, nodeId, base, key) then
+        if empty and (element == nil or ls.vm.asType(element)?.type == 'any')
+        and collectInstanceWrites(context, uri, ast, nodeId, base, key) then
             return nil, false, 'unknown'
         end
-        return nil, true, 'unknown'
+        return element, true, 'unknown'
     elseif values.n == 1 and values[1] == nil and not next(base) then
         for _, entry in ipairs(writes) do
             if canMatch(key, entry.key) and not isPreviousIterationClear(ast, nodeId, entry.write) then
@@ -1766,6 +1820,15 @@ local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
         local classNode = binding and graph?.classTypes[binding]
         if classNode and ast.data[classNode] then
             abstract.classOrigin = ls.vm.asType(ls.vm.evaluateNamedType(context.vm, uri, ast.data[classNode]))
+            if moduleExport then
+                for _, field in ipairs(fields) do
+                    local child = ls.vm.asType(field.value)
+                    if child and child.fields and not child.classOrigin and not child.classes
+                    and context.vm.tableSources[child]?.uri == uri then
+                        child.inferredFields = 'open'
+                    end
+                end
+            end
         end
         if binding and graph and graph.fieldWritesByNode[binding] then
             local name = ast.data[graph.classTypes[binding]]
@@ -2319,6 +2382,10 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
         end
         if context.vm:getGraph(uri)?.implicitMethodReads[ast.first[nodeId]] then
             return value, complete, rawStatus
+        end
+        if not covered then
+            local element = exposedElement(context, uri, nodeId, base, key, queryStatus)
+            if element ~= nil then return element, true, 'unknown' end
         end
         if not covered and type(key) == 'string'
         and (readsExportedTable(context.vm, uri, ast, nodeId, base, key)

@@ -61,7 +61,8 @@ assert(vm:releaseValues())
 check(3, 'found', 'false')
 check(1, 'unknown', 'any')
 publish('box', prefix .. 'end')
-check(1, 'missing')
+check(1, 'unknown', 'any')
+check(2, 'unknown', 'any')
 publish('box', (code:gsub('env.id = 1', 'env.id = 2')))
 check(2, 'found', '2')
 publish('box', (prefix:gsub('local env = {}', 'local env = { id = 3 }')) .. [[
@@ -91,9 +92,152 @@ publish('box', prefix .. [[
     other.id = 1
 end
 ]])
-check(1, 'missing')
+check(1, 'unknown', 'any')
+check(2, 'unknown', 'any')
 publish('box', prefix .. [[
     env[key] = 42
 end
 ]])
 check(1, 'unknown', 'any')
+
+local direct = [[
+---@class Box
+local Box = {}
+function Box:setup()
+    self.env = { id = false }
+end
+]]
+publish('box', direct)
+check(1, 'unknown', 'any')
+check(2, 'found', 'false')
+check(5, 'missing')
+consumer = publish('use', [[
+---@type Box
+local box
+local env = box.env
+env.erased = nil
+env.present = 42
+return env.external, env.erased, env.present, env[1]
+]])
+check(1, 'unknown', 'any')
+check(2, 'missing', 'nil')
+check(3, 'found', '42')
+check(4, 'unknown', 'any')
+
+local empty = direct:gsub('{ id = false }', '{}')
+publish('box', empty)
+consumer = publish('use', [[
+---@type Box
+local box
+---@type string
+local key
+local env = box.env
+return env[key], box.env[key], env.extra
+]])
+check(1, 'unknown', 'any')
+check(2, 'unknown', 'any')
+check(3, 'unknown', 'any')
+publish('box', (empty:gsub('self.env = {}', '---@type { id: integer }\n    self.env = {}')))
+check(3, 'missing')
+publish('box', empty)
+check(1, 'unknown', 'any')
+assert(vm:releaseValues())
+check(3, 'unknown', 'any')
+
+local filled = empty .. [[
+---@class Entry
+---@field id integer
+local Entry = {}
+---@param key string
+---@param entry Entry
+function Box:fill(key, entry)
+    self.env = {}
+    self.env[key] = entry
+end
+---@class Other
+local Other = {}
+function Other:fill(key)
+    self.env = {}
+    self.env[key] = false
+end
+]]
+---@async
+local function checkEntry(index)
+    local node = assert(returnRead(consumer))
+    for _ = 2, index do node = assert(consumer.next[node]) end
+    local value, complete = vm:evaluate('use', node)
+    assert(complete)
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(union.n, 2)
+    local names = { ls.vm.viewValue(union[1]), ls.vm.viewValue(union[2]) }
+    table.sort(names)
+    lt.assertEquals(names, { 'Entry', 'nil~' })
+end
+publish('box', filled)
+checkEntry(1)
+checkEntry(2)
+checkEntry(3)
+publish('box', empty)
+check(1, 'unknown', 'any')
+
+publish('box', empty .. [[
+---@param key string
+function Box:fill(key)
+    self.env = {}
+    local row = {}
+    self.env[key] = row
+    row.id = 42
+end
+]])
+consumer = publish('use', [[
+---@type Box
+local box
+---@type string
+local key
+local row = box.env[key]
+if not row then return end
+return row.id, row.external
+]])
+check(1, 'found', '42')
+check(2, 'unknown', 'any')
+
+publish('box', empty .. [[
+---@param key string
+function Box:update(key)
+    local previous = self.env[key]
+    self.env[key] = { changed = true }
+end
+]])
+consumer = publish('use', [[
+---@type Box
+local box
+---@type string
+local key
+return box.env[key]
+]])
+check(1, 'unknown', 'any')
+
+local moduleText = [[
+---@class Settings
+local Settings = {}
+Settings.groups = {}
+Settings.typed = {} ---@type { id?: integer }
+return Settings
+]]
+vm:setParseState('module', 1, 1)
+assert(vm:parseSnapshot({
+    awaitRequest = function () return parser.parse(moduleText) end,
+}, 'module', { text = moduleText, version = 1, configRevision = 1 }))
+local settings, resolved = vm:getModuleReturn('module')
+assert(resolved)
+local groups, known = ls.vm.evaluateTypeField(vm, settings, 'groups', 'use')
+assert(known)
+local item, complete, status = ls.vm.evaluateTypeField(vm, groups, ls.vm.typeValue('string'), 'use')
+assert(complete)
+lt.assertEquals(status, 'unknown')
+lt.assertEquals(ls.vm.viewValue(item), 'any')
+local typed = ls.vm.evaluateTypeField(vm, settings, 'typed', 'use')
+local _, _, typedStatus = ls.vm.evaluateTypeField(vm, typed, 'typo', 'use')
+local _, _, outerStatus = ls.vm.evaluateTypeField(vm, settings, 'typo', 'use')
+lt.assertEquals(typedStatus, 'missing')
+lt.assertEquals(outerStatus, 'missing')

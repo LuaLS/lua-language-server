@@ -69,6 +69,82 @@ local function expectReadViews(code, expected, options)
 end
 
 expectReadViews([[
+local flag, value
+for i = 1, 10 do
+    if match(i) then
+        flag = i
+        value = 1
+        break
+    end
+end
+use(value)
+if not flag then return end
+use(value)
+later(function () later(function () use(value) end) end)
+]], { 'nil | 1', '1', '1' })
+
+expectReadViews([[
+local value = nil
+local flag
+if ok then value, flag = false, 1 end
+if flag ~= nil then use(value) else use(value) end
+]], { 'false', 'nil | false' })
+
+expectReadViews([[
+---@param input integer?
+local function f(input)
+    local flag, value
+    if ok then
+        value = input
+        flag = true
+    end
+    if flag then use(value) end
+end
+]], { 'integer | nil' })
+
+for _, body in ipairs {
+    'if ok then flag = true end if other then value = 1 end',
+    'if ok then flag = true if other then value = 1 end end',
+    'if ok then flag = true value = 1 end flag = true',
+    'if ok then flag = true value = 1 end if bad then value = nil end',
+    'if ok then flag = true value = 1 end local function change() flag = true end',
+} do
+    expectReadViews([[
+local flag, value
+{}
+if flag then use(value) end
+]] % { body }, { 'nil | 1' })
+end
+
+expectReadViews([[
+local flag, value
+if ok then flag, value = true, nil end
+if flag then use(value) end
+]], { 'nil' })
+
+expectReadViews([[
+local flag, value
+local function early() return value end
+if ok then
+    flag = true
+    local input = 1
+    value = input
+end
+if flag then
+    use(value)
+end
+]], { 'nil | 1', '1' })
+
+expectReadViews([[
+local flag
+for i = 1, 3 do
+    local value
+    if ok then flag = true value = 1 end
+    if flag then use(value) end
+end
+]], { 'nil | 1' })
+
+expectReadViews([[
 ---@param value table?
 local function f(value)
     local flag

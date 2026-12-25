@@ -1,7 +1,8 @@
 local guide = require 'parser.guide'
 local M = {}
 
----@alias VM.FlowLinkedWrite { point: VM.FlowPoint, target: integer }
+---@alias VM.FlowLinkedWrite { point: VM.FlowPoint, target: integer, sequence?: integer, scope?: integer }
+---@alias VM.PairedSource fun(declaration: integer, facts: table<VM.FlowSubject, integer?>, read: integer): integer?
 ---@alias VM.FlowLinks table<integer, table<integer, integer>>
 
 --- 只跟踪初值为 nil、同一函数内仅有一个写入点的局部变量。
@@ -9,7 +10,8 @@ local M = {}
 ---@param point VM.FlowPoint
 ---@param declaration integer
 ---@param target integer
-function M.write(build, point, declaration, target)
+---@param sequence? integer
+function M.write(build, point, declaration, target, sequence)
     local ast, graph = build.ast, build.graph
     if ast.kind[declaration] ~= 'name' or graph.capturedWrites[declaration]
     or graph.loopVariables[declaration] or graph.castTargets[declaration]
@@ -20,7 +22,54 @@ function M.write(build, point, declaration, target)
     if initial and ast.kind[initial] ~= 'nil' then return end
     local writes = build.linkedWrites or {}
     build.linkedWrites = writes
-    writes[declaration] = writes[declaration] == nil and { point = point, target = target } or false
+    writes[declaration] = writes[declaration] == nil and { point = point, target = target, sequence = sequence } or false
+end
+
+--- 将同一段顺序执行的唯一赋值，按初始声明所在的作用域配对。
+---@param build VM.FlowBuild
+---@param guards table<integer, table<VM.FlowEdge, true>>
+---@param nilBit integer
+---@param nonNil integer
+---@return VM.PairedSource?
+function M.pairWrites(build, guards, nilBit, nonNil)
+    local writes = assert(build.linkedWrites)
+    local sequences
+    for flag in pairs(guards) do
+        local write = writes[flag]
+        if write and write.sequence and write.scope then
+            sequences = sequences or {}
+            local scopes = sequences[write.sequence] or {}
+            local flags = scopes[write.scope] or {}
+            flags[#flags+1] = flag
+            scopes[write.scope] = flags
+            sequences[write.sequence] = scopes
+        end
+    end
+    if not sequences then return nil end
+    local ast = build.ast
+    local paired
+    for declaration, write in pairs(writes) do
+        if not write or not write.sequence or not write.scope then goto continue end
+        local flags = sequences[write.sequence]?[write.scope]
+        if flags and (#flags > 1 or flags[1] ~= declaration) then
+            local _, finish = guide.getRange(ast, write.sequence)
+            paired = paired or {}
+            paired[declaration] = { target = write.target, finish = finish, flags = flags }
+        end
+        ::continue::
+    end
+    if not paired then return nil end
+    return function (declaration, facts, read)
+        local pair = paired[declaration]
+        if not pair or guide.getRange(ast, read) < pair.finish then return nil end
+        for _, flag in ipairs(pair.flags) do
+            local fact = facts[flag]
+            if flag ~= declaration and fact and fact & nilBit == 0 and fact & nonNil ~= 0 then
+                return pair.target
+            end
+        end
+        return nil
+    end
 end
 
 --- 用唯一写入点的真值事实关联条件和稳定局部变量。

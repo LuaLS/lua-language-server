@@ -1,5 +1,11 @@
 # 诊断实践纪要
 
+## DM44 同时保存编号与配置（2026-12-25）
+
+GM.lua 循环内匹配后同时写入 `testSku` 和 `testCfg`，循环外只在编号为假时提前返回。改前配置在四处读取时均带有 `nil`。改后 Insiders 的第 3779、3781、3791、3815 行均显示索引表，最后一处位于两层回调中。详见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#局部变量成对赋值2026-12-25)。
+
+未改动 DM44 源码。Insiders 全量诊断 1182 个文件，按完整路径、起止行列、级别、代码和消息比对，警告从 42 条降到 38 条，仅移除上述四条判空警告，没有新增。LuaLS 自检 542 个文件，Information 及以上为零。
+
 ## DM44 未注解实例表对外扩展（2026-12-25）
 
 Insiders 完成 1182 个文件的诊断，按路径、行列、代码和消息逐条比对，警告从 47 条降到 42 条，没有新增。移除的五条来自 PetFormUI、FollowerAndPetFormUI、FollowerFormUI。CheckBtnGroups 的列表创建后在其他方法追加，GetGroups 返回原表，外部读取按钮时均显示 `any`。此结果表示允许补充元素，不能证明指定下标一定存在。BaseSecure.lua 的 `layer.key` 仍为整数。

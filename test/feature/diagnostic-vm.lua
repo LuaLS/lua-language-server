@@ -2554,6 +2554,21 @@ end
 ]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 
 expectDiagnostics([[
+---@param entry { id: integer }?
+local function find(entry)
+    local key, item
+    if entry then
+        key = entry.id
+        item = entry
+    end
+    print(<?item?>.id)
+    if not key then return end
+    print(item.id)
+    return function () return function () return item.id end end
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
 ---@param levels { slot: integer }?
 local function compare(levels, other)
     local changed = other or levels == nil

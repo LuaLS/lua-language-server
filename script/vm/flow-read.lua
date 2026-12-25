@@ -961,7 +961,9 @@ function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proof
                 parameter ~= nil and (parameter.typeNode ~= nil or callGuards[declaration] ~= nil)
             )
             if origin and sources and #sources > 1 and sources[1] == declaration then
-                if guardExcludesInitialSource(build, origin, point, declaration, unwrittenPaths) then
+                local paired = build.paired and #sources == 2 and point.facts and read
+                           and build.paired(declaration, point.facts, read) == sources[2]
+                if paired or guardExcludesInitialSource(build, origin, point, declaration, unwrittenPaths) then
                     sources = { table.unpack(sources, 2) }
                 elseif not implicit then
                     for _, guard in ipairs(callGuards[declaration] or {}) do

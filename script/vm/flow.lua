@@ -37,6 +37,7 @@ local indexGuard = require 'vm.index-guard'
 ---    truth: table<integer, integer?>,
 ---    calls: table<integer, table<VM.FlowComparison, boolean>>,
 ---    initialCalls?: table<integer, VM.FlowCallComparison[]>,
+---    paired?: VM.PairedSource,
 ---    casts?: VM.FlowCastState,
 ---    fields?: VM.FlowKeyedSubject[],
 --- }
@@ -54,6 +55,7 @@ local indexGuard = require 'vm.index-guard'
 ---    comparisons: VM.FlowComparisons,
 ---    types: VM.FlowTypes,
 ---    linkedWrites?: table<integer, VM.FlowLinkedWrite|false>,
+---    paired?: VM.PairedSource,
 ---    pendingConditions?: VM.LinkedCondition[],
 ---    links?: VM.FlowLinks,
 ---    tags?: table<integer, VM.FlowTags>,
@@ -504,7 +506,8 @@ end
 ---@param build VM.FlowBuild
 ---@param point VM.FlowPoint
 ---@param target? integer
-local function addTargetWrite(build, point, target)
+---@param sequence? integer
+local function addTargetWrite(build, point, target, sequence)
     local ast = build.ast
     local graph = build.graph
     local declaration = graph.definitions[target]
@@ -513,7 +516,7 @@ local function addTargetWrite(build, point, target)
     end
     addWrite(point, declaration, target)
     if declaration then
-        if not build.unreachable then linkedFlow.write(build, point, declaration, target) end
+        if not build.unreachable then linkedFlow.write(build, point, declaration, target, sequence) end
         local initializer = graph.declaredInitializers[target]
         local node = type(initializer) == 'number' and initializer or nil
         while ast.kind[node] == 'paren' do
@@ -1094,6 +1097,7 @@ local function buildFlow(build, root, jumps, exit, terminates)
             end
             node = ast.next[node]
         end
+        local sequence
         for index = #statements, 1, -1 do
             local statement = statements[index]
             local kind, child = ast.kind[statement], ast.first[statement]
@@ -1101,6 +1105,11 @@ local function buildFlow(build, root, jumps, exit, terminates)
             local point = { edges = {}, node = statement }
             if build.unreachable then
                 build.unreachable[statement] = true
+            end
+            if kind == 'assign' then
+                sequence = sequence or statement
+            elseif kind ~= 'local' and kind ~= 'call' then
+                sequence = nil
             end
             if kind == 'do' then
                 connect(point, buildBlock(terminates, statement, following, scope, breakTarget, continueTarget))
@@ -1216,7 +1225,7 @@ local function buildFlow(build, root, jumps, exit, terminates)
                 if kind == 'assign' or kind == 'compound-assign' then
                     if kind == 'compound-assign' then child = ast.next[child] end
                     for _ = 1, ast.data[statement] do
-                        addTargetWrite(build, after, child)
+                        addTargetWrite(build, after, child, sequence)
                         child = ast.next[child]
                     end
                 elseif kind == 'function-declaration' then
@@ -1234,6 +1243,8 @@ local function buildFlow(build, root, jumps, exit, terminates)
                             addFieldWrite(after, ast.data[child])
                         else
                             addWrite(after, child)
+                            local write = build.linkedWrites?[child]
+                            if write then write.scope = block end
                         end
                         child = ast.next[child]
                     end
@@ -2337,7 +2348,7 @@ local function recordCreationFacts(build, reached, predecessors, comparisonInput
                         ::continue::
                     end
                 else
-                    captured = { truth = {}, calls = {} }
+                    captured = { truth = {}, calls = {}, paired = build.paired }
                     creationFacts[closure] = captured
                     if needed and castInputs then
                         for declaration in pairs(needed) do
@@ -2468,6 +2479,13 @@ local function applyCreationFacts(ast, graph, creationFacts)
                 owner = graph.fieldScopeParents[owner]
             end
             local creation = owner and creationFacts[owner]
+            if creation?.paired then
+                local sources = graph.valueReads[read]
+                if sources and #sources == 2 and sources[1] == declaration
+                and creation.paired(declaration, creation.truth, owner) == sources[2] then
+                    graph.valueReads[read] = { sources[2] }
+                end
+            end
             if creation?.truth[declaration] == nonNil then
                 local flowRead = graph.flowReads[read] or {}
                 flowRead.root = declaration
@@ -2667,6 +2685,9 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         if declaration then
             castOverridden[declaration] = true
         end
+    end
+    if not clearsFacts and build.linkedWrites then
+        build.paired = linkedFlow.pairWrites(build, nonNilGuards, nilBit, nonNil)
     end
     recordReadFacts(build, comparisonInputs, reached, castOverridden, predecessors)
     recordCreationFacts(build, reached, predecessors, comparisonInputs, creationFacts, castInputs, proofs.castCaptures)

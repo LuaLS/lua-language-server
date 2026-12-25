@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 技能查询的动态下标（2026-12-25）
+
+`CBaseUnit.lua` 第 970 行的 `FindAbility` 没有参数或返回值注解。此前，技能编号通过真值检查后，读取内层表时求值未完成。Insiders 重新加载后，循环变量从 `any` 变为 `CBaseAbility`，方法定义和 `Debug.lua` 第 5873 行都从 `unknown?` 变为 `nil | CBaseAbility`。第 5888 行补建并判空后的技能为 `CBaseAbility`。详见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#真值键访问索引表2026-12-25)。
+
 ## DM44 同时保存编号与配置（2026-12-25）
 
 GM.lua 循环内匹配后同时写入 `testSku` 和 `testCfg`，循环外只在编号为假时提前返回。改前配置在四处读取时均带有 `nil`。改后 Insiders 的第 3779、3781、3791、3815 行均显示索引表，最后一处位于两层回调中。详见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#局部变量成对赋值2026-12-25)。

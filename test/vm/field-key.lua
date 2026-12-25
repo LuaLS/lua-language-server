@@ -35,7 +35,7 @@ end
     checkRead(code, expected)
 end
 
-for _, typ in ipairs { 'fun()', 'fun(value: integer)', 'Object', 'function', 'table', 'string', 'integer' } do
+for _, typ in ipairs { 'fun()', 'fun(value: integer)', 'Object', 'function', 'table', 'string', 'integer', 'truly' } do
     check(typ, 'cache[a] = 42', { '42' })
     check(typ, 'cache[a] = 42; cache[a] = 3', { '3' })
     check(typ, 'cache[a] = 42; cache[a] = nil', { 'nil' })
@@ -51,6 +51,32 @@ check('string', 'cache[a] = 42; cache.fixed = 3', { '3', '42' })
 check('string', 'cache.fixed = 42; cache[a] = 3', { '3' })
 check('integer', 'cache[1] = 42; cache[a] = 3', { '3' })
 check('string', 'cache[a] = 42; cache = {}; cache[a] = 3', { '3' })
+
+checkRead([[
+---@param map { [integer]: string }
+local function get(map, key)
+    if not key then return nil end
+    return map[key]
+end
+]], { 'string' })
+
+checkRead([[
+local function update(key)
+    if not key then return end
+    local map = { [1] = 1 }
+    map[key] = 2
+    return map[1]
+end
+]], { '1', '2' })
+
+checkRead([[
+local function update(key)
+    if not key then return end
+    local map = { [false] = 1 }
+    map[key] = 2
+    return map[false]
+end
+]], { '1' })
 
 local capturedVM = ls.vm.create()
 

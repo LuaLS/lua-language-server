@@ -691,6 +691,25 @@ if flag then t.b = true end
 for k, v in pairs(t) do end
 ]], { 'any', 'unknown' })
         checkIteration(vm, [[
+---@class Ability
+---@class Unit
+---@field skills table<integer, table<integer, Ability>>
+local Unit = {}
+
+function Unit:find(id)
+    if not id or not self.skills[id] then return nil end
+    for _, value in pairs(self.skills[id]) do return value end
+    return nil
+end
+
+---@type any
+local key
+return Unit:find(key)
+]], { 'integer', 'Ability' })
+        local found, ready = vm:getMainReturn('iteration')
+        lt.assertEquals(ready, true)
+        lt.assertEquals(ls.vm.viewValue(found), 'nil | Ability')
+        checkIteration(vm, [[
 ---@class IterationItem
 local item
 local t = { a = item, b = item }

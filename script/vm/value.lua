@@ -122,7 +122,7 @@ local function viewTableValue(value, seen, expand, singleQuoted, multiline)
             local abstract = ls.vm.asType(member)
             local structured = ls.vm.isSpeculative(member) or abstract?.array or abstract?.tuple or abstract?.indexer
                             or abstract?.indexers or abstract?.fields or abstract?.arguments or abstract?.aliases
-                            or abstract?.type == 'imaginary'
+                            or abstract?.refinement or abstract?.type == 'imaginary'
             local name = structured and viewValue(member, seen, expand, singleQuoted, multiline)
                       or type(member) == 'table' and ls.vm.valueType(member)
                       or viewValue(member, seen, expand, singleQuoted, multiline)
@@ -150,12 +150,16 @@ local function viewTableValue(value, seen, expand, singleQuoted, multiline)
         return '0' .. text .. 'i'
     end
     local arguments = abstract?.arguments
+    local suffix = abstract?.refinement and ' & ' .. viewValue(abstract.refinement, seen, expand, singleQuoted, multiline) or ''
     if arguments and arguments.n > 0 then
         local entries = {}
         for index = 1, arguments.n do
             entries[index] = viewValue(arguments[index], seen, expand, singleQuoted, multiline)
         end
-        return '{}<{}>' % { assert(abstract).type, table.concat(entries, ', ') }
+        return '{}<{}>' % { assert(abstract).type, table.concat(entries, ', ') } .. suffix
+    end
+    if abstract?.refinement then
+        return abstract.type .. suffix
     end
     if abstract?.fallback and abstract.classes then
         return abstract.type

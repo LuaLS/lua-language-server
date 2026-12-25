@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 服务端返回角色的属性判空（2026-12-25）
+
+`AntiCheatAttrManager.lua` 的 `_GetCurrentCharacter` 已排除没有属性的角色。调用方第 705 行原来仍要求判空。保留原注解，CLI 与 Insiders 扫描 447 个文件都由 52 条降到 51 条，仅消除此处误报。函数体内动态读取仍为 `any`，调用点的属性恢复为 `ServerCharacterAttributes`，快照方法返回字符串到数字的映射。另用副本测试显式交集，核对了相同的字段和方法类型。详见[返回字段](../skills/luals-server-dev/references/facts/returns.md#返回局部对象时保留共同的非空字段2026-12-25)和[类与记录](../skills/luals-server-dev/references/facts/classes.md#类与具名记录的交集2026-12-25)。
+
 ## DM44 服务端元表构造后的方法（2026-12-25）
 
 `hook.lua` 把元表设置在未注解的表上，再定义五个方法。去掉元表的写入回调仍能复现，元编程别名直接返回类型参数也能复现。修复后 CLI 和 Insiders 的 447 文件诊断均由 59 条降至 52 条，仅消除该文件五条字段注入和两条未定义字段误报。详见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#泛型别名返回未注解的表2026-12-25)。

@@ -1905,7 +1905,7 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus, uri, node)
     if abstract.fallback then
         return ls.vm.readFallback(vm, uri, abstract, key)
     end
-    local record = abstract.exportRecord
+    local record = abstract.refinement or abstract.exportRecord
     if record then
         local union = ls.vm.asUnion(key)
         if union then
@@ -2068,6 +2068,10 @@ function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
             })
             if blocked or directional and status == 'missing' then
                 return nil, false, 'readonly'
+            end
+            if not directional and abstract.refinement?.fields then
+                local expected, ready, match = evaluateRecordField(abstract.refinement.fields, key)
+                if match == 'found' then return expected, ready, 'field' end
             end
             if status == 'found' then
                 return value, known, directional and 'set' or 'field'
@@ -2967,6 +2971,10 @@ function M:getFieldWriteStatus(uri, target, key)
             end
         end
         local _, _, status = evaluateClassField(self, abstract.classes, key, true, abstract.arguments, { writing = true })
+        if status == 'missing' and abstract.refinement?.fields then
+            local _, _, match = evaluateRecordField(abstract.refinement.fields, key, true)
+            return match
+        end
         return status
     end
     if abstract.fields and not abstract.inferredFields then
@@ -3413,7 +3421,7 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
                     definitions = ls.vm.mergeFieldSources(definitions, sources)
                 end
             end
-            for _, field in ipairs(abstract?.exportRecord?.fields or abstract?.fields or {}) do
+            for _, field in ipairs(abstract?.refinement?.fields or abstract?.exportRecord?.fields or abstract?.fields or {}) do
                 if kind == 'string' and field.name == key then
                     definitions = ls.vm.mergeFieldSources(definitions, field.sources)
                     break
@@ -3514,6 +3522,12 @@ local function typeFieldCompletionNames(vm, value, uri, records, receiver, previ
     local abstract = ls.vm.asType(expanded)
     for _, field in ipairs(abstract?.exportRecord?.fields or abstract?.fields or {}) do
         names[field.name] = true
+    end
+    if abstract?.refinement then
+        for _, field in ipairs(abstract.refinement.fields or {}) do
+            names[field.name] = true
+            if records then records[field.name] = field end
+        end
     end
     local classes = abstract?.classes or basicTypeClasses(vm, uri, expanded)
     if classes then
@@ -3706,9 +3720,18 @@ function ls.vm.getNamedRecordFields(vm, value, aliasVisits, includeNumbers)
         return nil
     end
     local fields = {}
+    local refined = abstract.refinement?.fields
+    local overrides
+    if refined then
+        overrides = {}
+        for _, field in ipairs(refined) do
+            overrides[field.name] = field
+        end
+    end
     for index = 1, #names + (numericKeys and #numericKeys or 0) do
         local name = names[index] or numericKeys?[index - #names]
-        local field = classField.record(vm, classes, name, abstract.arguments, aliasVisits, nil, true, abstract.prototype)
+        local field = overrides?[name] or classField.record(vm, classes, name, abstract.arguments, aliasVisits, nil, true, abstract.prototype)
+        if overrides then overrides[name] = nil end
         if not field then
             return nil
         end
@@ -3717,6 +3740,11 @@ function ls.vm.getNamedRecordFields(vm, value, aliasVisits, includeNumbers)
             return nil
         end
         fields[index] = field
+    end
+    if overrides and refined then
+        for _, field in ipairs(refined) do
+            if overrides[field.name] then fields[#fields+1] = field end
+        end
     end
     return fields
 end

@@ -1250,7 +1250,7 @@ end
 ---@param instance? VM.Type
 ---@return table<string, VM.RecordField>?
 local function instanceOverrides(instance)
-    local fields = instance?.original?.fields
+    local fields = instance?.refinement?.fields or instance?.original?.fields
     if not fields or #fields == 0 then return nil end
     local own = {}
     for _, field in ipairs(fields) do
@@ -1449,6 +1449,11 @@ function ls.vm.getPublicRecordField(source, name)
     local owner = source.owner
     if not owner or owner.valueGeneration ~= source.generation or not source.classes then
         return nil, false
+    end
+    if source.refinement then
+        for _, field in ipairs(source.refinement.fields or {}) do
+            if field.name == name then return field, true end
+        end
     end
     local field, status = record(owner, source.classes, name, source.arguments, nil, nil, true, nil, true)
     return field, field ~= nil or status == 'missing'

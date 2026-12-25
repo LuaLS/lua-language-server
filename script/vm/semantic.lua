@@ -1,4 +1,5 @@
 local indexGuard = require 'vm.index-guard'
+local returnFields = require 'vm.return-fields'
 local classInitializer = require 'vm.class-initializer'
 
 ---@alias VM.Value number|boolean|string|table
@@ -629,6 +630,12 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     local read = graph.flowReads[nodeId]
     if read?.mutations and ls.vm.argumentMutated(vm, uri, read.mutations) then
         return narrowCallAssertions(vm, uri, graph, nodeId, value, read.mutations), true
+    end
+    if not graph.definitions[nodeId] then
+        local members = ls.vm.asUnion(value)
+        if members then
+            narrowed = returnFields.narrow(vm, uri, graph, nodeId, members)
+        end
     end
     if read and (read.callback or read.fieldSource or read.nonNilDefaults or read.reader)
     and (ls.vm.asUnion(value) or ls.vm.asType(value)?.aliases) then

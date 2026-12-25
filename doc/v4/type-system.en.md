@@ -31,6 +31,36 @@ end
 
 `note` is optional. The first branch returns early. On the remaining path, `note` is a string. `T?` allows `nil` as well as `T`. Use `T[]` for an array of `T`, `table<K, V>` for keys and values, and `[string, integer]` for a tuple with two positions.
 
+### Combining a class with a record
+
+```lua
+---@class Player
+---@field name string
+---@field score integer?
+
+---@alias RankedPlayer Player & { score: integer }
+```
+
+A `RankedPlayer` has all the members and methods of `Player`. It must also have an integer `score`. Other players can still have no score. A field shared by both types must satisfy both. If they have no value in common, the field has type `never`.
+
+LuaLS can also use checks in a function body.
+
+```lua
+---@param player Player
+---@return Player?
+local function ranked(player)
+    if player.score == nil then return nil end
+    return player
+end
+
+local p = ranked(player)
+if p then
+    print(p.score + 1)
+end
+```
+
+Every path that returns a player checks `score`. Once you check `p`, LuaLS knows `p.score` is an integer. Check again after writing the field or passing the object to a mutable parameter. If you only have a declaration, use `RankedPlayer?` as the return type.
+
 ## Inferred hints
 
 The suffix `~` marks a type member as a guess. LuaLS uses it for completion, hover and signature help. When checking assignments, arguments and return values, LuaLS checks the known members of the source type.

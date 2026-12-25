@@ -7,6 +7,7 @@ local collectCapturedWrites = require 'vm.flow-captured-writes'
 local comparisonFlow = require 'vm.flow-comparison'
 local linkedFlow = require 'vm.flow-linked'
 local indexGuard = require 'vm.index-guard'
+local returnFields = require 'vm.return-fields'
 
 ---@alias VM.FlowKey string|number|boolean
 ---@alias VM.FlowFieldEffects true|{ keys?: table<VM.FlowKey, true|'private'>, numeric?: true, nonNil?: true }
@@ -32,7 +33,7 @@ local indexGuard = require 'vm.index-guard'
 ---@alias VM.FlowCastState table<VM.FlowSubject, VM.FlowCastAlternatives>
 ---@alias VM.FlowPredecessor { point: VM.FlowPoint, edge: VM.FlowEdge }
 ---@alias VM.FlowInitialCallGuard { edge: VM.FlowEdge, comparison: VM.FlowCallComparison }
----@alias VM.ReturnFlow { returns: integer[], fallsThrough: boolean, fallthroughCalls?: integer[], guards?: VM.ReturnGuards }
+---@alias VM.ReturnFlow { returns: integer[], fallsThrough: boolean, fallthroughCalls?: integer[], guards?: VM.ReturnGuards, nonNilFields?: VM.ReturnFields }
 ---@alias VM.FlowCreationFact {
 ---    truth: table<integer, integer?>,
 ---    calls: table<integer, table<VM.FlowComparison, boolean>>,
@@ -2547,6 +2548,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     end
     local reached = solveFacts(graph, entry, nil, creation)
     local returns = {}
+    local nonNilFields
     local tableReads = proofs.capturedKeySites?[owner] or {}
     local argumentReads = (build.writtenKeys or build.hasIsolatedWrites) and tableReads or nil
     local trackEffects = owner == ast.root and graph.callWrites
@@ -2572,6 +2574,9 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
             end
         elseif point.node and ast.kind[point.node] == 'return' then
             returns[#returns+1] = point.node
+            if nonNilFields ~= false and owner ~= ast.root then
+                nonNilFields = returnFields.collect(build, point, nonNilFields, nonNil, nilBit)
+            end
             if exits then
                 exits[#exits+1] = point
             end
@@ -2651,6 +2656,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         returns = returns,
         fallsThrough = fallsThrough,
         fallthroughCalls = fallthroughCalls,
+        nonNilFields = nonNilFields or nil,
     }
 
     local guards = inheritedComparisons(build, creation)
@@ -2693,7 +2699,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     recordCreationFacts(build, reached, predecessors, comparisonInputs, creationFacts, castInputs, proofs.castCaptures)
     ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proofs,
         not clearsFacts and nonNilGuards or {}, not clearsFacts and callGuards or {}, creationFacts)
-    collectMutations(build, reached, predecessors)
+    collectMutations(build, reached, predecessors, nonNilFields or nil)
     if build.hasAppends then appendFlow.collect(build, owner, entry, reached) end
     if build.tableArguments then appendFlow.collectArguments(build, entry) end
     if owner ~= ast.root then

@@ -16,6 +16,7 @@ local fieldOverload = require 'vm.class-overload'
 ---@field indexers? VM.IndexField[]
 ---@field fields? VM.RecordField[]
 ---@field inferredFields? true|'append'|'open' # 按写入汇总的成员，不构成封闭的写入契约
+---@field refinement? VM.Type # 类与记录求交后附加的具名字段
 ---@field exportRecord? VM.Type # 模块导出原表的额外成员，不参与类身份比较
 ---@field typeSources? VM.Declarations
 ---@field completionCode? string
@@ -403,6 +404,10 @@ local function sameAbstractType(leftType, rightType, seen)
         return sameSlot(leftType.original, rightType.original, seen)
            and sameSlot(leftType.fallback, rightType.fallback, seen)
     end
+    if leftType.refinement ~= rightType.refinement
+    and not sameSlot(leftType.refinement, rightType.refinement, seen) then
+        return false
+    end
     if leftType.callSignatures ~= rightType.callSignatures then
         return false
     end
@@ -658,7 +663,7 @@ end
 local function comparisonKey(value, seen)
     local abstract = ls.vm.asType(value)
     local classes = abstract?.classes
-    if not classes or #classes == 0 or abstract?.fallback or abstract?.exportRecord then
+    if not classes or #classes == 0 or abstract?.fallback or abstract?.exportRecord or abstract?.refinement then
         return value
     end
     local tokens = childMap(seen, CAST_CLASS_TOKENS)
@@ -697,7 +702,7 @@ local function comparisonFields(value, abstract, seen, asSource, required)
     if required and classes and abstract then
         local fields = {}
         local cache
-        if #classes > 0 and not abstract.fallback and not abstract.exportRecord then
+        if #classes > 0 and not abstract.fallback and not abstract.exportRecord and not abstract.refinement then
             cache = childMap(comparisonKey(value, seen), 'publicFields')
         end
         for _, target in ipairs(required) do
@@ -712,7 +717,7 @@ local function comparisonFields(value, abstract, seen, asSource, required)
         end
         return fields
     end
-    if not classes or #classes == 0 or abstract?.fallback or abstract?.exportRecord then
+    if not classes or #classes == 0 or abstract?.fallback or abstract?.exportRecord or abstract?.refinement then
         return recordFields(value, abstract, asSource)
     end
     local token = comparisonKey(value, seen)
@@ -1229,6 +1234,10 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         local from = basicKind(source, sourceType)
         if from == 'any' or from == 'unknown' or from == 'never' then
             return true
+        end
+        if targetType.refinement and sourceType?.classes then
+            local fits, mismatch = compareTypes(source, targetType.refinement, strict, seen, depth + 1)
+            if fits ~= true then return fits, mismatch end
         end
         if from and from ~= 'table' then
             return from == 'userdata' and not strict and ls.vm.primitiveBase(targetType) == 'userdata'

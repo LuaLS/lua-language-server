@@ -2554,6 +2554,40 @@ end
 ]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 
 expectDiagnostics([[
+---@class CharacterStats
+---@field snapshot fun(): integer
+---@class Character
+---@field stats CharacterStats?
+---@param actor any
+---@return Character?
+local function get(actor)
+    if not actor or actor.stats == nil then return nil end
+    return actor
+end
+---@param other Character
+local function use(other)
+    local actor = get(other)
+    if not actor then return end
+    actor.stats.snapshot()
+    <?other.stats?>.snapshot()
+    actor.stats = nil
+    <?actor.stats?>.snapshot()
+end
+]], { 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+---@class Actor
+---@field tag string?
+---@param actor Actor & { tag: string, id: integer }
+local function edit(actor)
+    actor.tag = 'new'
+    actor.id = 2
+    actor.tag = <?42?>
+    actor.id = <?false?>
+end
+]], { 'type-assign-mismatch', 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
+
+expectDiagnostics([[
 ---@param entry { id: integer }?
 local function find(entry)
     local key, item

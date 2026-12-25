@@ -140,7 +140,8 @@ end
 ---@param build VM.FlowBuild
 ---@param reached VM.FlowPoint[]
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
-local function collect(build, reached, predecessors)
+---@param returned? VM.ReturnFields
+local function collect(build, reached, predecessors, returned)
     local ast, reads = build.ast, build.graph.flowReads
     local paths = {}
     for _, point in ipairs(reached) do
@@ -166,6 +167,20 @@ local function collect(build, reached, predecessors)
         for order, node in ls.vm.nextFlowRead, point, 0 do
             if not node then break end
             local read = reads[node]
+            if returned and ast.kind[point.node] == 'return' and ast.kind[node] == 'read' then
+                local path = pathOf(build, paths, node)
+                if path and path.calls then
+                    for key, proof in pairs(returned) do
+                        local changes = previousCalls(build, paths, predecessors, point, order, path, key)
+                        if changes then
+                            if proof ~= true then
+                                for _, change in ipairs(proof) do changes[#changes+1] = change end
+                            end
+                            returned[key] = changes
+                        end
+                    end
+                end
+            end
             if read and (read.fieldComparisons or read.fieldFacts) then
                 local path = pathOf(build, paths, node)
                 if path and path.calls then
@@ -192,9 +207,11 @@ local function collect(build, reached, predecessors)
             if ast.kind[node] ~= 'field' and ast.kind[node] ~= 'safe-field' then goto continue end
             local receiver = assert(ast.first[node])
             local key = ls.vm.getFixedFieldKey(ast, receiver)
-            if not read and type(key) == 'string' then goto continue end
+            if not read and type(key) == 'string' and ast.kind[receiver] ~= 'read' then goto continue end
             local target = pathOf(build, paths, receiver)
             if target and target.calls then
+                if not read and type(key) == 'string'
+                and not ls.vm.callResultOrigin(ast, build.graph, receiver) then goto continue end
                 local changes = previousCalls(build, paths, predecessors, point, order, target, key)
                 if changes then
                     read = read or {}

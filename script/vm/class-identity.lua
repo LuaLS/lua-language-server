@@ -13,6 +13,7 @@ function ls.vm.instanceView(class)
     local instance = ls.vm.createType(class.type, class.classes)
     instance.owner, instance.generation = class.owner, class.generation
     instance.arguments = class.arguments
+    instance.refinement = class.refinement
     return instance
 end
 

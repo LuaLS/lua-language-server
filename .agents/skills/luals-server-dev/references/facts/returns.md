@@ -2,6 +2,14 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 返回局部对象时保留共同的非空字段（2026-12-25）
+
+- 断言：调用点保留声明的可空返回类型。经过对象判空后，只在所有返回该对象的路径都已排除空值的一级字段上去掉空值，不排除布尔假值。
+- 证据：`test/vm/return-fields.lua` 中，两个返回分支都检查了 `stats`，只有一个分支检查了 `active`。前者得到 `Stats`，后者仍可空。跨文件移除检查后，原调用点恢复可空。另一个用例确认 `false` 可以保留。
+- 反例：`test/feature/diagnostic-vm.lua` 对其他对象和清空后的字段各报告一次判空警告。通过别名、未知键写入或传给可变参数后不保留证明。可选链保留对象为空产生的空值。
+- 代码：`script/vm/flow.lua`、`script/vm/flow-mutation.lua`、`script/vm/return-fields.lua`、`script/vm/semantic.lua`。
+- 状态：DM44 服务端原样验证。函数体内来自动态接口的局部值仍是 `any`，调用方读取的属性为 `ServerCharacterAttributes`。
+
 ## 单个形参的真假与返回值（2026-12-24）
 
 - 断言：单个稳定形参的真假能区分返回值时，调用点按实参筛选返回路径，保留完整的一组结果。

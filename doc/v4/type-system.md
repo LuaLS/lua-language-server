@@ -31,6 +31,36 @@ end
 
 `note` 是可选字段。第一个分支提前返回后，剩余路径中的 `note` 可以按字符串使用。`T?` 表示类型也允许 `nil`。集合中，`T[]` 表示元素类型为 `T` 的数组，`table<K, V>` 描述键和值，`[string, integer]` 按位置描述两个元素。
 
+### 类和记录的交集
+
+```lua
+---@class Player
+---@field name string
+---@field score integer?
+
+---@alias RankedPlayer Player & { score: integer }
+```
+
+`RankedPlayer` 保留 `Player` 的成员和方法，还要求 `score` 是整数。其他 `Player` 的分数仍可为空。两侧都有的字段要同时满足两个类型。如果没有共同的值，字段类型为 `never`。
+
+如果能看到函数实现，下面的写法通常就够了。
+
+```lua
+---@param player Player
+---@return Player?
+local function ranked(player)
+    if player.score == nil then return nil end
+    return player
+end
+
+local p = ranked(player)
+if p then
+    print(p.score + 1)
+end
+```
+
+所有返回对象的路径都检查了 `score`，因此确认 `p` 存在后，读取 `p.score` 就能得到整数。改写这个字段或把对象传给可修改它的参数后，需要重新检查。只有声明、没有实现时，可以在返回类型里写 `RankedPlayer?`。
+
 ## 推测类型
 
 `~` 表示这个类型成员来自推测。LuaLS 会用它提供补全、悬浮和参数提示。赋值、传参和返回值检查只依据来源中已确定的成员。

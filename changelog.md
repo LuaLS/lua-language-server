@@ -5,6 +5,7 @@
 * `NEW` Infer type guards through simple local functions, even when they add extra checks with `and`.
 * `NEW` Infer table entries written before a local function is called with the same key.
 * `NEW` When two locals are assigned together, checking one can narrow the other.
+* `NEW` Keep field checks when a function returns an object. You can also combine a class with a record using `&`.
 * `CHG` Allow other code to add keys to unannotated tables stored in instance fields.
 * `FIX` Keep methods when a local class table is assigned to a global.
 * `FIX` Recognize fields added after `setmetatable` or a generic alias returns an inferred table.

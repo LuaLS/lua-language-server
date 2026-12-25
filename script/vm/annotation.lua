@@ -117,11 +117,66 @@ local function intersectRecords(left, right, seen, active)
                 name = field.name,
                 value = value,
                 optional = previous.optional and field.optional,
+                readonly = previous.readonly or field.readonly,
+                accessor = previous.accessor or field.accessor,
+                write = previous.write or field.write,
                 sources = ls.vm.mergeFieldSources(previous.sources, field.sources),
             }
         end
     end
     return ls.vm.createRecord(fields), true
+end
+
+---@async
+---@param class VM.Type
+---@param record VM.Type
+---@param seen? table<Uri, table<integer, true?>>
+---@param active { left: VM.Value?, right: VM.Value? }[]
+---@return VM.Type?
+---@return boolean complete
+local function refineClass(class, record, seen, active)
+    if not record.fields or record.tuple or record.indexer or record.indexers then return nil, false end
+    local fields = {}
+    local known = {}
+    for _, field in ipairs(class.refinement?.fields or {}) do
+        fields[#fields+1] = field
+        known[field.name] = true
+    end
+    for _, field in ipairs(record.fields) do
+        if type(field.name) ~= 'string' then return nil, false end
+        if not known[field.name] then
+            local member, ready = ls.vm.getPublicRecordField(class, field.name)
+            if not ready then return nil, false end
+            if member then fields[#fields+1] = member end
+        end
+    end
+    local refined, complete = intersectRecords(fields, record.fields, seen, active)
+    if not complete then return nil, false end
+    local result = ls.vm.createType(class.type)
+    for key, value in pairs(class) do result[key] = value end
+    result.refinement = refined
+    return result, true
+end
+
+---@async
+---@param left? VM.Value
+---@param right? VM.Value
+---@param never VM.Type
+---@return VM.Value?
+---@return boolean complete
+local function intersectBySubtype(left, right, never)
+    local forward = ls.vm.isSubtype(left, right)
+    local backward = ls.vm.isSubtype(right, left)
+    if forward then
+        return left, true
+    end
+    if backward then
+        return right, true
+    end
+    if forward == nil or backward == nil then
+        return nil, false
+    end
+    return never, true
 end
 
 ---@async
@@ -137,22 +192,30 @@ local function intersectTypeMember(left, right, never, seen, active)
     local leftClasses, rightClasses = leftType?.classes, rightType?.classes
     if leftClasses or rightClasses then
         if not leftClasses or not rightClasses then
-            local class = leftClasses and leftType or rightType
-            local callable = leftClasses and right or left
-            if not class or not ls.vm.isFunctionSignature(callable) then
-                return nil, false
+            local class = assert(leftClasses and leftType or rightType)
+            local member = right
+            if not leftClasses then member = left end
+            local other = ls.vm.asType(member)
+            if other?.fields then return refineClass(class, other, seen, active) end
+            local kind = ls.vm.valueType(member)
+            if kind == 'nil' or kind == 'never' then return never, true end
+            if kind == 'any' or kind == 'unknown' then return class, true end
+            if not ls.vm.isFunctionSignature(member) then
+                if kind == 'table' or kind == 'function' or not ls.vm.isBasicType(kind) then return nil, false end
+                return intersectBySubtype(left, right, never)
             end
             local result = ls.vm.createType(class.type)
             for key, field in pairs(class) do
                 result[key] = field
             end
-            if ls.vm.isSignature(callable) then
-                result.callSignatures = ls.vm.createOverloadSet({ callable })
+            if ls.vm.isSignature(member) then
+                result.callSignatures = ls.vm.createOverloadSet({ member })
             else
-                result.callSignatures = callable
+                result.callSignatures = member
             end
             return result, true
         end
+        if ls.vm.sameTypeMember(left, right) then return left, true end
         local classes = {}
         for _, declaration in ipairs(leftClasses) do
             classes[#classes+1] = declaration
@@ -172,6 +235,12 @@ local function intersectTypeMember(left, right, never, seen, active)
             result.owner = owner
             result.generation = owner.valueGeneration
         end
+        if left.refinement then
+            local refined = refineClass(result, left.refinement, seen, active)
+            if not refined then return nil, false end
+            result = refined
+        end
+        if right.refinement then return refineClass(result, right.refinement, seen, active) end
         return result, true
     end
     local leftKind, rightKind = ls.vm.valueType(left), ls.vm.valueType(right)
@@ -235,18 +304,7 @@ local function intersectTypeMember(left, right, never, seen, active)
         end
         return left, true
     end
-    local forward = ls.vm.isSubtype(left, right)
-    local backward = ls.vm.isSubtype(right, left)
-    if forward then
-        return left, true
-    end
-    if backward then
-        return right, true
-    end
-    if forward == nil or backward == nil then
-        return nil, false
-    end
-    return never, true
+    return intersectBySubtype(left, right, never)
 end
 
 ---@async

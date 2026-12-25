@@ -6,6 +6,7 @@ local initializer = require 'vm.class-initializer'
 local classTable = require 'vm.class-table'
 local narrow = require 'vm.field-narrow'
 local fieldOverload = require 'vm.class-overload'
+local classOrder = require 'vm.class-order'
 local matchesDynamicField = fieldKey.matchesDynamicField
 local isDynamicFieldKey = fieldKey.isDynamicFieldKey
 
@@ -160,7 +161,7 @@ local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, o
     return field, optional, nameNode, overloads, nonPublic, accessor, mode
 end
 
----@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, injectedOwner?: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type, group?: integer }
+---@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, injectedOwner?: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type, group?: integer, baseType?: VM.Type }
 
 ---@param value? VM.Value
 ---@return integer|false
@@ -691,7 +692,8 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
     ---@param declarations VM.TypeDeclaration[]
     ---@param args? VM.ValuePack
     ---@param parent? VM.ClassFieldTarget
-    local function enqueue(declarations, args, parent)
+    ---@param baseType? VM.Type
+    local function enqueue(declarations, args, parent, baseType)
         local group = #queue + 1
         for _, declaration in ipairs(withFactoryFields(vm, declarations, key)) do
             local ancestor = parent
@@ -751,6 +753,8 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             }
             ::continue::
         end
+        local first = queue[group]
+        if first and baseType?.classes then first.baseType = baseType end
     end
     local completion = options?.completion
     local cached = not completion?.declared?[key] and completion?.targets or nil
@@ -761,7 +765,11 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
     end
     ---@type VM.FieldOverloads?
     local methods
-    for _, target in ipairs(queue) do
+    for index, item in ipairs(queue) do
+        local target = item
+        if target and target.baseType and index < #queue then
+            target = classOrder.nextGroup(queue, index, target)
+        end
         if not target then
             unresolvedBase = true
             pendingIndexes[#pendingIndexes+1] = false
@@ -879,7 +887,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                         local abstract = ls.vm.asType(value)
                         local bases = inheritedClasses(vm, declaration, value)
                         if bases then
-                            enqueue(bases, abstract?.arguments, target)
+                            enqueue(bases, abstract?.arguments, target, abstract)
                         elseif abstract and (abstract.fields or abstract.indexer or abstract.indexers) then
                             queue[#queue+1] = {
                                 declaration = { uri = baseSource, node = base, filename = declaration.filename },

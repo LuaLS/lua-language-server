@@ -458,3 +458,9 @@
 - `test/vm/function-context.lua` 的事件回调在冒号和显式点号调用中都得到 `integer`。`test/vm/class-factory.lua` 验证原型与实例双向相容，联合交换顺序时仍保留两份成员视图，只展示一次类名，原型上查不到仅实例持有的 `y`。
 - `test/vm/type-value.lua` 在标准库签名下验证 `@declareclass` 原型自引用、独立元表指向原型、额外构造重载和局部表的别名写入。返回值展示 `Entity`，保留原表的 `false` 和实例 getter 的整数类型。去掉 `__index` 时原表的 `flag` 仍为 `false`。
 - `test/vm/evaluation.lua` 中仅含空具名字段表的元组显示为 `[number, integer]`，附带具名字段的元组仍展示交集。
+
+## 多继承中的祖先字段与派生类字段（2026-12-25）
+
+- DM44 服务端的 Class 工厂登记 Class.Object，存档基类另将可选的 `__class__` 声明为必填。修复前，CSCharacterInventory 取到必填声明，CSCharacterEquipmentSlot 取到可选声明。两个类的 28 个共同记录字段中，只有此处的可选性冲突。单独传装备槽和传两者的联合均不能满足背包参数。
+- `test/vm/class-order.lua` 中 Slot.name 修复前为 `string | nil`，修复后两种父类排列都为 `string`。定义指向细化字段的文件，撤回后指向祖先，恢复后重新取细化类型。无关父类、匿名父类、未确定的父类、不同泛型实参和循环继承均有独立断言。`test/feature/diagnostic-vm.lua` 保留子类自行把必填字段改为可选后的传参诊断。
+- 以 `b822d5dd8` 为基线，同一副本 433 份项目源码（23,441,084 字节）和 14 份标准库，`--test project.snapshot --mem-limit=2` 各跑两轮。诊断墙钟从 18.697、16.614 秒变为 16.892、17.053 秒，诊断后 GC 的 Lua 堆从 114.62、114.67 MiB 变为 114.67、114.64 MiB。该入口含 Hint，项目诊断 52 → 49。Insiders 完成 447 份诊断后，Information 及以上 24 → 21，仅消除 CSCharacterStorge.lua:136、CSCurrentChara.lua:551 和 MoshenBag.lua:141 三处不匹配。

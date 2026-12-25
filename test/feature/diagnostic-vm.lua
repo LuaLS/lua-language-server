@@ -12423,3 +12423,26 @@ local function filter(words)
     return list
 end
 ]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+---@class Root
+---@field name? string
+---@class Data: Root
+---@field name string
+---@class Bag: Data, Root
+---@class Slot: Root, Bag
+---@class Incomplete: Bag
+---@field name? string
+
+---@param value Bag
+local function take(value) end
+
+---@param slot Slot
+---@param either Bag | Slot
+---@param broken Incomplete
+local function use(slot, either, broken)
+    take(slot)
+    take(either)
+    take(<?broken?>)
+end
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)

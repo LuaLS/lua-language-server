@@ -7,6 +7,7 @@
 * `NEW` When two locals are assigned together, checking one can narrow the other.
 * `NEW` Keep field checks when a function returns an object. You can also combine a class with a record using `&`.
 * `CHG` Allow other code to add keys to unannotated tables stored in instance fields.
+* `FIX` Prefer fields from more specific base classes in multiple inheritance.
 * `FIX` Keep methods defined later when a module reads its own constants.
 * `FIX` Stop confusing a global table with the class of its last field.
 * `FIX` Keep methods when a local class table is assigned to a global.

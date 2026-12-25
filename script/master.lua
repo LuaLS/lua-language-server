@@ -9,7 +9,10 @@ thread.setname('master')
 --语言服务器自身的状态
 require 'runtime'
 
-fs.create_directories(fs.path(ls.env.LOG_PATH))
+local directoryOK, directoryError = pcall(fs.create_directories, ls.env.LOG_PATH)
+if not directoryOK then
+    io.stderr:write('Cannot create log directory: ', tostring(directoryError), '\n')
+end
 
 local logChannel = assert(channel.create('log'))
 
@@ -50,6 +53,11 @@ log = New 'Log' {
         return true
     end
 }
+if log.path then
+    ls.env.LOG_FILE = log.path
+elseif log.openError then
+    io.stderr:write('Cannot open log file: ', ls.env.LOG_FILE, ': ', log.openError, '\n')
+end
 
 ls.eventLoop.addTask(function ()
     while true do

@@ -14,26 +14,61 @@ local a = assert(workspaceLog { rootUri = long .. 'a' })
 local b = assert(workspaceLog { rootUri = long .. 'b' })
 assert(a ~= b and #a < #dir + 200)
 
--- 两个实例在同一份启动文件上交错写入时，各自只带走自己的消息。
-local shared = dir / 'workspace-log-start.test'
-local destination = dir / 'workspace-log-target.test'
+-- 并发启动不能截断其他实例的日志，切换后可以复用原路径。
+local shared = dir / 'workspace-log-start.test.log'
+local alternate = dir / 'workspace-log-start.test.2.log'
+local destination = dir / 'workspace-log-target.test.log'
+local other = dir / 'workspace-log-target.test.2.log'
 local first = New 'Log' { path = shared, captureStartup = true }
 first:write('first startup\n')
 local second = New 'Log' { path = shared, captureStartup = true }
 second:write('second startup\n')
+lt.assertEquals(ls.fsu.loadFile(shared), 'first startup\n')
+lt.assertEquals(ls.fsu.loadFile(alternate), 'second startup\n')
 assert(first:finishStartup(destination))
 first:write('first running\n')
 lt.assertEquals(first:finishStartup(shared), false)
+
+local third = New 'Log' { path = shared, captureStartup = true }
+third:write('third startup\n')
+lt.assertEquals(ls.fsu.loadFile(shared), 'third startup\n')
+assert(third:finishStartup(destination))
+third:close()
+lt.assertEquals(ls.fsu.loadFile(other), 'third startup\n')
 first:close()
 lt.assertEquals(ls.fsu.loadFile(destination), 'first startup\nfirst running\n')
-local ok, err = second:finishStartup(dir)
+local unavailable = shared / 'unavailable.log'
+local ok, err = second:finishStartup(unavailable)
 assert(not ok and err)
 second:write('still active\n')
 second:close()
-assert(assert(ls.fsu.loadFile(shared)):find('still active', 1, true))
+lt.assertEquals(ls.fsu.loadFile(alternate), 'second startup\nstill active\n')
+
+-- 启动文件不可写时，仍能把启动记录迁移到工作区日志。
+local deferred = New 'Log' { path = unavailable, captureStartup = true }
+assert(deferred.openError)
+deferred:write('deferred startup\n')
+assert(deferred:finishStartup(destination))
+deferred:close()
+lt.assertEquals(ls.fsu.loadFile(destination), 'deferred startup\n')
+
+-- 首选路径无法写入时释放锁，后续实例能重新使用首选路径。
+local fs = require 'bee.filesystem'
+local blocked = dir / 'workspace-log-blocked.test.log'
+local fallback = dir / 'workspace-log-blocked.test.2.log'
+fs.create_directories(blocked)
+local redirected = New 'Log' { path = blocked, captureStartup = true }
+lt.assertEquals(redirected.path, fallback)
+fs.remove(blocked)
+local retry = New 'Log' { path = blocked, captureStartup = true }
+lt.assertEquals(retry.path, blocked)
+retry:close()
+redirected:close()
 
 local fixed = New 'Log' { path = shared }
 lt.assertEquals(fixed:finishStartup(destination), false)
 fixed:close()
-os.remove(shared)
-os.remove(destination)
+for _, file in ipairs { shared, alternate, destination, other, blocked, fallback } do
+    os.remove(file)
+    os.remove(file .. '.lock')
+end

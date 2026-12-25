@@ -7,16 +7,16 @@ ls.capability.register('initialize', function (server, params, task)
     ls.locale.select(params.locale)
     local path = workspaceLog(params)
     local switched, err = log:finishStartup(path)
-    if switched and path then
-        ls.env.LOG_FILE = path
-        log.info('Log path: ', path)
+    if switched and log.path then
+        ls.env.LOG_FILE = log.path
+        log.info('Log path: ', log.path)
     elseif err then
         log.warn('Cannot switch workspace log:', path, err)
     end
     log.info('Initializing, client params: {}' % { ls.inspect(params) })
     server:initializing(params)
-    if switched then
-        server.client:logMessage('Log', 'Log path: ' .. ls.uri.encode(ls.env.LOG_FILE))
+    if log.path and not ls.args.TEST and not ls.args.LOGFILE then
+        server.client:logMessage('Log', 'Log path: ' .. ls.uri.encode(log.path))
     end
 
     local capabilities = ls.util.tableMerge({}, ls.capability.serverCapabilities)

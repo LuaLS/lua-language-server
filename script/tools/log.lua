@@ -1,5 +1,6 @@
 ---@class Log
 ---@field private file? Lua.File
+---@field private fileLock? Lua.File
 ---@field private startup? string[]
 ---@field private option Log.Option
 ---@field private logLevel table<Log.Level, integer>
@@ -99,6 +100,50 @@ local function ioOpen(path, mode)
     return file, err
 end
 
+local maxLogSlots = 32
+
+---@alias Log.Target {path: string, file: Lua.File, lock?: Lua.File}
+
+---@param path string
+---@param exclusive boolean
+---@return Log.Target?
+---@return string?
+local function openTarget(path, exclusive)
+    local lock, err
+    if exclusive then
+        lock, err = require 'bee.sys'.filelock(path .. '.lock')
+        if not lock then
+            return nil, err
+        end
+    end
+    local file, message = ioOpen(path, 'w+b')
+    if not file then
+        if lock then lock:close() end
+        return nil, message
+    end
+    file:setvbuf 'no'
+    return { path = path, file = file, lock = lock }
+end
+
+---@param path string
+---@param automatic boolean
+---@return Log.Target?
+---@return string?
+local function openLog(path, automatic)
+    local target, err = openTarget(path, automatic)
+    if target or not automatic then
+        return target, err
+    end
+    local stem = path:match('^(.*)%.log$')
+    if stem then
+        for i = 2, maxLogSlots do
+            target = openTarget('{}.{}.log' % { stem, i }, true)
+            if target then return target end
+        end
+    end
+    return nil, err
+end
+
 ---@param option Log.Option
 function M:__init(option)
     self.maxSize = option.maxSize
@@ -111,10 +156,14 @@ function M:__init(option)
     end
     if option.file then
         self.file = option.file
-    else
-        if option.path then
-            self.file = assert(ioOpen(option.path, 'w+b'))
-            self.file:setvbuf 'no'
+    elseif option.path then
+        local target, err = openLog(option.path, option.captureStartup == true)
+        if target then
+            self.file = target.file
+            self.fileLock = target.lock
+            self.path = target.path
+        else
+            self.openError = err
         end
     end
     ---@private
@@ -217,33 +266,34 @@ function M:build(level, exStack, ...)
     return message, timeStamp
 end
 
---- 切换前先打开目标文件，失败时保留原句柄。启动文件可能正被其他进程使用，
---- 只复制本实例写出的内容，不回读共享文件。
+--- 把本实例的启动记录迁移到工作区日志，迁移失败时保留原句柄。
 ---@param path? string
 ---@return boolean switched
 ---@return string? errorMessage
 function M:finishStartup(path)
     local startup = self.startup
     self.startup = nil
-    if not startup or not path or path == self.option.path or not self.file then
+    if not startup or not path or path == self.path then
         return false
     end
-    local file, err = ioOpen(path, 'w+b')
-    if not file then
+    local target, err = openLog(path, true)
+    if not target then
         return false, err
     end
-    file:setvbuf 'no'
     local history = table.concat(startup)
-    local written, message = file:write(history)
-    if not written or not file:flush() then
-        file:close()
+    local written, message = target.file:write(history)
+    if not written or not target.file:flush() then
+        target.file:close()
+        if target.lock then target.lock:close() end
         return false, message or 'Cannot flush log file'
     end
-    self.info('Log path: ', path)
+    self.info('Log path: ', target.path)
     self:close()
-    self.file = file
+    self.file = target.file
+    self.fileLock = target.lock
+    self.path = target.path
+    self.openError = nil
     self.usedSize = #history
-    self.option.path = path
     return true
 end
 
@@ -252,23 +302,29 @@ function M:close()
         self.file:close()
         self.file = nil
     end
+    if self.fileLock then
+        self.fileLock:close()
+        self.fileLock = nil
+    end
+    self.path = nil
+    self.startup = nil
 end
 
 ---@param message string
 function M:write(message)
     local file = self.file
-    if not file or not self.enable then
+    if not self.enable or (not file and not self.startup) then
         return
     end
     self.usedSize = self.usedSize + #message
     if self.usedSize > self.maxSize then
-        file:write('[REACH MAX SIZE]!')
+        if file then file:write('[REACH MAX SIZE]!') end
         self:close()
     else
         local startup = self.startup
         if startup and self.usedSize <= 1024 * 1024 then
             startup[#startup+1] = message
         end
-        file:write(message)
+        if file then file:write(message) end
     end
 end

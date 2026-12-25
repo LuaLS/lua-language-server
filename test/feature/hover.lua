@@ -308,6 +308,37 @@ M.<?xxx?> = 1
 end)
 
 TEST_FRAME([[
+---@class PublicStore
+local M = { count = 1 }
+function M.get() end
+<?Public?> = M
+]], function (catched, uri, scope)
+    local hover = assert(ls.feature.hover(uri, catched['?'][1][1]))
+    lt.assertEquals(hover.items[1].label, 'global Public: PublicStore')
+end)
+
+TEST_FRAME([[
+return <?Public?>.<?get?>()
+]], function (catched, uri, scope)
+    local source = scope.uri / 'public-store.lua'
+    local file <close> = ls.file.setServerText(source, [[
+---@class PublicStore
+local M = { count = 1 }
+function M.get() end
+Public = M
+]])
+    assert(scope:awaitSnapshot(source))
+    local hover = assert(ls.feature.hover(uri, catched['?'][1][1]))
+    lt.assertEquals(hover.items[1].label, 'global Public: PublicStore')
+    local names = {}
+    for _, item in ipairs(ls.feature.completion(uri, catched['?'][2][1])) do
+        names[item.label] = true
+    end
+    lt.assertEquals(names, { ['get()'] = true, count = true })
+    scope.vm:publish(source, nil)
+end)
+
+TEST_FRAME([[
 return <?engine?>, engine.<?version?>
 ]], function (catched, uri, scope)
     local first = scope.uri / 'engine-main.lua'

@@ -89,6 +89,45 @@ Service = M
     lt.assertEquals(statuses, { 'missing', 'found', 'missing' })
 end
 
+do
+    local vm = newVM()
+    local code = [[
+---@class Store
+local M = {}
+---@return integer
+function M.get() return 42 end
+]]
+    local ast = publishCode(vm, 'usage.lua', 'return Public, Public.get, Public.get(), Public.typo, Public.debug, _ENV.Public.get()')
+    local root = returnRead(ast)
+    local method = assert(ast.next[root])
+    local call = assert(ast.next[method])
+    local typo = assert(ast.next[call])
+    publishCode(vm, 'store.lua', code .. 'Public = M')
+    for _, extra in ipairs { '', 'Public.debug = true', '' } do
+        publishCode(vm, 'extra.lua', extra)
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('usage.lua', root)), 'Store')
+        lt.assertEquals(vm:getFieldStatus('usage.lua', method), 'found', 'extra = ' .. extra)
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('usage.lua', call)), 'integer')
+        lt.assertEquals(vm:getFieldStatus('usage.lua', typo), 'missing')
+        local debugField = assert(ast.next[typo])
+        if extra ~= '' then
+            lt.assertEquals(vm:evaluate('usage.lua', debugField), true)
+        end
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('usage.lua', assert(ast.next[debugField]))), 'integer')
+    end
+    for _, assignment in ipairs {
+        'M = {}; Public = M',
+        'Public = M; Public = {}',
+        'if enabled then Public = M end',
+        '---@type { id: integer }\nPublic = M',
+    } do
+        publishCode(vm, 'store.lua', code .. assignment)
+        assert(ls.vm.viewValue(vm:evaluate('usage.lua', root)) ~= 'Store', assignment)
+    end
+    publishCode(vm, 'store.lua', '---@class(local) Store\nlocal M = {}\nPublic = M')
+    lt.assertEquals(vm:getClassTypeDeclaration('usage.lua', root), nil)
+end
+
 for _, assignment in ipairs {
     'env.manager = env.manager or make() ---@type Manager',
     '---@type Manager\nenv.manager = make()',

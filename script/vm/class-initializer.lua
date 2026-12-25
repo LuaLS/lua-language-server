@@ -2,20 +2,41 @@ local guide = require 'parser.guide'
 
 local M = {}
 
---- 只对无条件直接初始化为表的全局写入返回类声明，保留别名指向的对象身份。
+--- 查找读点绑定的稳定局部类及其初始化方式。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@return integer? class
+---@return string? initializerKind
+function M.stableLocalClass(ast, graph, node)
+    if ast.kind[node] ~= 'read' then return nil end
+    local binding = graph.definitions[node]
+    local class = binding and graph.classTypes[binding]
+    if not class or graph.localTypes?[ast.data[class]] then return nil end
+    if  graph.localOwners[binding] ~= ast.root or graph.reassignedLocals[binding]
+    or  graph.capturedWrites[binding] or graph.castTargets[binding] or graph.declaredTypes[binding] then
+        return nil
+    end
+    return class, ast.kind[graph.declaredInitializers[binding]]
+end
+
+--- 取得顶层无条件导出的原表类及其局部绑定。
 ---@param ast LuaParser.Ast?
 ---@param graph VM.Graph
 ---@param target integer
----@return integer?
+---@return integer? class
+---@return integer? binding
 function M.globalTableClass(ast, graph, target)
-    local class = graph.classTypes[target]
-    if not class then
+    local write = graph.globalWrites?[target]
+    if not ast or not write or write.conditional then return nil end
+    local node = write.initializer
+    if type(node) ~= 'number' then return nil end
+    if ast.kind[node] == 'table' then return graph.classTypes[target] end
+    if ast.kind[node] ~= 'read' or graph.classTypes[target] or graph.declaredTypes[target] then
         return nil
     end
-    local write = graph.globalWrites?[target]
-    if write and not write.conditional and ast?.kind[write.initializer] == 'table' then
-        return class
-    end
+    local class, kind = M.stableLocalClass(ast, graph, node)
+    if kind == 'table' then return class, graph.definitions[node] end
     return nil
 end
 

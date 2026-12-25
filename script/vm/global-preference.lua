@@ -129,24 +129,6 @@ local function choose(vm, candidates)
     end
 end
 
---- 查找读点绑定的稳定局部类及其初始化方式。
----@param ast LuaParser.Ast
----@param graph VM.Graph
----@param node integer
----@return integer? class
----@return string? initializerKind
-function M.stableLocalClass(ast, graph, node)
-    if ast.kind[node] ~= 'read' then return nil end
-    local binding = graph.definitions[node]
-    local class = binding and graph.classTypes[binding]
-    if not class or graph.localTypes?[ast.data[class]] then return nil end
-    if  graph.localOwners[binding] ~= ast.root or graph.reassignedLocals[binding]
-    or  graph.capturedWrites[binding] or graph.castTargets[binding] or graph.declaredTypes[binding] then
-        return nil
-    end
-    return class, ast.kind[graph.declaredInitializers[binding]]
-end
-
 --- 查找导出到共享字段的稳定局部类，不把外部工厂的求值结果当作类声明。
 ---@param vm VM
 ---@param source Uri
@@ -159,7 +141,7 @@ function M.exportedClass(vm, source, entry)
     local graph = assert(vm:getBindings(source))
     local write = graph.fieldWritesByNode[entry.target]
     if not write or write.conditional or write.scope ~= ast.root then return nil end
-    local class, kind = M.stableLocalClass(ast, graph, node)
+    local class, kind = classInitializer.stableLocalClass(ast, graph, node)
     if kind == 'table' or ls.vm.isCall(kind) then return class end
     return nil
 end

@@ -2444,11 +2444,14 @@ local function globalReceiverClasses(context, uri, ast, receiver)
     else
         return nil
     end
-    local source, node = vm:getClassTypeDeclaration(uri, receiver)
+    local source, node, origin = vm:getClassTypeDeclaration(uri, receiver)
     if not source or not node then
         return nil
     end
     local graph = vm:getGraph(source)
+    if origin and graph?.localOwners[origin] then
+        return vm:getBoundClasses(uri, source, node)
+    end
     local certain
     for binding, classNode in pairs(graph?.classTypes or {}) do
         local write = graph?.globalWrites?[binding]
@@ -3164,7 +3167,7 @@ function M:getGlobalClassInitializer(uri, binding)
     local graph = assert(self:getGraph(uri))
     local ast = assert(self.files[uri])
     local write = graph.globalWrites?[binding] or graph.globalFieldWritesByNode?[binding]
-    local initializer = write?.initializer
+    local initializer = write?.initializer or graph.declaredInitializers[binding]
     if type(initializer) ~= 'number' or ast.kind[initializer] ~= 'table' then
         return nil
     end

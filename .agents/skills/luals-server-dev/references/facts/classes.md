@@ -2,6 +2,13 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 局部类表直接导出到全局（2026-12-25）
+
+- 断言：顶层未重绑的公开类表赋给全局后，跨文件调用保留方法、签名和返回值，其他文件追加字段不影响方法。重绑、条件导出、后续覆盖、显式目标类型和文件局部类不沿用这条规则。
+- 证据：`test/vm/global-class.lua` 的 Store 用例覆盖普通读点、显式环境、增删其他文件的字段和缺失成员。`test/feature/hover.lua` 的 PublicStore 用例核对赋值处、外部悬浮与补全。
+- 代码：`script/vm/class-initializer.lua`、`script/vm/ast.lua`、`script/vm/environment-field.lua`、`script/vm/field.lua`。
+- 状态：DM44 服务端 Insiders 的三个导出全局均显示类名，跨文件的 GetSeat、Add、AddCount 均显示方法签名。
+
 ## 从初始化方法向继承回调转发参数（2026-12-24）
 
 - 断言：`__init` 决定对外构造参数。继承回调通过 `ParamsOf` 从同一类的方法取得形参，回调在前、方法在后也能得到类型。方法的隐式接收者占首项，显式接收者不重复。继承回调取第二项至末尾，转发可选参数和变参。

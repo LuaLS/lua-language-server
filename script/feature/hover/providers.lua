@@ -621,7 +621,7 @@ local function globalReceiverItems(param, nodeId)
         return nil
     end
     local source, classNode, binding = vm:getClassTypeDeclaration(uri, nodeId)
-    if source and classNode and not graph.globalWrites?[nodeId] then
+    if source and classNode and (not graph.globalWrites?[nodeId] or binding ~= nodeId) then
         local classAst = assert(vm.files[source])
         ---@type Feature.Hover.Item[]
         local items = {

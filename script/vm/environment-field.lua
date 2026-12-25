@@ -510,6 +510,12 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey)
             ::continue::
         end
     end
+    if fieldKey and not tree[fieldKey] and #plan.bases == 1 then
+        local base = plan.bases[1]
+        if base.class and base.source ~= uri and vm.files[base.source].kind[base.write.initializer] == 'read' then
+            return ls.vm.evaluateType(vm, base.source, base.class)
+        end
+    end
     if fieldKey and plan.preferred?.class and not tree[fieldKey] then
         local preferred = plan.preferred
         local class = vm:getBindings(preferred.source)?.classTypes[preferred.target]

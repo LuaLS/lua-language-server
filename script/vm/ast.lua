@@ -2087,6 +2087,25 @@ local function forwardClassBinding(ast, graph, binding, node)
     return nil
 end
 
+---@async
+---@param vm VM
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@return Uri? source
+---@return integer? classNode
+---@return integer? binding
+local function globalClassDeclaration(vm, uri, nodeId, name)
+    local source, target, multiple = getDirectGlobalBinding(vm, uri, nodeId, name, true)
+    if not source or not target then return nil end
+    local graph = assert(vm:getBindings(source))
+    local class, binding = classInitializer.globalTableClass(vm.files[source], graph, target)
+    class = class or graph.classTypes[target]
+    if class then
+        return source, class, not multiple and (binding or target) or nil
+    end
+end
+
 --- 查询读点或共享全局绑定上的类注解声明。
 ---@async
 ---@param uri Uri
@@ -2106,16 +2125,15 @@ function VM:getClassTypeDeclaration(uri, nodeId)
         return uri, classNode, declaration
     end
     local ast = self.files[uri]
+    if graph.globalWrites?[nodeId] then
+        local class, binding = classInitializer.globalTableClass(ast, graph, nodeId)
+        if class then return uri, class, binding end
+        return nil
+    end
     if ast and ast.kind[nodeId] == 'read' and graph.environments[nodeId] == true then
         local name = ast.data[nodeId]
         if type(name) == 'string' then
-            local source, target, multiple = getDirectGlobalBinding(self, uri, nodeId, name, true)
-            if source and target then
-                classNode = self:getBindings(source)?.classTypes[target]
-                if classNode then
-                    return source, classNode, not multiple and target or nil
-                end
-            end
+            return globalClassDeclaration(self, uri, nodeId, name)
         end
     end
     if ast and (ast.kind[nodeId] == 'field' or ast.kind[nodeId] == 'index') then
@@ -2124,13 +2142,7 @@ function VM:getClassTypeDeclaration(uri, nodeId)
         if receiver and key
         and (ast.kind[key] == 'field-name' or ast.kind[key] == 'string')
         and isSharedEnvironment(self, uri, receiver, {}) then
-            local source, target, multiple = getDirectGlobalBinding(self, uri, nodeId, ast.data[key], true)
-            if source and target then
-                classNode = self:getBindings(source)?.classTypes[target]
-                if classNode then
-                    return source, classNode, not multiple and target or nil
-                end
-            end
+            return globalClassDeclaration(self, uri, nodeId, ast.data[key])
         else
             local source, target, field = self:getGlobalFieldSource(uri, nodeId)
             if source and target and not field then
@@ -3437,7 +3449,8 @@ function VM:getGlobalCompletionInfo(uri, offset, name)
                     if  write and (source ~= uri or write.finish <= offset)
                     and (not preferred or source == preferred.source and target == preferred.target) then
                         local value, complete
-                        local class = graph.classTypes[target]
+                        local class, binding = classInitializer.globalTableClass(ast, graph, target)
+                        class = class or graph.classTypes[target]
                         if class then
                             value, complete = ls.vm.evaluateType(self, source, class)
                         else
@@ -3456,7 +3469,7 @@ function VM:getGlobalCompletionInfo(uri, offset, name)
                             candidate.class = {
                                 uri = source,
                                 node = class,
-                                binding = not preferred and target or nil,
+                                binding = not preferred and (binding or target) or nil,
                                 global = true,
                             }
                         end

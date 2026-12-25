@@ -71,6 +71,7 @@
 
 - [x] [会话内存统计](v4-design.md#会话内存统计)覆盖所有常驻线程和临时诊断线程。状态栏、日志和 CLI 采用相同的 Lua 堆合计，进程指标单列。[会话测试](../../test/tools/session.mjs)核对逐线程求和，[诊断测试](../../test/feature/diagnostic/parallel.lua)覆盖完成与取消后的清理。
 - [x] 状态栏中的 Lua 内存和进程常驻内存按整数 MiB 显示，保留原始统计精度。
+- [x] [局部类表直接导出](../../openspec/specs/ast-snapshot/spec.md#scenario-稳定局部类表直接导出为共享全局变量)后，跨文件调用、悬浮和补全保留原类成员，追加其他字段不影响方法。
 - [x] [全局类表](../../openspec/specs/ast-snapshot/spec.md#scenario-全局表跨文件保留绑定的类)在跨文件引用、重复入口和嵌套字段中保留类型。直接绑定类声明的目标免于小写全局诊断。
 - [x] [跨文件嵌套写入](../../openspec/specs/ast-snapshot/spec.md#scenario-全局类的嵌套成员)保留模块导出的类及同级方法，覆盖工厂初始化、替换与撤回、不同导出路径和非空返回值收窄。
 - [x] [其他表的写入与已知字段](../../openspec/specs/vm-field-lookup/spec.md#scenario-其他表的写入与已知字段)按接收者来源判断写入，已覆盖动态键、同名键、已知别名和分支合流。ZL1 两端的 `M.getConfig` 方法与调用结果均恢复类型。

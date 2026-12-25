@@ -1,5 +1,5 @@
 local indexGuard = require 'vm.index-guard'
-local globalPreference = require 'vm.global-preference'
+local classInitializer = require 'vm.class-initializer'
 
 ---@alias VM.Value number|boolean|string|table
 ---@alias VM.ValuePack {
@@ -1376,7 +1376,7 @@ local function evaluateRead(context, uri, nodeId, fieldKey)
     local vm = context.vm
     local graph = vm.graphs[uri]
     if not skip and graph?.classTypes[graph.definitions[nodeId]] then
-        local class, initializer = globalPreference.stableLocalClass(assert(vm.files[uri]), graph, nodeId)
+        local class, initializer = classInitializer.stableLocalClass(assert(vm.files[uri]), graph, nodeId)
         if class and ls.vm.isCall(initializer) then
             local expanded, known = ls.vm.expandAliases(value)
             local kind = ls.vm.asType(expanded)?.type

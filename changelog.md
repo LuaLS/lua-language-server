@@ -6,6 +6,7 @@
 * `NEW` Infer table entries written before a local function is called with the same key.
 * `NEW` When two locals are assigned together, checking one can narrow the other.
 * `CHG` Allow other code to add keys to unannotated tables stored in instance fields.
+* `FIX` Keep methods when a local class table is assigned to a global.
 * `FIX` Keep table value types after a truthiness check on the key.
 * `FIX` Avoid false nil warnings when another method fills a table using variable keys.
 * `FIX` Avoid false nil warnings when a condition flag is reassigned after a nil check.

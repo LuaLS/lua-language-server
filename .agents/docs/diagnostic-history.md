@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 服务端导出局部类表（2026-12-25）
+
+三个存储模块把局部类表赋给全局变量。改前右侧显示类名，左侧和跨文件引用显示空表，方法读取为 `nil`。改后 447 个文件的 Insiders 问题面板和 CLI 均由 131 条降至 59 条，仅减少席位、记录、膜拜三个模块的 65、2、5 条未定义字段警告。未改业务代码。详见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#局部类表直接导出到全局2026-12-25)。
+
 ## DM44 技能查询的动态下标（2026-12-25）
 
 `CBaseUnit.lua` 第 970 行的 `FindAbility` 没有参数或返回值注解。此前，技能编号通过真值检查后，读取内层表时求值未完成。Insiders 重新加载后，循环变量从 `any` 变为 `CBaseAbility`，方法定义和 `Debug.lua` 第 5873 行都从 `unknown?` 变为 `nil | CBaseAbility`。第 5888 行补建并判空后的技能为 `CBaseAbility`。详见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#真值键访问索引表2026-12-25)。

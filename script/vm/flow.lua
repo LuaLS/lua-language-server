@@ -41,6 +41,7 @@ local returnFields = require 'vm.return-fields'
 ---    paired?: VM.PairedSource,
 ---    casts?: VM.FlowCastState,
 ---    fields?: VM.FlowKeyedSubject[],
+---    locals?: table<integer, VM.FlowCallback>,
 --- }
 ---@alias VM.FlowCreationFacts table<integer, VM.FlowCreationFact>
 ---@alias VM.FlowTerminalGuard { call: integer, entry: VM.FlowPoint, callEntry: VM.FlowPoint, skipped: VM.FlowPoint, join: VM.FlowPoint }
@@ -2207,17 +2208,30 @@ end
 ---@param creationFacts VM.FlowCreationFacts
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param entry VM.FlowPoint
-local function captureCallbackFields(build, point, event, order, creationFacts, predecessors, entry)
+local function captureCallbackFacts(build, point, event, order, creationFacts, predecessors, entry)
     local ast, graph = build.ast, build.graph
     local callee = ast.first[event.node]
-    if not callee or event.effects == true
+    if not callee
     or not build.readers and not build.writtenKeys and not (point.facts and next(point.facts)) then return end
     local argument, position = ast.next[callee], 1
     while argument do
         local node = argument
         while ast.kind[node] == 'paren' do node = ast.first[node] end
         local creation = ast.kind[node] == 'function' and creationFacts[node]
-        local reads = creation and sourceFlow.callbackReads(build, node)
+        if creation and graph.capturedWriters and point.facts then
+            for declaration, fact in pairs(point.facts) do
+                if type(declaration) == 'number' and graph.capturedWrites[declaration]
+                and fact & nilBit == 0 and fact & nonNil ~= 0 then
+                    local proof = sourceFlow.callbackWriteProof(build, declaration)
+                    if proof then
+                        local write = type(proof) == 'table' and { nonNilDefaults = proof } or nil
+                        creation.locals = creation.locals or {}
+                        creation.locals[declaration] = { callee = callee, position = position, write = write }
+                    end
+                end
+            end
+        end
+        local reads = creation and event.effects ~= true and sourceFlow.callbackReads(build, node)
         if reads then
             local seen = {}
             for _, read in ipairs(reads) do
@@ -2306,7 +2320,7 @@ local function recordCreationFacts(build, reached, predecessors, comparisonInput
     for _, point in ipairs(reached) do
         for order, event in ipairs(point.events or {}) do
             if hasClosure and event.kind == 'call' and event.node then
-                captureCallbackFields(build, point, event, order, creationFacts, predecessors, reached[1])
+                captureCallbackFacts(build, point, event, order, creationFacts, predecessors, reached[1])
             elseif event.kind == 'closure' then
                 hasClosure = true
                 local closure = assert(event.node)
@@ -2485,6 +2499,12 @@ local function applyCreationFacts(ast, graph, creationFacts)
             end
         elseif owner and localOwner and owner ~= localOwner and not graph.castTargets[declaration]
         and ast.data[read] == ast.data[declaration] then
+            local callback = creationFacts[owner]?.locals?[declaration]
+            if callback and not graph.localWriteTargets[read] then
+                local flowRead = graph.flowReads[read] or {}
+                flowRead.callback = callback
+                graph.flowReads[read] = flowRead
+            end
             while owner and graph.fieldScopeParents[owner] ~= localOwner do
                 owner = graph.fieldScopeParents[owner]
             end
@@ -2761,7 +2781,7 @@ function ls.vm.analyzeFlow(ast, graph, previous)
             local reads = eligible and eligible[node]
             local creation = creationFacts[node]
             if graph.inheritedFlows?[graph.functionParents[node]]
-            or creation and (creation.fields or next(creation.truth) or next(creation.calls) or creation.initialCalls or creation.casts) then
+            or creation and (creation.fields or creation.locals or next(creation.truth) or next(creation.calls) or creation.initialCalls or creation.casts) then
                 graph.inheritedFlows = graph.inheritedFlows or {}
                 graph.inheritedFlows[node] = true
                 reads = nil

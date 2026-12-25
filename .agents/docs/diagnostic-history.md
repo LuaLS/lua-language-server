@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 服务端同步回调中的回执（2026-12-25）
+
+回执在一个闭包中赋值，外层判空后在另一个内联回调中读取。核对所有重赋值后，Insiders 完成 447 个文件诊断，警告从 16 条降到 15 条，只消除 `EquipEvilsoulTransaction.lua` 第 257 行的误报。未修改项目代码。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#同步内联回调读取已判空的捕获变量2026-12-25)。
+
 ## DM44 服务端魔魂返还回执（2026-12-25）
 
 同一闭包内给外层变量赋值，检查回执字段后立即取下标。Insiders 完成 447 个文件诊断，警告从 18 条降到 16 条，仅消除 `EquipEvilsoulTransaction.lua` 第 154、155 行的误报。未修改项目代码。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#闭包写入外层变量后的字段判空2026-12-25)。

@@ -401,6 +401,61 @@ end
 ]], { 'optional', 'second', 'current' })
 
 check([[
+---@param create fun(): Item
+---@param maybe fun(): Item?
+---@param run fun(cb: fun())
+local function setup(create, maybe, run)
+    local result, optional, cleared, unchecked
+    run(function() result = create() end)
+    run(function() optional = maybe() end)
+    run(function() cleared = create() end)
+    run(function() unchecked = create() end)
+    local function reset() cleared = nil end
+    if result and result.id then
+        run(function() use(result.id) end)
+    end
+    if optional then run(function() use(optional.id) end) end
+    if cleared then run(function() use(cleared.id) end) end
+    run(function() use(unchecked.id) end)
+end
+]], { 'optional', 'cleared', 'unchecked' })
+
+check([[
+---@param create fun(): Item
+---@param maybe fun(): Item?
+---@param run fun(cb: fun())
+local function setup(create, maybe, run)
+    local mixed, stable
+    run(function() mixed = create() end)
+    run(function() mixed = maybe() end)
+    run(function() stable = create() end)
+    run(function() stable = { id = 2 } end)
+    if mixed and stable then
+        run(function() use(mixed.id, stable.id) end)
+    end
+end
+]], { 'mixed' })
+
+check([[
+---@param (deferred) later fun()
+local function queue(later) end
+---@param run fun(cb: fun())
+local function setup(run)
+    local current
+    run(function() current = { id = 1 } end)
+    if current then
+        run(function() use((current).id) end)
+        queue(function() use(current.id) end)
+        local saved = function() use(current.id) end
+        run(saved)
+        run(function()
+            return function() use(current.id) end
+        end)
+    end
+end
+]], { 'current', 'current', 'current' })
+
+check([[
 local map, reverse
 local function reset()
     map = nil

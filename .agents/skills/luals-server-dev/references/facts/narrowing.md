@@ -3,6 +3,14 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 同步内联回调读取已判空的捕获变量（2026-12-25）
+
+- 断言：外层已判空的局部变量即使有闭包写入，只要全部重赋值都能证明非空，直接传入同步回调后读取时仍能排除空值。判真的可空布尔变量在回调中为 `boolean`。
+- 证据：`test/vm/narrowing.lua` 和 `test/feature/diagnostic/nil-field.lua`。多处写入含可空工厂或直接清空、未判空、保存后再传的函数、延迟形参和回调返回的另一层闭包仍保留检查。
+- 实测：DM44 服务端 `gamePlay2/lib/EquipEvilsoulTransaction.lua` 第 257 行的 `result` 悬浮由可空记录变为完整记录，`mailId` 仍为 `number | nil`。五个独立用例原有两条警告，修复后只保留回调前显式清空变量的一条。
+- 代码：`script/vm/flow-sources.lua` 的 `callbackWriteProof` 合并写入，`script/vm/flow.lua` 的 `captureCallbackFacts` 和 `applyCreationFacts` 关联直接读取，`script/vm/semantic.lua` 在求值时检查延迟形参和工厂返回值。
+- 状态：成立。
+
 ## 闭包写入外层变量后的字段判空（2026-12-25）
 
 - 断言：闭包可以重绑外层变量时，当前函数内的一级固定字段判空在下一次调用、接收者重绑或相关字段写入之前有效。实参中的读取先于该调用。

@@ -372,6 +372,7 @@ end
 ---    sites: VM.ClosureProofSites,
 ---    tableUses?: VM.FlowTableUses,
 ---    callbackReads?: table<integer, integer[]>,
+---    callbackWrites?: VM.CapturedWrites,
 ---    selfLinks?: table<integer, true|table<VM.FlowKey, true>>,
 ---    singleDeclarations: table<integer, boolean>,
 ---    castCaptures?: table<integer, table<integer, true>>,

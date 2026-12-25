@@ -18,6 +18,23 @@ local function mergeWrites(result, writes)
     end
 end
 
+--- 合并文件内同一捕获变量的所有赋值，供内联回调验证非空性。
+---@param build VM.FlowBuild
+---@param declaration integer
+---@return boolean|integer[]|nil
+function M.callbackWriteProof(build, declaration)
+    local proofs = build.proofs
+    if not proofs then return nil end
+    if not proofs.callbackWrites then
+        local combined = {}
+        for _, writes in pairs(assert(build.graph.capturedWriters)) do
+            mergeWrites(combined, writes)
+        end
+        proofs.callbackWrites = combined
+    end
+    return proofs.callbackWrites[declaration]
+end
+
 --- 合并直接调用和回调的捕获写入。仅多个写入者同时出现时复制记录。
 ---@param build VM.FlowBuild
 ---@param node integer

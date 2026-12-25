@@ -1596,6 +1596,16 @@ end
 schedule('initial')
 ]], { '"initial" | 2', '"initial"' })
 
+expectReadTypes([[
+---@param value boolean?
+local function schedule(value)
+    local function reset() value = false end
+    if value then
+        run(function() use(value) end)
+    end
+end
+]], { 'boolean | nil', 'boolean | nil', 'boolean' })
+
 local branchAssignment = [[
 ---@type any
 local input

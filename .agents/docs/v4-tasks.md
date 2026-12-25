@@ -474,6 +474,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 ## 类与普通表的相容性
 
+- [x] [同步内联回调读取已判空的捕获变量](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-同步内联回调读取已判空的捕获变量)核对所有重赋值。覆盖多写入者、可空工厂、清空、延迟执行和嵌套闭包，复查 DM44 服务端。
 - [x] [闭包写入外层变量后的字段判空](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-闭包写入外层变量后的字段判空)按当前函数的读写和调用顺序生效。覆盖短路、提前返回、重绑、字段写入和嵌套闭包，复查 DM44 服务端。
 - [x] [隐式方法接收者](../../openspec/specs/vm-field-lookup/spec.md#scenario-局部变量上定义冒号方法)采用定义处类型。覆盖外层延迟初始化、重绑、闭包、显式注解和方法内单独改写参数，复查 DM44 服务端。
 - [x] [动态键写入的接收者来源](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-动态键写入另一张表)同时覆盖判空和赋值。验证无关表、已知别名、分支、子表、循环与追踪上限，并对照 [DM44 服务端诊断和内存](../skills/luals-server-dev/references/facts/narrowing.md#动态下标写入与局部接收者来源2026-12-25)。

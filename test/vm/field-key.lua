@@ -89,6 +89,55 @@ checkCapture('cache[key] = entry; cache[key] = nil; take(key)', { 'nil' })
 checkCapture('cache[key] = entry; local alias = cache; alias[key] = nil; take(key)', { 'nil' })
 checkCapture('if false then cache[key] = entry end; take(key)', { 'nil' })
 
+do
+    local vm = ls.vm.create()
+    ---@async
+    local function checkItem(body, expected, read, keyType)
+        checkRead([[
+---@class Entry
+local Entry = {}
+---@class Store
+local Store = {}
+---@param key ]] .. (keyType or 'integer') .. [[
+
+---@param value Entry
+---@param maybe Entry?
+function Store:fill(key, value, maybe)
+    self.items = {}
+    ]] .. body .. [[
+
+end
+function Store:get()
+    ]] .. (read or 'return self.items[1]') .. [[
+
+end
+]], expected, vm)
+    end
+
+    local fill = 'self.items[key] = value'
+    checkItem(fill, { 'Entry', 'nil~' })
+    checkItem('for i = 1, 8 do self.items[i] = { id = 42 } end', { '42' },
+        'local item = self.items[1]; if item then return item.id end')
+    checkItem('self.items[key] = { id = 42, other = missing() }', { '42' },
+        'local item = self.items[1]; if item then return item.id end')
+    checkItem('self.items[key] = { id = 42, other = missing() }', { 'any' },
+        'local item = self.items[1]; if item then return item.other end')
+    checkItem('self.items[key] = false', { 'false', 'nil~' })
+    checkItem('self.items[key] = maybe', { 'Entry', 'nil' })
+    checkItem('self.items[key] = 1; self.items[key] = 2', { '1', '2', 'nil~' })
+    checkItem(fill, { 'nil' }, nil, 'string')
+    checkItem(fill, { 'Entry', 'nil~' }, "return self.items['slot']", 'string')
+    checkItem(fill, { 'nil' }, "return self.items['slot']")
+    checkItem('self.items[key] = missing()', { 'any' })
+    checkItem('self.items[2] = value', { 'nil' })
+    checkItem('self.items[key] = nil', { 'nil' })
+    checkItem(fill, { 'nil' }, 'self.items[1] = nil; return self.items[1]')
+    checkItem(fill, { 'nil' }, 'self.items = {}; return self.items[1]')
+    checkItem(fill, { '12' }, 'self.items[1] = 12; return self.items[1]')
+    checkItem('', { 'nil' })
+    checkItem(fill, { 'Entry', 'nil~' })
+end
+
 ---@async
 local function checkReceiver(write, expected)
     checkRead([[

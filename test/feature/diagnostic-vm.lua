@@ -10435,6 +10435,26 @@ function Bucket:get(k)
     local item = self.items[k]
     return item.value
 end
+function Bucket:first()
+    local item = self.items[1]
+    return item.value
+end
+function Bucket:clear()
+    self.items[1] = nil
+    local missing = self.items[1]
+    return <?missing?>.value
+end
+local Typed = Define('Typed')
+function Typed:init()
+    self.items = {} ---@type { value: boolean }?[]
+    for i = 1, 5 do
+        self.items[i] = { value = true }
+    end
+end
+function Typed:first()
+    local item = self.items[1]
+    return <?item?>.value
+end
 local Empty = Define('Empty')
 function Empty:init()
     self.items = {}
@@ -10444,7 +10464,11 @@ function Empty:get(k)
     local item = self.items[k]
     return <?item?>.value
 end
-]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+function Empty:first()
+    local item = self.items[1]
+    return <?item?>.value
+end
+]], { 'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 
 expectDiagnostics([[
 ---@declareclass name

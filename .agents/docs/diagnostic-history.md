@@ -1,5 +1,11 @@
 # 诊断实践纪要
 
+## DM44 实例表固定下标读取（2026-12-25）
+
+Insiders 完成 1182 个文件的诊断后，警告从 50 条降至 47 条，按位置与消息比对没有新增。BaseSecure.lua 第 59 行移除两条判空警告，`layer` 从空值变为带推测空值的记录。写入表中的 `key` 在读取处仍为整数，`enc` 与 `checksum` 仍为 `any`。单纯对不完整的表求值回退为 `any` 会丢掉已知字段，已用部分字段未知的表构造式覆盖。
+
+AtkBossEventFormUI.lua 第 641 行移除一条参数类型警告。其他方法按索引填充列表，可见项为零时提前返回，未找到选中项时回退到首项。第 637 行 `target` 保留显式空值，第 641 行只带推测空值。本轮未改项目源码。见[求值台账](../skills/luals-server-dev/references/facts/eval-context.md#实例表的跨方法动态写入与固定下标2026-12-25)。
+
 ## DM44 重新选择攻击目标（2026-12-25）
 
 对同一批 1168 个文件分别运行改前与改后服务，警告从 52 条降至 51 条，仅移除 `CrystalAssaultAI.lua` 第 195 行的判空警告，慢元编程信息各 1 条。LSP 实测 `target` 为 `CBaseUnit`。将无目标分支临时改为赋真时恢复可空类型和警告，撤销后再次收窄。另在内存中让第 197 行检查 `crystalOrigin`，水晶与坐标分别为 `CrystalActor` 和 `Vector`，第 200 行警告消失。项目文件未改。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#局部条件变量重写后的判空2026-12-25)。

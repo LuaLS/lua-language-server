@@ -855,6 +855,93 @@ local function mayPersistBetweenCalls(vm, uri, ast, graph, node, base)
     return true
 end
 
+---@async
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean?
+local function canMatch(left, right)
+    if rawequal(left, right) then
+        return true
+    end
+    if dynamicRawKey(left) or dynamicRawKey(right)
+    or ls.vm.asUnion(left) or ls.vm.asUnion(right) then
+        if left == nil then
+            return false
+        end
+        return matchesDynamicField(left, right)
+    end
+    return false
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param base table
+---@param key? VM.Value
+---@param matching? VM.ReachableFieldWrite[]
+---@return boolean unknown
+local function collectInstanceWrites(context, uri, ast, node, base, key, matching)
+    local receiver = ast.first[node]
+    if ast.kind[receiver] ~= 'field' then return false end
+    local graph = assert(context.vm:getGraph(uri))
+    local root = ast.first[receiver]
+    local name = ast.data[ast.next[root]]
+    local binding = graph.implicitMethodReads[root] and graph.definitions[root]
+    local scope = graph.fieldReadScopes[node]
+    local offset = binding and ls.vm.getFixedFieldKey(ast, root) ~= nil and guide.getRange(ast, node)
+    if matching then
+        if  not offset or graph.reassignedLocals[binding]
+        or not mayPersistBetweenCalls(context.vm, uri, ast, graph, node, base) then
+            return false
+        end
+    end
+    local persistent
+    for _, write in ipairs(graph.fieldWrites or {}) do
+        local owner = ast.first[write.target]
+        local initializer = write.initializer
+        if  (write.scope ~= scope or not matching and offset and write.finish > offset)
+        and ast.kind[owner] == 'field' and ast.data[ast.next[ast.first[owner]]] == name
+        and type(initializer) == 'number' and ast.kind[initializer] ~= 'nil'
+        and (not matching or ls.vm.getFixedFieldKey(ast, owner) == nil) then
+            local target = ast.first[owner]
+            local sameBinding = binding and not graph.reassignedLocals[binding]
+                            and graph.implicitMethodReads[target] and graph.definitions[target] == binding
+            local other, known
+            if matching or write.scope == scope then
+                sameBinding = sameBinding and ls.vm.getFixedFieldKey(ast, target) == name
+            end
+            if write.scope == scope then
+                if sameBinding and persistent == nil then
+                    persistent = mayPersistBetweenCalls(context.vm, uri, ast, graph, node, base)
+                end
+                sameBinding = sameBinding and persistent
+            elseif not sameBinding then
+                other, known = ls.vm.evaluateNode(context, uri, owner)
+            end
+            if sameBinding or known and rawequal(base, other) then
+                local index, resolved = evaluateFieldKey(context, uri, ast, owner)
+                if not resolved then return true end
+                local matched = canMatch(key, index)
+                if matched == nil then return true end
+                if matched then
+                    if not matching or index == nil then return true end
+                    matching[#matching+1] = {
+                        key = index,
+                        write = write,
+                        initializer = initializer,
+                        returnIndex = write.returnIndex,
+                        finish = write.finish,
+                        conditional = true,
+                    }
+                end
+            end
+        end
+    end
+    return false
+end
+
 ---@alias VM.RawFieldOptions {
 ---    writes?: VM.ReachableFieldWrite[],
 ---    definitions?: VM.Declarations,
@@ -896,23 +983,6 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         return nil, false, 'unknown'
     end
     ---@async
-    ---@param left? VM.Value
-    ---@param right? VM.Value
-    ---@return boolean?
-    local function canMatch(left, right)
-        if rawequal(left, right) then
-            return true
-        end
-        if dynamicRawKey(left) or dynamicRawKey(right)
-        or ls.vm.asUnion(left) or ls.vm.asUnion(right) then
-            if left == nil then
-                return false
-            end
-            return matchesDynamicField(left, right)
-        end
-        return false
-    end
-    ---@async
     ---@param candidate? VM.Value
     ---@param stable? VM.ReachableFieldWrite
     ---@return VM.Value? value
@@ -952,6 +1022,15 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             end
             ::continue::
         end
+        local instanceElement = false
+        if  not dynamic and not options and not cover and #matching == 0
+        and ast.kind[ast.first[nodeId]] == 'field' and not next(base)
+        and not context.vm.tableSources[base]?.fields[candidate] then
+            if collectInstanceWrites(context, uri, ast, nodeId, base, candidate, matching) then
+                return ls.vm.typeValue('any'), true, true, false
+            end
+            instanceElement = #matching > 0
+        end
         local values = ls.vm.createUnion()
         local uncertain = false
         local written = false
@@ -969,8 +1048,9 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             end
             if not overwritten then
                 local value
-                if write.write.effect and write.initializer == true then
-                    local effect = write.write.effect
+                local initializer = write.initializer
+                local effect = write.write.effect
+                if effect and initializer == true then
                     local resolved
                     value, resolved = ls.vm.evaluateType(context.vm, effect.uri, effect.expression)
                     if not resolved then return nil, false, true, false end
@@ -989,10 +1069,17 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                     if not complete then
                         return nil, false, true, false
                     end
-                elseif type(write.initializer) == 'number' then
+                elseif type(initializer) == 'number' then
                     local complete
-                    value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
+                    value, complete = ls.vm.evaluateNode(context, uri, initializer, write.returnIndex)
+                    if not complete and instanceElement and ast.kind[initializer] == 'table' then
+                        local partial = ls.vm.appendedTable(context, uri, ast, initializer)
+                        if partial and next(partial) ~= nil then
+                            value, complete = partial, true
+                        end
+                    end
                     if not complete then
+                        if instanceElement then return ls.vm.typeValue('any'), true, true, false end
                         if not atReturn then
                             return nil, false, true, false
                         end
@@ -1013,7 +1100,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 value = options.declared
             end
             if  value == nil and uncertain and inferElement
-            and type(candidate) == 'number' and candidate >= 1 and math.tointeger(candidate)
+            and (instanceElement or type(candidate) == 'number' and candidate >= 1 and math.tointeger(candidate))
             and not context.vm.tableSources[base]?.fields[candidate] then
                 values:add(ls.vm.speculate(nil))
             else
@@ -1241,40 +1328,8 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         if captured then
             return inferred, inferred ~= nil, 'unknown'
         end
-        if ast.kind[receiver] == 'field' then
-            local graph = assert(context.vm:getGraph(uri))
-            local root = ast.first[receiver]
-            local name = ast.data[ast.next[root]]
-            local binding = graph.implicitMethodReads[root] and graph.definitions[root]
-            local scope = graph.fieldReadScopes[nodeId]
-            local offset = binding and ls.vm.getFixedFieldKey(ast, root) ~= nil and guide.getRange(ast, nodeId)
-            local persistent
-            for _, write in ipairs(graph.fieldWrites or {}) do
-                local owner = ast.first[write.target]
-                if  (write.scope ~= scope or offset and write.finish > offset)
-                and ast.kind[owner] == 'field' and ast.data[ast.next[ast.first[owner]]] == name
-                and type(write.initializer) == 'number' and ast.kind[write.initializer] ~= 'nil' then
-                    local target = ast.first[owner]
-                    local sameBinding = binding and not graph.reassignedLocals[binding]
-                                    and graph.implicitMethodReads[target] and graph.definitions[target] == binding
-                    local other, known
-                    if write.scope == scope then
-                        sameBinding = sameBinding and ls.vm.getFixedFieldKey(ast, target) == name
-                        if sameBinding and persistent == nil then
-                            persistent = mayPersistBetweenCalls(context.vm, uri, ast, graph, nodeId, base)
-                        end
-                        sameBinding = sameBinding and persistent
-                    elseif not sameBinding then
-                        other, known = ls.vm.evaluateNode(context, uri, owner)
-                    end
-                    if sameBinding or known and rawequal(base, other) then
-                        local index, resolved = evaluateFieldKey(context, uri, ast, owner)
-                        if not resolved or canMatch(key, index) ~= false then
-                            return nil, false, 'unknown'
-                        end
-                    end
-                end
-            end
+        if collectInstanceWrites(context, uri, ast, nodeId, base, key) then
+            return nil, false, 'unknown'
         end
         return nil, true, 'unknown'
     elseif values.n == 1 and values[1] == nil and not next(base) then

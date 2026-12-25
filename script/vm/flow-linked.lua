@@ -79,7 +79,7 @@ function M.source(guards, point, truthy, mask)
     return source
 end
 
----@alias VM.LinkedCondition { point: VM.FlowPoint, flag: integer, edge: VM.FlowEdge }
+---@alias VM.LinkedCondition { point: VM.FlowPoint, flag: integer, flagTruthy: boolean, edge: VM.FlowEdge }
 
 --- 将条件结果能证明的局部事实接在对应分支上，可能重写时延后校验。
 ---@param build VM.FlowBuild
@@ -88,54 +88,130 @@ end
 ---@param target VM.FlowPoint
 ---@param subject integer
 ---@param fact integer
+---@param flagTruthy boolean
 ---@return VM.FlowPoint
-function M.condition(build, point, flag, target, subject, fact)
+function M.condition(build, point, flag, target, subject, fact, flagTruthy)
     local edge = { target = target, subject = subject, fact = fact }
     local mutable = build.graph.reassignedLocals
     if mutable[flag] or mutable[subject] then
         local pending = build.pendingConditions or {}
         build.pendingConditions = pending
-        pending[#pending+1] = { point = point, flag = flag, edge = edge }
+        pending[#pending+1] = { point = point, flag = flag, flagTruthy = flagTruthy, edge = edge }
     end
     return { edges = { edge } }
 end
 
+---@param build VM.FlowBuild
+---@param source integer
+---@param flagTruthy boolean
+---@return boolean
+local function excludesBranch(build, source, flagTruthy)
+    local ast = build.ast
+    local node = build.graph.declaredInitializers[source]
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    local kind = ast.kind[node]
+    if kind == 'boolean' then return ast.data[node] ~= flagTruthy end
+    return kind == 'nil' and flagTruthy
+end
+
+---@param previous VM.FlowPoint
+---@param point VM.FlowPoint
+---@param subject VM.FlowSubject
+---@param required integer
+---@param mask integer
+---@return boolean
+local function hasDirectGuard(previous, point, subject, required, mask)
+    if not previous.events then return false end
+    for _, edge in ipairs(previous.edges) do
+        if edge.target == point then
+            if edge.subject ~= subject or edge.clear or not edge.fact
+            or edge.fact & mask & ~required ~= 0 then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+---@param build VM.FlowBuild
 ---@param link VM.LinkedCondition
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@param entry VM.FlowPoint
+---@param mask integer
 ---@return boolean
-local function stableUntilTest(link, predecessors)
+local function validateCondition(build, link, predecessors, entry, mask)
+    local subject = assert(link.edge.subject)
     local queue, seen = { link.point }, { [link.point] = true }
-    local declared = false
+    ---@type VM.FlowPoint[]?
+    local writes
+    local found = false
+    local remaining = 128
     for _, point in ipairs(queue) do
-        if #queue > 128 then return false end
+        if point == entry then return false end
         for _, previous in ipairs(predecessors[point]) do
             if seen[previous] then goto continue end
+            remaining = remaining - 1
+            if remaining < 0 then return false end
             seen[previous] = true
             if previous.firstWrite then
                 local events = assert(previous.events)
-                for i = #events, previous.firstWrite, -1 do
+                local source
+                for i = previous.firstWrite, #events do
                     local event = events[i]
                     if event.kind == 'write' then
+                        if event.declaration == subject then return false end
                         if event.declaration == link.flag then
-                            if event.source ~= link.flag then return false end
-                            declared = true
-                            goto continue
+                            if source then return false end
+                            source = assert(event.source)
                         end
-                        if event.declaration == link.edge.subject then return false end
                     end
+                end
+                if source then
+                    found = true
+                    if source ~= link.flag and not excludesBranch(build, source, link.flagTruthy) then
+                        writes = writes or {}
+                        writes[#writes+1] = previous
+                    end
+                    goto continue
                 end
             end
             queue[#queue+1] = previous
             ::continue::
         end
     end
-    return declared
+    if not writes then return found end
+
+    local required = assert(link.edge.fact)
+    local checked = {}
+    for _, point in ipairs(writes) do checked[point] = true end
+    for _, point in ipairs(writes) do
+        if point == entry then return false end
+        for _, previous in ipairs(predecessors[point]) do
+            if checked[previous] then goto continue end
+            remaining = remaining - 1
+            if remaining < 0 then return false end
+            if hasDirectGuard(previous, point, subject, required, mask) then goto continue end
+            if previous.firstWrite then
+                local events = assert(previous.events)
+                for i = previous.firstWrite, #events do
+                    local event = events[i]
+                    if event.kind == 'write' and event.declaration == subject then return false end
+                end
+            end
+            checked[previous] = true
+            writes[#writes+1] = previous
+            ::continue::
+        end
+    end
+    return true
 end
 
---- 在控制流接好后，仅对可变条件回溯到声明处，排除途中写入和循环回边。
----@param links VM.LinkedCondition[]
+--- 回溯标记的可达赋值，逐个验证当前分支所需的局部事实。
+---@param build VM.FlowBuild
 ---@param entry VM.FlowPoint
-function M.validate(links, entry)
+---@param mask integer
+function M.validate(build, entry, mask)
+    local links = assert(build.pendingConditions)
     local points = { entry }
     ---@type table<VM.FlowPoint, VM.FlowPoint[]>
     local predecessors = { [entry] = {} }
@@ -152,7 +228,7 @@ function M.validate(links, entry)
         end
     end
     for _, link in ipairs(links) do
-        if not predecessors[link.point] or not stableUntilTest(link, predecessors) then
+        if not predecessors[link.point] or not validateCondition(build, link, predecessors, entry, mask) then
             link.edge.subject = nil
             link.edge.fact = nil
         end

@@ -115,6 +115,46 @@ if not valid then return end
 return name
 ]], 'string')
 
+do
+    local vm = newVM()
+    ---@async
+    local function check(body, expected, condition, branch, typ)
+        local code = '---@type ' .. (typ or 'string?') .. '\nlocal x\n'
+                  .. 'local ok = ' .. (condition or 'x ~= nil') .. '\n'
+                  .. body .. '\nif ' .. (branch or 'not ok') .. ' then return end\nreturn x'
+        local ast = snapshot.parse(code)
+        lt.assertEquals(ast.errors, {}, code)
+        vm:publish('conditional.lua', ast)
+        local value, complete = vm:evaluate('conditional.lua', returnRead(ast))
+        lt.assertEquals(complete, true, code)
+        lt.assertEquals(ls.vm.viewValue(value), expected, code)
+    end
+
+    local compare = 'if enabled then if x then ok = distance < limit else ok = false end end'
+    check(compare, 'string')
+    check(compare:gsub('false', 'true'), 'string | nil')
+    check(compare, 'string')
+    check(compare, 'string | nil', nil, 'ok')
+    check('if enabled then ok = nil end', 'string', 'not (x == nil)')
+    check('if enabled then ok = false end', 'string', 'x ~= nil and ready()')
+    check('if enabled then ok = true end', 'string', 'x == nil or busy()', 'ok')
+    check('if x then ok = test() else ok = true end', 'string', 'x == nil', 'ok')
+    check('if x ~= nil then ok = true end', 'boolean', 'x ~= nil', nil, 'boolean?')
+    check('if x ~= nil then ok = true end', 'boolean | nil', 'not not x', nil, 'boolean?')
+    check('if x or enabled then ok = test() end', 'string | nil')
+    check('if x then x = nil; ok = test() end', 'string | nil')
+    check('if x then ok = test(); x = nil end', 'string | nil')
+    check('if x then x, ok = nil, true end', 'string | nil')
+    check('if enabled then ok, ok = true, false end', 'string | nil')
+    check('if enabled then local x = 1; if x then ok = true end end', 'string | nil')
+    check('while enabled do if x then ok = test() else ok = false end end', 'string')
+    check('while enabled do ok = true end', 'string | nil')
+    check('local ready = x ~= nil; if enabled then ready = true end; if ready then ok = true end', 'string | nil')
+    local steps = ('step()\n'):rep(70)
+    check('if x then ' .. steps .. 'ok = test() end', 'string')
+    check('if x then ' .. steps .. 'ok = test() end\n' .. steps, 'string | nil')
+end
+
 expectFieldReturnType([[
 ---@type string?
 local name

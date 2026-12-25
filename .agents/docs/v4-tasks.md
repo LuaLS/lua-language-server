@@ -941,6 +941,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 ## 方法内的实例缓存和条件判断
 
 - [x] [重复调用时读取实例缓存](../../openspec/specs/ast-snapshot/spec.md#scenario-同一方法先读取再填充实例缓存)。覆盖读前重建、清空、不同对象、键类型和显式可空声明。
+- [x] [局部条件变量重新赋值](v4-design.md#局部条件变量重新赋值2026-12-25)按真假分支分别验证写入，覆盖条件保护、错误赋真、循环回边、重复赋值、编辑撤回和回溯上限。
 - [x] [局部条件变量的关联收窄](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#requirement-局部条件变量保留初始化时的判空事实)。核对组合条件、判断前后重赋值、闭包和循环回边。见[可空缓存的对照](../skills/luals-server-dev/references/facts/eval-context.md#同一方法先读后写实例缓存)。
 
 ## 普通表的稳定局部键

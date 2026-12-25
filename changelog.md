@@ -4,6 +4,7 @@
 
 * `NEW` Infer type guards through simple local functions, even when they add extra checks with `and`.
 * `NEW` Infer table entries written before a local function is called with the same key.
+* `FIX` Avoid false nil warnings when a condition flag is reassigned after a nil check.
 * `FIX` Keep the converted type when a value is assigned back to a parameter or local.
 * `FIX` Keep known generic types when another argument cannot be resolved.
 

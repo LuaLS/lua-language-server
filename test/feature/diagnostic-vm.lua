@@ -2606,6 +2606,25 @@ end
 ]], { 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 
 expectDiagnostics([[
+---@param target { id: integer }?
+local function attack(target, crystal, distance, limit)
+    local attackTarget = target ~= nil
+    if crystal then
+        if target then
+            attackTarget = distance < limit
+        else
+            attackTarget = false
+        end
+    end
+    if attackTarget then
+        print(target.id)
+    else
+        print(<?target?>.id)
+    end
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
 ---@param data { id: integer }?
 local function check(data, other)
     local present = data ~= nil

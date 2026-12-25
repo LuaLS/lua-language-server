@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## DM44 重新选择攻击目标（2026-12-25）
+
+对同一批 1168 个文件分别运行改前与改后服务，警告从 52 条降至 51 条，仅移除 `CrystalAssaultAI.lua` 第 195 行的判空警告，慢元编程信息各 1 条。LSP 实测 `target` 为 `CBaseUnit`。将无目标分支临时改为赋真时恢复可空类型和警告，撤销后再次收窄。另在内存中让第 197 行检查 `crystalOrigin`，水晶与坐标分别为 `CrystalActor` 和 `Vector`，第 200 行警告消失。项目文件未改。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#局部条件变量重写后的判空2026-12-25)。
+
 ## DM44 目标缓存的闭包读取（2026-12-25）
 
 `CrystalAssaultAI.lua` 在外层按地图编号初始化分组，再调用局部函数添加目标。复扫 1168 个文件，警告从 55 条降至 52 条，仅移除第 58、61、63 行的判空警告，另有 1 条信息。主线本次耗时 76.62 秒，峰值工作集 359.86 MiB，改前两轮均值为 77.01 秒和 360.10 MiB。未修改项目源码。详见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#闭包读取外层同键写入2026-12-25)。

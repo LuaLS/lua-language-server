@@ -600,15 +600,17 @@ end
 ---@param target? VM.FlowPoint
 ---@param expected boolean
 ---@param depth integer
+---@param flagTruthy? boolean
 ---@return VM.FlowPoint?
-local function conditionTarget(build, point, flag, node, target, expected, depth)
+local function conditionTarget(build, point, flag, node, target, expected, depth, flagTruthy)
+    if flagTruthy == nil then flagTruthy = expected end
     if not target or depth > 32 then return target end
     local ast, graph = build.ast, build.graph
     while ast.kind[node] == 'paren' do node = ast.first[node] end
     local kind, operator = ast.kind[node], ast.data[node]
     local left = ast.first[node]
     if kind == 'unary' and (operator == 'not' or operator == '!') then
-        return conditionTarget(build, point, flag, left, target, not expected, depth + 1)
+        return conditionTarget(build, point, flag, left, target, not expected, depth + 1, flagTruthy)
     end
     local fact = expected and (truthy | openRead) or falsy
     if kind == 'binary' then
@@ -616,8 +618,8 @@ local function conditionTarget(build, point, flag, node, target, expected, depth
         local logical = shortCircuit(operator)
         if logical then
             if expected ~= (logical == 'and') then return target end
-            target = conditionTarget(build, point, flag, right, target, expected, depth + 1)
-            return conditionTarget(build, point, flag, left, target, expected, depth + 1)
+            target = conditionTarget(build, point, flag, right, target, expected, depth + 1, flagTruthy)
+            return conditionTarget(build, point, flag, left, target, expected, depth + 1, flagTruthy)
         end
         if operator ~= '==' and operator ~= '~=' and operator ~= '!=' then return target end
         while ast.kind[left] == 'paren' do left = ast.first[left] end
@@ -638,7 +640,7 @@ local function conditionTarget(build, point, flag, node, target, expected, depth
     or graph.capturedWrites[subject] or graph.castTargets[subject] then
         return target
     end
-    return linkedFlow.condition(build, point, flag, target, subject, fact)
+    return linkedFlow.condition(build, point, flag, target, subject, fact, flagTruthy)
 end
 
 ---@type fun(build: VM.FlowBuild, point: VM.FlowPoint, condition?: integer, onTrue?: VM.FlowPoint, onFalse?: VM.FlowPoint, checkFacts?: boolean)
@@ -2509,7 +2511,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         return
     end
     resolveJumps(jumps)
-    if build.pendingConditions then linkedFlow.validate(build.pendingConditions, entry) end
+    if build.pendingConditions then linkedFlow.validate(build, entry, all) end
     if build.hasIsolatedWrites then
         ls.vm.restrictUnescapedFieldWrites(build, entry, owner, proofs)
     end

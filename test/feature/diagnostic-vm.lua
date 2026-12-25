@@ -2491,10 +2491,21 @@ local function f(info, key)
         output[key] = true
         ---@param value table
         local function consume(value) end
-        consume(<?info.slot?>)
+        consume(info.slot)
     end
 end
-]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+]], {}, nil, 'type-param-mismatch')
+
+expectDiagnostics([[
+---@param progress { intent: table? }
+---@param other table
+---@param id integer
+local function update(progress, other, id)
+    progress.intent = {}
+    other.events[id] = {}
+    progress.intent.status = 'committed'
+end
+]], {}, nil, 'type-need-check-nil')
 
 expectDiagnostics([[
 ---@param value table

@@ -119,6 +119,186 @@ local function bindingRoot(build, node)
     return root
 end
 
+---@alias VM.FlowOrigins table<integer|string|integer[], true>
+---@alias VM.FlowAliasFields table<VM.FlowKey, table<integer, integer[]>|false>
+---@alias VM.FlowAliases {
+---    cache: table<integer, VM.FlowOrigins|false>,
+---    fields?: VM.FlowAliasFields,
+---    bindingsOnly?: true,
+--- }
+
+---@type fun(build: VM.FlowBuild): VM.FlowAliasFields
+local indexAliasFields
+
+---@param fields VM.FlowAliasFields
+---@param key VM.FlowKey
+---@param root integer
+---@return integer[]?
+local function fieldOrigins(fields, key, root)
+    local byRoot = fields[key]
+    if byRoot == false then return nil end
+    if not byRoot then
+        byRoot = {}
+        fields[key] = byRoot
+    end
+    local list = byRoot[root]
+    if not list then
+        list = {}
+        byRoot[root] = list
+    end
+    return list
+end
+
+---@param build VM.FlowBuild
+---@param aliases VM.FlowAliases
+---@param node integer
+---@param declaration? boolean
+---@return VM.FlowOrigins|false
+local function origins(build, aliases, node, declaration)
+    local cached = aliases.cache[node]
+    if cached ~= nil then return cached end
+    local ast, graph = build.ast, build.graph
+    local budget = 64
+    ---@type VM.FlowOrigins
+    local result = {}
+    ---@param id? integer
+    ---@param key? VM.FlowKey
+    ---@param binding? boolean
+    local function visit(id, key, binding)
+        budget = budget - 1
+        if budget < 0 or not id then return end
+        local kind = ast.kind[id]
+        if binding or kind == 'read' then
+            local root = binding and id or graph.definitions[id]
+            if not root then
+                local name = M.globalName(ast, graph, id)
+                if name then result[name] = true end
+                return
+            end
+            ---@type integer|integer[]
+            local token = root
+            if key ~= nil then
+                local fields = aliases.fields or indexAliasFields(build)
+                aliases.fields = fields
+                local values = fieldOrigins(fields, key, root)
+                if not values then
+                    budget = -1
+                    return
+                end
+                token = values
+            end
+            if result[token] then return end
+            result[token] = true
+            if type(token) == 'table' then
+                for _, value in ipairs(token) do
+                    visit(value)
+                    if budget < 0 then return end
+                end
+            end
+            local source = graph.declaredInitializers[root]
+            if type(source) == 'number' then visit(source, key) end
+            local receiver = graph.receiverAliases[root]
+            if receiver then visit(receiver, key, ast.kind[receiver] ~= 'read') end
+            if graph.reassignedLocals[root] or graph.capturedWrites[root] then
+                for _, target in ipairs(assert(build.proofs).writeSources(graph, root)) do
+                    if target ~= root then visit(graph.declaredInitializers[target] or nil, key) end
+                    if budget < 0 then return end
+                end
+            end
+        elseif kind == 'paren' then
+            visit(ast.first[id], key)
+        elseif kind == 'binary' then
+            local op, left = ast.data[id], ast.first[id]
+            if op == 'or' or op == '??' then visit(left, key) end
+            if op == 'or' or op == '??' or op == 'and' then visit(ast.next[left], key) end
+        elseif kind == 'field' and key == nil and not aliases.bindingsOnly then
+            local owner = ast.first[id]
+            local name = ls.vm.getFixedFieldKey(ast, owner)
+            if name ~= nil then visit(owner, name) end
+        elseif kind == 'table' and key ~= nil then
+            local field, index = ast.first[id], 0
+            while field and budget >= 0 do
+                budget = budget - 1
+                local item, value = ast.kind[field], ast.first[field]
+                if item == 'table-name' and ast.data[field] == key then
+                    visit(value)
+                elseif item == 'table-index' and ast.data[value] == key then
+                    visit(ast.next[value])
+                elseif item == 'table-item' then
+                    index = index + 1
+                    if index == key then visit(value) end
+                end
+                field = ast.next[field]
+            end
+        end
+    end
+    visit(node, nil, declaration)
+    local sources = budget >= 0 and result or false
+    aliases.cache[node] = sources
+    return sources
+end
+
+indexAliasFields = function (build)
+    local ast, graph = build.ast, build.graph
+    ---@type VM.FlowAliasFields
+    local fields = {}
+    ---@type VM.FlowAliases
+    local owners = { cache = {}, bindingsOnly = true }
+    for _, write in ipairs(graph.fieldWrites) do
+        local source = write.initializer
+        if ast.kind[write.target] ~= 'field' or type(source) ~= 'number' then goto continue end
+        local kind = ast.kind[source]
+        if kind ~= 'read' and kind ~= 'field' and kind ~= 'paren' and kind ~= 'binary' then goto continue end
+        local owner = ast.first[write.target]
+        local root = graph.definitions[owner]
+        local key = ls.vm.getFixedFieldKey(ast, owner)
+        if not root or key == nil or fields[key] == false then goto continue end
+        local bindings = origins(build, owners, root, true)
+        if not bindings then
+            fields[key] = false
+            goto continue
+        end
+        for binding in pairs(bindings) do
+            if type(binding) == 'number' then
+                local list = fieldOrigins(fields, key, binding)
+                if list then list[#list+1] = source end
+            end
+        end
+        ::continue::
+    end
+    return fields
+end
+
+--- 判断动态下标写入是否可能覆盖已收窄的字段。
+---@param event VM.FlowEvent
+---@param root integer
+---@return boolean
+function M.affectsDynamicField(event, root)
+    if event.isolatedRoot then return event.isolatedRoot == root end
+    local build = event.dynamic
+    if root == 0 or not build or not build.proofs or not event.write then return true end
+    local ast, graph = build.ast, build.graph
+    local receiver = ast.first[event.write.target]
+    while ast.kind[receiver] == 'paren' do receiver = ast.first[receiver] end
+    local owner = receiver
+    if ast.kind[receiver] == 'field' then
+        owner = ast.first[receiver]
+        if ls.vm.getFixedFieldKey(ast, owner) == nil then return true end
+    end
+    if not graph.definitions[owner] then return true end
+    if not event.childRoot and graph.definitions[owner] == root then return true end
+    ---@type VM.FlowAliases
+    local aliases = build.proofs.aliases or { cache = {} }
+    build.proofs.aliases = aliases
+    local written = origins(build, aliases, receiver)
+    local tracked = origins(build, aliases, root, true)
+    if not written or not tracked then return true end
+    for source in pairs(written) do
+        if tracked[source] then return true end
+    end
+    return false
+end
+
 --- 识别子表写入的父绑定，排除直接或经局部别名指回自身的字段。
 ---@param build VM.FlowBuild
 ---@param receiver integer
@@ -248,7 +428,7 @@ local function lastWriteSource(build, point, subject, checks, limit)
         elseif event.kind == 'write' and event.declaration == subject.root then
             return false
         elseif event.kind == 'clear-fields' and not event.write?.effect
-        and event.childRoot ~= subject.root and (not event.isolatedRoot or event.isolatedRoot == subject.root) then
+        and M.affectsDynamicField(event, subject.root) then
             if not point.fillsMissing then return false end
             checks = checks or {}
             checks.requiresTable = true

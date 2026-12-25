@@ -1193,6 +1193,58 @@ uri = nil
 return _ENV.uri
 ]], 'string | nil')
 
+do
+    local prefix = maybeField .. [[
+---@type table
+local other
+]]
+    for _, write in ipairs {
+        'other[key] = nil',
+        'other.events[key] = nil',
+        'other.backup = box; other.events[key] = nil',
+        'local out = flag and box or other; other[key] = nil',
+    } do
+        expectFieldReturnType(prefix .. 'if not box.uri then return end\n' .. write .. '\nreturn box.uri', 'string')
+    end
+    expectFieldReturnType(prefix .. [[
+local alias = box
+if not alias.uri then return end
+box[key] = nil
+return alias.uri
+]], 'string | nil')
+    expectFieldReturnType(prefix .. [[
+other.events = box
+local alias = other.events
+if not box.uri then return end
+alias[key] = nil
+return box.uri
+]], 'string | nil')
+    for _, write in ipairs {
+        'local out = box; out[key] = nil',
+        'local out = flag and box or other; out[key] = nil',
+        'local out = other; if flag then out = box end; out[key] = nil',
+        'other.events = box; other.events[key] = nil',
+        'local out = { events = box }; out.events[key] = nil',
+        'local out = other; out.events = box; other.events[key] = nil',
+        'local out = flag and other or {}; out.events = box; other.events[key] = nil',
+        'local out = {}; if flag then out = other end; out.events = box; other.events[key] = nil',
+        'local out = other; other.events = box; out.events[key] = nil',
+        'local out = other; out = box; local copy = out; copy[key] = nil',
+    } do
+        expectFieldReturnType(prefix .. 'if not box.uri then return end\n' .. write .. '\nreturn box.uri', 'string | nil')
+    end
+    local chain = { 'local out0 = other' }
+    for i = 1, 70 do
+        chain[#chain+1] = 'local out{} = out{}' % { i, i - 1 }
+    end
+    expectFieldReturnType(prefix .. table.concat(chain, '\n') .. [[
+
+if not box.uri then return end
+out70[key] = nil
+return box.uri
+]], 'string | nil')
+end
+
 expectFieldReturnType(maybeField .. [[
 if box.uri == nil then return end
 box[key] = nil

@@ -474,6 +474,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 ## 类与普通表的相容性
 
+- [x] [动态键写入的接收者来源](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-动态键写入另一张表)同时覆盖判空和赋值。验证无关表、已知别名、分支、子表、循环与追踪上限，并对照 [DM44 服务端诊断和内存](../skills/luals-server-dev/references/facts/narrowing.md#动态下标写入与局部接收者来源2026-12-25)。
 - [x] [多继承字段](../../test/vm/class-order.lua)优先采用派生类声明。已核对字段类型、定义、补全、传参、撤回与 DM44 的诊断开销。
 
 - [x] [局部表分步构造](../../test/feature/diagnostic/class-return.lua)覆盖首次登记、重复登记、显式 `shape`、固定数字键、覆盖写入、闭包、别名、重新赋值和泛型冲突。结合[容器写入](../../test/feature/diagnostic/closed-table.lua)核对宽限范围。

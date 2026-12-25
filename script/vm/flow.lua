@@ -90,6 +90,7 @@ local all      = truthy | falsy
 ---@field key? VM.FlowKey 字段键；动态键记为 clear-fields
 ---@field write? VM.FieldWrite 字段写入记录
 ---@field separate? true 接收者可排除共享环境
+---@field dynamic? VM.FlowBuild 动态下标写入的绑定上下文
 ---@field isolatedRoot? integer 未逃逸的动态写入接收者
 ---@field childRoot? integer 通过固定字段向子表写入的根绑定
 
@@ -478,9 +479,17 @@ end
 ---@param root? integer
 ---@param childRoot? integer
 ---@param separate? true
-local function addFieldWrite(point, key, write, root, childRoot, separate)
+---@param build? VM.FlowBuild
+local function addFieldWrite(point, key, write, root, childRoot, separate, build)
     if key == nil then
-        addEvent(point, { kind = 'clear-fields', isolatedRoot = root, childRoot = childRoot, write = write, separate = separate })
+        addEvent(point, {
+            kind = 'clear-fields',
+            isolatedRoot = root,
+            childRoot = childRoot,
+            write = write,
+            separate = separate,
+            dynamic = build,
+        })
         if not write then
             return
         end
@@ -581,7 +590,7 @@ local function addTargetWrite(build, point, target, sequence)
             written[key] = true
             build.writtenKeys = written
         end
-        addFieldWrite(point, key, write, root, childRoot, separateFromEnvironment(build, receiver, key))
+        addFieldWrite(point, key, write, root, childRoot, separateFromEnvironment(build, receiver, key), build)
     elseif kind == 'read' and not declaration then
         addFieldWrite(point, ast.data[target], graph.fieldWritesByNode[target])
     end
@@ -1348,8 +1357,7 @@ local function mutatesBefore(point, subject, limit, retainNonNil)
         if field and not (event.separate and root == 0 and not field.global)
         and (event.kind == 'field-write' and (event.key == field.key or field.global and event.key == field.global)
         or event.effects and sourceFlow.affectsField(event.effects, field, retainNonNil)
-        or event.kind == 'clear-fields' and event.childRoot ~= root
-        and (not event.isolatedRoot or event.isolatedRoot == root)) then
+        or event.kind == 'clear-fields' and sourceFlow.affectsDynamicField(event, root)) then
             return true
         end
     end

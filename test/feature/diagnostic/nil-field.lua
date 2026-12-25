@@ -695,10 +695,11 @@ local function copy(copied, overwritten, iteratorWrite, dest, source)
         ::continue::
     end
     overwritten.item = {}
+    local target = overwritten
     for k, v in pairs(source) do
         if not dest.extra[k] then
             overwritten.item[k] = true
-            dest[k] = v
+            target[k] = v
         end
     end
     local function step() iteratorWrite.item = nil end

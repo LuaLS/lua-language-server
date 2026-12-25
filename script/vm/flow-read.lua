@@ -364,6 +364,8 @@ end
 ---@alias VM.ClosureReadProof { declaration: integer, sites: integer[] }
 ---@alias VM.ClosureProofSites table<integer, table<integer, boolean>>
 ---@alias VM.ClosureReadProofs {
+---    aliases?: VM.FlowAliases,
+---    writeSources: fun(graph: VM.Graph, declaration: integer): integer[],
 ---    fieldEffects?: table<integer, VM.FlowFieldEffects>,
 ---    functions: table<integer, integer>,
 ---    reads: table<integer, VM.ClosureReadProof>,
@@ -424,7 +426,13 @@ function ls.vm.collectClosureReadProofs(ast, graph)
     end
 
     ---@type VM.ClosureReadProofs
-    local proofs = { functions = functions, reads = {}, sites = {}, singleDeclarations = {} }
+    local proofs = {
+        functions = functions,
+        reads = {},
+        sites = {},
+        singleDeclarations = {},
+        writeSources = crossFunctionWriteSources,
+    }
     ---@type table<integer, table<integer, VM.ClosureReadProof|false>>
     local cache = {}
     for read, declaration in pairs(graph.definitions) do

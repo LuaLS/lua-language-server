@@ -200,9 +200,10 @@ end
 ---@param uri Uri
 ---@param source Uri
 ---@param entry VM.GlobalFieldWrite
+---@param owner? table
 ---@return VM.Value?
 ---@return boolean
-local function sharedMemberValue(context, uri, source, entry)
+local function sharedMemberValue(context, uri, source, entry, owner)
     if type(entry.initializer) ~= 'number' then
         return nil, true
     end
@@ -235,6 +236,13 @@ local function sharedMemberValue(context, uri, source, entry)
         end
     end
     local value, complete = ls.vm.evaluateNode(context, source, node, entry.returnIndex)
+    if  complete and source ~= uri and owner and not class and ast.kind[node] == 'binary'
+    and not owner[baseKey] and not owner[entry.path[#entry.path]]
+    and ls.vm.asType(value)?.inferredFields == true and not graph.fieldWritesByNode[entry.target]?.declaredType then
+        local initial = fieldKeys.defaultInitializer(ast, graph, entry.target, node)
+        local exported = globalPreference.exportedClass(context.vm, source, entry, initial)
+        if exported then return ls.vm.evaluateType(context.vm, source, exported) end
+    end
     if complete and source ~= uri and type(value) == 'table' and not getmetatable(value) then
         local binding = graph.definitions[node]
         local class = binding and graph.classTypes[binding]
@@ -503,7 +511,7 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey)
                 node[key] = ambiguous
                 goto continue
             end
-            local value, complete = sharedMemberValue(context, uri, source, entry)
+            local value, complete = sharedMemberValue(context, uri, source, entry, not conflicts and node or nil)
             if not complete then
                 if not fieldKey or #entry.path == 1 or source == uri then
                     return nil, false

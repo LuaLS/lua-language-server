@@ -1,5 +1,52 @@
 ---@diagnostic disable: await-in-sync
 
+for _, expression in ipairs {
+    'api.get()',
+    'api.get(1)',
+    'api:get()',
+    'api.get "key"',
+    'api.get {}',
+    'api.get(api.get(1).id)',
+    '(api.get())',
+    'api.get().next()',
+} do
+    TEST_FRAME([[
+local api = {}
+---@param id? any
+---@return { id: integer, next: fun(): { id: integer, next: function } }
+function api.get(id) end
+local item = ]] .. expression .. '.<??>', function (marks, uri)
+        local labels = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            labels[item.filterText or item.label] = true
+        end
+        lt.assertEquals(labels, { id = true, next = true }, expression)
+    end)
+end
+
+TEST_FRAME([[
+---@return { run: fun(self: table), value: integer }
+local function create() end
+create():<??>
+]], function (marks, uri)
+    local result = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        result[item.filterText or item.label] = true
+    end
+    lt.assertEquals(result, { run = true })
+end)
+
+TEST_FRAME([[
+local api = {}
+---@return { id: integer }
+function api.get() end
+local item = api.get.<??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'parameters' and item.label ~= 'returns' and item.label ~= 'node', item.label)
+    end
+end, { ['Lua.completion.showWord'] = 'Disable' })
+
 TEST_FRAME([=[
 ---@alias Log fun(self: table, msg: string)
 ---@alias Level string

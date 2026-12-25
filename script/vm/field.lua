@@ -4211,7 +4211,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys, pr
                         end
                     end
                 end
-                if type(member) == 'table' and getmetatable(member) == nil then
+                if type(member) == 'table' and getmetatable(member) == nil and not ls.vm.isFunctionSignature(member) then
                     for key, fieldValue in pairs(member) do
                         if type(key) == 'string' then
                             if not records[key] and ls.vm.isFunctionSignature(fieldValue) then

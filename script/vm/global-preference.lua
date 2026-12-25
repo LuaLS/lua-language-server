@@ -133,17 +133,28 @@ end
 ---@param vm VM
 ---@param source Uri
 ---@param entry VM.GlobalFieldWrite
+---@param initial? integer
 ---@return integer? class
-function M.exportedClass(vm, source, entry)
+function M.exportedClass(vm, source, entry, initial)
     local ast = vm.files[source]
-    local node = entry.initializer
+    local node = initial or entry.initializer
     if not ast or type(node) ~= 'number' or ast.kind[node] ~= 'read' then return nil end
     local graph = assert(vm:getBindings(source))
     local write = graph.fieldWritesByNode[entry.target]
     if not write or write.conditional or write.scope ~= ast.root then return nil end
     local class, kind = classInitializer.stableLocalClass(ast, graph, node)
-    if kind == 'table' or ls.vm.isCall(kind) then return class end
-    return nil
+    if not class or kind ~= 'table' and not ls.vm.isCall(kind) then return nil end
+    if initial then
+        local key = entry.path[#entry.path]
+        for _, target in ipairs(vm.fileDeclarations[source]?['field-write:' .. tostring(key)] or {}) do
+            local previous = graph.globalFieldWritesByNode[target]
+            if  previous and previous.finish < entry.finish and previous.name == entry.name
+            and ls.vm.fieldPathsEqual(previous.path, entry.path) then
+                return nil
+            end
+        end
+    end
+    return class
 end
 
 --- 仅在跨文件读取且声明有明确优先级时选择类型来源，不裁剪引用索引。

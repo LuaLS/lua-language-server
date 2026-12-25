@@ -7,6 +7,8 @@
 * `NEW` When two locals are assigned together, checking one can narrow the other.
 * `NEW` Keep field checks when a function returns an object. You can also combine a class with a record using `&`.
 * `CHG` Allow other code to add keys to unannotated tables stored in instance fields.
+* `FIX` Complete members of a call result without exposing internal signature fields.
+* `FIX` Keep class members when a local class provides the default for a shared field.
 * `FIX` Keep method signatures when another file adds fields to a shared table.
 * `FIX` Resolve methods defined later on global tables when used inside functions.
 * `FIX` Show numeric record keys in brackets.

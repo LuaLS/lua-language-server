@@ -9,6 +9,52 @@ local function publishCode(vm, uri, code)
     return ast
 end
 
+do
+    local vm = newVM()
+    publishCode(vm, 'root.lua', 'app = {}')
+    publishCode(vm, 'extra.lua', 'app.service.count = 3')
+    local reader = publishCode(vm, 'reader.lua', 'return app.service.clock, app.service.count')
+    local clock = returnRead(reader)
+    local count = assert(reader.next[clock])
+    local function export(expression, before)
+        publishCode(vm, 'service.lua', (before or '') .. [[
+---@class Service
+local Service = create()
+app.service = ]] .. expression .. [[
+
+---@type integer
+Service.clock = getClock()
+]])
+    end
+    export("app['service'] or Service")
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', clock)), 'integer')
+    lt.assertEquals(vm:getFieldStatus('reader.lua', clock), 'found')
+    lt.assertEquals(vm:evaluate('reader.lua', count), 3)
+    publishCode(vm, 'root.lua', 'app = { service = { clock = 42 } }')
+    lt.assertEquals(vm:evaluate('reader.lua', clock), 42)
+    publishCode(vm, 'root.lua', 'app = { other = { clock = 7 } }')
+    export('app.other or Service')
+    lt.assertEquals(vm:evaluate('reader.lua', clock), 7)
+    export('app.service or Service', 'app.service = { clock = 18 }\n')
+    lt.assertEquals(vm:evaluate('reader.lua', clock), 18)
+    export('app.service or Service')
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', clock)), 'integer')
+    vm:publish('extra.lua', nil)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', clock)), 'integer')
+    lt.assertEquals(vm:getFieldStatus('reader.lua', count), 'missing')
+    publishCode(vm, 'extra.lua', 'app.service.count = 5')
+    lt.assertEquals(vm:evaluate('reader.lua', count), 5)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', clock)), 'integer')
+    publishCode(vm, 'service.lua', [[
+---@class Service
+---@field clock integer
+local Service = {}
+Service = {}
+app.service = app.service or Service
+]])
+    lt.assertEquals(vm:getFieldStatus('reader.lua', clock), 'missing')
+end
+
 for _, initializer in ipairs {
     "{ name = '' }",
     'makeOptions()',

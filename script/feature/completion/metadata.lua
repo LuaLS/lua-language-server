@@ -205,6 +205,17 @@ end
 ---@param objEnd integer
 ---@return integer?
 local function receiver(document, snapshot, objEnd)
+    local last = document.text:sub(objEnd, objEnd)
+    if last == '?' then
+        objEnd = objEnd - 1
+        last = document.text:sub(objEnd, objEnd)
+    end
+    if last == ')' or last == '}' or last == ']' or last == '"' or last == "'" or last == '`' then
+        for node in guide.eachKind(snapshot, 'call', 'safe-call', 'paren') do
+            local _, finish = guide.getRange(snapshot, node)
+            if finish == objEnd then return node end
+        end
+    end
     local receiverId
     for delta = 0, 2 do
         if receiverId then

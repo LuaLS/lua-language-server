@@ -1,6 +1,6 @@
 ---@meta _
 
---[[@@@diagnostic doc-invalid-format-tag { status = 'Any' }
+--[[@@@diagnostic cats-invalid-format-tag { status = 'Any' }
     for func, tag in functionsWithTag('$Format') do
         if not func:paramIndex(tag.text) then
             push(tag, 'Unknown format parameter.')

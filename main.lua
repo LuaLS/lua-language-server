@@ -60,3 +60,4 @@ else
 end
 
 ls.eventLoop.start(nil, log.error)
+ls.watch.stop()

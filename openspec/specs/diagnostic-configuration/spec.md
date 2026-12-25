@@ -159,7 +159,7 @@
 
 #### Scenario: 缺少文档的诊断默认关闭
 - **WHEN** 没有配置诊断生效范围
-- **THEN** `doc-missing-local-export`、`doc-missing-global` 和 `doc-incomplete-signature` 的生效范围 SHALL 为 `None`
+- **THEN** `cats-missing-local-export`、`cats-missing-global` 和 `cats-incomplete-signature` 的生效范围 SHALL 为 `None`
 - **WHEN** 旧配置将 `luadoc` 组的文件范围显式设为 `Any`
 - **THEN** 三项检查 SHALL 遵循旧组的设置，同层 `diagnostics.neededFileStatus` 中的 `None!` SHALL 覆盖该分组
 
@@ -202,7 +202,7 @@
 
 #### Scenario: 说明与声明相邻
 - **WHEN** 全局函数前紧贴非空的三横线说明
-- **THEN** `doc-missing-global` SHALL 不再报告整个函数缺少文档
+- **THEN** `cats-missing-global` SHALL 不再报告整个函数缺少文档
 - **AND** 上一条语句的行尾注释、隔有空行的说明和单独的未知注解 SHALL NOT 满足该要求
 
 ### Requirement: 编译期错误使用统一前缀
@@ -248,6 +248,20 @@
 ### Requirement: 普通诊断 ID 与语法错误码的改名兼容规则
 
 普通诊断 ID 改名时，语言服务 SHALL 维护历史名称到当前名称的映射。原本接受这些名称的配置与源码抑制入口 SHALL 长期兼容普通诊断的旧名。语法错误码改名后，禁用配置与源码抑制注解无需兼容旧码。两类诊断的补全、快速修复生成的内容、当前用法文档和 LSP 诊断输出 SHALL 统一使用当前名称。
+
+本次 LuaCats 诊断前缀调整以 V3.19.4 发布的名称为兼容边界。内置注解诊断 SHALL 使用 `cats-` 前缀。配置和源码抑制 SHALL 接受对应的 V3 精确 ID，旧 `luadoc` 分组 SHALL 沿用原成员。语言服务 SHALL NOT 为本次更名保留仅在 V4 预览版或开发阶段使用的名称，也不得改写用户定义的诊断名或 glob。
+
+#### Scenario: V3 注解诊断仍可配置和抑制
+- **GIVEN** 项目使用 `undefined-doc-name` 设置等级，并用 `doc-field-no-class` 抑制一条字段注解诊断
+- **WHEN** 语言服务检查未定义的注解类型名和没有所属类的字段注解
+- **THEN** 未定义类型 SHALL 按设置的等级报告 `cats-undefined-name`，字段诊断 SHALL 被抑制
+- **AND** 补全、快速修复和诊断报告 SHALL 使用 `cats-undefined-name` 和 `cats-field-no-class` 等当前 ID
+
+#### Scenario: 预览版的旧前缀不匹配新 ID
+- **WHEN** 配置或源码抑制使用 `doc-undefined-name` 或 `doc-*`
+- **THEN** 两者 SHALL NOT 匹配 `cats-undefined-name`，`cats-*` SHALL 匹配该诊断
+- **AND** `doc-*` 仍 SHALL 按普通 glob 规则匹配项目自行注册的 `doc-custom`
+- **AND** `invalid-operator` 和 `invalid-format-tag` SHALL NOT 作为 `cats-invalid-operator` 和 `cats-invalid-format-tag` 的别名
 
 #### Scenario: 使用旧 ID 配置和抑制诊断
 - **GIVEN** 用户通过 `no-unknown` 配置诊断等级，并在其中一个位置用旧 ID 抑制该诊断

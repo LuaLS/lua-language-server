@@ -220,6 +220,30 @@ do
         assert(scope.vm:getGraph(uri))
         return ast
     end
+    for _, source in ipairs { 't', 'make()' } do
+        for _, trigger in ipairs { '.', ':' } do
+            local snapshot = base([[
+local t = { speed = 9 }
+function t:run() end
+local function make() return t end
+local obj = ]] .. source .. '\nreturn obj')
+            edit(4, 10, 10, trigger)
+            local list = query(4, 11, trigger)
+            local label = trigger == '.' and 'run(self)' or 'run()'
+            local item = assert(list.run or list[label], source .. trigger)
+            assert(scope.vm.files[uri] == snapshot)
+            if trigger == '.' then
+                assert(list.speed)
+                lt.assertEquals(resolve(server, list.speed).detail, '9')
+            else
+                assert(not list.speed)
+                lt.assertEquals(item.kind, ls.spec.CompletionItemKind.Method)
+            end
+            assert(scope:awaitSnapshot(uri))
+            local fresh = query(4, 11, trigger)
+            assert(fresh.run or fresh[label])
+        end
+    end
     -- 客户端保留首字母的全局候选，快照可能在继续输入之前或之后发布。
     for _, publish in ipairs { 'beforeList', 'beforeEdit', 'afterEdit' } do
         base('---Module docs.\n---@class ModuleRoot\ny3 = {}\nreturn ')

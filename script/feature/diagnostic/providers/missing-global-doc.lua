@@ -70,7 +70,7 @@ local function missingGlobalDocProvider(param, callback)
                 and not documentation.hasDescription(ast, param.text, node) then
                     local functionStart, functionFinish = guide.getRange(ast, node)
                     callback {
-                        code    = 'missing-global-doc',
+                        code    = 'cats-missing-global',
                         level   = 0,
                         start   = functionStart,
                         finish  = functionFinish,
@@ -88,7 +88,7 @@ local function missingGlobalDocProvider(param, callback)
                                 if name ~= 'self' and name ~= '_' and not paramDocs[name] then
                                     local parameterStart, parameterFinish = guide.getRange(ast, nameNode)
                                     callback {
-                                        code    = 'missing-global-doc',
+                                        code    = 'cats-missing-global',
                                         level   = 0,
                                         start   = parameterStart,
                                         finish  = parameterFinish,
@@ -112,7 +112,7 @@ local function missingGlobalDocProvider(param, callback)
                                     if index > returnCount then
                                         local expressionStart, expressionFinish = guide.getRange(ast, expression)
                                         callback {
-                                            code    = 'missing-global-doc',
+                                            code    = 'cats-missing-global',
                                             level   = 0,
                                             start   = expressionStart,
                                             finish  = expressionFinish,

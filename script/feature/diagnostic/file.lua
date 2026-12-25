@@ -197,6 +197,9 @@ function M:refreshNow(callback)
             self:stop()
             self.contributions = {}
             if ls.server and not opened then ls.await.diagnosticBudget(scope.vm.evaluations) end
+            local workspace = scope.diagnostic?.task
+            local progress <close> = opened and ls.server and (not workspace or workspace.resolved)
+                and ls.progress.slow(task, uri, '正在诊断 ' .. (uri:match('[^/]+$') or uri))
             local results = ls.feature.diagnostic(uri, function (item)
                 self:contribute(item)
             end)
@@ -287,13 +290,14 @@ function M:publish(contributions)
     end
     if server.pullDiagnostics then
         reports.publish(server, self, items)
-        return
+    else
+        server.client:notify('textDocument/publishDiagnostics', {
+            uri         = self.uri,
+            version     = clientVersion,
+            diagnostics = items,
+        })
     end
-    server.client:notify('textDocument/publishDiagnostics', {
-        uri         = self.uri,
-        version     = clientVersion,
-        diagnostics = items,
-    })
+    ls.watch.event(server.pullDiagnostics and 'report' or 'publish', '{} count={}' % { self.uri, #items })
 end
 
 function M:pushNow()

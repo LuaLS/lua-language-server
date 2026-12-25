@@ -32,6 +32,7 @@ do
     assert(not template['Lua.diagnostics.groupSeverity']:checker { unused = 'Whatever' })
 
     assert(template['Lua.hint.enable'].default == true)
+    assert(template['Lua.hint.paramName'].default == 'Literal')
     assert(template['Lua.codeLens.enable'].default == true)
     assert(template['Lua.language.completeAnnotation'].default == false)
     assert(template['Lua.diagnostics.workspaceDelay'].default == 3000)

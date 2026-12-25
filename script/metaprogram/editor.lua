@@ -111,6 +111,16 @@ end
 
 local aliasEditors = setmetatable({}, { __mode = 'k' })
 
+local function aliasEditor(ast, uri, id, event, start, body)
+    local editors = aliasEditors[ast] or {}
+    aliasEditors[ast] = editors
+    editors[start] = editors[start] or { uri = uri, block = {
+        kind = 'alias', event = event, finish = start, bodyStart = start, body = body,
+        typeParameters = event == 'value' and host.aliasParameters(ast, id) or nil,
+    } }
+    return editors[start]
+end
+
 local function active(vm, uri, offset)
     for _, entry in ipairs(vm.meta?.files[uri] or {}) do
         local block = entry.block
@@ -124,13 +134,7 @@ local function active(vm, uri, offset)
         for event, start in pairs(sections) do
             local body = event == 'value' and ast.data[id] or ast.customSections[id]?[event]
             if body and start <= offset and offset <= start + #body then
-                local editors = aliasEditors[ast] or {}
-                aliasEditors[ast] = editors
-                editors[start] = editors[start] or { uri = uri, block = {
-                    kind = 'alias', event = event, finish = start, bodyStart = start, body = body,
-                    typeParameters = event == 'value' and host.aliasParameters(ast, id) or nil,
-                } }
-                return editors[start]
+                return aliasEditor(ast, uri, id, event, start, body)
             end
         end
     end
@@ -148,6 +152,34 @@ local function context(vm, entry)
         entry.editor = vm
     end
     return entry.editor, entry.block.bodyStart
+end
+
+--- 遍历与请求区间相交的元编程编辑上下文，别名体的位置相对于各自的源码起点。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param first integer
+---@param last integer
+---@param visit async fun(inner: VM, base: integer, body?: string)
+function M.eachContext(vm, uri, first, last, visit)
+    local ast = vm.files[uri]
+    if not ast then return end
+    for _, entry in ipairs(vm.meta?.files[uri] or {}) do
+        local block = entry.block
+        if not block.problem and block.start < last and block.bodyStart + #block.body > first then
+            visit(registry.editor(vm).vm, 0)
+            break
+        end
+    end
+    for id, sections in pairs(ast.customOffsets or {}) do
+        for event, start in pairs(sections) do
+            local body = event == 'value' and ast.data[id] or ast.customSections[id]?[event]
+            if body and start < last and start + #body > first then
+                local inner = context(vm, aliasEditor(ast, uri, id, event, start, body))
+                visit(inner, start, body)
+            end
+        end
+    end
 end
 
 local function addParameters(block, result)

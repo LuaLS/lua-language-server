@@ -275,9 +275,16 @@ end
 ---@param vm VM
 ---@return Feature.ModuleFiles?
 function Parallel:awaitModules(vm)
-    if self.modulePreview then return self.modulePreview:await() end
+    local preview = self.modulePreview
+    local wait <close> = not (preview or self.promise).resolved and ls.watch.begin('wait-modules', self.id) or nil
+    if preview then
+        local modules = preview:await()
+        wait?:finish()
+        return modules
+    end
     ---@type Feature.Diagnostic.Output[]?
     local outputs = self.promise:await()
+    wait?:finish()
     if not outputs then return nil end
     local files = {}
     for _, output in ipairs(outputs) do
@@ -324,8 +331,10 @@ function Parallel:receive(diagnostic)
     local uri = diagnostic.uri
     local version = self.versions[uri]
     if not version then return nil end
+    local wait <close> = not self.promise.resolved and ls.watch.begin('wait-results', uri) or nil
     ---@type Feature.Diagnostic.Output[]?
     local outputs = self.promise:await()
+    wait?:finish()
     if not outputs then return nil end
     local output = outputs[version.slot]
     if not output or not output.results[uri] then return nil end

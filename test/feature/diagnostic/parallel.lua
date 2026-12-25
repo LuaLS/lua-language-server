@@ -252,6 +252,9 @@ do
         report(name, kb)
         if kb then seen[name] = memory.snapshot().threads[name] end
     end
+    local path = ls.env.LOG_PATH / 'parallel-watchdog.test.log'
+    local stop <close> = ls.gc.node(ls.watch.stop)
+    assert(ls.watch.start({ scopes = {} } --[[@as LanguageServer]], path))
     local scope <close>, batch, task, work = start('parallel-diagnostic')
     ---@param i integer
     ---@return Feature.Diagnostic.File, Document
@@ -273,6 +276,13 @@ do
     local monitor = name .. '-monitor'
     assert(seen[monitor] and seen[monitor] > 0)
     parallel.shutdown()
+    ls.watch.stop()
+    local recorded = assert(ls.fsu.loadFile(path))
+    assert(recorded:find(name .. ':1/', 1, true))
+    assert(recorded:find('begin diagnose ' .. second.uri, 1, true))
+    assert(recorded:find('received ' .. name, 1, true))
+    assert(recorded:find('joined ' .. name, 1, true))
+    os.remove(path)
     assert(not memory.snapshot().threads[monitor])
     assert(not memory.snapshot().threads[name])
     assert(#results > 0 and results[1].code == 'syntax-break-outside-loop')

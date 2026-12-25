@@ -10,6 +10,26 @@ local errorHandler = function () end
 ---@type fun(time: number, callback: fun(), background?: boolean)?
 local waker
 
+---@class Await.API
+local API = {}
+
+---@type fun(elapsed: integer)?
+local slowStep
+local sliceStart = 0
+local nextStack = 0
+
+--- 设置长时间未让出的协程在计步点使用的现场记录器。
+---@param callback? fun(elapsed: integer)
+function API.observeSlowSteps(callback)
+    slowStep = callback
+end
+
+--- 标记诊断线程自行恢复协程的时间片起点。
+function API.beginSlice()
+    sliceStart = time.monotonic()
+    nextStack = sliceStart + 500
+end
+
 local slowStepCount = 0
 local background = setmetatable({}, { __mode = 'k' })
 local interrupt = rawget(debug, 'interrupt')
@@ -23,7 +43,10 @@ local function presume(co, ...)
         hooks.pause(caller)
         hooks.resume(co)
     end
+    local previousStart, previousStack = sliceStart, nextStack
+    sliceStart, nextStack = started, started + 500
     local suc, err = coroutine.resume(co, ...)
+    sliceStart, nextStack = previousStart, previousStack
     if hooks then
         hooks.pause(co)
         hooks.resume(caller)
@@ -49,9 +72,6 @@ local function presume(co, ...)
         coroutine.close(co)
     end
 end
-
----@class Await.API
-local API = {}
 
 --- 注册协程恢复与暂停时的计时钩子。
 ---@param hooks { resume: fun(co: thread), pause: fun(co: thread) }
@@ -118,7 +138,14 @@ end
 local function yieldStep(steps)
     if (not steps or steps > 0) and coroutine.isyieldable() then
         local budget = budgets[coroutine.running()]
-        if budget and (time.monotonic() < budget.deadline or next(budget.evaluations)) then return end
+        if slowStep or budget then
+            local now = time.monotonic()
+            if slowStep and now >= nextStack then
+                nextStack = now + 5000
+                slowStep(now - sliceStart)
+            end
+            if budget and (now < budget.deadline or next(budget.evaluations)) then return end
+        end
         API.sleep(0)
         if budget then budget.deadline = time.monotonic() + 2 end
     end

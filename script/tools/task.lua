@@ -25,6 +25,12 @@ local handleError
 local running = 0
 local idleSince = 0
 
+--- 返回尚未结束的任务数量，包括等待中的任务。
+---@return integer
+function API.runningCount()
+    return running
+end
+
 --- 返回最后一个执行中的任务结束时的单调时钟毫秒数，有任务尚未结束时返回空。
 ---@return integer?
 function API.idleSince()

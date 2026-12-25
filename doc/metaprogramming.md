@@ -80,7 +80,7 @@ local change = { muted = true }
 local volume = change.volume  -- number | nil
 ```
 
-原来 `Settings` 的 `volume` 仍然必填。只有 `Patch<Settings>` 允许缺少它。给 `Settings` 添加一个新字段后，补丁类型也有了这个可选字段，不用再维护第二份列表。字段的 `required` 和 `readonly` 方法分别生成必填字段和只读字段，`matchesKey` 检查键是否匹配。完整实现见[工具类型](../../meta/template/tools.lua)。
+原来 `Settings` 的 `volume` 仍然必填。只有 `Patch<Settings>` 允许缺少它。给 `Settings` 添加一个新字段后，补丁类型也有了这个可选字段，不用再维护第二份列表。字段的 `required` 和 `readonly` 方法分别生成必填字段和只读字段，`matchesKey` 检查键是否匹配。完整实现见[工具类型](../meta/template/tools.lua)。
 
 ## 读取字段与元组槽位
 
@@ -151,7 +151,7 @@ local first, nextPos = string.unpack('I2', data)
 -- first: integer, nextPos: integer
 ```
 
-[标准库声明](../../meta/template/string.lua#L166)里负责这件事的签名如下，省略了版本、文档和返回值使用要求的注解。
+[标准库声明](../meta/template/string.lua#L166)里负责这件事的签名如下，省略了版本、文档和返回值使用要求的注解。
 
 ```lua
 ---@generic F: string
@@ -164,7 +164,7 @@ function string.unpack(fmt, s, pos) end
 
 `Lua.UnpackResults<F>` 读取格式串，把每个结果的类型依次放进列表，再追加位置的整数类型。`lua.tuple` 将列表组成固定长度的元组。返回注解前的 `...` 按顺序展开元组，所以每个接收变量都能得到自己的类型。
 
-[`select` 的声明](../../meta/template/basic.lua)把变参作为元组传给元编程。[`Lua.Unpack`](../../meta/template/tools-lua.lua) 按表键取出一段值。负下标在 `select` 里从末尾倒数，在 `unpack` 里直接作为表键。
+[`select` 的声明](../meta/template/basic.lua)把变参作为元组传给元编程。[`Lua.Unpack`](../meta/template/tools-lua.lua) 按表键取出一段值。负下标在 `select` 里从末尾倒数，在 `unpack` 里直接作为表键。
 
 ```lua
 local a, b = select(-2, 1, nil, 'end')       -- nil, 'end'
@@ -173,7 +173,7 @@ local x, y = table.unpack({ 1, 2 }, 0, 1)    -- nil, 1
 
 如果格式串只能确定是 `string`，声明会返回元素为 `any` 的数组。数组的长度未知，只能在末尾展开。固定长度的元组还可以在展开后接其他返回值。
 
-[打包检查](../../meta/template/format.lua)也使用同一个格式解析函数。`c4` 可以接收不足四字节的字符串，整数项也可以接收能转成整数的字符串。`type-invalid-format` 标记有问题的实参，缺参时标记对应的格式项。格式串无法确定、超过 4096 字节或需要超过 256 个值时，按动态格式处理。
+[打包检查](../meta/template/format.lua)也使用同一个格式解析函数。`c4` 可以接收不足四字节的字符串，整数项也可以接收能转成整数的字符串。`type-invalid-format` 标记有问题的实参，缺参时标记对应的格式项。格式串无法确定、超过 4096 字节或需要超过 256 个值时，按动态格式处理。
 
 ## 检查格式化参数
 
@@ -217,7 +217,7 @@ if id ~= nil and score ~= nil then
 end
 ```
 
-读取可能中途停止。底层 I/O 出错时会返回 `nil`、错误消息和整数错误码。只检查 `score` 可能把错误码当成分数。整文件读取也可能失败。Lua 5.1 和 5.2 需要使用 `*n` 和 `*l`。[Lua.ReadResults](../../meta/template/tools-lua.lua#L464) 最多追踪 32 个格式，超出上限或数量未知时回退到变长返回值。
+读取可能中途停止。底层 I/O 出错时会返回 `nil`、错误消息和整数错误码。只检查 `score` 可能把错误码当成分数。整文件读取也可能失败。Lua 5.1 和 5.2 需要使用 `*n` 和 `*l`。[Lua.ReadResults](../meta/template/tools-lua.lua#L464) 最多追踪 32 个格式，超出上限或数量未知时回退到变长返回值。
 
 ## 从字面量计算结果
 
@@ -276,17 +276,17 @@ end
 
 ## 从内置声明查找示例
 
-[全局工具](../../meta/template/tools.lua)和[`Lua.` 前缀工具](../../meta/template/tools-lua.lua)都能直接用于项目注解。比如禁用 `debug` 后，仍能使用 `Lua.DebugInfoFor`，但不会引入 `debug.getinfo`。字段和返回值仍按项目的 Lua 版本计算。
+[全局工具](../meta/template/tools.lua)和[`Lua.` 前缀工具](../meta/template/tools-lua.lua)都能直接用于项目注解。比如禁用 `debug` 后，仍能使用 `Lua.DebugInfoFor`，但不会引入 `debug.getinfo`。字段和返回值仍按项目的 Lua 版本计算。
 
 | 目标 | 示例 |
 | --- | --- |
-| 遍历、筛选或修改字段 | [`Partial`、`Pick`、`Readonly`](../../meta/template/tools.lua) |
-| 从模块名计算返回类型，提供跳转和悬浮 | [`Lua.Module`、`Lua.ModName`](../../meta/template/tools-lua.lua) |
-| 按路径加载文件 | [`Lua.FilePath`、`Lua.FileReturns<T>`](../../meta/template/tools-lua.lua) 分别使用 `lua.findFiles`、`lua.completeFiles` 和 `lua.fileReturns` |
-| 缺失字段从另一类型读取 | [`Lua.WithFallback`](../../meta/template/tools-lua.lua) |
-| 从指定位置取出剩余参数 | [`Lua.Select`](../../meta/template/tools-lua.lua#L346) |
-| 按格式串构造返回值 | [`Lua.UnpackResults`](../../meta/template/tools-lua.lua#L317) |
-| 按模式串推断捕获和回调参数 | [`Lua.PatternCaptures`](../../meta/template/tools-lua.lua#L138) |
-| 按 `debug.getinfo` 的选项筛选字段 | [`Lua.DebugInfoFor`](../../meta/template/tools-lua.lua#L425) |
-| 按字节区间构造返回元组 | [`Lua.StringBytes`](../../meta/template/tools-lua.lua#L328), [`Lua.Utf8Results`](../../meta/template/tools-lua.lua#L505) |
-| 按进制转换整数字面量 | [`Lua.NumberFromText`](../../meta/template/tools-lua.lua#L368) |
+| 遍历、筛选或修改字段 | [`Partial`、`Pick`、`Readonly`](../meta/template/tools.lua) |
+| 从模块名计算返回类型，提供跳转和悬浮 | [`Lua.Module`、`Lua.ModName`](../meta/template/tools-lua.lua) |
+| 按路径加载文件 | [`Lua.FilePath`、`Lua.FileReturns<T>`](../meta/template/tools-lua.lua) 分别使用 `lua.findFiles`、`lua.completeFiles` 和 `lua.fileReturns` |
+| 缺失字段从另一类型读取 | [`Lua.WithFallback`](../meta/template/tools-lua.lua) |
+| 从指定位置取出剩余参数 | [`Lua.Select`](../meta/template/tools-lua.lua#L346) |
+| 按格式串构造返回值 | [`Lua.UnpackResults`](../meta/template/tools-lua.lua#L317) |
+| 按模式串推断捕获和回调参数 | [`Lua.PatternCaptures`](../meta/template/tools-lua.lua#L138) |
+| 按 `debug.getinfo` 的选项筛选字段 | [`Lua.DebugInfoFor`](../meta/template/tools-lua.lua#L425) |
+| 按字节区间构造返回元组 | [`Lua.StringBytes`](../meta/template/tools-lua.lua#L328), [`Lua.Utf8Results`](../meta/template/tools-lua.lua#L505) |
+| 按进制转换整数字面量 | [`Lua.NumberFromText`](../meta/template/tools-lua.lua#L368) |

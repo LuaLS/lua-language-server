@@ -42,8 +42,8 @@ for group, members in pairs(diagnostic.legacyGroups) do
 end
 
 M.metaRules = {
-    ['doc-missing-local-export'] = true,
-    ['doc-invalid-format-tag'] = true,
+    ['cats-missing-local-export'] = true,
+    ['cats-invalid-format-tag'] = true,
     ['type-invalid-format'] = true,
 }
 
@@ -151,27 +151,27 @@ M.register {
 }
 
 M.register {
-    'duplicate-doc-param',
+    'cats-duplicate-param',
     'unknown-diag-code',
     'metaprogram',
-    'undefined-doc-param',
-    'duplicate-doc-alias',
-    'unknown-cast-variable',
-    'undefined-doc-name',
-    'doc-type-argument-count',
-    'doc-type-argument-mismatch',
-    'undefined-doc-class',
-    'doc-field-no-class',
-    'circle-doc-class',
-    'duplicate-doc-field',
+    'cats-undefined-param',
+    'cats-duplicate-alias',
+    'cats-unknown-cast-variable',
+    'cats-undefined-name',
+    'cats-type-argument-count',
+    'cats-type-argument-mismatch',
+    'cats-undefined-class',
+    'cats-field-no-class',
+    'cats-circle-class',
+    'cats-duplicate-field',
 } {
     severity = 'Warning',
     status   = 'Any',
 }
 
 M.register {
-    'incomplete-signature-doc',
-    'missing-global-doc',
+    'cats-incomplete-signature',
+    'cats-missing-global',
 } {
     severity = 'Warning',
     status   = 'None',
@@ -282,16 +282,16 @@ M.register {
 }
 
 M.register {
-    'unknown-operator',
-    'invalid-operator',
-    'doc-invalid-format-tag', 'type-invalid-format',
+    'cats-unknown-operator',
+    'cats-invalid-operator',
+    'cats-invalid-format-tag', 'type-invalid-format',
 } {
     severity = 'Warning',
     status   = 'Any',
 }
 
 M.register {
-    'missing-local-export-doc',
+    'cats-missing-local-export',
 } {
     severity = 'Warning',
     status   = 'None',

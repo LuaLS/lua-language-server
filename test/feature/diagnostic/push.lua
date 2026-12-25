@@ -59,6 +59,18 @@ do
     local ast = require 'parser'.parse('return {' .. ('1,'):rep(16384) .. '}')
     scope.vm:publish(c, ast)
     lt.assertEquals(workspace:collectUris(), { c, a, b })
+    local server = ls.server
+    local restore <close> = ls.gc.node(function ()
+        ls.server = server
+        ls.file.removeByClient(a)
+        ls.file.removeByClient(b)
+    end)
+    first:setClientText('', 1)
+    second:setClientText('', 1)
+    ls.server = { activeUri = b } --[[@as LanguageServer]]
+    lt.assertEquals(workspace:collectUris(), { b, a, c })
+    ls.server.activeUri = a
+    lt.assertEquals(workspace:collectUris(), { a, b, c })
     assert(scope.vm:getGraph(c))
     lt.assertEquals(workspace:collectUris(), { a, b, c })
 end
@@ -163,7 +175,8 @@ end
 
 ---@alias Test.DiagnosticNotification { method: string, params: LSP.PublishDiagnosticsParams }
 
----@param callback fun(notifications: Test.DiagnosticNotification[])
+---@async
+---@param callback async fun(notifications: Test.DiagnosticNotification[])
 ---@return Test.DiagnosticNotification[]
 local function withMockServer(callback)
     ---@type Test.DiagnosticNotification[]
@@ -182,6 +195,52 @@ local function withMockServer(callback)
     callback(notifications)
     ls.server = oldServer
     return notifications
+end
+
+do
+    local scope <close> = ls.scope.create('diagnostic-order', test.rootUri / 'diagnostic-order')
+    local cleanup <close> = ls.gc.node(function ()
+        for _, uri in ipairs(scope.uris) do
+            ls.file.removeByClient(uri)
+            ls.file.removeByServer(uri)
+        end
+    end)
+    for _, name in ipairs { 'a', 'b', 'c', 'd' } do
+        local uri = scope.uri / (name .. '.lua')
+        scope.uris[#scope.uris+1] = uri
+        local file = ls.file.setServerText(uri, 'break')
+        if name ~= 'a' then file:setClientText('break', 1) end
+        assert(scope:awaitSnapshot(uri))
+    end
+    local a, b, c, d = table.unpack(scope.uris)
+    local workspace = New 'Feature.Diagnostic.Scope' (scope)
+    scope.diagnostic = workspace
+    require 'language-server'
+    local invoke = require 'test.lsp.harness'.invoke
+    withMockServer(function () ---@async
+        local server = assert(ls.server)
+        local published = {}
+        invoke('$/activeDocument', { textDocument = { uri = c } }, 'utf-8', server)
+        server.client.notify = function (_, method, params)
+            if method ~= 'textDocument/publishDiagnostics' then return end
+            published[#published+1] = params.uri
+            if #published == 1 then
+                ls.await.call(function () ---@async
+                    invoke('$/activeDocument', { textDocument = { uri = d } }, 'utf-8', server)
+                end)
+            end
+        end
+        assert(workspace:refreshNow():await())
+        lt.assertEquals(published, { c, d, b, a })
+        for _, uri in ipairs(scope.uris) do
+            local file = ls.file.setServerText(uri, 'return 1')
+            if uri ~= a then file:setClientText('return 1', 2) end
+            assert(scope:awaitSnapshot(uri))
+        end
+        published = {}
+        assert(workspace:refreshNow():await())
+        lt.assertEquals(published, { d, b, c, a })
+    end)
 end
 
 ---@async
@@ -483,7 +542,7 @@ TEST_FRAME("---@type Filter<'open'>\nlocal value\nreturn value", function (_, ur
         lt.assertEquals(diagnostics, ls.feature.diagnostic(uri))
         local invalid = 0
         for _, item in ipairs(diagnostics) do
-            if item.code == 'doc-type-argument-mismatch' then invalid = invalid + 1 end
+            if item.code == 'cats-type-argument-mismatch' then invalid = invalid + 1 end
         end
         lt.assertEquals(invalid, count)
     end
@@ -513,8 +572,8 @@ TEST_FRAME('---@type FutureRecord\nlocal t\nreturn t', function (_, uri, scope)
         lt.assertEquals(cached, actual)
         local count, invalid = 0, 0
         for _, item in ipairs(actual) do
-            if item.code == 'doc-undefined-name' then count = count + 1 end
-            if item.code == 'doc-type-argument-count' then invalid = invalid + 1 end
+            if item.code == 'cats-undefined-name' then count = count + 1 end
+            if item.code == 'cats-type-argument-count' then invalid = invalid + 1 end
         end
         lt.assertEquals(count, missing)
         lt.assertEquals(invalid, arity or 0)
@@ -542,4 +601,4 @@ TEST_FRAME('---@type FutureRecord\nlocal t\nreturn t', function (_, uri, scope)
     compare(1)
     vm:publish(unrelated, nil)
     vm:publish(builtin, nil)
-end, { ['Lua.diagnostics.neededFileStatus'] = { ['doc-undefined-name'] = 'Any' } })
+end, { ['Lua.diagnostics.neededFileStatus'] = { ['cats-undefined-name'] = 'Any' } })

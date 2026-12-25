@@ -69,7 +69,7 @@ return M
     local own = completions(source, assert(sourceText:find('M.x', 1, true)) + 1)
     assert(own.__getter and own.__setter)
     for _, diag in ipairs(ls.feature.diagnostic(factory)) do
-        assert(diag.code ~= 'doc-field-no-class')
+        assert(diag.code ~= 'cats-field-no-class')
     end
     local real <close> = assert(io.open('script/class.lua', 'rb'))
     factoryFile:setServerText(assert(real:read('a')))

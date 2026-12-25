@@ -1,5 +1,12 @@
 # 事实台账：注解诊断
 
+## LuaCats 诊断前缀和 V3 输入（2026-12-25）
+
+- 断言：`3.19.4` 的 `script/proto/diagnostic.lua` 中，`doc-field-no-class` 是唯一以 `doc-` 开头的诊断。它和另外 12 个 V3 名称都映射到对应的 `cats-` ID。用 `undefined-doc-name` 设为 `Error` 后，未抑制的位置报告 `cats-undefined-name`，等级为 `Error`。
+- 反例：`doc-undefined-name` 不能抑制这项诊断，并触发 `unknown-diag-code`。`doc-*` 不匹配内置的 `cats-` ID，仍能匹配 `doc-custom`。`doc-missing-*` 无法覆盖旧分组设置，`cats-missing-*` 可以。
+- 证据：`test/feature/diagnostic/compatibility.lua`、`test/config/compatibility.lua`、`test/tools/configuration.lua`。
+- 代码：`script/config/compatibility.lua`、`script/config/diagnostic.lua`、`script/feature/diagnostic/define.lua`。
+
 ## 注解类型名的数字分段（2026-12-24）
 
 - 断言：`table<Unit, Skill.100332>` 的第二个实参是完整类型名。减去另一个类型时，减号不属于名称。

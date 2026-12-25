@@ -177,13 +177,17 @@ end
 ---@param jobs Uri[]
 ---@param report fun(completed?: integer)
 ---@param sendModules fun(files: Feature.ModuleFiles?)
+---@param name string
 ---@return Feature.Diagnostic.Output?
-return function (bytes, jobs, report, sendModules)
+return function (bytes, jobs, report, sendModules, name)
     ---@type Feature.Diagnostic.Input
     local options = serialization.unpack(bytes)
     arg = { [0] = options.root .. '/main.lua', '--locale=' .. options.locale }
     require 'luals'
     ls.threadName = 'diagnostic'
+    ls.watch.attach(name)
+    local worker <close> = ls.watch.begin('worker', #jobs)
+    worker?:stage('prepare', options.uri)
     _G.log = New 'Log' {
         level = 'warn',
         print = function (_, level, _, message)
@@ -231,11 +235,13 @@ return function (bytes, jobs, report, sendModules)
                 collectgarbage('step', 128)
             end
         end
+        worker?:stage(completed and 'checked' or 'scanned', i)
         report(completed)
     end
     local co = coroutine.create(function () ---@async
         ls.await.diagnosticBudget(vm.evaluations)
         if options.moduleScan then
+            worker?:stage('module-scan')
             local files = diagnostic.modules.preview(scope, jobs, afterFile)
             if options.moduleScan == 'only' then
                 loads = files
@@ -244,7 +250,9 @@ return function (bytes, jobs, report, sendModules)
             if not options.invalid then sendModules(files) end
         end
         for i, uri in ipairs(jobs) do
+            worker?:stage('check', uri)
             results[uri] = loads and diagnostic.collect(uri, loads) or ls.feature.diagnostic(uri)
+            worker?:stage('cleanup', uri)
             afterFile(i, uri, i)
         end
     end)
@@ -254,6 +262,7 @@ return function (bytes, jobs, report, sendModules)
             return nil
         end
         sleeping = false
+        ls.await.beginSlice()
         local ok, err = coroutine.resume(co)
         report()
         if not ok then error(debug.traceback(co, err)) end
@@ -264,6 +273,7 @@ return function (bytes, jobs, report, sendModules)
         end
     until false
     if options.invalid then return nil end
+    worker?:finish(#jobs)
     local observed = {}
     for uri in pairs(vm.observedModules) do observed[uri] = true end
     return {

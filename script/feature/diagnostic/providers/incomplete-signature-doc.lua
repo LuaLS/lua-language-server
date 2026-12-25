@@ -52,7 +52,7 @@ local function incompleteSignatureDocProvider(param, callback)
                         if name ~= 'self' and name ~= '_' and not paramDocs[name] then
                             local parameterStart, parameterFinish = guide.getRange(ast, nameNode)
                             callback {
-                                code    = 'incomplete-signature-doc',
+                                code    = 'cats-incomplete-signature',
                                 level   = 0,
                                 start   = parameterStart,
                                 finish  = parameterFinish,
@@ -62,7 +62,7 @@ local function incompleteSignatureDocProvider(param, callback)
                     elseif ast.kind[parameter] == 'vararg-param' and not paramDocs['...'] then
                         local parameterStart, parameterFinish = guide.getRange(ast, parameter)
                         callback {
-                            code    = 'incomplete-signature-doc',
+                            code    = 'cats-incomplete-signature',
                             level   = 0,
                             start   = parameterStart,
                             finish  = parameterFinish,
@@ -84,7 +84,7 @@ local function incompleteSignatureDocProvider(param, callback)
                             if index > returnCount then
                                 local valueStart, valueFinish = guide.getRange(ast, value)
                                 callback {
-                                    code    = 'incomplete-signature-doc',
+                                    code    = 'cats-incomplete-signature',
                                     level   = 0,
                                     start   = valueStart,
                                     finish  = valueFinish,

@@ -68,3 +68,23 @@ count:setCount(3, 3)
 lt.assertEquals(values[#values].kind, 'report')
 lt.assertEquals(values[#values].message, '3/3')
 lt.assertEquals(values[#values].percentage, 100)
+
+local before = #sent
+local fast <close> = ls.task.create { params = { workDoneToken = 'fast' } }
+local quick = ls.progress.slow(fast, test.fileUri, 'fast')
+quick:remove()
+lt.assertEquals(#sent, before)
+local slow <close> = ls.task.create { params = { workDoneToken = 'slow' } }
+local delayed <close> = ls.progress.slow(slow, test.fileUri, 'slow')
+lt.assertEquals(#sent, before)
+do
+    local time = require 'bee.time'
+    local clock = time.monotonic
+    local restoreClock <close> = function () time.monotonic = clock end
+    time.monotonic = function () return clock() + 501 end
+    delayed:update()
+end
+lt.assertEquals(sent[before + 1], 'begin')
+ls.progress.cancel('slow')
+assert(slow.resolved and delayed:isRemoved())
+lt.assertEquals(sent[before + 2], 'end')

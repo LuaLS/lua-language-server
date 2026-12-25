@@ -127,7 +127,7 @@ local function undefinedDocNameProvider(param, callback)
     local function reportMismatch(argument, name, mismatch)
         local first, last = guide.getRange(ast, argument)
         callback {
-            code    = 'doc-type-argument-mismatch',
+            code    = 'cats-type-argument-mismatch',
             level   = 0,
             start   = first,
             finish  = last,
@@ -205,7 +205,7 @@ local function undefinedDocNameProvider(param, callback)
             local start, finish = guide.getRange(ast, node)
             if insideRanges(skipRanges, start, finish) or isGeneric(name, node) then goto continue end
             callback {
-                code    = 'undefined-doc-name',
+                code    = 'cats-undefined-name',
                 level   = 0,
                 start   = start,
                 finish  = finish,
@@ -225,7 +225,7 @@ local function undefinedDocNameProvider(param, callback)
                 goto continue
             end
             callback {
-                code    = 'doc-type-argument-count',
+                code    = 'cats-type-argument-count',
                 level   = 0,
                 start   = start,
                 finish  = finish,

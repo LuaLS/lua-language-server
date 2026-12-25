@@ -166,7 +166,7 @@ local function duplicateDocFieldProvider(param, callback)
                         if other and not reported[item.key] then
                             reported[item.key] = true
                             callback {
-                                code    = 'duplicate-doc-field',
+                                code    = 'cats-duplicate-field',
                                 level   = 0,
                                 start   = item.start,
                                 finish  = item.finish,

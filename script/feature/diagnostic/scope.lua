@@ -10,6 +10,7 @@ local batchSize = 128
 ---@field runningRevision? integer
 ---@field runningGeneration? integer
 ---@field deferredRefresh? boolean
+---@field orderChanged? boolean
 local M = Class 'Feature.Diagnostic.Scope'
 
 ---@type Scope
@@ -75,7 +76,32 @@ function M:schedule(event)
     end
 end
 
---- 合并扫描结果与编辑器文档。优先让超大文件分段建图，减少其他文件查询其导出时同步建图的机会。
+---@param uris Uri[]
+---@param first integer
+local function prioritizeOpen(uris, first)
+    local active = ls.server?.activeUri
+    local opened = {}
+    local write = first
+    for i = first, #uris do
+        local uri = uris[i]
+        if ls.file.get(uri)?:isOpenedByClient() then
+            if uri == active then
+                table.insert(opened, 1, uri)
+            else
+                opened[#opened+1] = uri
+            end
+        else
+            uris[write] = uri
+            write = write + 1
+        end
+    end
+    if #opened > 0 then
+        table.move(uris, first, write - 1, first + #opened)
+        table.move(opened, 1, #opened, first, uris)
+    end
+end
+
+--- 合并扫描结果与编辑器文档。优先检查活动和打开的文件，其余文件保留大文件分段建图的顺序。
 ---@return Uri[]
 function M:collectUris()
     local seen = ls.util.arrayToHash(self.scope.uris)
@@ -96,16 +122,15 @@ function M:collectUris()
             large[uri] = count
         end
     end
-    if not next(large) then
-        return ls.util.getTableKeys(seen, true)
-    end
-    return ls.util.getTableKeys(seen, function (a, b)
+    local uris = ls.util.getTableKeys(seen, not next(large) or function (a, b)
         local left, right = large[a] or 0, large[b] or 0
         if left == right then
             return a < b
         end
         return left > right
     end)
+    prioritizeOpen(uris, 1)
+    return uris
 end
 
 ---@param uris Uri[]
@@ -145,6 +170,8 @@ refreshWorkspace = function (self, resume)
         end)
         ---@async
         : executeSync(function (task)
+            local run <close> = ls.watch.begin('workspace', scope.uri)
+            run?:stage('wait-ready')
             ls.scope.waitReady(scope.uri)
             self.runningRevision = scope.configRevision
             local prog <close> = ls.progress.create(scope.uri, ('正在诊断工作区: %s'):format(scope.name), 0.1)
@@ -152,12 +179,14 @@ refreshWorkspace = function (self, resume)
                 task:cancel()
             end)
 
+            run?:stage('collect-files')
             local uris = self:collectUris()
             local total = #uris
             prog:setCount(0, total)
             local prepare = ls.await.step(64)
             for _, uri in ipairs(uris) do
                 prepare()
+                run?:stage('snapshot', uri)
                 if scope:getDocument(uri) and not scope:awaitSnapshot(uri) then
                     task:cancel()
                     return
@@ -165,7 +194,11 @@ refreshWorkspace = function (self, resume)
             end
             track(scope.vm, task)
             self.runningGeneration = scope.vm.generation
+            run?:stage('dispatch', total)
             local batch = require 'feature.diagnostic.batch'.start(scope, uris, task)
+            ls.watch.event('batch', '{} generation={} files={} group={}' % {
+                scope.name, scope.vm.generation, total, batch.worker?.id or '-',
+            })
             local checkpoint = ls.await.step(16)
             local status = { current = 0, total = total, state = 'running' }
             scope.diagnosticStatus = status
@@ -182,6 +215,7 @@ refreshWorkspace = function (self, resume)
             if batch.worker then
                 batch.worker.onProgress = function (completed)
                     workerDone = completed
+                    run?:stage('worker-progress', completed)
                     -- 全部报告仍要在主线程核对版本后才能显示完成。
                     progress(math.min(total - 1, localDone + workerDone))
                 end
@@ -194,7 +228,13 @@ refreshWorkspace = function (self, resume)
                                and scope.config:get(scope.uri, 'Lua.diagnostics.workspaceEvent') ~= 'OnChange'
             local rate = scope.config:get(scope.uri, 'Lua.diagnostics.workspaceRate')
             local pause = rate > 0 and math.max(0, 100 / rate - 1) or 0
-            for i, uri in ipairs(uris) do
+            for i = 1, total do
+                if self.orderChanged then
+                    self.orderChanged = nil
+                    prioritizeOpen(uris, i)
+                end
+                local uri = uris[i]
+                run?:stage('collect', uri)
                 local start = time.monotonic()
                 local document = scope:getDocument(uri)
                 if document then
@@ -231,6 +271,10 @@ refreshWorkspace = function (self, resume)
                     end
                 end
 
+                if i == total then
+                    run?:stage('merge', total)
+                    ls.watch.event('merge', scope.uri)
+                end
                 if i == total and not batch:finish(results) then
                     task.context.diagnosticInvalidated = true
                     task:cancel()
@@ -258,6 +302,7 @@ refreshWorkspace = function (self, resume)
             if self.deferredRefresh and not self.refreshTimer and self:needsRefresh(self:collectUris()) then
                 scheduleRefresh(self, 0, false)
             end
+            run?:finish(total)
             task:resolve(results)
         end)
 

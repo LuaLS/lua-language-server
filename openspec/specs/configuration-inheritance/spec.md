@@ -428,7 +428,7 @@ LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举�
 
 ### Requirement: 补全和行内提示读取目标文档的配置
 
-服务端 SHALL 按请求文档读取 `Lua.completion.showParams`、`Lua.completion.displayContext`、`Lua.hint.arrayIndex` 和 `Lua.hint.semicolon`。行内提示 SHALL 遵循总开关及请求范围。
+服务端 SHALL 按请求文档读取 `Lua.completion.showParams`、`Lua.completion.displayContext`、`Lua.hint.paramName`、`Lua.hint.arrayIndex` 和 `Lua.hint.semicolon`。行内提示 SHALL 遵循总开关及请求范围。
 
 #### Scenario: 隐藏补全标签中的形参
 - **WHEN** 用户关闭 `completion.showParams` 并补全局部函数、全局函数或方法
@@ -439,6 +439,12 @@ LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举�
 - **WHEN** `completion.displayContext` 为正数且候选有可用的 Lua 函数实现
 - **THEN** 补全文档 SHALL 保留原有说明，并追加至多指定行数的源码，到函数末尾停止
 - **AND** 值为 `0` 或来源是 meta 声明时 SHALL 省略源码
+
+#### Scenario: 调用处的参数名提示
+- **WHEN** 用户未配置 `hint.paramName` 或显式选择 `Literal`
+- **THEN** 服务端 SHALL 只为数字、字符串、布尔值、`nil` 和表字面量提示对应的参数名，包括负数字面量及括号包裹的字面量
+- **AND** 跳过变量、字段、下标、调用和运算表达式时 SHALL 保留后续实参对应的形参位置
+- **AND** 显式选择 `All` 时 SHALL 也提示非字面量实参，仍省略与形参同名的直接变量，`Disable` SHALL 关闭参数名提示
 
 #### Scenario: 提示隐式数组下标
 - **WHEN** `hint.arrayIndex` 为 `Auto`

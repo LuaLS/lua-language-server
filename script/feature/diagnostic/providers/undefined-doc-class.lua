@@ -34,7 +34,7 @@ local function undefinedDocClassProvider(param, callback)
                 if not docType.isDefined(vm, uri, types, name) then
                     local start, finish = guide.getRange(ast, target)
                     callback {
-                        code    = 'undefined-doc-class',
+                        code    = 'cats-undefined-class',
                         level   = 0,
                         start   = start,
                         finish  = finish,

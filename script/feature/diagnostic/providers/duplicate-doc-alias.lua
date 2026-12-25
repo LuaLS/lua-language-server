@@ -74,7 +74,7 @@ local function duplicateDocAliasProvider(param, callback)
             for _, pos in ipairs(group) do
                 checkpoint()
                 callback {
-                    code    = 'duplicate-doc-alias',
+                    code    = 'cats-duplicate-alias',
                     level   = 0,
                     start   = pos.start,
                     finish  = pos.finish,

@@ -15,7 +15,7 @@ local function unknownCastVariableProvider(param, callback)
             if target then
                 local start, finish = guide.getRange(ast, target)
                 callback {
-                    code    = 'unknown-cast-variable',
+                    code    = 'cats-unknown-cast-variable',
                     level   = 0,
                     start   = start,
                     finish  = finish,

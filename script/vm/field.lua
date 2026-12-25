@@ -426,10 +426,10 @@ end
 ---@param requireCertain? boolean
 ---@param sequence? boolean
 ---@param callOrigin? integer
----@param allowPartial? boolean 预览时允许保留其余可解析的写入
+---@param preview? 'table'|'aliases' 预览可跳过未解析的写入，补全别名只查以名字为接收者的写入
 ---@return VM.ReachableFieldWrite[]? writes
 ---@return boolean complete
-local function relevantFieldWrites(context, uri, ast, nodeId, base, readKey, currentFunctionOnly, requireCertain, sequence, callOrigin, allowPartial)
+local function relevantFieldWrites(context, uri, ast, nodeId, base, readKey, currentFunctionOnly, requireCertain, sequence, callOrigin, preview)
     local graph = assert(context.vm:getGraph(uri))
     local offset = guide.getRange(ast, nodeId)
     local readScope = graph.fieldReadScopes[nodeId] or graph.localOwners[nodeId] or ast.root
@@ -453,6 +453,9 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, readKey, cur
         end
         local environmentWrite = ast.kind[write.target] == 'read'
         local receiver = write.receiver or environmentWrite and graph.environments[write.target] or ast.first[write.target]
+        if preview == 'aliases' and (environmentWrite or ast.kind[receiver] ~= 'read') then
+            return true
+        end
         if type(readKey) == 'string' and not write.effect and not environmentWrite then
             local fixed = ls.vm.getFixedFieldKey(ast, receiver)
             if fixed ~= readKey and (fixed ~= nil or appendFlow.isAppendIndex(ast, receiver)) then
@@ -573,7 +576,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, readKey, cur
     if reachable then
         for _, entry in ipairs(reachable) do
             if not add(entry.write, entry.conditional, entry.rank, entry.coveredBy, entry.rebindings) then
-                if not allowPartial then return nil, false end
+                if not preview then return nil, false end
                 complete = false
             end
         end
@@ -605,7 +608,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, readKey, cur
             then
                 local conditional = write.conditional or inLoop or graph.fieldScopeHasJumps[write.scope]
                 if not add(write, conditional) then
-                    if not allowPartial then return nil, false end
+                    if not preview then return nil, false end
                     complete = false
                 end
             end
@@ -1559,7 +1562,7 @@ local function previewReturnedFields(context, origin, returns, base, fields)
     ---@type table<any, { values: VM.Union, count: integer }>?
     local merged = #returns > 1 and {} or nil
     for _, point in ipairs(returns) do
-        local writes, resolved = relevantFieldWrites(context, origin, source, point, base, nil, true, nil, nil, nil, true)
+        local writes, resolved = relevantFieldWrites(context, origin, source, point, base, nil, true, nil, nil, nil, 'table')
         local groups, fixed = groupFixedWrites(writes or {})
         complete = complete and resolved and fixed
         for key, group in pairs(groups) do
@@ -1584,6 +1587,22 @@ local function previewReturnedFields(context, origin, returns, base, fields)
     return complete
 end
 
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param base table
+---@param preview 'table'|'aliases'
+---@param partial? boolean
+---@return table<any, VM.ReachableFieldWrite[]>
+---@return boolean complete
+local function previewFixedWrites(context, uri, ast, node, base, preview, partial)
+    local writes, complete = relevantFieldWrites(context, uri, ast, node, base, nil, nil, nil, partial, nil, preview)
+    local groups, fixed = groupFixedWrites(writes or {})
+    return groups, complete and fixed
+end
+
 --- 收集普通表在读点可预览的字段，不将部分结果作为求值或类型检查的依据。
 ---@async
 ---@param context VM.Evaluation
@@ -1595,9 +1614,7 @@ end
 ---@return table<any, true>? optional
 function ls.vm.tablePreviewFields(context, uri, node, base, partial)
     local ast = assert(context.vm.files[uri])
-    local writes, complete = relevantFieldWrites(context, uri, ast, node, base, nil, nil, nil, partial, nil, true)
-    if not writes then return nil end
-    local groups, fixed = groupFixedWrites(writes)
+    local groups, complete = previewFixedWrites(context, uri, ast, node, base, 'table', partial)
     local fields, optional = {}, nil
     for key, value in pairs(base) do
         if not dynamicRawKey(key) and not ls.vm.asUnion(key) then
@@ -1630,7 +1647,7 @@ function ls.vm.tablePreviewFields(context, uri, node, base, partial)
             end
         end
     end
-    if (partial or not complete or not fixed) and next(fields) == nil then return nil end
+    if (partial or not complete) and next(fields) == nil then return nil end
     return fields, optional
 end
 
@@ -4323,6 +4340,22 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys, pr
     local rawTable = complete and type(value) == 'table' and getmetatable(value) == nil and value or nil
     local isNestedTable = rawTable and not isDeclaration and ast.kind[receiverId] ~= 'read'
     local literal = rawTable and vm.tableSources[rawTable]
+    if literal and ast.kind[receiverId] == 'read' and graph?.definitions[receiverId] and graph?.fieldWrites[1] then
+        local groups = previewFixedWrites(context, uri, ast, receiverId, rawTable, 'aliases')
+        for name, group in pairs(groups) do
+            if type(name) ~= 'string' or names[name] then goto continue end
+            local sources = {}
+            local field, ready = evaluateRawField(context, uri, ast, receiverId, rawTable, name, false, {
+                writes = group, definitions = sources,
+            })
+            if not ready then
+                names[name] = true
+            elseif field ~= nil then
+                addRecord { name = name, value = field, sources = sources }
+            end
+            ::continue::
+        end
+    end
     local offset = guide.getRange(ast, receiverId)
     local scope = graph?.fieldReadScopes[receiverId] or ast.root
     ---@type table<string, VM.RecordField|false>?

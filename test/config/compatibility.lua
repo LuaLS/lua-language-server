@@ -206,7 +206,7 @@ do
         check(code, level.Warning, 'Any')
     end
     check('unused-local', level.Hint, 'Opened')
-    for _, code in ipairs { 'doc-missing-local-export', 'doc-missing-global', 'doc-incomplete-signature' } do
+    for _, code in ipairs { 'cats-missing-local-export', 'cats-missing-global', 'cats-incomplete-signature' } do
         check(code, level.Warning, 'None')
     end
     config:setClient(severity, { ['unused-local'] = 'Information' })
@@ -255,13 +255,16 @@ do
     local oldStatus = 'Lua.diagnostics.groupFileStatus'
     config:set(project, oldSeverity, { unused = 'Error', ['type-check'] = 'Information' })
     config:set(project, oldStatus, { unused = 'None', ['type-check'] = 'Any', luadoc = 'Any' })
-    check('doc-missing-local-export', level.Warning, 'Any')
-    check('doc-missing-global', level.Warning, 'Any')
-    check('doc-incomplete-signature', level.Warning, 'Any')
+    check('cats-missing-local-export', level.Warning, 'Any')
+    check('cats-missing-global', level.Warning, 'Any')
+    check('cats-incomplete-signature', level.Warning, 'Any')
     config:set(project, status, { ['doc-missing-*'] = 'None!', ['doc-incomplete-signature'] = 'None!' })
-    check('doc-missing-local-export', level.Warning, 'None')
-    check('doc-missing-global', level.Warning, 'None')
-    check('doc-incomplete-signature', level.Warning, 'None')
+    check('cats-missing-local-export', level.Warning, 'Any')
+    check('cats-incomplete-signature', level.Warning, 'Any')
+    config:set(project, status, { ['cats-missing-*'] = 'None!', ['cats-incomplete-signature'] = 'None!' })
+    check('cats-missing-local-export', level.Warning, 'None')
+    check('cats-missing-global', level.Warning, 'None')
+    check('cats-incomplete-signature', level.Warning, 'None')
     check('type-assign-mismatch', level.Information, 'Any')
     check('assign-type-mismatch', level.Information, 'Any')
     config:set(vendor, severity, { ['type-*'] = 'Hint' })

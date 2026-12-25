@@ -383,7 +383,7 @@ local template = {
     ['Lua.hint.enable']                     = Type.Boolean >> true,
     ['Lua.hint.paramType']                  = Type.Boolean >> true,
     ['Lua.hint.setType']                    = Type.Boolean >> false,
-    ['Lua.hint.paramName']                  = Type.String  >> 'All' << {
+    ['Lua.hint.paramName']                  = Type.String  >> 'Literal' << {
                                                 'All',
                                                 'Literal',
                                                 'Disable',

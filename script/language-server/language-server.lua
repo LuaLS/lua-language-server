@@ -8,6 +8,7 @@ local client    = require 'language-server.language-client'
 ---@field completionOptions? LSP.CompletionOptions
 ---@field pendingCompletionOptions? LSP.CompletionOptions
 ---@field updatingCompletion? boolean
+---@field activeUri? Uri
 ---@field pendingDiagnostics table<Uri, true>
 ---@field diagnosticRefreshTimer? Timer
 ---@field refreshingDiagnostics? boolean
@@ -123,6 +124,16 @@ local function normalizeUris(method, params)
     end
 end
 
+local slowRequests = {
+    ['textDocument/hover']          = '正在获取悬浮信息',
+    ['textDocument/completion']     = '正在获取补全',
+    ['textDocument/signatureHelp']  = '正在获取签名',
+    ['textDocument/definition']     = '正在查找定义',
+    ['textDocument/declaration']    = '正在查找声明',
+    ['textDocument/typeDefinition'] = '正在查找类型定义',
+    ['textDocument/implementation'] = '正在查找实现',
+}
+
 --- 将编辑器或本地会话请求送入同一能力处理器。
 ---@param task Task
 function M:resolveTask(task)
@@ -167,11 +178,16 @@ function M:resolveTask(task)
             task:reject { code = ls.spec.ErrorCodes.InvalidParams, message = 'Invalid parameters.' }
             return
         end
+        local request <close> = ls.watch.begin(method, params?.textDocument?.uri)
+        local title = slowRequests[method]
+        local progress <close> = title and ls.progress.slow(task, params.textDocument.uri, title)
         if params?.textDocument?.uri and method:match('^textDocument/') and not method:match('^textDocument/did')
         and not ls.file.get(params.textDocument.uri) then
             ls.scope.waitReady(params.textDocument.uri)
         end
         callback(self, params, task)
+        request?:finish(task.err and 'rejected' or 'ok')
+        if self == ls.server and method == 'shutdown' then ls.watch.stop() end
 
         task:resolve(nil)
     end)
@@ -180,6 +196,15 @@ end
 ---@param params LSP.InitializeParams
 function M:initializing(params)
     assert(self.status == 'starting', 'Invalid server state when initializing: ' .. self.status)
+    if self == ls.server and log.path and not ls.args.TEST and not ls.args.LOGFILE
+    and log.logLevel[log.level] <= log.logLevel.info then
+        local path = log.path .. '.watch'
+        if ls.watch.start(self, path) then
+            log.info('Watchdog log: ', path)
+        else
+            log.warn('Cannot start watchdog: ', path)
+        end
+    end
     self.client:initialize(params)
     local document = self.client.capabilities.textDocument
     self.pullDiagnostics = type(document?.diagnostic) == 'table'

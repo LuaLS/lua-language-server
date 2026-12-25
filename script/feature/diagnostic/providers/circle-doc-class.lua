@@ -56,7 +56,7 @@ local function circleDocClassProvider(param, callback)
         if walk(name) then
             local start, finish = guide.getRange(ast, node)
             callback {
-                code    = 'circle-doc-class',
+                code    = 'cats-circle-class',
                 level   = 0,
                 start   = start,
                 finish  = finish,

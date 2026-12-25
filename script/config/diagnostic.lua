@@ -17,8 +17,7 @@ M.legacyGroups = {
         'slow-metaprogram', 'duplicate-doc-param', 'unknown-diag-code', 'metaprogram',
         'undefined-doc-param', 'duplicate-doc-alias', 'unknown-cast-variable', 'undefined-doc-name',
         'undefined-doc-class', 'doc-field-no-class', 'circle-doc-class', 'duplicate-doc-field',
-        'incomplete-signature-doc', 'missing-global-doc', 'unknown-operator', 'invalid-operator',
-        'missing-local-export-doc', 'invalid-format-tag',
+        'incomplete-signature-doc', 'missing-global-doc', 'unknown-operator', 'missing-local-export-doc',
     },
     unbalanced = {
         'unbalanced-assignments', 'redundant-value', 'redundant-parameter', 'missing-parameter',

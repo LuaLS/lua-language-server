@@ -305,6 +305,11 @@ async function session(encoding, mode, scenario) {
             notify('exit')
         }
         assert.equal((await closed)[0], 0)
+        const watcher = readdirSync(temp).find(f => f.endsWith('.log.watch'))
+        assert.ok(watcher, mode)
+        const history = readFileSync(join(temp, watcher), 'utf8')
+        assert.match(history, /begin textDocument\/hover/)
+        assert.match(history, /watchdog stopped/)
         for (const name of readdirSync(temp).filter(f => f.endsWith('.log'))) {
             const errors = readFileSync(join(temp, name), 'utf8').split('\n').filter(line => line.includes('[error]'))
             assert.deepEqual(errors.slice(0, 3), [], mode + ' ' + name + ' ' + errors[0])
@@ -527,6 +532,7 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     assert.equal(continuation('-- comment'), undefined)
     assert.equal(await run('getConfig', { key: 'Lua.codeLens.enable' }), true)
     assert.equal(await run('getConfig', { key: 'Lua.hint.enable' }), true)
+    assert.equal(await run('getConfig', { key: 'Lua.hint.paramName' }), 'Literal')
     assert.equal(await run('getConfig', { key: 'Lua.runtime.unicodeName' }), false)
     assert.equal(await run('getConfig', { key: 'Lua.window.progressBar' }), false)
     notify('workspace/didChangeConfiguration', { settings: { Lua: {
@@ -560,8 +566,9 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     assert.equal(help.activeParameter, 1)
     assert.match(help.signatures[0].label, /show\(value: integer, \.\.\./)
     const hints = await doc('inlayHint', { range: all })
-    const parameter = hints.find(h => h.kind === 2 && h.position.line === 9)
-    assert.equal(parameter.label[0].value, 'value:')
+    assert.ok(!hints.some(h => h.kind === 2 && h.position.line === 9))
+    const parameter = hints.find(h => h.kind === 2 && h.position.line === 11)
+    assert.equal(parameter.label[0].value, 'arg:')
     assert.equal(parameter.label[0].location.uri, uri)
     assert.deepEqual(await request('inlayHint/resolve', parameter), parameter)
     assert.ok(hints.some(h => h.kind === 1 && h.label === ': integer'))
@@ -570,7 +577,8 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     assert.equal(awaiting.paddingRight, true)
     assert.equal(awaiting.kind, undefined)
     const legacy = await request('$/requestHint', { textDocument, range: all })
-    assert.ok(legacy.some(h => h.text === 'value:'))
+    assert.ok(!legacy.some(h => h.text === 'value:'))
+    assert.ok(legacy.some(h => h.text === 'arg:'))
     assert.deepEqual(legacy.find(h => h.kind === 0), { text: 'await ', kind: 0, pos: awaiting.position })
     assert.equal((await request('$/psi/view', { uri })).data.name, 'chunk')
     assert.equal((await request('$/psi/select', { uri, position: pos(1, 0) })).data, 16)
@@ -707,6 +715,219 @@ for (const encoding of ['utf-8', 'utf-16']) {
         notify('workspace/didChangeConfiguration', { settings: { Lua: { semantic: { annotation: false } } } })
         await request('workspace/symbol', { query: 'test' })
         assert.deepEqual(await tokens(range), [])
+
+        const sample = [
+            'local f = function(arg) return arg end',
+            'f(1)',
+            'print(f)',
+            'local t = { field = f }',
+            'function t:run() return self.field end',
+            'local method = t.run',
+            'method(t)',
+            'CustomGlobal = f',
+            'print(CustomGlobal, _ENV)',
+            'local constant <const> = 42',
+            'local resource <close> = nil',
+            'print(constant, resource)',
+            '---@class Point',
+            'local Point = {}',
+            '---@type fun(): boolean',
+            'local callback',
+            'print(callback)',
+            'local changing = f',
+            'changing = 1',
+            'print(changing)',
+            '---@alias Box<T> { item: T }',
+            '---@alias Mode "open" | "closed"',
+            '---@diagnostic disable-next-line: unused-local',
+            'local unused',
+            '---@operator add(number): Point',
+            '---@module "example"',
+            'local loaded',
+            'if true and not false then print("中😀\\n") else print(3.2) end',
+            'for i = 1, 2 do print(i + 1) end',
+            'for k in pairs(t) do print(k) end',
+            '::again:: goto again',
+            '--[[@@@function loadSkill()',
+            'local offset = 1',
+            'return offset',
+            ']]',
+            '--[[local hidden = 3]]',
+            'local after = 1',
+            '---@type function',
+            'local bare',
+            '---@alias Callback fun(): integer',
+            '---@type Callback | false',
+            'local aliased',
+            'local fromFile = SharedGlobal',
+            'local bad = "中文😀\\q"',
+            'local incomplete < > = 1',
+            '---@class Container<T>: Point',
+            '---@field values T',
+            'local Container = {}',
+            '---@type async fun(v: self): number # text',
+            'local asyncCallback',
+            'global function runIt() end',
+            'local obj = { run = f }',
+            'local ref = obj?.run',
+            'obj?:run()',
+            'obj.value += 1',
+            'repeat obj.value = 1 until true',
+            '-- 中文😀',
+            '--[[@@@alias Label string',
+            '@hover',
+            'local found = lua.findModules(lua.text)',
+            'return found',
+            '@completion',
+            'local choices = lua.completeModules(lua.prefix)',
+            'return choices',
+            ']]',
+            '--[[@@@function named(x: integer): integer',
+            'return x',
+            ']]',
+            'local foo = [[--[[@@@function hidden()',
+            'return 2',
+            ']]',
+            'local shadow = print',
+            'local print = 1',
+            'local x = print',
+            'local _ENV = { test = 1 }',
+            'local y = test',
+            '---@cast y +string',
+            'local multi = 3 - -- comment',
+            '    1',
+            'local function functionName() end',
+            'function functionOther() end',
+        ]
+        lines.splice(0, lines.length, ...sample)
+        change(lines.join('\n'), 3)
+        const configure = async semantic => {
+            notify('workspace/didChangeConfiguration', { settings: { Lua: { semantic } } })
+            await request('workspace/symbol', { query: 'Point' })
+        }
+        await configure({ keyword: true, annotation: true })
+        const colored = await tokens()
+        const expect = (line, word, type, modifier) => {
+            const item = colored.find(t => t[0] === line && t[1] === word && t[2] === type)
+            assert.ok(item, JSON.stringify({ line, word, type, actual: colored.filter(t => t[0] === line) }))
+            if (modifier) {
+                const bit = legend.tokenModifiers.indexOf(modifier)
+                assert.ok(bit >= 0 && (item[3] & (1 << bit)), word + ' missing ' + modifier)
+            }
+        }
+        expect(0, 'f', 'function', 'declaration')
+        expect(0, 'arg', 'parameter', 'declaration')
+        expect(1, 'f', 'function')
+        expect(2, 'f', 'function')
+        expect(2, 'print', 'function', 'defaultLibrary')
+        expect(4, 'self', 'variable', 'definition')
+        expect(4, 'run', 'method', 'declaration')
+        expect(5, 'run', 'method')
+        expect(5, 'method', 'function', 'declaration')
+        expect(7, 'CustomGlobal', 'function', 'global')
+        expect(8, 'CustomGlobal', 'function', 'global')
+        expect(8, '_ENV', 'variable', 'readonly')
+        expect(9, 'constant', 'variable', 'readonly')
+        expect(11, 'constant', 'variable', 'readonly')
+        expect(11, 'resource', 'variable', 'abstract')
+        expect(13, 'Point', 'class')
+        expect(16, 'callback', 'function')
+        expect(17, 'changing', 'function')
+        expect(18, 'changing', 'variable', 'modification')
+        expect(19, 'changing', 'variable')
+        expect(20, 'T', 'typeParameter', 'declaration')
+        expect(20, 'T', 'type', 'modification')
+        expect(21, '"open"', 'string', 'static')
+        expect(22, 'disable-next-line', 'keyword')
+        expect(22, 'unused-local', 'event', 'static')
+        expect(24, 'add', 'operator')
+        expect(25, '"example"', 'string', 'defaultLibrary')
+        expect(0, 'local', 'keyword', 'declaration')
+        expect(0, 'function', 'keyword')
+        expect(9, 'const', 'typeParameter')
+        expect(10, 'nil', 'keyword', 'readonly')
+        expect(27, 'and', 'operator')
+        expect(27, 'not', 'operator')
+        expect(27, 'false', 'keyword', 'readonly')
+        expect(27, '\\n', 'string', 'modification')
+        expect(27, '3.2', 'number')
+        for (const word of ['if', 'then', 'else', 'end']) expect(27, word, 'keyword')
+        expect(28, 'for', 'keyword')
+        expect(28, '1', 'number', 'static')
+        expect(28, '+', 'operator')
+        expect(29, 'in', 'keyword')
+        expect(30, 'again', 'struct', 'declaration')
+        expect(31, 'loadSkill', 'function', 'declaration')
+        expect(32, 'offset', 'variable', 'declaration')
+        expect(33, 'offset', 'variable')
+        expect(33, 'return', 'keyword')
+        assert.ok(!colored.some(t => t[0] === 35 && t[1] === 'hidden'))
+        expect(36, 'after', 'variable', 'declaration')
+        expect(38, 'bare', 'function')
+        expect(41, 'aliased', 'function')
+        expect(42, 'SharedGlobal', 'function', 'global')
+        expect(42, 'fromFile', 'function')
+        expect(43, '\\q', 'string', 'deprecated')
+        expect(44, 'incomplete', 'variable')
+        expect(45, 'Point', 'class')
+        expect(46, 'T', 'type', 'modification')
+        expect(48, 'async', 'keyword', 'async')
+        expect(48, 'self', 'type', 'readonly')
+        expect(48, 'text', 'comment')
+        expect(50, 'global', 'keyword', 'declaration')
+        expect(50, 'runIt', 'function', 'global')
+        expect(52, 'run', 'method')
+        expect(53, 'run', 'method')
+        expect(54, 'value', 'property', 'modification')
+        expect(55, 'until', 'keyword')
+        expect(56, '-- 中文😀', 'comment')
+        expect(59, 'found', 'variable', 'declaration')
+        expect(60, 'found', 'variable')
+        expect(62, 'choices', 'variable', 'declaration')
+        expect(63, 'choices', 'variable')
+        expect(65, 'x', 'parameter', 'declaration')
+        expect(66, 'x', 'parameter')
+        expect(69, 'return 2', 'string')
+        expect(71, 'print', 'function', 'defaultLibrary')
+        expect(73, 'print', 'variable')
+        expect(75, 'test', 'variable')
+        expect(76, 'y', 'variable')
+        expect(77, '-', 'operator')
+        expect(79, 'functionName', 'function', 'declaration')
+        expect(80, 'functionOther', 'function', 'declaration')
+        assert.equal(colored.filter(t => t[0] === 79 && t[1] === 'function').length, 1)
+        for (const i of [73, 75]) {
+            const libraryOrGlobal = (1 << legend.tokenModifiers.indexOf('defaultLibrary')) | (1 << legend.tokenModifiers.indexOf('global'))
+            assert.ok(colored.every(t => t[0] !== i || !(t[3] & libraryOrGlobal)))
+        }
+        for (const [a, b] of [[4, 11], [20, 24], [27, 30], [32, 34], [59, 64], [66, 67], [69, 71]]) {
+            assert.deepEqual(await tokens({start: pos(a, 0), end: pos(b, 0)}), colored.filter(t => a <= t[0] && t[0] < b))
+        }
+        await configure({ variable: false, keyword: false, annotation: true })
+        const annotations = await tokens()
+        assert.ok(annotations.some(t => t[1] === 'unused-local'))
+        assert.ok(!annotations.some(t => t[1] === 'offset' || t[1] === 'f' || t[1] === 'else'))
+        await configure({ variable: true, annotation: true, keyword: false })
+        const example = textDocument.uri.replace(/disk\.lua$/, 'example.lua')
+        notify('textDocument/didOpen', { textDocument: { uri: example, languageId: 'lua', version: 1, text: 'SharedGlobal = 1' } })
+        await request('textDocument/documentSymbol', { textDocument: { uri: example } })
+        const refreshed = await tokens({ start: pos(42, 0), end: pos(43, 0) })
+        assert.equal(refreshed.find(t => t[1] === 'fromFile')?.[2], 'variable')
+        notify('textDocument/didClose', { textDocument: { uri: example } })
+        const large = 'do local cb = function() end cb() end\n'.repeat(500)
+        change(large, 4)
+        await request('textDocument/foldingRange', { textDocument })
+        const canceled = request('textDocument/semanticTokens/full', { textDocument })
+        notify('$/cancelRequest', { id: canceled.id })
+        await assert.rejects(canceled, { code: -32800 })
+        const pending = request('textDocument/semanticTokens/full', { textDocument })
+        change('local replaced = 1', 5)
+        const stale = await pending
+        assert.ok(!stale || !stale.data.length)
+        lines.splice(0, lines.length, 'local replaced = 1')
+        assert.deepEqual(await tokens(), [[0, 'replaced', 'variable', 1]])
+        await configure({ enable: false })
+        assert.deepEqual(await tokens(), [])
     })
 }
 

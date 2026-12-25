@@ -467,7 +467,7 @@ legacy(<??>)
 end)
 
 ---@async
-local function checkHints(source, expected, arrayMode, semicolonMode)
+local function checkHints(source, expected, arrayMode, semicolonMode, paramMode)
     TEST_FRAME(source, function (marks, uri, scope)
         local doc = assert(scope:getDocument(uri))
         local task <close> = ls.task.create()
@@ -481,10 +481,31 @@ local function checkHints(source, expected, arrayMode, semicolonMode)
         end
     end, {
         ['Lua.hint.enable'] = true,
+        ['Lua.hint.paramName'] = paramMode,
         ['Lua.hint.arrayIndex'] = arrayMode,
         ['Lua.hint.semicolon'] = semicolonMode,
     })
 end
+
+checkHints([[
+local function send(id, count, label, enabled, extra, options) end
+<?send(<!!>42, <!!>-1.5, <!!>('ok'), <!!>false, <!!>nil, <!!>{})?>
+]], { 'id:', 'count:', 'label:', 'enabled:', 'extra:', 'options:' })
+
+local mixedArguments = [[
+local function send(a, b, c, d, e, f, g, h) end
+<?send(value, obj.field, <!!>true, obj[key], get(), value + 1, (value), <!!>1.5)?>
+]]
+checkHints(mixedArguments, { 'c:', 'h:' })
+checkHints(mixedArguments, { 'c:', 'h:' }, nil, nil, 'Literal')
+checkHints([[
+local function send(a, b, c, d, e) end
+<?send(<!!>value, <!!>obj.field, <!!>get(), <!!>1, e)?>
+]], { 'a:', 'b:', 'c:', 'd:' }, nil, nil, 'All')
+checkHints([[
+local function send(a, b) end
+<?send(1, obj.field)?>
+]], {}, nil, nil, 'Disable')
 
 checkHints('return {1,2,3}', {})
 checkHints('return {<!!>1,<!!>2,<!!>3,<!!>4}', { '[1]', '[2]', '[3]', '[4]' })

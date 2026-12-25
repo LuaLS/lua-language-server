@@ -40,7 +40,7 @@ local function undefinedDocParamProvider(param, callback)
             if ast.kind[child] == 'cat-async-param' and not paramSet[ast.data[child]] then
                 local start, finish = guide.getRange(ast, child)
                 callback {
-                    code = 'undefined-doc-param',
+                    code = 'cats-undefined-param',
                     level = 0,
                     start = start,
                     finish = finish,
@@ -108,7 +108,7 @@ local function undefinedDocParamProvider(param, callback)
                             if not paramSet[name] then
                                 local start, finish = guide.getRange(ast, keyNode)
                                 callback {
-                                    code    = 'undefined-doc-param',
+                                    code    = 'cats-undefined-param',
                                     level   = 0,
                                     start   = start,
                                     finish  = finish,

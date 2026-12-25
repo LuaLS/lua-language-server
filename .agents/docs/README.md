@@ -69,8 +69,8 @@
 
 ## 用户文档与仓库说明
 
-- [V4 使用与迁移手册](../../doc/v4/README.md)与[英文版](../../doc/v4/README.en.md)供使用者和编辑器集成方查阅。分章说明[配置与虚拟工作区](../../doc/v4/configuration.md)、[类型系统](../../doc/v4/type-system.md)和[元编程](../../doc/v4/metaprogramming.md)。
-- 4.0.0 新闻 Issue 草稿单独维护[中文](../../doc/v4/announcement.md)和[英文](../../doc/v4/announcement.en.md)。发布前按[发布清单](v4-release.md)核对。
+- [V4 使用与迁移手册](../../doc/README.md)与[英文版](../../doc/README.en.md)供使用者和编辑器集成方查阅。分章说明[配置与虚拟工作区](../../doc/configuration.md)、[类型系统](../../doc/type-system.md)和[元编程](../../doc/metaprogramming.md)。
+- [发布清单](v4-release.md)记录发布前的文档核对步骤。
 
 - [README](../../README.md)：上游项目介绍和通用功能概览。
 - [变更日志](../../changelog.md)保留历史版本记录。

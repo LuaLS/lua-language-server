@@ -7,11 +7,11 @@
 ## 咒语
 
 ```text
-请帮我配置当前项目的 LuaLS V4，参考 https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md ，配好后试一下补全和跳转。有问题请问我。
+请帮我配置当前项目的 LuaLS V4，参考 https://github.com/LuaLS/lua-language-server/blob/main/doc/README.md ，配好后试一下补全和跳转。有问题请问我。
 ```
 
 ```text
-请帮我把当前项目从 LuaLS V3 迁到 V4，参考 https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md ，先备份配置，改完对比一下诊断。有问题请问我。
+请帮我把当前项目从 LuaLS V3 迁到 V4，参考 https://github.com/LuaLS/lua-language-server/blob/main/doc/README.md ，先备份配置，改完对比一下诊断。有问题请问我。
 ```
 
 ## 迁移步骤
@@ -141,7 +141,7 @@ V3 的 `@module` 变量注解在预览版中可能缺失模块类型和跳转。
 | `ffi.VLA*` | `Lua.FfiVLA` |
 | `ffi.VLS*` | `Lua.FfiVLS` |
 
-基础类型由引擎直接提供，`string`、`table`、`integer` 等沿用原名。字符串仍可使用 `Lua.StringLib` 提供的方法。`Partial`、`Required`、`Readonly`、`Pick`、`Omit` 单独加载。检查项目是否已声明同名类型。完整定义见[标准库模板](../../meta/template)、[全局工具](../../meta/template/tools.lua)和[`Lua.` 前缀工具](../../meta/template/tools-lua.lua)。
+基础类型由引擎直接提供，`string`、`table`、`integer` 等沿用原名。字符串仍可使用 `Lua.StringLib` 提供的方法。`Partial`、`Required`、`Readonly`、`Pick`、`Omit` 单独加载。检查项目是否已声明同名类型。完整定义见[标准库模板](../meta/template)、[全局工具](../meta/template/tools.lua)和[`Lua.` 前缀工具](../meta/template/tools-lua.lua)。
 
 ## 诊断
 
@@ -149,9 +149,17 @@ V3 的 `@module` 变量注解在预览版中可能缺失模块类型和跳转。
 
 `redundant-return` 已移除。删除对应的配置或抑制项，避免触发 `unknown-diag-code`。检查多余返回**值**的 `redundant-return-value` 仍保留，现名为 `type-redundant-return-value`。
 
+### 排查工作区诊断卡住
+
+在 LuaLS 输出里找到 `Log path`，重启前保留该主日志和同目录下的 `<主日志名>.watch`。如有 `.1` 后缀的上一卷也一并保留。先在看护日志里找 `NO PROGRESS`，对照时间、线程编号、文件和 `stage`，再看主日志中最近的 `LuaLS Status`。正在等待的文件可能和后台实际检查的文件不同。日志可能包含本机路径，分享前请检查。
+
+默认每个工作区实例的主日志最多保留两卷各 8 MiB，看护日志最多保留两卷各 2 MiB。指定日志文件或把日志级别调至 `warn` 及以上会关闭独立看护。
+
 ## 普通诊断 ID 对照
 
 配置和源码抑制注解兼容以下旧 ID。新配置、LSP 结果和检查报告使用新 ID。`code-after-break` 已合入 `unreachable-code`，统计时应合并。按组配置见[诊断设置](configuration.md#诊断)。
+
+**从 V4 预览版升级**时，请把配置、源码抑制和 CI 筛选中的内置注解诊断前缀从 `doc-` 改为 `cats-`。例如把 `doc-undefined-name` 改为 `cats-undefined-name`，把 `doc-*` 改为 `cats-*`。下表中的 V3 原名仍可用于配置和抑制，包括 `doc-field-no-class`。自定义诊断无需改名。
 
 | 旧 ID | 新 ID |
 | --- | --- |
@@ -166,25 +174,24 @@ V3 的 `@module` 变量注解在预览版中可能缺失模块类型和跳转。
 | `missing-fields` | `type-missing-fields` |
 | `missing-return-value` | `type-missing-return-value` |
 | `redundant-return-value` | `type-redundant-return-value` |
-| `duplicate-doc-param` | `doc-duplicate-param` |
-| `duplicate-doc-field` | `doc-duplicate-field` |
-| `duplicate-doc-alias` | `doc-duplicate-alias` |
-| `undefined-doc-name` | `doc-undefined-name` |
-| `undefined-doc-class` | `doc-undefined-class` |
-| `undefined-doc-param` | `doc-undefined-param` |
-| `circle-doc-class` | `doc-circle-class` |
-| `incomplete-signature-doc` | `doc-incomplete-signature` |
-| `missing-global-doc` | `doc-missing-global` |
-| `unknown-cast-variable` | `doc-unknown-cast-variable` |
-| `unknown-operator` | `doc-unknown-operator` |
-| `invalid-operator` | `doc-invalid-operator` |
-| `invalid-format-tag` | `doc-invalid-format-tag` |
+| `duplicate-doc-param` | `cats-duplicate-param` |
+| `duplicate-doc-field` | `cats-duplicate-field` |
+| `duplicate-doc-alias` | `cats-duplicate-alias` |
+| `undefined-doc-name` | `cats-undefined-name` |
+| `undefined-doc-class` | `cats-undefined-class` |
+| `undefined-doc-param` | `cats-undefined-param` |
+| `doc-field-no-class` | `cats-field-no-class` |
+| `circle-doc-class` | `cats-circle-class` |
+| `incomplete-signature-doc` | `cats-incomplete-signature` |
+| `missing-global-doc` | `cats-missing-global` |
+| `unknown-cast-variable` | `cats-unknown-cast-variable` |
+| `unknown-operator` | `cats-unknown-operator` |
 | `invalid-format` | `type-invalid-format` |
-| `missing-local-export-doc` | `doc-missing-local-export` |
+| `missing-local-export-doc` | `cats-missing-local-export` |
 | `no-unknown` | `cannot-infer-type` |
 | `code-after-break` | `unreachable-code` |
 
-[服务端兼容映射](../../script/config/compatibility.lua)
+[服务端兼容映射](../script/config/compatibility.lua)
 
 ## 插件和第三方库
 

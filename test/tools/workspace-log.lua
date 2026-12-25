@@ -65,6 +65,19 @@ lt.assertEquals(retry.path, blocked)
 retry:close()
 redirected:close()
 
+local rolling = New 'Log' { path = shared, captureStartup = true, maxSize = 32 }
+rolling:finishStartup()
+rolling:write(('a'):rep(24))
+rolling:write(('b'):rep(24))
+rolling:write(('c'):rep(24))
+local concurrent = New 'Log' { path = shared, captureStartup = true }
+lt.assertEquals(concurrent.path, alternate)
+concurrent:close()
+rolling:close()
+lt.assertEquals(ls.fsu.loadFile(shared), ('c'):rep(24))
+lt.assertEquals(ls.fsu.loadFile(shared .. '.1'), ('b'):rep(24))
+os.remove(shared .. '.1')
+
 local fixed = New 'Log' { path = shared }
 lt.assertEquals(fixed:finishStartup(destination), false)
 fixed:close()

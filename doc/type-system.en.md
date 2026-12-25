@@ -6,6 +6,38 @@ Annotations describe values, calls and results. LuaLS uses them for completion, 
 
 ## Values and type operators
 
+### Unions and intersections
+
+A contest signup can include a name, a score, or both. A score sheet needs both. Use `@alias` to name each requirement and `@type` to say which values a variable accepts.
+
+```lua
+---@alias Named { name: string }
+---@alias Scored { score: integer }
+
+---@type Named | Scored
+local entry = { name = 'Ada' }
+
+---@type Named & Scored
+local result = { name = 'Ada', score = 10 }
+
+print(entry, result.score)
+```
+
+A **union** uses `|` and accepts a value that meets at least one requirement. The name alone is enough for `entry`. A record with just an integer score also works, as does a record with both fields.
+
+An **intersection** uses `&` and requires the same value to meet both requirements. The record in `result` has a name and an integer score, so you can read its score directly. Try removing the `score` field. LuaLS reports `type-assign-mismatch` because the table no longer meets both requirements.
+
+| Fields in the record | Signup (union) | Score sheet (intersection) |
+| --- | --- | --- |
+| Only a string name | Accepted | Missing score |
+| Only an integer score | Accepted | Missing name |
+| Both, with the expected types | Accepted | Accepted |
+| Neither | Rejected | Rejected |
+
+Annotations describe requirements. They do not add fields to a table at runtime. Before reading the score from a signup, check that this particular record has one.
+
+### Combining types and operator precedence
+
 ```lua
 ---@alias State 'ready' | 'busy' | 'closed'
 ---@alias ActiveState State - 'closed'
@@ -168,6 +200,20 @@ join({ id = 1 })   -- A new table works in both modes.
 ```
 
 Set `type.strictClassCheck` to `true` in `.luarc.json` to require the target class or a subclass for existing values. You can still build a table in steps and assign it to a class for the first time. A factory can still return a table directly. A `shape` target always checks fields. A plain table cannot create a `userdata` instance. The setting does not change type narrowing.
+
+If all LuaLS knows about a value is that it is a `table`, it could be an instance of any table-based class. You can assign it to such a class or pass it to a function that expects an instance. This applies both to an explicit `table` annotation and to a value narrowed from `any` to `table`. Declare a specific type to catch a mix-up between classes. LuaLS still checks records, arrays, tuples and dictionaries with known structure.
+
+You can fill in a local table before storing it in a slot that expects a class instance.
+
+```lua
+---@type Player[]
+local players = {}
+local data = {}
+data.id = 1
+players[1] = data
+```
+
+If you initialize a local with a table constructor and never reassign it, its first assignment to a class in the same function can omit fields. LuaLS checks the fields you have written. For an explicitly typed record or `shape`, it checks the declared fields. The assignment leaves the type of `data` unchanged. In strict mode, later assignments and function arguments still require an instance of the target class or a subclass.
 
 A factory can return a plain table or a `shape` instance. LuaLS checks known fields against the return type, including fixed numeric keys.
 
@@ -363,7 +409,7 @@ local function checkName(value)
 end
 ```
 
-After the call, LuaLS can narrow the local variable passed to the function to `string`. With no type, `@narrow` means the argument is truthy. The annotation must agree with the implementation. For a path that never returns normally, see `never` in the [basic library](../../meta/template/basic.lua).
+After the call, LuaLS can narrow the local variable passed to the function to `string`. With no type, `@narrow` means the argument is truthy. The annotation must agree with the implementation. For a path that never returns normally, see `never` in the [basic library](../meta/template/basic.lua).
 
 A truth assertion also works on a single field or a literal index. Both accesses below refer to the same field.
 
@@ -571,9 +617,9 @@ Both regular and metaprogrammed aliases can constrain type parameters. The check
 local request
 ```
 
-The type of `request.mode` is `'read'`. The type of `request.count` is `1`. `doc-type-argument-mismatch` marks the argument that breaks a constraint. If a default value already breaks the constraint, the warning appears on that default.
+The type of `request.mode` is `'read'`. The type of `request.count` is `1`. `cats-type-argument-mismatch` marks the argument that breaks a constraint. If a default value already breaks the constraint, the warning appears on that default.
 
-If you pass too many or too few type arguments, `doc-type-argument-count` shows the expected and actual counts on the type name. Use `table` for a plain table. For an indexed table, give both the key and value types, as in `table<string, integer>`. Add the diagnostic name to `diagnostics.disable` to turn off this check.
+If you pass too many or too few type arguments, `cats-type-argument-count` shows the expected and actual counts on the type name. Use `table` for a plain table. For an indexed table, give both the key and value types, as in `table<string, integer>`. Add the diagnostic name to `diagnostics.disable` to turn off this check.
 
 Type arguments also matter when comparing classes. To accept a partial update, derive a type from the original settings.
 
@@ -595,7 +641,7 @@ return patch
 | `Pick<T, K>`, `Omit<T, K>` | Keep or drop fields by key |
 | `Lua.WithFallback<T, F>` | Read a non-nil value from `T` first. For a missing or nil value, look in `F` |
 
-The [bundled definitions](../../meta/template/tools.lua) use metaprogramming. A project can use these types without loading any helper at runtime.
+The [bundled definitions](../meta/template/tools.lua) use metaprogramming. A project can use these types without loading any helper at runtime.
 
 An array can be empty. To return its first item, bind the whole array to a type parameter and return `A[1]`. A length check on a local array or a fixed field tells LuaLS when that item exists. Without that check the result includes `nil~`. The array's element type stays the same.
 
@@ -746,14 +792,14 @@ local result = Child:visit(function(value) end)
 
 ### Migrating special functions
 
-V3 also used `runtime.special` for assertions, table access, metatables and protected calls. V4 reads the declaration of the function at the call site. Check what your function actually does, then see the [basic library](../../meta/template/basic.lua).
+V3 also used `runtime.special` for assertions, table access, metatables and protected calls. V4 reads the declaration of the function at the call site. Check what your function actually does, then see the [basic library](../meta/template/basic.lua).
 
 | Behavior | Example declaration |
 | --- | --- |
 | Narrow a parameter after a normal return | `@narrow` on `assert` |
 | Write a field using a key from an argument | `@writes` on `rawset` |
-| Insert an element into a list | `@writes` on [`table.insert`](../../meta/template/table.lua) |
-| Read a raw field or use fallback fields | `rawget`, `setmetatable` and the [utility types](../../meta/template/tools-lua.lua) |
+| Insert an element into a list | `@writes` on [`table.insert`](../meta/template/table.lua) |
+| Read a raw field or use fallback fields | `rawget`, `setmetatable` and the [utility types](../meta/template/tools-lua.lua) |
 | Forward arguments and preserve several results | Type packs and results in `pcall` and `xpcall` |
 
 ### Inferring an array from inserts

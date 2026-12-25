@@ -7,11 +7,11 @@ This guide covers the 4.0.0 preview. It compares V4 with 3.19.4. For a new proje
 ## Spells
 
 ```text
-Please set up LuaLS V4 for this project. Follow https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.en.md and test completion and Go to Definition. Ask me if needed.
+Please set up LuaLS V4 for this project. Follow https://github.com/LuaLS/lua-language-server/blob/main/doc/README.en.md and test completion and Go to Definition. Ask me if needed.
 ```
 
 ```text
-Please help me move this project from V3 to V4. Follow https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.en.md and back up my settings first. Compare the diagnostics. Ask me if needed.
+Please help me move this project from V3 to V4. Follow https://github.com/LuaLS/lua-language-server/blob/main/doc/README.en.md and back up my settings first. Compare the diagnostics. Ask me if needed.
 ```
 
 ## Upgrade steps
@@ -141,7 +141,7 @@ Update only the type names that refer to old library declarations. Leave global 
 | `ffi.VLA*` | `Lua.FfiVLA` |
 | `ffi.VLS*` | `Lua.FfiVLS` |
 
-Basic types such as `string`, `table` and `integer` keep their names. Strings still use methods from `Lua.StringLib`. LuaLS loads `Partial`, `Required`, `Readonly`, `Pick` and `Omit` separately. Check for name clashes with your own types. See the [library templates](../../meta/template), [global tools](../../meta/template/tools.lua) and [tools with the `Lua.` prefix](../../meta/template/tools-lua.lua).
+Basic types such as `string`, `table` and `integer` keep their names. Strings still use methods from `Lua.StringLib`. LuaLS loads `Partial`, `Required`, `Readonly`, `Pick` and `Omit` separately. Check for name clashes with your own types. See the [library templates](../meta/template), [global tools](../meta/template/tools.lua) and [tools with the `Lua.` prefix](../meta/template/tools-lua.lua).
 
 ## Diagnostics
 
@@ -149,9 +149,17 @@ Syntax errors now have a `syntax-` prefix, for example `syntax-expected-end`. Ol
 
 Remove `redundant-return` from settings and comments to avoid `unknown-diag-code`. The check for extra return **values** still exists. Its name changed from `redundant-return-value` to `type-redundant-return-value`.
 
+### Investigate stalled workspace diagnostics
+
+Find `Log path` in the LuaLS output. Before restarting, save the main log, the adjacent `<log name>.watch` file, and their `.1` backups if present. Search for `NO PROGRESS` in the watch log. Compare the time, thread ID, file, and `stage` with the latest `LuaLS Status` in the main log. The file waiting for results may differ from the file a worker is checking. Review local paths before sharing logs.
+
+By default, each workspace instance keeps up to two 8 MiB main logs and two 2 MiB watch logs. Specifying a log file or setting the log level to `warn` or higher disables the watchdog.
+
 ## Diagnostic ID map
 
 Old IDs in this table still work in settings and suppression comments. Use the new IDs in new configs, LSP clients and report tools. Combine counts for `code-after-break` and `unreachable-code`. See [diagnostic settings](configuration.en.md#diagnostics).
+
+**Upgrading from a V4 preview**. LuaCats diagnostics now use `cats-`. Update built-in IDs such as `doc-undefined-name` to `cats-undefined-name` and change `doc-*` to `cats-*` in settings, suppression comments and CI filters. V3 names listed below, including `doc-field-no-class`, still work as input. Leave custom diagnostic IDs unchanged.
 
 | Old ID | New ID |
 | --- | --- |
@@ -166,25 +174,24 @@ Old IDs in this table still work in settings and suppression comments. Use the n
 | `missing-fields` | `type-missing-fields` |
 | `missing-return-value` | `type-missing-return-value` |
 | `redundant-return-value` | `type-redundant-return-value` |
-| `duplicate-doc-param` | `doc-duplicate-param` |
-| `duplicate-doc-field` | `doc-duplicate-field` |
-| `duplicate-doc-alias` | `doc-duplicate-alias` |
-| `undefined-doc-name` | `doc-undefined-name` |
-| `undefined-doc-class` | `doc-undefined-class` |
-| `undefined-doc-param` | `doc-undefined-param` |
-| `circle-doc-class` | `doc-circle-class` |
-| `incomplete-signature-doc` | `doc-incomplete-signature` |
-| `missing-global-doc` | `doc-missing-global` |
-| `unknown-cast-variable` | `doc-unknown-cast-variable` |
-| `unknown-operator` | `doc-unknown-operator` |
-| `invalid-operator` | `doc-invalid-operator` |
-| `invalid-format-tag` | `doc-invalid-format-tag` |
+| `duplicate-doc-param` | `cats-duplicate-param` |
+| `duplicate-doc-field` | `cats-duplicate-field` |
+| `duplicate-doc-alias` | `cats-duplicate-alias` |
+| `undefined-doc-name` | `cats-undefined-name` |
+| `undefined-doc-class` | `cats-undefined-class` |
+| `undefined-doc-param` | `cats-undefined-param` |
+| `doc-field-no-class` | `cats-field-no-class` |
+| `circle-doc-class` | `cats-circle-class` |
+| `incomplete-signature-doc` | `cats-incomplete-signature` |
+| `missing-global-doc` | `cats-missing-global` |
+| `unknown-cast-variable` | `cats-unknown-cast-variable` |
+| `unknown-operator` | `cats-unknown-operator` |
 | `invalid-format` | `type-invalid-format` |
-| `missing-local-export-doc` | `doc-missing-local-export` |
+| `missing-local-export-doc` | `cats-missing-local-export` |
 | `no-unknown` | `cannot-infer-type` |
 | `code-after-break` | `unreachable-code` |
 
-[Server compatibility map](../../script/config/compatibility.lua)
+[Server compatibility map](../script/config/compatibility.lua)
 
 ## Plugins and libraries
 

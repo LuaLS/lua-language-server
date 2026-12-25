@@ -1221,7 +1221,7 @@ expectDiagnostics([[
 ---@param <?x?> string
 local function _(x)
 end
-]], { 'doc-duplicate-param' }, nil, nil, true)
+]], { 'cats-duplicate-param' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@param x number
@@ -1229,7 +1229,7 @@ expectDiagnostics([[
 ---@param <?x?> string
 local function _(x)
 end
-]], { 'doc-duplicate-param' }, nil, 'doc-duplicate-param', true)
+]], { 'cats-duplicate-param' }, nil, 'cats-duplicate-param', true)
 
 expectDiagnostics([[
 ---@param x number
@@ -1254,13 +1254,13 @@ g(1)
 expectDiagnostics([[
 ---@alias <?A?> integer
 ---@alias <?A?> integer
-]], { 'doc-duplicate-alias', 'doc-duplicate-alias' }, nil, nil, true)
+]], { 'cats-duplicate-alias', 'cats-duplicate-alias' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class A
 ---@class B
 ---@alias <?A?> B
-]], { 'doc-duplicate-alias' }, nil, nil, true)
+]], { 'cats-duplicate-alias' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@alias A integer
@@ -1277,34 +1277,34 @@ expectDiagnostics([[
 ---@class A
 ---@field <?x?> Class
 ---@field <?x?> Class
-]], { 'doc-duplicate-field', 'doc-duplicate-field' }, nil, 'doc-duplicate-field', true)
+]], { 'cats-duplicate-field', 'cats-duplicate-field' }, nil, 'cats-duplicate-field', true)
 
 expectDiagnostics([[
 --!include print
 ---@class Emit
 ---@field on fun(eventName: string, cb: function)
 ---@field on fun(eventName: '"died"', cb: fun(i: integer))
-]], {}, nil, 'doc-duplicate-field')
+]], {}, nil, 'cats-duplicate-field')
 
 expectDiagnostics([[
 ---@class Bus
 ---@field <?on?> fun(self: self, event: 'open', f: fun(id: integer))
 ---@field on fun(self: self, event: 'close', f: fun(id: integer))
 ---@field <?on?> fun(self: self, name: 'open', cb: fun(index: integer))
-]], { 'doc-duplicate-field', 'doc-duplicate-field' }, nil, 'doc-duplicate-field', true)
+]], { 'cats-duplicate-field', 'cats-duplicate-field' }, nil, 'cats-duplicate-field', true)
 
 expectDiagnostics([[
 ---@class Returns
 ---@field get fun(): string
 ---@field get fun(): integer
-]], {}, nil, 'doc-duplicate-field')
+]], {}, nil, 'cats-duplicate-field')
 
 expectDiagnostics([[
 ---@class Emit
 ---@field on fun(eventName: string, cb: function)
 ---@field <?on?> fun(eventName: '"died"', cb: fun(i: integer))
 ---@field <?on?> fun(name: '"died"', cb: fun(other: integer))
-]], { 'doc-duplicate-field', 'doc-duplicate-field' }, nil, 'doc-duplicate-field', true)
+]], { 'cats-duplicate-field', 'cats-duplicate-field' }, nil, 'cats-duplicate-field', true)
 
 expectDiagnostics([[
 --!include print
@@ -1312,7 +1312,7 @@ expectDiagnostics([[
 ---@class B
 ---@field [integer] A
 ---@field [A] true
-]], {}, nil, 'doc-duplicate-field')
+]], {}, nil, 'cats-duplicate-field')
 
 expectDiagnostics([[
 --!include print
@@ -1320,7 +1320,7 @@ expectDiagnostics([[
 ---@class B
 ---@field [<?A?>] A
 ---@field [<?A?>] true
-]], { 'doc-duplicate-field', 'doc-duplicate-field' }, nil, 'doc-duplicate-field', true)
+]], { 'cats-duplicate-field', 'cats-duplicate-field' }, nil, 'cats-duplicate-field', true)
 
 expectDiagnostics([[
 <?local function f()
@@ -1506,7 +1506,7 @@ local _ENV = { Existing = nil }
     local function count()
         local total = 0
         for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
-            if diagnostic.code == 'doc-unknown-cast-variable' then
+            if diagnostic.code == 'cats-unknown-cast-variable' then
                 total = total + 1
             end
         end
@@ -1524,25 +1524,25 @@ end)
 expectDiagnostics([[
 local _ENV = { Existing = nil }
 ---@cast Existing integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 local env = { Existing = nil }
 local _ENV = env
 ---@cast Existing integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 ---@type { Existing: integer? }
 local _ENV = {}
 ---@cast Existing.field integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 local _ENV = {}
 ---@cast <?Future?> integer
 Future = nil
-]], { 'doc-unknown-cast-variable' }, nil, 'doc-unknown-cast-variable', true)
+]], { 'cats-unknown-cast-variable' }, nil, 'cats-unknown-cast-variable', true)
 
 expectDiagnostics([[
 local _ENV = {}
@@ -1550,93 +1550,93 @@ if condition then
     Existing = nil
 end
 ---@cast Existing integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 local key = 'Existing'
 local _ENV = {}
 _ENV[key] = nil
 ---@cast Existing integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 local _ENV = {}
 _ENV.Existing = nil
 ---@cast Existing integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 local _ENV = {}
 Existing = nil
 ---@cast Existing integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 ---@type { Existing: integer? }
 local _ENV = {}
 ---@cast Existing integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 ---@type table
 local _ENV
 ---@cast Unknown integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 local _ENV = { Existing = false }
 ---@cast Existing integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 local _ENV = { Existing = nil }
 _ENV = {}
 ---@cast <?Existing?> integer
-]], { 'doc-unknown-cast-variable' }, nil, 'doc-unknown-cast-variable', true)
+]], { 'cats-unknown-cast-variable' }, nil, 'cats-unknown-cast-variable', true)
 
 expectDiagnostics([[
 Existing = nil
 ---@cast Existing integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 local _ENV = { Existing = nil }
 ---@cast Existing.field integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 local _ENV = { Existing = { field = 1 } }
 ---@cast Existing.field integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 Existing = {}
 local _ENV = {}
 ---@cast <?Existing?>.field integer
-]], { 'doc-unknown-cast-variable' }, nil, 'doc-unknown-cast-variable', true)
+]], { 'cats-unknown-cast-variable' }, nil, 'cats-unknown-cast-variable', true)
 
 expectDiagnostics([[
 local _ENV = {}
 ---@cast <?missing?>.field integer
-]], { 'doc-unknown-cast-variable' }, nil, 'doc-unknown-cast-variable', true)
+]], { 'cats-unknown-cast-variable' }, nil, 'cats-unknown-cast-variable', true)
 
 expectDiagnostics([[
 ---@cast <?missing?>.field integer
-]], { 'doc-unknown-cast-variable' }, nil, 'doc-unknown-cast-variable', true)
+]], { 'cats-unknown-cast-variable' }, nil, 'cats-unknown-cast-variable', true)
 
 expectDiagnostics([[
 Existing = { field = 1 }
 ---@cast Existing.field integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 ---@cast <?x?> integer
-]], { 'doc-unknown-cast-variable' }, nil, nil, true)
+]], { 'cats-unknown-cast-variable' }, nil, nil, true)
 
 expectDiagnostics([[
 local x, y
 ---@cast y number
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 local x, y
@@ -2228,12 +2228,12 @@ local _ = {
 
 expectDiagnostics([[
 ---@type <?A?>
-]], { 'doc-undefined-name' }, nil, nil, true)
+]], { 'cats-undefined-name' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class A
 ---@type A|<?B?>|<?C?>
-]], { 'doc-undefined-name', 'doc-undefined-name' }, nil, nil, true)
+]], { 'cats-undefined-name', 'cats-undefined-name' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class AAA
@@ -2244,10 +2244,10 @@ expectDiagnostics([[
 expectDiagnostics([[
 ---@class Map<K, V>
 ---@type Map<string, <?Unknown?>>
-]], { 'doc-undefined-name' }, nil, 'doc-undefined-name', true)
+]], { 'cats-undefined-name' }, nil, 'cats-undefined-name', true)
 
 do
-    local code = 'doc-type-argument-mismatch'
+    local code = 'cats-type-argument-mismatch'
     expectDiagnostics([[
 ---@alias Wrong<T: 'open' = <?'bad'?>> true
 ]], { code }, nil, code, true)
@@ -2277,7 +2277,7 @@ do
 end
 
 do
-    local code = 'doc-type-argument-count'
+    local code = 'cats-type-argument-count'
     local function checkTypes(source, count)
         local expected = {}
         for i = 1, count do expected[i] = code end
@@ -2331,16 +2331,16 @@ local function identity(x) return x end
 ]], 0)
     checkTypes([[
 ---@class Box<T>
----@diagnostic disable: doc-undefined-name
+---@diagnostic disable: cats-undefined-name
 ---@type <?Box?>
----@diagnostic disable: doc-type-argument-count
+---@diagnostic disable: cats-type-argument-count
 ---@type Box
 ]], 1)
 end
 
 expectDiagnostics([[
 ---@alias B <?AAA?>
-]], { 'doc-undefined-name' }, nil, nil, true)
+]], { 'cats-undefined-name' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@alias legacy-result.item integer
@@ -2350,7 +2350,7 @@ local value
 ---@alias legacy-other string
 ---@type <?legacy?> - <?other?>
 local spaced
-]], { 'doc-undefined-name', 'doc-undefined-name' }, nil, 'doc-undefined-name', true)
+]], { 'cats-undefined-name', 'cats-undefined-name' }, nil, 'cats-undefined-name', true)
 
 expectDiagnostics([[
 --!include type
@@ -4094,22 +4094,22 @@ local Container = {}
 function Container:getBad()
     return {}
 end
-]], { 'doc-undefined-name', 'type-return-mismatch' })
+]], { 'cats-undefined-name', 'type-return-mismatch' })
 
 expectDiagnostics([[
 ---@param x falsy
 local function f(x) end
-]], {}, nil, 'doc-undefined-name')
+]], {}, nil, 'cats-undefined-name')
 
 expectDiagnostics([[
 ---@param events integer # Event flags (SELECT_READ | SELECT_WRITE)
 local function f(events) end
-]], {}, nil, 'doc-undefined-name')
+]], {}, nil, 'cats-undefined-name')
 
 expectDiagnostics([[
 ---@param options? integer | `fs.copy_options.overwrite_existing`
 local function f(options) end
-]], {}, nil, 'doc-undefined-name')
+]], {}, nil, 'cats-undefined-name')
 
 expectDiagnostics([[
 ---@param x falsy
@@ -4370,7 +4370,7 @@ f(1)
 
 expectDiagnostics([[
 ---@class A : <?B?>
-]], { 'doc-undefined-class' }, nil, nil, true)
+]], { 'cats-undefined-class' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class A
@@ -4389,14 +4389,14 @@ expectDiagnostics([[
 
 -- 注解和函数之间的单独 CR 也算一次换行。
 expectDiagnostics('--- 前缀\r\n---@param <?y?> number\rlocal function f(x) end\r\nf(1)',
-    { 'doc-undefined-param' }, nil, nil, true)
+    { 'cats-undefined-param' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@param <?y?> number
 local function f(x)
 end
 f(1)
-]], { 'doc-undefined-param' }, nil, nil, true)
+]], { 'cats-undefined-param' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@param x number
@@ -4411,7 +4411,7 @@ local function f(x)
     return x
 end
 f(1)
-]], { 'doc-undefined-param' })
+]], { 'cats-undefined-param' })
 
 expectDiagnostics([[
 ---@param x number
@@ -4426,7 +4426,7 @@ expectDiagnostics([[
 local function f()
 end
 f()
-]], { 'doc-undefined-param' }, nil, nil, true)
+]], { 'cats-undefined-param' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@param self table
@@ -4439,19 +4439,19 @@ T.m({}, 1)
 
 expectDiagnostics([[
 ---@<?field x Class?>
-]], { 'doc-field-no-class' }, nil, 'doc-field-no-class', true)
+]], { 'cats-field-no-class' }, nil, 'cats-field-no-class', true)
 
 expectDiagnostics([[
 ---@class Class
 
 ---@<?field x Class?>
-]], { 'doc-field-no-class' }, nil, 'doc-field-no-class', true)
+]], { 'cats-field-no-class' }, nil, 'cats-field-no-class', true)
 
 expectDiagnostics([[
 --!include print
 ---@class Class
 ---@field x Class
-]], {}, nil, 'doc-field-no-class')
+]], {}, nil, 'cats-field-no-class')
 
 expectDiagnostics([[
 --!include print
@@ -4473,13 +4473,13 @@ expectDiagnostics([[
 ---@class <?B?> : C
 ---@class <?C?> : D
 ---@class <?D?> : A
-]], { 'doc-circle-class', 'doc-circle-class', 'doc-circle-class', 'doc-circle-class' },
-    nil, 'doc-circle-class', true)
+]], { 'cats-circle-class', 'cats-circle-class', 'cats-circle-class', 'cats-circle-class' },
+    nil, 'cats-circle-class', true)
 
 expectDiagnostics([[
 ---@class A
 ---@class B : A
-]], {}, nil, 'doc-circle-class')
+]], {}, nil, 'cats-circle-class')
 
 expectDiagnostics([[
 --!include print
@@ -4495,27 +4495,27 @@ expectDiagnostics([[
 ---@class B
 ]], {})
 
-local anyStatus = { ['Lua.diagnostics.neededFileStatus'] = { ['doc-incomplete-signature'] = 'Any' } }
+local anyStatus = { ['Lua.diagnostics.neededFileStatus'] = { ['cats-incomplete-signature'] = 'Any' } }
 
 expectDiagnostics([[
 ---@param p0 any
 function f(p0, <?p1?>)
 end
-]], { 'doc-incomplete-signature' }, anyStatus, 'doc-incomplete-signature', true)
+]], { 'cats-incomplete-signature' }, anyStatus, 'cats-incomplete-signature', true)
 
 expectDiagnostics([[
 ---@param p0 any
 ---@param p1 any
 function f(p0, p1)
 end
-]], {}, anyStatus, 'doc-incomplete-signature')
+]], {}, anyStatus, 'cats-incomplete-signature')
 
 expectDiagnostics([[
 ---@return integer
 function f()
     return 0, <?1?>
 end
-]], { 'doc-incomplete-signature' }, anyStatus, 'doc-incomplete-signature', true)
+]], { 'cats-incomplete-signature' }, anyStatus, 'cats-incomplete-signature', true)
 
 expectDiagnostics([[
 ---@return integer
@@ -4523,27 +4523,27 @@ expectDiagnostics([[
 function f()
     return 0, 1
 end
-]], {}, anyStatus, 'doc-incomplete-signature')
+]], {}, anyStatus, 'cats-incomplete-signature')
 
 expectDiagnostics([[
 ---@param p any
 function f(p)
     return <?0?>
 end
-]], { 'doc-incomplete-signature' }, anyStatus, 'doc-incomplete-signature', true)
+]], { 'cats-incomplete-signature' }, anyStatus, 'cats-incomplete-signature', true)
 
 expectDiagnostics([[
 function f(p)
     return 0
 end
-]], {}, anyStatus, 'doc-incomplete-signature')
+]], {}, anyStatus, 'cats-incomplete-signature')
 
 expectDiagnostics([[
 ---@param p0 any
 function f(p0, p1)
 end
 f(1, 2)
-]], { 'doc-incomplete-signature' }, anyStatus)
+]], { 'cats-incomplete-signature' }, anyStatus)
 
 expectDiagnostics([[
 ---@param p0 any
@@ -4559,7 +4559,7 @@ function f()
     return 0, 1
 end
 f()
-]], { 'doc-incomplete-signature', 'type-redundant-return-value' }, anyStatus)
+]], { 'cats-incomplete-signature', 'type-redundant-return-value' }, anyStatus)
 
 expectDiagnostics([[
 ---@return integer
@@ -4576,7 +4576,7 @@ function f(p)
     return p
 end
 f(1)
-]], { 'doc-incomplete-signature' }, anyStatus)
+]], { 'cats-incomplete-signature' }, anyStatus)
 
 expectDiagnostics([[
 function f(p)
@@ -5516,7 +5516,7 @@ local Handle = {}
 local handle
 ---@type <?Handle?>
 local wrong
-]], { 'doc-undefined-name' }, nil, 'doc-undefined-name', true)
+]], { 'cats-undefined-name' }, nil, 'cats-undefined-name', true)
 
 expectDiagnostics([[
 local config = {}
@@ -5526,7 +5526,7 @@ config.mode = 'fast'
 config.modes = { fast = 1 }
 ---@type <?Settings.Mdoe?>
 local wrong
-]], { 'doc-undefined-name' }, nil, 'doc-undefined-name', true)
+]], { 'cats-undefined-name' }, nil, 'cats-undefined-name', true)
 
 expectDiagnostics([[
 ---@param key string?
@@ -8069,7 +8069,7 @@ expectDiagnostics([[
 local x <close> = 1
 ]], {}, nil, 'close-non-object')
 
-local anyStatusGlobalDoc = { ['Lua.diagnostics.neededFileStatus'] = { ['doc-missing-global'] = 'Any' } }
+local anyStatusGlobalDoc = { ['Lua.diagnostics.neededFileStatus'] = { ['cats-missing-global'] = 'Any' } }
 
 expectDiagnostics([[
 ---@meta _
@@ -8079,7 +8079,7 @@ function Stop() end
 function Echo(<?arg?>)
     return <?arg?>
 end
-]], { 'doc-missing-global', 'doc-missing-global' }, anyStatusGlobalDoc, 'doc-missing-global', true)
+]], { 'cats-missing-global', 'cats-missing-global' }, anyStatusGlobalDoc, 'cats-missing-global', true)
 
 expectDiagnostics([[
 ---Description
@@ -8090,25 +8090,25 @@ function Documented() end
 ---Actual description
 function DocumentedAgain() end ---Trailing
 <?function Next() end?>
-]], { 'doc-missing-global', 'doc-missing-global' }, anyStatusGlobalDoc, 'doc-missing-global', true)
+]], { 'cats-missing-global', 'cats-missing-global' }, anyStatusGlobalDoc, 'cats-missing-global', true)
 
 expectDiagnostics([[
 <?function F()
 end?>
-]], { 'doc-missing-global' }, anyStatusGlobalDoc, 'doc-missing-global', true)
+]], { 'cats-missing-global' }, anyStatusGlobalDoc, 'cats-missing-global', true)
 
 expectDiagnostics([[
 --!include print
 ---@comment
 function F()
 end
-]], { 'doc-missing-global' }, anyStatusGlobalDoc)
+]], { 'cats-missing-global' }, anyStatusGlobalDoc)
 
 expectDiagnostics([[
 --!include print
 function F(<?p?>)
 end
-]], { 'doc-missing-global' }, anyStatusGlobalDoc, nil, true)
+]], { 'cats-missing-global' }, anyStatusGlobalDoc, nil, true)
 
 expectDiagnostics([[
 --!include print
@@ -8122,7 +8122,7 @@ expectDiagnostics([[
 function F()
     return <?0?>
 end
-]], { 'doc-missing-global' }, anyStatusGlobalDoc, nil, true)
+]], { 'cats-missing-global' }, anyStatusGlobalDoc, nil, true)
 
 expectDiagnostics([[
 --!include print
@@ -8146,7 +8146,7 @@ expectDiagnostics([[
 local function F()
 end
 F()
-]], {}, anyStatusGlobalDoc, 'doc-missing-global')
+]], {}, anyStatusGlobalDoc, 'cats-missing-global')
 
 expectDiagnostics([[
 local function F()
@@ -11191,27 +11191,27 @@ if condition then
     _ENV = {}
 end
 ---@cast MissingSharedName integer
-]], {}, nil, 'doc-unknown-cast-variable')
+]], {}, nil, 'cats-unknown-cast-variable')
 
 expectDiagnostics([[
 _ENV = { existing = nil }
 ---@cast existing integer
 ---@cast <?missing?> integer
-]], { 'doc-unknown-cast-variable' }, nil, 'doc-unknown-cast-variable', true)
+]], { 'cats-unknown-cast-variable' }, nil, 'cats-unknown-cast-variable', true)
 
 expectDiagnostics([[
 ---@type { existing: integer }
 _ENV = {}
 ---@cast existing string
 ---@cast <?missing?> string
-]], { 'doc-unknown-cast-variable' }, nil, 'doc-unknown-cast-variable', true)
+]], { 'cats-unknown-cast-variable' }, nil, 'cats-unknown-cast-variable', true)
 
 expectDiagnostics([[
 local original = _ENV
 _ENV = {}
 _ENV = original
 ---@cast <?missing?> integer
-]], { 'doc-unknown-cast-variable' }, nil, 'doc-unknown-cast-variable', true)
+]], { 'cats-unknown-cast-variable' }, nil, 'cats-unknown-cast-variable', true)
 
 expectDiagnostics([[
 local condition = ...
@@ -11695,18 +11695,18 @@ end)
 
 expectDiagnostics([[
 ---@operator <?mull?>(integer, integer): number
-]], { 'doc-unknown-operator' }, nil, 'doc-unknown-operator', true)
+]], { 'cats-unknown-operator' }, nil, 'cats-unknown-operator', true)
 expectDiagnostics([[
 ---@operator lt(integer, integer): <?string?>
 ---@operator eq(string, integer): boolean
 ---@operator le(string, integer): boolean
-]], { 'doc-invalid-operator' }, nil, 'doc-invalid-operator', true)
+]], { 'cats-invalid-operator' }, nil, 'cats-invalid-operator', true)
 expectDiagnostics([[
 ---@operator add(string): integer
 ---@operator unm: integer
 ---@operator call: string
 ---@operator sar(integer, integer): integer
-]], { 'doc-invalid-operator', 'doc-invalid-operator', 'doc-invalid-operator' }, nil, 'doc-invalid-operator')
+]], { 'cats-invalid-operator', 'cats-invalid-operator', 'cats-invalid-operator' }, nil, 'cats-invalid-operator')
 expectDiagnostics([[
 ---@class Compatible
 ---@operator add: Compatible
@@ -11715,7 +11715,7 @@ expectDiagnostics([[
 ---@operator call: Compatible
 ---@operator eq(Compatible): boolean
 ---@operator bnot(string): string
-]], {}, nil, 'doc-invalid-operator')
+]], {}, nil, 'cats-invalid-operator')
 
 expectDiagnostics([[
 local x, y, z
@@ -12124,7 +12124,7 @@ end
 local function run(f) end
 ---@type async[<?bad?>] fun(f: async fun())
 local inline
-]], 2, 'doc-undefined-param')
+]], 2, 'cats-undefined-param')
     check([[
 ---@async bad
 ---@param f async fun()
@@ -12294,7 +12294,7 @@ t.value = <?false?>
 t.<?id?> = 2
 ]]
 expectDiagnostics(properties, { 'type-assign-mismatch', 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
-expectDiagnostics(properties:gsub('<%?(%w+)%?>', '%1'), {}, nil, 'doc-duplicate-field')
+expectDiagnostics(properties:gsub('<%?(%w+)%?>', '%1'), {}, nil, 'cats-duplicate-field')
 expectDiagnostics([[
 ---@class Parent
 ---@field (get) name string

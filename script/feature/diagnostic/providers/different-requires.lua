@@ -277,12 +277,14 @@ local function preview(scope, jobs, afterFile)
     if not index then return nil end
     local vm = scope.vm
     for i, uri in ipairs(jobs) do
+        local scan <close> = ls.watch.begin('module-scan', uri)
         if scope:findRoot(uri)?.kind ~= 'builtin' then
             local ast = vm.files[uri]
             if not ast then return nil end
             collect(scope, index, uri, ast, typed.collect(ast))
         end
         afterFile(i, uri)
+        scan?:finish()
     end
     return index.files
 end

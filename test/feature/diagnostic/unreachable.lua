@@ -14,7 +14,7 @@ local checked = {
     ['type-undefined-field'] = true,
     ['type-need-check-nil'] = true,
     ['undefined-global'] = true,
-    ['doc-undefined-name'] = true,
+    ['cats-undefined-name'] = true,
     ['syntax-set-const'] = true,
 }
 
@@ -103,7 +103,7 @@ do return end
 local y
 x = 2
 use(7)
-]], { 'doc-undefined-name UnknownType', 'syntax-set-const x' })
+]], { 'cats-undefined-name UnknownType', 'syntax-set-const x' })
 
 check([=[
 --[[@@@hover example

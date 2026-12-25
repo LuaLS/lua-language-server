@@ -91,6 +91,9 @@ for _, field in ipairs { 'inferParamType', 'maxUnionVariants', 'inferTableSize' 
     assert(not props[name])
     assert(rc.definitions[name].deprecated)
 end
+for _, settings in ipairs { props, rc.definitions, cn.definitions } do
+    lt.assertEquals(settings['Lua.hint.paramName'].default, 'Literal')
+end
 assert(json.isObject(props['Lua.format.defaultConfig'].default))
 assert(not json.isObject(props['Lua.workspace.shared'].default))
 lt.assertEquals(rc.definitions['Lua.runtime.pluginArgs'].anyOf[1].items.type, 'string')

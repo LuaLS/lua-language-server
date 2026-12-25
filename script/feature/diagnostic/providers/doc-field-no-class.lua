@@ -24,7 +24,7 @@ local function docFieldNoClassProvider(param, callback)
         if not hasClass then
             local start, finish = guide.getRange(ast, node)
             callback {
-                code    = 'doc-field-no-class',
+                code    = 'cats-field-no-class',
                 level   = 0,
                 start   = start,
                 finish  = finish,

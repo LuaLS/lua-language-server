@@ -292,12 +292,16 @@ end
 ---@param moduleFiles? Feature.ModuleFiles
 ---@return Feature.Diagnostic[]
 local function diagnose(uri, partialPush, moduleFiles)
+    local file <close> = ls.watch.begin('diagnose', uri)
+    file?:stage('snapshot')
     local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
     if not snapshot or not document or not scope then
+        file?:finish('no-snapshot')
         return {}
     end
     local opened = scope.checkAllFiles or document.file:isOpenedByClient()
     if not enabled(scope, uri, opened) then
+        file?:finish('disabled')
         return {}
     end
     local isDisabled = makeFilter(document, scope, uri, snapshot)
@@ -387,6 +391,7 @@ local function diagnose(uri, partialPush, moduleFiles)
         local zone <close> = ls.tracy and ls.tracy.zone(provider.source)
         local started = os.clock()
         if not provider.code or acceptsFile(scope, uri, provider.code, opened) then
+            file?:stage(provider.code or provider.source)
             provider.callback(param, accept)
             flush()
         end
@@ -400,12 +405,14 @@ local function diagnose(uri, partialPush, moduleFiles)
         end
     end
 
+    file?:stage('metaprogram')
     checkBlocks(param, accept, opened)
     require 'metaprogram.providers'.diagnostic(param, accept, function (name)
         name = define.canonicalName(name)
         return (not define.diagnosticDatas[name] or define.metaRules[name]) and acceptsFile(scope, uri, name, opened)
     end)
     flush()
+    file?:finish(#results)
     return results
 end
 

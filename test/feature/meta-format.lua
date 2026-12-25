@@ -15,7 +15,7 @@ return run
     local function check(target, code, spelling)
         local count = 0
         for _, diag in ipairs(ls.feature.diagnostic(target)) do
-            if diag.code == 'type-invalid-format' or diag.code == 'doc-invalid-format-tag' or diag.code == 'metaprogram' then
+            if diag.code == 'type-invalid-format' or diag.code == 'cats-invalid-format-tag' or diag.code == 'metaprogram' then
                 lt.assertEquals(diag.code, code, diag.message)
                 lt.assertEquals(scope:getDocument(target).text:sub(diag.start+1, diag.finish), spelling)
                 count = count + 1
@@ -23,7 +23,7 @@ return run
         end
         lt.assertEquals(count, code and 1 or 0)
     end
-    check(library, 'doc-invalid-format-tag', 'ftm')
+    check(library, 'cats-invalid-format-tag', 'ftm')
     check(uri)
     file:setServerText(source:gsub('ftm', 'fmt'))
     assert(scope:awaitSnapshot(library))
@@ -117,7 +117,7 @@ string.format('%i', false)
             if diag.code == 'type-invalid-format' then
                 actual[#actual+1] = { diag.start, diag.finish }
             end
-            assert(diag.code ~= 'metaprogram' and diag.code ~= 'doc-invalid-format-tag', diag.message)
+            assert(diag.code ~= 'metaprogram' and diag.code ~= 'cats-invalid-format-tag', diag.message)
         end
         lt.assertEquals(actual, marks['?'], version)
         scope.roots = {}

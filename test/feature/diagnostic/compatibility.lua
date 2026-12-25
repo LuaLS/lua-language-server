@@ -1,6 +1,74 @@
 local compatibility = require 'config.compatibility'
 
 do
+    local define = require 'feature.diagnostic.define'
+    local v3 = {
+        ['duplicate-doc-param'] = 'cats-duplicate-param',
+        ['duplicate-doc-field'] = 'cats-duplicate-field',
+        ['duplicate-doc-alias'] = 'cats-duplicate-alias',
+        ['undefined-doc-name'] = 'cats-undefined-name',
+        ['undefined-doc-class'] = 'cats-undefined-class',
+        ['undefined-doc-param'] = 'cats-undefined-param',
+        ['doc-field-no-class'] = 'cats-field-no-class',
+        ['circle-doc-class'] = 'cats-circle-class',
+        ['incomplete-signature-doc'] = 'cats-incomplete-signature',
+        ['missing-global-doc'] = 'cats-missing-global',
+        ['missing-local-export-doc'] = 'cats-missing-local-export',
+        ['unknown-cast-variable'] = 'cats-unknown-cast-variable',
+        ['unknown-operator'] = 'cats-unknown-operator',
+    }
+    for old, current in pairs(v3) do
+        lt.assertEquals(define.canonicalName(old), current)
+        assert(define.diagnosticDatas[current] and not define.diagnosticDatas[old])
+    end
+    for name in pairs(define.diagnosticDatas) do
+        assert(not name:match('^doc%-'), name)
+        if name:match('^cats%-') then
+            local preview = name:gsub('^cats%-', 'doc-')
+            assert(v3[preview] or not define.matches(preview, name))
+            assert(define.matches('cats-*', name))
+            assert(not define.matches('doc-*', name))
+        end
+    end
+    assert(not define.matches('invalid-operator', 'cats-invalid-operator'))
+    assert(not define.matches('invalid-format-tag', 'cats-invalid-format-tag'))
+    assert(define.matches('doc-*', 'doc-custom'))
+
+    TEST_FRAME([[
+---@diagnostic disable-next-line: doc-field-no-class
+---@field id integer
+---@diagnostic disable-next-line: undefined-doc-name
+---@type MissingV3
+local a
+---@diagnostic disable-next-line: doc-undefined-name
+---@type <?MissingPreview?>
+local b
+---@diagnostic disable-next-line: cats-*
+---@type MissingCurrent
+local c
+return a, b, c
+]], function (marks, uri)
+        local reported, unknown = 0, 0
+        for _, diag in ipairs(ls.feature.diagnostic(uri) or {}) do
+            if diag.code == 'cats-undefined-name' then
+                reported = reported + 1
+                lt.assertEquals(diag.start, marks['?'][1][1])
+                lt.assertEquals(diag.level, ls.spec.DiagnosticSeverity.Error)
+            elseif diag.code == 'unknown-diag-code' then
+                unknown = unknown + 1
+                assert(diag.message:find('doc-undefined-name', 1, true))
+            end
+            assert(diag.code ~= 'cats-field-no-class')
+        end
+        lt.assertEquals(reported, 1)
+        lt.assertEquals(unknown, 1)
+    end, {
+        ['Lua.diagnostics.disable'] = { 'doc-*' },
+        ['Lua.diagnostics.severity'] = { ['undefined-doc-name'] = 'Error' },
+    })
+end
+
+do
     ---@type table<string, string?>
     local codes = compatibility.codes
     codes['fixture-first'] = 'fixture-second'

@@ -76,7 +76,7 @@ local change = { muted = true }
 local volume = change.volume  -- number | nil
 ```
 
-`Settings` still requires `volume`. `Patch<Settings>` allows it to be missing. Add another field to `Settings` and it also appears as an optional field in the patch. Use `required` or `readonly` to create a required or read-only field. Use `matchesKey` to check whether a key matches the field. See the [utility types](../../meta/template/tools.lua).
+`Settings` still requires `volume`. `Patch<Settings>` allows it to be missing. Add another field to `Settings` and it also appears as an optional field in the patch. Use `required` or `readonly` to create a required or read-only field. Use `matchesKey` to check whether a key matches the field. See the [utility types](../meta/template/tools.lua).
 
 ## Reading fields and tuple slots
 
@@ -147,7 +147,7 @@ local first, nextPos = string.unpack('I2', data)
 -- first: integer, nextPos: integer
 ```
 
-The [library template](../../meta/template/string.lua#L166) uses this signature, shown without the documentation, version and result-use annotations.
+The [library template](../meta/template/string.lua#L166) uses this signature, shown without the documentation, version and result-use annotations.
 
 ```lua
 ---@generic F: string
@@ -160,7 +160,7 @@ function string.unpack(fmt, s, pos) end
 
 `Lua.UnpackResults<F>` reads the format and builds a list of result types. It appends an integer for the next position. `lua.tuple` creates a fixed tuple. The leading `...` in the return annotation expands it in order.
 
-The [`select` declaration](../../meta/template/basic.lua) takes its variadic arguments as a tuple. [`Lua.Unpack`](../../meta/template/tools-lua.lua) reads a range of table keys. A negative index counts from the end for `select` and is a literal table key for `unpack`.
+The [`select` declaration](../meta/template/basic.lua) takes its variadic arguments as a tuple. [`Lua.Unpack`](../meta/template/tools-lua.lua) reads a range of table keys. A negative index counts from the end for `select` and is a literal table key for `unpack`.
 
 ```lua
 local a, b = select(-2, 1, nil, 'end')       -- nil, 'end'
@@ -169,7 +169,7 @@ local x, y = table.unpack({ 1, 2 }, 0, 1)    -- nil, 1
 
 If the format is only known as `string`, the declaration returns an array of `any`. An array can only expand at the end. A fixed tuple may have more results after it.
 
-The [pack check](../../meta/template/format.lua) uses the same format parser. It accepts short strings for `c4` and numeric strings for integer fields. `type-invalid-format` marks a bad argument or a format item with no argument. A dynamic format, a format over 4096 bytes or one with more than 256 values falls back to a general signature.
+The [pack check](../meta/template/format.lua) uses the same format parser. It accepts short strings for `c4` and numeric strings for integer fields. `type-invalid-format` marks a bad argument or a format item with no argument. A dynamic format, a format over 4096 bytes or one with more than 256 values falls back to a general signature.
 
 ## Checking format arguments
 
@@ -213,7 +213,7 @@ if id ~= nil and score ~= nil then
 end
 ```
 
-A read can stop after any successful field. An I/O error returns `nil`, a message and an integer error code. Checking only `score` could accept that error code. Even a whole-file read can fail. Use `*n` and `*l` on Lua 5.1 and 5.2. [Lua.ReadResults](../../meta/template/tools-lua.lua#L464) tracks up to 32 formats. For a longer list or an unknown count, the result has variable length.
+A read can stop after any successful field. An I/O error returns `nil`, a message and an integer error code. Checking only `score` could accept that error code. Even a whole-file read can fail. Use `*n` and `*l` on Lua 5.1 and 5.2. [Lua.ReadResults](../meta/template/tools-lua.lua#L464) tracks up to 32 formats. For a longer list or an unknown count, the result has variable length.
 
 ## Results from literals
 
@@ -272,17 +272,17 @@ Checking `count` also tells LuaLS that `cap` contains at least one digit and not
 
 ## Examples in the standard library
 
-You can use [global tools](../../meta/template/tools.lua) and [tools with the `Lua.` prefix](../../meta/template/tools-lua.lua) in your annotations. For example, `Lua.DebugInfoFor` still works when `debug` is off. This does not enable `debug.getinfo`. The fields and results still follow your Lua version.
+You can use [global tools](../meta/template/tools.lua) and [tools with the `Lua.` prefix](../meta/template/tools-lua.lua) in your annotations. For example, `Lua.DebugInfoFor` still works when `debug` is off. This does not enable `debug.getinfo`. The fields and results still follow your Lua version.
 
 | Task | Example |
 | --- | --- |
-| Visit, select or change fields | [`Partial`, `Pick` and `Readonly`](../../meta/template/tools.lua) |
-| Resolve modules, definitions and hover | [`Lua.Module` and `Lua.ModName`](../../meta/template/tools-lua.lua) |
-| Load files by path | [`Lua.FilePath` and `Lua.FileReturns<T>`](../../meta/template/tools-lua.lua) use `lua.findFiles`, `lua.completeFiles` and `lua.fileReturns` |
-| Look up missing fields in another type | [`Lua.WithFallback`](../../meta/template/tools-lua.lua) |
-| Select the remaining arguments | [`Lua.Select`](../../meta/template/tools-lua.lua#L346) |
-| Build results from a format string | [`Lua.UnpackResults`](../../meta/template/tools-lua.lua#L317) |
-| Infer captures and callback parameters | [`Lua.PatternCaptures`](../../meta/template/tools-lua.lua#L138) |
-| Select fields by `debug.getinfo` options | [`Lua.DebugInfoFor`](../../meta/template/tools-lua.lua#L425) |
-| Build a tuple from a byte range | [`Lua.StringBytes`](../../meta/template/tools-lua.lua#L328), [`Lua.Utf8Results`](../../meta/template/tools-lua.lua#L505) |
-| Read an integer in a given base | [`Lua.NumberFromText`](../../meta/template/tools-lua.lua#L368) |
+| Visit, select or change fields | [`Partial`, `Pick` and `Readonly`](../meta/template/tools.lua) |
+| Resolve modules, definitions and hover | [`Lua.Module` and `Lua.ModName`](../meta/template/tools-lua.lua) |
+| Load files by path | [`Lua.FilePath` and `Lua.FileReturns<T>`](../meta/template/tools-lua.lua) use `lua.findFiles`, `lua.completeFiles` and `lua.fileReturns` |
+| Look up missing fields in another type | [`Lua.WithFallback`](../meta/template/tools-lua.lua) |
+| Select the remaining arguments | [`Lua.Select`](../meta/template/tools-lua.lua#L346) |
+| Build results from a format string | [`Lua.UnpackResults`](../meta/template/tools-lua.lua#L317) |
+| Infer captures and callback parameters | [`Lua.PatternCaptures`](../meta/template/tools-lua.lua#L138) |
+| Select fields by `debug.getinfo` options | [`Lua.DebugInfoFor`](../meta/template/tools-lua.lua#L425) |
+| Build a tuple from a byte range | [`Lua.StringBytes`](../meta/template/tools-lua.lua#L328), [`Lua.Utf8Results`](../meta/template/tools-lua.lua#L505) |
+| Read an integer in a given base | [`Lua.NumberFromText`](../meta/template/tools-lua.lua#L368) |

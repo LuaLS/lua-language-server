@@ -117,6 +117,25 @@ local function reportStatus()
     lines[#lines+1] = '  File Count: {} / {}' % { ls.util.countTable(ls.file.all), ls.util.countTable(ls.file.traceMap) }
     lines[#lines+1] = '  Document Count: {}' % { ls.util.countTable(document.traceDocumentMap) }
     lines[#lines+1] = '  AST Count: {}' % { ls.scope.countSnapshots() }
+    lines[#lines+1] = '  Tasks: {}' % { ls.task.runningCount() }
+    if server.transport then
+        local transport = server.transport
+        lines[#lines+1] = '  RPC: {} incoming, {} outgoing' % {
+            ls.util.countTable(transport.pendingMap), ls.util.countTable(transport.requestMap),
+        }
+        for _, task in pairs(transport.pendingMap) do
+            lines[#lines+1] = '    {} {}' % { task.context.method, task.context.params?.textDocument?.uri or '' }
+        end
+        for _, request in pairs(transport.requestMap) do
+            lines[#lines+1] = '    waiting for {}' % { request.request.method }
+        end
+    end
+    for _, scope in ipairs(server.scopes) do
+        local current = scope.diagnosticStatus
+        if current then
+            lines[#lines+1] = '  Diagnostic: {} {} {}/{}' % { scope.name, current.state, current.current, current.total }
+        end
+    end
     lines[#lines+1] = '=============================='
     log.info(table.concat(lines, '\n'))
 end

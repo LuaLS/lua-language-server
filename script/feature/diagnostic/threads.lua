@@ -23,7 +23,7 @@ local ok, err = xpcall(function ()
     report()
     local response = require 'feature.diagnostic.worker' (data, jobs, report, function (files)
         out:push('modules', slot, files)
-    end)
+    end, name .. ':' .. slot)
     if single then require 'luals.native'.endGraphTransfer(id) end
     out:push(true, slot, response, response and #jobs)
 end, debug.traceback)
@@ -64,7 +64,11 @@ end
 ---@async
 ---@return fun() release
 function M.reserve()
-    while group do group:await() end
+    if group then
+        local wait <close> = ls.watch.begin('wait-workers')
+        while group do group:await() end
+        wait?:finish()
+    end
     local owner = ls.task.create()
     group = owner
     return function ()
@@ -88,6 +92,7 @@ function M.launch(options, queues, work, release)
         channel.destroy(name)
         error(handle)
     end
+    ls.watch.event('launch', name .. ' slots=' .. #queues)
     local promise, preview = work.promise, work.modulePreview
     local count = #queues
     local answers, names, completed = {}, {}, {}
@@ -117,14 +122,17 @@ function M.launch(options, queues, work, release)
                 local worker = names[slot]
                 if worker then memory.report(worker, value) end
             elseif event == 'modules' then
+                ls.watch.event('modules', name .. ':' .. slot)
                 if value and preview and IsValid(preview) then
                     for uri, loads in pairs(value) do modules[uri] = loads end
                     previews = previews + 1
                     if previews == count then preview:resolve(modules) end
                 end
             elseif not event then
+                ls.watch.event('worker-error', name .. ':' .. slot)
                 if IsValid(promise) then log.warn(value) end
             elseif value then
+                ls.watch.event('received', name .. ':' .. slot)
                 answers[slot] = value
                 reports = reports + 1
                 if count == 1 and IsValid(promise) then promise:resolve(answers) end
@@ -137,6 +145,7 @@ function M.launch(options, queues, work, release)
         timer:remove()
         native.endGraphTransfer(id)
         thread.wait(handle)
+        ls.watch.event('joined', name)
         release?()
         for _, worker in ipairs(names) do memory.report(worker) end
         memory.report(monitor)

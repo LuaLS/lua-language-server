@@ -36,7 +36,7 @@
 V3 相对分叉点增加的 18 个设置中，V4 清单缺少 `runtime.enableLuaJITExtensions`、`workspace.dofileRoots`、`completion.maxSuggestCount`、`completion.requireFunction`。另 14 个键仍可找到，包含 Addon 仓库、文档语言与脚本、诊断协议与全局正则、异步提示、编辑器注释与缩进、四个类型设置。**保留配置键不保证原行为仍执行**。两份清单的总键数也不能用来判断兼容程度。
 
 - `runtime.special` 早于分叉点。模块名与加载结果走 `Lua.ModName` 和 `Lua.Module`。不在 VM 里写死可替换的标准库名字。
-- 不恢复 V3 的 Plugin 执行、信任开关、`OnTransformAst`、`OnNodeCompileFunctionParam` 或 `ResolveRequire`。第三方库不自动探测，导出脚本不执行。旧设置提示及替代方案见[配置指南](../../doc/v4/configuration.md)。
+- 不恢复 V3 的 Plugin 执行、信任开关、`OnTransformAst`、`OnNodeCompileFunctionParam` 或 `ResolveRequire`。第三方库不自动探测，导出脚本不执行。旧设置提示及替代方案见[配置指南](../../doc/configuration.md)。
 - V3 新增的日语、拉美西班牙语和繁体中文不能把旧文本表直接搬到 V4。V4 当前以中英文整句资源为准，后续按新键补齐翻译。
 
 ### 2026-12-18 复测
@@ -47,7 +47,7 @@ V3 相对分叉点增加的 18 个设置中，V4 清单缺少 `runtime.enableLua
 
 ### LuaJIT 扩展语法复测
 
-- 恢复 `runtime.enableLuaJITExtensions`，更新 `runtime.nonstandardSymbol`。原表中的 `~>>` 按 V3 的算术右移处理。配置和单项列表见[配置指南](../../doc/v4/configuration.md#luajit-扩展语法)。
+- 恢复 `runtime.enableLuaJITExtensions`，更新 `runtime.nonstandardSymbol`。原表中的 `~>>` 按 V3 的算术右移处理。配置和单项列表见[配置指南](../../doc/configuration.md#luajit-扩展语法)。
 - 按 `3.19.4:test/parser_test/luajit_ext.lua` 的配置提取 121 份正反例，加上该版本的 14 份 LuaJIT 源码样本。直接解析与 `--check` 分别核对有无语法错误，均为 135 份符合预期。该对照不要求其他诊断为零，也不验证运行时能执行这些扩展。
 - 常驻回归覆盖解析、配置生成、求值、收窄和诊断。`test/lsp/stdio-restoration.mjs` 在已打开的同一文档中切换开关，核对语法诊断、定义位置和悬浮结果。
 
@@ -84,7 +84,7 @@ V3 相对分叉点增加的 18 个设置中，V4 清单缺少 `runtime.enableLua
 - `3.18.0..3.19.4` 在 `test/type_inference/common.lua` 新增 14 例。8 例表键均取得正确值，包括整数与同值浮点数、数字与同名字符串、布尔值与同名字符串。两例未声明返回值的保护调用在第二个位置显示 `nil | any`，V3 预期为 `any`。两例普通泛型类字段分别显示 `any` 和 `string`。方法自己的泛型返回保留字面量 `42`。另按原开关重测第 3389 行，空值合并后显示 `integer | 2`，已去掉 `nil`。
 - `test/diagnostics/need-check-nil.lua` 末尾 9 例在 LuaJIT 总开关加单项 `?:` 下无语法诊断，8 个安全访问均无误报，只有先做普通访问的反例报告 `type-need-check-nil`。
 - 对照 `9ec243046`，在 Lua 5.5 严格解码响应。修复前单个 `0xC2` 会使变量悬浮和枚举键补全发出非法 UTF-8。修复后对应字节显示为 `\194`，插入文本可还原原值。直接悬浮字符串仍显示字节数。V3 两条枚举声明名悬浮用例仍无返回，换成纯英文键值也一样。[协议回归](../../test/lsp/stdio-completion.mjs)另覆盖类字段、过滤文本、中文和引号内补全。
-- `require` 能读取样例模块并跳转，`dofile` 的返回类型和路径跳转仍缺失。普通函数名引用可跳转，注释里的 `lua://` 链接不跳。V3 的 `workspace.dofileRoots`、`completion.requireFunction` 和 `completion.maxSuggestCount` 仍无等价配置，见[配置迁移表](../../doc/v4/README.md)。
+- `require` 能读取样例模块并跳转，`dofile` 的返回类型和路径跳转仍缺失。普通函数名引用可跳转，注释里的 `lua://` 链接不跳。V3 的 `workspace.dofileRoots`、`completion.requireFunction` 和 `completion.maxSuggestCount` 仍无等价配置，见[配置迁移表](../../doc/README.md)。
 
 ### 枚举和元组复测
 

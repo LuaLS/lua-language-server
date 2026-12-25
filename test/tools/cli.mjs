@@ -25,7 +25,7 @@ try {
     const help = run(['--help'])
     assert.match(help, /setup or migration from V3/)
     for (const name of ['README.md', 'README.en.md']) {
-        assert.ok(help.includes('https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/' + name))
+        assert.ok(help.includes('https://github.com/LuaLS/lua-language-server/blob/main/doc/' + name))
     }
     for (const flag of ['--build-config', '--check-level', '--check-format', '--check-out-path', '--visualize', '--lua-ver']) {
         assert.ok(help.includes(flag), flag)

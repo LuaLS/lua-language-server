@@ -2,34 +2,33 @@
 
 ## Unreleased
 
-* `NEW` Infer type guards through simple local functions, even when they add extra checks with `and`.
+## 4.0.4 (Preview)
+`2026-12-26`
+
+* `BREAKING` LuaCats diagnostics now use `cats-`. Update V4 preview settings, suppression comments and CI filters from `doc-` to `cats-`, including `doc-*` to `cats-*`. V3 IDs still work in settings and suppressions.
+* `NEW` Infer type guards from simple local functions, even when they perform extra checks.
+* `NEW` When two locals are assigned together, testing one can narrow the other.
 * `NEW` Infer table entries written before a local function is called with the same key.
-* `NEW` When two locals are assigned together, checking one can narrow the other.
-* `NEW` Keep field checks when a function returns an object. You can also combine a class with a record using `&`.
+* `NEW` Preserve field checks on returned objects and combine classes with records using `&`.
+* `NEW` Track stalled workspace diagnostics in a rotating `.watch` file next to the workspace log.
+* `NEW` Show cancellable progress for slow completions, hovers, signature help, navigation and single-file diagnostics.
+* `CHG` Semantic highlighting distinguishes function values, methods, classes, globals and LuaCats annotations. Enable `Lua.semantic.keyword` to highlight control flow, operators, literals and escapes.
+* `CHG` Parameter names now appear only for literal arguments by default. Set `Lua.hint.paramName` to `All` to restore the previous behavior.
+* `CHG` Workspace diagnostics check the active Lua file and other open files first.
 * `CHG` Allow other code to add keys to unannotated tables stored in instance fields.
+* `CHG` The [guides](https://github.com/LuaLS/lua-language-server/blob/main/doc/README.en.md) moved to `doc/`. Remove `v4/` from bookmarks to the guides on `main`.
+* `FIX` Prevent startup hangs on Windows when several editor windows open at once or temporary socket paths are already in use.
 * `FIX` Keep LuaLS running when another window is using the log file.
-* `FIX` Prevent LuaLS from hanging when multiple editor windows start at once on Windows.
-* `FIX` Complete members of a call result without exposing internal signature fields.
-* `FIX` Keep class members when a local class provides the default for a shared field.
-* `FIX` Keep method signatures when another file adds fields to a shared table.
-* `FIX` Resolve methods defined later on global tables when used inside functions.
-* `FIX` Show numeric record keys in brackets.
-* `FIX` Avoid undefined field warnings when setting defaults such as `a.b.c = a.b.c or {}`.
-* `FIX` Resolve module methods defined later when called from nested functions.
-* `FIX` Respect nil checks in inline callbacks when all assignments keep the variable non-nil.
-* `FIX` Respect field nil checks when a closure assigns to an outer variable.
-* `FIX` Infer `self` from the receiver where a method is defined.
-* `FIX` Keep nil checks valid after writing to an unrelated table.
-* `FIX` Prefer fields from more specific base classes in multiple inheritance.
-* `FIX` Keep methods defined later when a module reads its own constants.
-* `FIX` Stop confusing a global table with the class of its last field.
-* `FIX` Keep methods when a local class table is assigned to a global.
-* `FIX` Recognize fields added after `setmetatable` or a generic alias returns an inferred table.
-* `FIX` Keep table value types after a truthiness check on the key.
-* `FIX` Avoid false nil warnings when another method fills a table using variable keys.
-* `FIX` Avoid false nil warnings when a condition flag is reassigned after a nil check.
-* `FIX` Keep the converted type when a value is assigned back to a parameter or local.
-* `FIX` Keep known generic types when another argument cannot be resolved.
+* `FIX` Restore semantic highlighting inside metaprogramming blocks.
+* `FIX` Include fields and methods added after table creation when completing a local alias or a factory result. Hide internal signature fields from call result completions.
+* `FIX` Resolve methods defined later on global and module tables, including calls inside nested functions and modules that read their own constants.
+* `FIX` Preserve class members and method signatures when sharing tables across files, exporting local classes as globals or using them as field defaults.
+* `FIX` Infer `self` from the method receiver, prefer more specific base classes in multiple inheritance and keep a global table distinct from the class of its last field.
+* `FIX` Avoid false nil warnings in closures and inline callbacks, after unrelated table writes or when a condition flag is reassigned.
+* `FIX` Recognize nested field defaults and fields added to tables returned by `setmetatable` or a generic alias.
+* `FIX` Preserve table element types when testing a key for truthiness or populating a table from another method with variable keys.
+* `FIX` Keep converted types after reassignment and preserve known generic types when another argument cannot be resolved.
+* `FIX` Display numeric record keys in brackets.
 
 ## 4.0.3 (Preview)
 `2026-12-24`
@@ -81,7 +80,7 @@ You get string completions and parameter hints for `s`. A table with its own `su
 
 For `n`, only `nil` is a guess. You can use `n` as an integer without a warning. Other type checks still apply. Conversion can still fail at runtime.
 
-[Using `~` in your own annotations](https://github.com/LuaLS/lua-language-server/blob/main/doc/v4/type-system.en.md#inferred-hints)
+[Using `~` in your own annotations](https://github.com/LuaLS/lua-language-server/blob/main/doc/type-system.en.md#inferred-hints)
 
 ### Other changes
 
@@ -101,9 +100,9 @@ LuaLS has been rewritten.
 
 * `NEW` Keep your server and client in one folder. Give each its own globals, types and Lua version.
 * `NEW` The new type system tracks field types after nil checks and infers parameter types for more callbacks.
-* `NEW` Use [metaprogramming](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/metaprogramming.en.md) to tell LuaLS how your APIs work.
+* `NEW` Use [metaprogramming](https://github.com/LuaLS/lua-language-server/blob/main/doc/metaprogramming.en.md) to tell LuaLS how your APIs work.
 * `BREAKING` The server is now called `luals`. Some settings and diagnostics have new names. V3 plugins are not supported in this preview.
 
-Upgrading from V3? See the [migration guide](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.en.md) or [中文迁移指南](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md).
+Upgrading from V3? See the [migration guide](https://github.com/LuaLS/lua-language-server/blob/main/doc/README.en.md) or [中文迁移指南](https://github.com/LuaLS/lua-language-server/blob/main/doc/README.md).
 
 [Changelog for V3 and earlier](https://github.com/LuaLS/lua-language-server/blob/master/changelog.md)

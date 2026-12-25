@@ -14,6 +14,7 @@
 ---@field fatal fun(...): string, string
 ---@field print fun(...): string, string
 local M = Class 'Log'
+local roll = require 'tools.log-roll'
 
 -- 设置日志文件的最大大小
 M.maxSize = 100 * 1024 * 1024
@@ -146,7 +147,7 @@ end
 
 ---@param option Log.Option
 function M:__init(option)
-    self.maxSize = option.maxSize
+    self.maxSize = option.maxSize or (option.captureStartup and 8 * 1024 * 1024 or M.maxSize)
     self.level   = option.level
     self.clock = option.clock or os.clock
     ---@private
@@ -315,6 +316,16 @@ function M:write(message)
     local file = self.file
     if not self.enable or (not file and not self.startup) then
         return
+    end
+    if file and self.path and self.option.captureStartup and self.usedSize + #message > self.maxSize then
+        if #message > self.maxSize then
+            message = '[Oversized log entry omitted]\n'
+        end
+        file = roll(self.path, file)
+        self.file = file
+        if not file then return end
+        file:setvbuf 'no'
+        self.usedSize = 0
     end
     self.usedSize = self.usedSize + #message
     if self.usedSize > self.maxSize then

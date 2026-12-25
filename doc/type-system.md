@@ -6,6 +6,38 @@
 
 ## 值和组合类型
 
+### 联合类型与交叉类型
+
+假设一份参赛名单里，有的记录只有姓名，有的只有分数。登记时有其中一项就能收下，打印成绩单时则要同时知道姓名和分数。可以先用 `@alias` 给这两种要求起名字，再用 `@type` 标明变量接受什么样的值。
+
+```lua
+---@alias Named { name: string }
+---@alias Scored { score: integer }
+
+---@type Named | Scored
+local entry = { name = 'Ada' }
+
+---@type Named & Scored
+local result = { name = 'Ada', score = 10 }
+
+print(entry, result.score)
+```
+
+**联合类型（union）** 用 `|` 连接，表示满足其中至少一种。上面的 `entry` 只有姓名也能通过检查。换成只有整数分数的记录也可以。两项都有同样符合要求。
+
+**交叉类型（intersection）** 用 `&` 连接，表示同一个值要同时满足两种要求。上面的 `result` 有姓名和整数分数，所以可以直接读取分数。试着删掉它的 `score` 字段，LuaLS 会报告 `type-assign-mismatch`，因为这张表不再满足成绩单的要求。
+
+| 记录包含的字段 | 登记名单（联合） | 打印成绩单（交叉） |
+| --- | --- | --- |
+| 只有字符串姓名 | 可以 | 缺少分数 |
+| 只有整数分数 | 可以 | 缺少姓名 |
+| 两项都有且类型正确 | 可以 | 可以 |
+| 两项都没有 | 不可以 | 不可以 |
+
+注解只用来描述要求，运行时不会自动给表添加字段。要从一条联合类型的记录里读取分数，还需要先确认这条记录确实有分数。
+
+### 组合类型与运算顺序
+
 ```lua
 ---@alias State 'ready' | 'busy' | 'closed'
 ---@alias ActiveState State - 'closed'
@@ -377,7 +409,7 @@ local function checkName(value)
 end
 ```
 
-调用后，LuaLS 可以在后续路径上将传入的局部变量收窄为 `string`。不写目标类型时，`@narrow` 表示该参数为真值。注解需要与实际实现一致。不能正常返回的函数可以用 `never` 描述，示例见[基础库](../../meta/template/basic.lua)。
+调用后，LuaLS 可以在后续路径上将传入的局部变量收窄为 `string`。不写目标类型时，`@narrow` 表示该参数为真值。注解需要与实际实现一致。不能正常返回的函数可以用 `never` 描述，示例见[基础库](../meta/template/basic.lua)。
 
 不带目标类型的断言也可以检查一级字段或字面量下标。下面两种访问方式指向同一字段。
 
@@ -587,9 +619,9 @@ local names
 local request
 ```
 
-`request.mode` 的类型是 `'read'`，`request.count` 的类型是 `1`。不符合约束的实参会标出 `doc-type-argument-mismatch`。声明里的默认值若已能确定不符合约束，警告会标在默认值上。
+`request.mode` 的类型是 `'read'`，`request.count` 的类型是 `1`。不符合约束的实参会标出 `cats-type-argument-mismatch`。声明里的默认值若已能确定不符合约束，警告会标在默认值上。
 
-缺少必填类型实参或实参过多时，`doc-type-argument-count` 会在类型名上标出允许的数量和实际数量。普通表可以写 `table`。指定索引类型时要同时写键和值，例如 `table<string, integer>`。需要单独关闭此检查时，将诊断名加入 `diagnostics.disable`。
+缺少必填类型实参或实参过多时，`cats-type-argument-count` 会在类型名上标出允许的数量和实际数量。普通表可以写 `table`。指定索引类型时要同时写键和值，例如 `table<string, integer>`。需要单独关闭此检查时，将诊断名加入 `diagnostics.disable`。
 
 类的泛型实参也参与相容性判断。只需要更新几个字段时，可以从原类型派生出更新参数的类型，省去重复维护字段清单。
 
@@ -611,7 +643,7 @@ return patch
 | `Pick<T, K>`、`Omit<T, K>` | 按键选择或排除字段 |
 | `Lua.WithFallback<T, F>` | 读取时先用原表的非空值，字段缺失或为 `nil` 时再查后备类型 |
 
-这些工具类型由[随包声明](../../meta/template/tools.lua)提供。例如 `Partial` 通过元编程遍历类型参数的字段，将每个字段设为可选，再组合成新的记录类型。计算结果供类型检查和编辑器查询使用，不需要在业务 Lua 中加载这些函数。
+这些工具类型由[随包声明](../meta/template/tools.lua)提供。例如 `Partial` 通过元编程遍历类型参数的字段，将每个字段设为可选，再组合成新的记录类型。计算结果供类型检查和编辑器查询使用，不需要在业务 Lua 中加载这些函数。
 
 数组可以为空。要描述取首项的函数，可以把整个数组绑定到类型参数 `A`，将返回值写成 `A[1]`。对局部数组或固定字段检查长度后，LuaLS 就知道首项存在。没有这项证明时，返回值带有 `nil~`，数组的元素类型保持不变。
 
@@ -762,14 +794,14 @@ local result = Child:visit(function(value) end)
 
 ### 迁移特殊函数
 
-V3 的 `runtime.special` 还能指定断言、读写表字段、设置元表和保护调用等行为。V4 通过实际调用的函数声明表达这些关系。先核对自定义函数的真实行为，再参考[基础库声明](../../meta/template/basic.lua)。
+V3 的 `runtime.special` 还能指定断言、读写表字段、设置元表和保护调用等行为。V4 通过实际调用的函数声明表达这些关系。先核对自定义函数的真实行为，再参考[基础库声明](../meta/template/basic.lua)。
 
 | 行为 | 参考声明 |
 | --- | --- |
 | 正常返回后收窄某个参数 | `assert` 的 `@narrow` |
 | 按参数指定的键写入字段 | `rawset` 的 `@writes` |
-| 向列表插入元素 | [`table.insert`](../../meta/template/table.lua) 的 `@writes` |
-| 读取原始字段或提供后备字段 | `rawget`、`setmetatable` 以及[工具类型](../../meta/template/tools-lua.lua) |
+| 向列表插入元素 | [`table.insert`](../meta/template/table.lua) 的 `@writes` |
+| 读取原始字段或提供后备字段 | `rawget`、`setmetatable` 以及[工具类型](../meta/template/tools-lua.lua) |
 | 把参数传入回调并保留多个结果 | `pcall`、`xpcall` 的泛型参数包和返回签名 |
 
 ### 从追加的元素推断数组

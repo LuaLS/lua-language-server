@@ -234,6 +234,19 @@ function ls.progress.create(uri, title, delay)
     return New 'Progress' (uri, title, delay)
 end
 
+---@param task Task
+---@param uri? Uri
+---@param title string
+---@param delay number
+---@return Progress
+local function linked(task, uri, title, delay)
+    local progress = New 'Progress' (uri, title, delay, task.context.params?.workDoneToken)
+    progress:onCancel(function ()
+        task:cancel()
+    end)
+    return progress
+end
+
 --- 将客户端进度关联到原始任务，完成或取消时由调用方关闭。
 ---@param task Task
 ---@param uri? Uri
@@ -241,12 +254,16 @@ end
 ---@param delay number
 ---@return Progress
 function ls.progress.request(task, uri, title, delay)
-    local token = task.context.params?.workDoneToken
-    local progress = New 'Progress' (uri, title, token and 0 or delay, token)
-    progress:onCancel(function ()
-        task:cancel()
-    end)
-    return progress
+    return linked(task, uri, title, task.context.params?.workDoneToken and 0 or delay)
+end
+
+--- 交互请求或单文件诊断持续半秒后才显示进度。
+---@param task Task
+---@param uri Uri
+---@param title string
+---@return Progress
+function ls.progress.slow(task, uri, title)
+    return linked(task, uri, title, 0.5)
 end
 
 ---@param token integer | string

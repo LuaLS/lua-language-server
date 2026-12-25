@@ -127,7 +127,7 @@ Windows 本机使用仓库自带宿主，目录检查串行执行，内存上限
 
 ### 编辑器配置复核（2026-12-21）
 
-上表最初列出的 13 项悬浮、补全、行内提示和局部变量排除配置中，11 项已接入，包含改名后继续接受旧键的 `hover.maxTypes`。`hover.expandAlias` 已废弃，旧值不再影响展示。`completion.autoRequire` 仍暂缓。行为与默认值见[配置手册](../../doc/v4/configuration.md#悬浮补全和提示)。
+上表最初列出的 13 项悬浮、补全、行内提示和局部变量排除配置中，11 项已接入，包含改名后继续接受旧键的 `hover.maxTypes`。`hover.expandAlias` 已废弃，旧值不再影响展示。`completion.autoRequire` 仍暂缓。行为与默认值见[配置手册](../../doc/configuration.md#悬浮补全和提示)。
 
 [兼容用例](../../test/config/compatibility.lua)覆盖客户端、启动配置、目录规则的旧名读取与新名优先。[生成用例](../../test/tools/configuration-cli.mjs)同时验证新建和更新设置清单，以及中英文目录配置 Schema。
 

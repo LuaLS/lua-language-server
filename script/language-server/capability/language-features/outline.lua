@@ -7,7 +7,7 @@ capabilities.workspaceSymbolProvider = { workDoneProgress = true }
 capabilities.foldingRangeProvider = true
 capabilities.colorProvider = true
 capabilities.semanticTokensProvider = {
-    legend = { tokenTypes = outline.legend, tokenModifiers = { 'declaration', 'modification' } },
+    legend = { tokenTypes = outline.legend, tokenModifiers = outline.modifiers },
     range = true, full = true,
 }
 
@@ -159,8 +159,11 @@ local function tokens(server, params, task)
         local converter = document:makeLSPConverter(server.positionEncoding)
         local first = params.range and converter:at(params.range.start) or 0
         local last = params.range and converter:at(params.range['end']) or #document.text
+        local version = document.version
+        local result = outline.tokens(scope, uri, ast, document.text, first, last)
+        if version ~= document.version or document.ast ~= ast then return end
         local line, char, offset = 0, 0, 0
-        for _, token in ipairs(outline.tokens(scope, uri, ast, document.text, first, last)) do
+        for _, token in ipairs(result) do
             local start = converter:position(token.start)
             local finish = converter:position(token.finish)
             if start.line == finish.line and token.start >= offset then

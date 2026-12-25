@@ -15,4 +15,6 @@ ls.capability.register('textDocument/didOpen', function (server, params, task)
         server:addFolder(uri, uri, true)
     end
     ls.file.setClientText(uri, text, params.textDocument.version)
+    local workspace = ls.scope.find(uri)?.diagnostic
+    if workspace then workspace.orderChanged = true end
 end)

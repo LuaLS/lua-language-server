@@ -1,6 +1,6 @@
 ---@meta _
 
---[[@@@diagnostic doc-missing-local-export { status = 'None', severity = 'Warning' }
+--[[@@@diagnostic cats-missing-local-export { status = 'None', severity = 'Warning' }
     local seen = {}
     local function check(value, origin, key)
         local fn = value:binding()

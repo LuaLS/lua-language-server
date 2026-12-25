@@ -128,7 +128,7 @@ LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: f
 
 ### Requirement: 注解检查泛型类型实参数量
 
-当类型名解析到可见的类或别名时，若所有候选都拒绝当前类型实参数量，语言服务 SHALL 在类型名上报告 `doc-type-argument-count`，说明允许的数量和实际数量。检查 SHALL 允许省略具有默认值的尾部参数。无法确定声明、可见泛型形参、类内运算符的同类简写和未闭合的类型实参列表 SHALL NOT 因该检查产生额外诊断。
+当类型名解析到可见的类或别名时，若所有候选都拒绝当前类型实参数量，语言服务 SHALL 在类型名上报告 `cats-type-argument-count`，说明允许的数量和实际数量。检查 SHALL 允许省略具有默认值的尾部参数。无法确定声明、可见泛型形参、类内运算符的同类简写和未闭合的类型实参列表 SHALL NOT 因该检查产生额外诊断。
 
 #### Scenario: 普通类与必填实参
 - **GIVEN** 普通类 `Plain` 和有一个必填类型参数的类 `Box`
@@ -156,7 +156,7 @@ LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: f
 
 #### Scenario: 实参和默认值的错误定位
 - **WHEN** 一组数量正确的类型实参不满足任何可用声明的约束
-- **THEN** 服务端 SHALL 在不匹配的实参上报告 `doc-type-argument-mismatch`。默认严重性为 Warning，检查未打开的文件。独立可判定的错误默认值 SHALL 在声明处报告
+- **THEN** 服务端 SHALL 在不匹配的实参上报告 `cats-type-argument-mismatch`。默认严重性为 Warning，检查未打开的文件。独立可判定的错误默认值 SHALL 在声明处报告
 - **AND** 数量错误、未闭合的实参列表和未解析的直接类型名 SHALL NOT 触发重复的约束警告。跨文件更正声明后 SHALL 撤回原警告
 
 #### Scenario: 补全受约束的类型参数

@@ -20,6 +20,77 @@ local function publish(vm, uri, text)
     return ast
 end
 
+for _, source in ipairs { 't', 'make()' } do
+    local vm = ls.vm.create()
+    local text = [[
+local t = { speed = 9 }
+function t:run() end
+t.extra = 42
+local function make() return t end
+local other = { x = 0 }
+function other:skip() end
+local receiver = ]] .. source .. '\nreturn receiver.run, receiver.extra, receiver'
+    local ast = publish(vm, 'use', text)
+    local method = returnRead(ast)
+    local extra = assert(ast.next[method])
+    local receiver = assert(ast.next[extra])
+    local value, ready = vm:evaluate('use', method)
+    lt.assertEquals(ready, true, text)
+    lt.assertEquals(ls.vm.isFunctionSignature(value), true, source)
+    lt.assertEquals(vm:evaluate('use', extra), 42, source)
+    local names, records = vm:getFieldCompletionList('use', receiver)
+    lt.assertEquals(names.run, true, source)
+    lt.assertEquals(ls.vm.isFunctionSignature(records.run[1].value), true, source)
+    assert(records.run[1].sources?.use?[1])
+    lt.assertEquals(records.extra[1].value, 42, source)
+    assert(names.speed and not names.skip)
+end
+
+do
+    local vm = ls.vm.create()
+    local ast = publish(vm, 'use', [[
+local t = {}
+local old = t
+function t:run() end
+t.extra = 1
+t.extra = 2
+t.removed = 1
+t.removed = nil
+t = {}
+function t:other() end
+local new = t
+return old, new
+]])
+    local old = returnRead(ast)
+    local names, fields = vm:getFieldCompletionNames('use', old)
+    assert(names.run and names.extra and not names.other and not names.removed)
+    lt.assertEquals(fields.extra[1].value, 2)
+    local other = vm:getFieldCompletionNames('use', assert(ast.next[old]))
+    assert(other.other and not other.run and not other.extra)
+end
+
+do
+    local vm = ls.vm.create()
+    local text = [[
+local t = {}
+t['run'] = function(self, n) return n end
+local obj = t
+local current = obj
+function t:later() end
+return current, obj
+]]
+    local ast = publish(vm, 'use', text)
+    local previous = returnRead(ast)
+    local read = assert(ast.next[previous])
+    local graph = assert(vm:getBindings('use'))
+    local binding = assert(graph.definitions[previous])
+    local earlier = assert(graph.declaredInitializers[binding])
+    local first = vm:getFieldCompletionList('use', earlier)
+    assert(first.run and not first.later)
+    local last = vm:getFieldCompletionList('use', read)
+    assert(last.run and last.later)
+end
+
 ---@async
 local function check(vm, text, expected)
     local ast = publish(vm, 'use', text)

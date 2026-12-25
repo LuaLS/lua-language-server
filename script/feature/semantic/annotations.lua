@@ -1,0 +1,166 @@
+local guide = require 'parser.guide'
+local mods = require 'feature.semantic.modifiers'.masks
+
+local parameter = ls.util.arrayToHash {
+    'cat-param', 'cat-param-entry', 'cat-return-entry', 'cat-return', 'cat-narrow',
+}
+
+---@param add Feature.Semantic.Add
+---@param payload string
+---@param offset integer
+local function versionTokens(add, payload, offset)
+    for start, value, finish in payload:gmatch('()([^,%s]+)()') do
+        local op = value:match('^[<>=]+')
+        local at = offset + start - 1
+        if op then
+            add(at, at + #op, 'operator')
+            at = at + #op
+        end
+        add(at, offset + finish - 1, payload:find('^%d', at - offset + 1) and 'number' or 'type')
+    end
+end
+
+---@param ast LuaParser.Ast
+---@param parents table<integer, integer>
+---@return fun(node: integer): boolean
+---@async
+local function generics(ast, parents)
+    ---@type table<integer, table<string, true>>
+    local declarations = {}
+    local step = ls.await.step(500)
+    for node, kind in ipairs(ast.kind) do
+        step()
+        if kind ~= 'cat-type-parameter' then goto continue end
+        local parent = parents[node]
+        local container = parents[parent]
+        local owner = ast.annotationGroups[parent] or container
+        if ast.kind[container] == 'class' then owner = ast.annotationGroups[container] or container end
+        local name = ast.data[ast.first[node]]
+        if owner and name then
+            declarations[owner] = declarations[owner] or {}
+            declarations[owner][name] = true
+        end
+        ::continue::
+    end
+    return function (node)
+        local name = ast.data[node]
+        local owner = parents[node]
+        while owner do
+            if declarations[owner]?[name] or declarations[ast.annotationGroups[owner]]?[name] then
+                return true
+            end
+            if ast.annotationGroups[owner] then break end
+            owner = parents[owner]
+        end
+        return false
+    end
+end
+
+---@param ast LuaParser.Ast
+---@param node integer
+---@param owner string?
+---@param generic fun(node: integer): boolean
+---@return string?
+---@return integer?
+local function classify(ast, node, owner, generic)
+    local kind = ast.kind[node]
+    if kind == 'class' then return 'class', mods.declaration end
+    if kind == 'cat-see-name' then return 'class' end
+    if kind == 'cat-name' then
+        if generic(node) then return 'type', mods.modification end
+        if ast.data[node] == 'self' then return 'type', mods.readonly end
+        if owner == 'class' then return 'class' end
+        return 'type'
+    end
+    if kind == 'cat-async-param' then return 'parameter' end
+    if kind == 'cat-attribute' or kind == 'cat-visibility' and not ast.first[node]
+    or kind == 'cat-diagnostic-mode' then
+        return 'keyword'
+    end
+    if kind == 'cat-entry-name' then
+        if ast.data[node] == '...' then return 'operator' end
+        if owner == 'cat-type-parameter' then return 'typeParameter', mods.declaration end
+        if owner == 'cat-alias' or owner == 'cat-declareclass' then return 'class', mods.declaration end
+        if owner == 'cat-reads' or owner == 'cat-writes' then return 'parameter' end
+        if parameter[owner] then return 'parameter', mods.declaration end
+        return 'property', mods.declaration
+    end
+    if kind == 'cat-tail' then return 'comment' end
+    if kind == 'cat-string' then return 'string', mods.static end
+    if kind == 'cat-integer' then return 'number', mods.static end
+    if kind == 'cat-boolean' then return 'keyword', mods.readonly end
+    if kind == 'cat-operator-name' then return 'operator' end
+    if kind == 'cat-diagnostic-name' then return 'event', mods.static end
+    if kind == 'cat-payload' then
+        if owner == 'cat-module' then return 'string', mods.defaultLibrary end
+        if owner == 'cat-meta' then return 'namespace' end
+    end
+end
+
+--- 收集 LuaCats 注解的标签、声明、类型及有效载荷。
+---@async
+---@param ast LuaParser.Ast
+---@param text string
+---@param parents table<integer, integer>
+---@param add Feature.Semantic.Add
+return function (ast, text, parents, add)
+    local tagged = {}
+    local generic = generics(ast, parents)
+    local step = ls.await.step(500)
+    for node, kind in ipairs(ast.kind) do
+        step()
+        if kind ~= 'class' and kind:sub(1, 4) ~= 'cat-' then goto continue end
+        local comment = ast.annotationComments[node]
+        if comment then
+            tagged[comment] = true
+            local at = guide.getRange(ast, comment)
+            local _, tagStart = text:find('^%-%-%-[ \t]*@', at + 1)
+            if not tagStart then
+                _, tagStart = text:find('^%-%-%[=*%[@+[ \t]*', at + 1)
+            end
+            local tag = tagStart and text:match('^[%w_]+', tagStart + 1)
+            if tag and tagStart then
+                add(at, tagStart, 'comment', mods.documentation)
+                add(tagStart, tagStart + #tag, 'keyword')
+            end
+        end
+        local start, finish = guide.getRange(ast, node)
+        local owner = ast.kind[parents[node]]
+        if kind == 'cat-payload' and owner == 'cat-version' then
+            versionTokens(add, ast.data[node], start)
+        elseif kind == 'cat-function' then
+            if text:sub(start + 1, start + 5) == 'async' then
+                add(start, start + 5, 'keyword', mods.async)
+                start = (text:find('%S', start + 6) or finish + 1) - 1
+            end
+            if text:sub(start + 1, start + 3) == 'fun' then add(start, start + 3, 'keyword') end
+        elseif kind == 'cat-cast-item' and ast.data[node] then
+            add(start, start + 1, 'keyword')
+        elseif kind == 'cat-described' then
+            add(finish - #ast.data[node], finish, 'comment')
+        else
+            local token, flags = classify(ast, node, owner, generic)
+            if token then
+                if kind ~= 'cat-string' and type(ast.data[node]) == 'string' then
+                    finish = math.min(finish, start + #ast.data[node])
+                end
+                add(start, finish, token, flags)
+            end
+        end
+        ::continue::
+    end
+    for _, comment in ipairs(ast.comments) do
+        step()
+        if tagged[comment] then goto continue end
+        local start, finish = guide.getRange(ast, comment)
+        local _, prefix = text:find('^%-%-%-[ \t]*|', start + 1)
+        if prefix then
+            add(start, prefix, 'comment', mods.documentation)
+        else
+            for first, line in text:sub(start + 1, finish):gmatch('()([^\r\n]+)') do
+                add(start + first - 1, start + first - 1 + #line, 'comment')
+            end
+        end
+        ::continue::
+    end
+end

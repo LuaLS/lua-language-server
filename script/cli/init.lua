@@ -4,8 +4,8 @@ local M = {}
 local usage = [[Usage: luals [command] [options]
 
 For setup or migration from V3, ask your AI assistant to start with this guide.
-  English  https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.en.md
-  中文     https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md
+  English  https://github.com/LuaLS/lua-language-server/blob/main/doc/README.en.md
+  中文     https://github.com/LuaLS/lua-language-server/blob/main/doc/README.md
 
   help, version                  Show this help or the server version
   check <directory> [--json]     Check once from disk, without a session

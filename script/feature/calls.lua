@@ -259,6 +259,22 @@ local function semicolonHints(ast, node, text, comments, mode, first, last, hint
     end
 end
 
+---@param ast LuaParser.Ast
+---@param node integer
+---@return boolean
+local function isLiteralArgument(ast, node)
+    while ast.kind[node] == 'paren' do
+        node = ast.first[node]
+    end
+    local kind = ast.kind[node]
+    if kind == 'unary' and ast.data[node] == '-' then
+        local operand = ast.kind[ast.first[node]]
+        return operand == 'integer' or operand == 'float'
+    end
+    return kind == 'nil' or kind == 'boolean' or kind == 'string'
+        or kind == 'integer' or kind == 'float' or kind == 'table'
+end
+
 --- 仅对可见范围内的声明和调用求值。
 ---@async
 ---@param scope Scope
@@ -320,7 +336,7 @@ function M.hints(scope, uri, ast, first, last, task)
                 local entry = signature.parameters[index]
                 local at = guide.getRange(ast, arg)
                 if entry and entry.name and at >= first and at < last
-                and (mode == 'All' or ast.kind[arg] ~= 'read')
+                and (mode == 'All' or isLiteralArgument(ast, arg))
                 and not (ast.kind[arg] == 'read' and ast.data[arg] == entry.name) then
                     hints[#hints+1] = {
                         offset = at, text = entry.name .. ':', kind = 2,

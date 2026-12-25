@@ -22,7 +22,7 @@ local function duplicateDocParamProvider(param, callback)
             if groupSeen[name] then
                 local start, finish = guide.getRange(ast, keyNode)
                 callback {
-                    code    = 'duplicate-doc-param',
+                    code    = 'cats-duplicate-param',
                     level   = 0,
                     start   = start,
                     finish  = finish,

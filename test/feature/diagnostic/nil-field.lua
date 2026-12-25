@@ -31,6 +31,96 @@ local function check(text, expected, hideDead)
 end
 
 check([[
+local mail
+local function get()
+    if not mail then
+        mail = {}
+        function mail:save(data)
+            self.value = data
+            return function () return self.value end
+        end
+    end
+    return mail
+end
+]], {})
+
+check([[
+local view = {}
+function view:save()
+    self.value = true
+    return view.value
+end
+view = nil
+]], { 'view' })
+
+check([[
+local view = {}
+---@param self Owner?
+function view:save()
+    self.value = true
+end
+view = {}
+]], { 'self' })
+
+check([[
+local view
+view = {}
+function view:save()
+    self.value = true
+    self = nil
+    self.value = false
+end
+]], { 'self' })
+
+check([[
+local view = {}
+function view:save(reset)
+    if reset then self = nil end
+    self.value = true
+end
+]], { 'self' })
+
+check([[
+---@param view Owner?
+local function install(view)
+    if not view then return end
+    function view:save()
+        self.value = true
+    end
+end
+]], {})
+
+check([[
+local view = {}
+function view:reset()
+    self = nil
+    view.value = true
+    view = {}
+    self.value = false
+end
+]], { 'self' })
+
+check([[
+local view = {}
+function view:reset()
+    view = nil
+    self.value = true
+end
+]], {})
+
+check([[
+local view = {}
+function view:reset()
+    self = {}
+    return function ()
+        self = nil
+        self.value = true
+        view.value = true
+    end
+end
+]], { 'self' })
+
+check([[
 function Owner:read()
     local item = self.item
     return item.id, self.item.id, self['item'].id

@@ -1,4 +1,5 @@
 local snapshot   = require 'parser'
+local guide      = require 'parser.guide'
 local returnRead = require 'test.vm.return-read'
 local newVM      = test.newIndexVM
 
@@ -1018,6 +1019,35 @@ local box
 if not box.name then return end
 return box.name
 ]=], 'string')
+
+do
+    local vm = newVM()
+    local ast = snapshot.parse([[
+local view
+view = { value = 1 }
+function view:first()
+    return function () return self.value end
+end
+view = { value = 'second' }
+function view:second()
+    return self.value
+end
+function view:replace()
+    local previous = self.value
+    self = { value = 3 }
+    return self.value
+end
+view = nil
+]])
+    vm:publish('receiver.lua', ast)
+    local results = {}
+    for node in guide.eachKind(ast, 'field') do
+        local value, complete = vm:evaluate('receiver.lua', node)
+        lt.assertEquals(complete, true)
+        results[#results+1] = value
+    end
+    lt.assertEquals(results, { 1, 'second', 'second', 3 })
+end
 
 local maybeField = [[
 ---@alias MaybeField string

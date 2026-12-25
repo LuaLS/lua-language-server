@@ -44,7 +44,8 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field definitions table<integer, integer?>
 ---@field receiverAliases table<integer, integer>
 ---@field implicitMethodReceiver? integer
----@field implicitMethodReads table<integer, true>
+---@field implicitMethodOwner? integer
+---@field implicitMethodReads table<integer, integer> 隐式接收者读点所属的冒号方法
 ---@field indexReceivers table<integer, true>
 ---@field declaredTypes table<integer, integer?>
 ---@field classTypes table<integer, integer>
@@ -440,6 +441,7 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
     if implicitSelf then
         functionLocals.self = implicitSelf
         bindings.implicitMethodReceiver = implicitSelf
+        bindings.implicitMethodOwner = nodeId
     end
     local parameterTypes = {}
     local receiverName
@@ -615,7 +617,7 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf, guard)
         if declaration then
             graph.definitions[nodeId] = declaration
             if name == 'self' and graph.implicitMethodReceiver == declaration then
-                graph.implicitMethodReads[nodeId] = true
+                graph.implicitMethodReads[nodeId] = graph.implicitMethodOwner
             end
             local declaredInitializer = name ~= '_ENV' and graph.declaredInitializers[declaration]
             local declaredSlot = name ~= '_ENV' and graph.declaredReturnSlots[declaration]
@@ -727,6 +729,29 @@ function bindCast(ast, nodeId, locals, graph, conditional)
 end
 
 ---@param ast LuaParser.Ast
+---@param graph VM.Graph
+local function bindWrittenReceivers(ast, graph)
+    if not next(graph.implicitMethodReads) then return end
+    local written
+    for target in pairs(graph.localWriteTargets) do
+        if graph.implicitMethodReads[target] then
+            written = true
+            break
+        end
+    end
+    if not written then return end
+    for read, owner in pairs(graph.implicitMethodReads) do
+        local receiver = graph.methodSignatures[owner]
+        local binding = receiver and ast.next[receiver]
+        if binding and graph.reassignedLocals[binding] and not graph.localWriteTargets[read] then
+            graph.definitions[read] = binding
+            graph.initializers[read] = receiver
+            graph.returnSlots[read] = nil
+        end
+    end
+end
+
+---@param ast LuaParser.Ast
 ---@param statement integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
@@ -798,6 +823,17 @@ local function bindAssignment(ast, statement, locals, graph, declaredType)
         end
         if ast.kind[target] == 'read' then
             local declaration = graph.definitions[target]
+            local owner = graph.implicitMethodReads[target]
+            local receiver = owner and graph.methodSignatures[owner]
+            local binding = receiver and ast.next[receiver]
+            if binding and owner and receiver then
+                declaration = binding
+                graph.definitions[target] = binding
+                graph.localOwners[binding] = owner
+                graph.declaredInitializers[binding] = receiver
+                graph.receiverAliases[binding] = receiver
+                if owner ~= graph.functionOwner then graph.capturedWrites[binding] = true end
+            end
             if declaration then
                 local localInitializer = initializer
                 if localInitializer == true then
@@ -1400,6 +1436,7 @@ function Graph:__init(ast, parent)
         self.definitions          = parent.definitions
         self.receiverAliases      = parent.receiverAliases
         self.implicitMethodReceiver = parent.implicitMethodReceiver
+        self.implicitMethodOwner    = parent.implicitMethodOwner
         self.implicitMethodReads  = parent.implicitMethodReads
         self.indexReceivers       = parent.indexReceivers
         self.declaredTypes        = parent.declaredTypes
@@ -1528,6 +1565,7 @@ function Graph:__init(ast, parent)
         end
     end
     bindBlock(ast, ast.root, {}, self, 0, {})
+    bindWrittenReceivers(ast, self)
     local forwards = self.forwardClassWrites
     if forwards then
         for target in pairs(self.localWriteTargets) do

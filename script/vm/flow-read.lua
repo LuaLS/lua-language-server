@@ -966,7 +966,7 @@ function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proof
             local sources, origin, origins = localSourcesAtRead(
                 point, order, entry, predecessors, declaration,
                 graph.capturedWrites[declaration] == true, implicit,
-                parameter ~= nil and (parameter.typeNode ~= nil or callGuards[declaration] ~= nil)
+                graph.implicitMethodReads[read] ~= nil or parameter ~= nil and (parameter.typeNode ~= nil or callGuards[declaration] ~= nil)
             )
             if origin and sources and #sources > 1 and sources[1] == declaration then
                 local paired = build.paired and #sources == 2 and point.facts and read

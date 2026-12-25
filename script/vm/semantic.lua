@@ -1057,17 +1057,19 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     local slot = declaration and graph.parameters[declaration]
     local assigned = slot and graph.valueReads[nodeId] and graph.reassignedLocals[declaration]
                  and not graph.signatures[slot.functionNode]
-    if declaration and graph.implicitMethodReads[nodeId] and not graph.classTypes[declaration]
-    and (ast.kind[declaration] == 'field' or annotation or ast.kind[graph.declaredInitializers[declaration]] == 'field') then
-        local fn = graph.readOwners[nodeId]
-        while fn and not graph.methodSignatures[fn] do
-            fn = graph.functionParents[fn]
-        end
-        if fn then
-            local receiver = ls.vm.contextParameter(vm, uri, ast, graph, fn, 0)
+    local method = graph.implicitMethodReads[nodeId]
+    if declaration and method then
+        if not graph.classTypes[declaration]
+        and (ast.kind[declaration] == 'field' or annotation or ast.kind[graph.declaredInitializers[declaration]] == 'field') then
+            local receiver = ls.vm.contextParameter(vm, uri, ast, graph, method, 0)
             if receiver ~= nil then
                 return narrowDeclaredLocalAtRead(context, uri, graph, nodeId, declaration, receiver), true
             end
+        end
+        local receiver = graph.methodSignatures[method]
+        if receiver and graph.definitions[receiver] == declaration
+        and (graph.reassignedLocals[declaration] or graph.flowReads[receiver] or graph.castReads[receiver] or graph.typeReads[receiver]) then
+            return ls.vm.evaluateNode(context, uri, receiver)
         end
     end
     if declaration and (annotation or slot and not assigned) then

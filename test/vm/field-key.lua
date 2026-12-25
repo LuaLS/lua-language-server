@@ -1,10 +1,10 @@
 local parser = require 'parser'
 
 ---@async
-local function checkRead(code, expected)
+local function checkRead(code, expected, vm)
     local ast = parser.parse(code)
     lt.assertEquals(#ast.errors, 0, code)
-    local vm = ls.vm.create()
+    vm = vm or ls.vm.create()
     vm:publish('key', ast)
     local result
     for node, kind in ipairs(ast.kind) do
@@ -51,6 +51,43 @@ check('string', 'cache[a] = 42; cache.fixed = 3', { '3', '42' })
 check('string', 'cache.fixed = 42; cache[a] = 3', { '3' })
 check('integer', 'cache[1] = 42; cache[a] = 3', { '3' })
 check('string', 'cache[a] = 42; cache = {}; cache[a] = 3', { '3' })
+
+local capturedVM = ls.vm.create()
+
+---@async
+local function checkCapture(body, expected)
+    checkRead([[
+---@class Entry
+local Entry = {}
+---@param key integer
+---@param other integer
+---@param entry Entry
+---@param maybe Entry?
+local function run(key, other, entry, maybe, flag)
+    local cache = {}
+    local function take(k)
+        return cache[k]
+    end
+    ]] .. body .. [[
+
+end
+]], expected, capturedVM)
+end
+
+checkCapture('cache[key] = entry; take(key)', { 'Entry', 'nil~' })
+checkCapture('if flag then cache[key] = entry end; take(key)', { 'Entry', 'nil~' })
+checkCapture('cache[key] = false; take(key)', { 'false', 'nil~' })
+checkCapture('cache[key] = maybe; take(key)', { 'Entry', 'nil' })
+checkCapture('cache[key] = entry; take(other)', { 'nil' })
+checkCapture('cache[key] = entry; take(key)', { 'Entry', 'nil~' })
+checkCapture('cache[key] = entry; cache[other] = 1; take(key)', { 'nil' })
+checkCapture('take(key); cache[key] = entry', { 'nil' })
+checkCapture('cache[key] = entry; key = other; take(key)', { 'nil' })
+checkCapture('cache[key] = entry; take(key); take(key)', { 'nil' })
+checkCapture('cache[key] = entry; consume(take, key)', { 'nil' })
+checkCapture('cache[key] = entry; cache[key] = nil; take(key)', { 'nil' })
+checkCapture('cache[key] = entry; local alias = cache; alias[key] = nil; take(key)', { 'nil' })
+checkCapture('if false then cache[key] = entry end; take(key)', { 'nil' })
 
 ---@async
 local function checkReceiver(write, expected)

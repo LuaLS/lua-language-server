@@ -187,6 +187,34 @@ local function indexUses(ast, graph)
 end
 
 ---@param ast LuaParser.Ast
+---@param callee integer
+---@param index integer
+---@return integer?
+local function directArgument(ast, callee, index)
+    local node = callee
+    for _ = 1, index do
+        node = ast.next[node]
+        if not node then return nil end
+    end
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    return node
+end
+
+--- 取局部函数唯一直接调用的实参及调用位置。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param fn integer
+---@param index integer
+---@return integer? argument
+---@return integer? callee
+function ls.vm.uniqueCallArgument(ast, graph, fn, index)
+    local sites = graph.uniqueCalls or indexUses(ast, graph)
+    local site = sites[fn]
+    if not site or site.position ~= 0 then return nil end
+    return directArgument(ast, site.callee, index), site.callee
+end
+
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param fn integer
 ---@param signature VM.Signature
@@ -822,12 +850,8 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
             if forwarded ~= nil then return forwarded end
         end
     elseif site.position == 0 then
-        local node = site.callee
-        for _ = 1, index do
-            node = ast.next[node]
-        end
+        local node = directArgument(ast, site.callee, index)
         if node then
-            while ast.kind[node] == 'paren' do node = ast.first[node] end
             local value, complete = vm:evaluate(uri, node)
             if complete and not (method and ls.vm.asType(value)?.type == 'any') then
                 local declaration = graph.definitions[node]

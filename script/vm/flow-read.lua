@@ -1,3 +1,4 @@
+local appendFlow = require 'vm.flow-append'
 local writePrefix = require 'vm.flow-write-prefix'
 local createCoverIndex = require 'vm.flow-cover'
 
@@ -372,6 +373,7 @@ end
 ---    selfLinks?: table<integer, true|table<VM.FlowKey, true>>,
 ---    singleDeclarations: table<integer, boolean>,
 ---    castCaptures?: table<integer, table<integer, true>>,
+---    capturedKeySites?: table<integer, table<integer, true>>,
 --- }
 
 --- 通过可追踪的局部闭包读取，收集需要证明初始化的调用或逃逸位置。
@@ -428,6 +430,16 @@ function ls.vm.collectClosureReadProofs(ast, graph)
     for read, declaration in pairs(graph.definitions) do
         local closure = graph.readOwners[read]
         local owner = graph.localOwners[declaration]
+        if  owner and closure and closure ~= owner and owners[closure] == owner
+        and uses[closure] and #uses[closure] == 1 and graph.readOwners[uses[closure][1]] == owner
+        and graph.parameters[graph.definitions[ast.next[read]]]?.functionNode == closure
+        and appendFlow.capturedEmptyTable(ast, graph, read) then
+            local sites = proofs.capturedKeySites or {}
+            proofs.capturedKeySites = sites
+            local calls = sites[owner] or {}
+            calls[uses[closure][1]] = true
+            sites[owner] = calls
+        end
         if owner and closure and closure ~= owner and graph.castTargets[declaration]
         and not graph.capturedWrites[declaration] then
             local captures = proofs.castCaptures or {}

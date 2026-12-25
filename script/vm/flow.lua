@@ -2527,7 +2527,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     end
     local reached = solveFacts(graph, entry, nil, creation)
     local returns = {}
-    local tableReads = {}
+    local tableReads = proofs.capturedKeySites?[owner] or {}
     local argumentReads = (build.writtenKeys or build.hasIsolatedWrites) and tableReads or nil
     local trackEffects = owner == ast.root and graph.callWrites
     local exits = (callBlocks or trackEffects) and {} or nil

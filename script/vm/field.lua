@@ -717,6 +717,46 @@ local function isPreviousIterationClear(ast, node, write)
     return write.finish > offset and guide.getRange(ast, write.loop) <= offset
 end
 
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param binding integer
+---@param scope integer
+---@param key integer
+---@param outer VM.FieldWrite
+---@return boolean
+local function reachesCapturedKey(ast, graph, binding, scope, key, outer)
+    local param = graph.parameters[key]
+    if  not param or param.functionNode ~= scope or graph.castTargets[key]
+    or graph.reassignedLocals[key] or graph.capturedWrites[key] then
+        return false
+    end
+    local argument, site = ls.vm.uniqueCallArgument(ast, graph, scope, param.index)
+    if  not argument or not site or ast.kind[argument] ~= 'read'
+    or graph.readOwners[site] ~= outer.scope or outer.finish > guide.getRange(ast, site) then
+        return false
+    end
+    local source = graph.definitions[argument]
+    if  not source or graph.definitions[ast.next[ast.first[outer.target]]] ~= source
+    or graph.reassignedLocals[source] or graph.capturedWrites[source] or graph.castTargets[source] then
+        return false
+    end
+    local found = false
+    for _, candidate in ipairs(graph.fieldReadWrites[site] or {}) do
+        local write = candidate.write
+        if write == outer then
+            found = true
+        else
+            local receiver = write.receiver or ast.first[write.target]
+            local other = graph.definitions[receiver]
+            local init = other and graph.declaredInitializers[other]
+            if type(init) == 'number' and graph.definitions[init] == binding then
+                return false
+            end
+        end
+    end
+    return found
+end
+
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -724,7 +764,8 @@ end
 ---@param node integer
 ---@param key? VM.Value
 ---@return boolean
-local function hasCapturedTableWriter(context, uri, ast, node, key)
+---@return VM.Value?
+local function capturedTableRead(context, uri, ast, node, key)
     local receiver = ast.first[node]
     if not receiver or ast.kind[receiver] ~= 'read' or key == nil then return false end
     local graph = assert(context.vm:getGraph(uri))
@@ -747,19 +788,38 @@ local function hasCapturedTableWriter(context, uri, ast, node, key)
             end
         end
     end
+    local outer, ambiguous
     for _, write in ipairs(graph.fieldWrites or {}) do
         local owner = ast.first[write.target]
         if  write.scope ~= scope and ast.kind[owner] == 'read' and graph.definitions[owner] == binding
-        and not graph.implicitMethodReads[owner]
-        and type(write.initializer) == 'number' and ast.kind[write.initializer] ~= 'nil'
-        and not insideScope(graph, scope, write.scope) and not insideScope(graph, write.scope, scope) then
-            local index, resolved = evaluateFieldKey(context, uri, ast, owner)
-            if not resolved or matchesDynamicField(key, index) ~= false then
-                return true
+        and not graph.implicitMethodReads[owner] then
+            if write.scope == graph.localOwners[binding] then
+                ambiguous = outer ~= nil
+                outer = write
+            elseif type(write.initializer) == 'number' and ast.kind[write.initializer] ~= 'nil'
+            and not insideScope(graph, scope, write.scope) and not insideScope(graph, write.scope, scope) then
+                local index, resolved = evaluateFieldKey(context, uri, ast, owner)
+                if not resolved or matchesDynamicField(key, index) ~= false then
+                    return true
+                end
             end
         end
     end
-    return false
+    if  not outer or ambiguous or not keyBinding or not appendFlow.capturedEmptyTable(ast, graph, receiver)
+    or outer.effect or outer.castActions or outer.declaredType or outer.finish <= guide.getRange(ast, node) then
+        return false
+    end
+    local initializer = outer.initializer
+    if  type(initializer) ~= 'number' or ast.kind[initializer] == 'nil'
+    or not reachesCapturedKey(ast, graph, binding, scope, keyBinding, outer) then
+        return false
+    end
+    local value, complete = ls.vm.evaluateNode(context, uri, initializer, outer.returnIndex)
+    if not complete or value == nil then return false end
+    local values = ls.vm.createUnion()
+    values:add(value)
+    values:add(ls.vm.speculate(nil))
+    return true, values:result()
 end
 
 ---@param vm VM
@@ -1177,8 +1237,9 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         and ls.vm.mayWriteArrayArgument(context, uri, ast, receiver) then
             return ls.vm.typeValue('any'), true, 'unknown'
         end
-        if hasCapturedTableWriter(context, uri, ast, nodeId, key) then
-            return nil, false, 'unknown'
+        local captured, inferred = capturedTableRead(context, uri, ast, nodeId, key)
+        if captured then
+            return inferred, inferred ~= nil, 'unknown'
         end
         if ast.kind[receiver] == 'field' then
             local graph = assert(context.vm:getGraph(uri))
@@ -1222,8 +1283,9 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 return nil, true, 'unknown'
             end
         end
-        if hasCapturedTableWriter(context, uri, ast, nodeId, key) then
-            return nil, false, 'unknown'
+        local captured, inferred = capturedTableRead(context, uri, ast, nodeId, key)
+        if captured then
+            return inferred, inferred ~= nil, 'unknown'
         end
     elseif mayBeEmpty then
         values:add(ls.vm.speculate(nil))
@@ -2021,8 +2083,11 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
         local value, complete, status = evaluateAbstractField(context.vm, abstract, key, queryStatus, uri, nodeId)
         if  status == 'missing' and abstract.fields and #abstract.fields == 0
         and not abstract.classes and not abstract.indexer and not abstract.indexers and not abstract.tuple
-        and isDynamicFieldKey(key) and hasCapturedTableWriter(context, uri, ast, nodeId, key) then
-            return nil, false, 'unknown'
+        and isDynamicFieldKey(key) then
+            local captured, inferred = capturedTableRead(context, uri, ast, nodeId, key)
+            if captured then
+                return inferred, inferred ~= nil, 'unknown'
+            end
         end
         if not queryStatus and complete then
             local graph = context.vm:getGraph(uri)

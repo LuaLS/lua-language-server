@@ -10297,6 +10297,23 @@ return run
 expectDiagnostics(stackLoop, {}, nil, 'type-need-check-nil')
 expectDiagnostics('---@type { st: integer }?[]\n' .. stackLoop, { 'type-need-check-nil' }, nil, 'type-need-check-nil')
 
+expectDiagnostics([[
+---@param key integer
+---@param flag boolean
+local function collect(key, flag)
+    local seen, missing = {}, {}
+    local function add(id, k)
+        local bucket = seen[k]
+        if bucket[id] then return end
+        bucket[id] = true
+        local empty = missing[k]
+        <?empty?>[id] = true
+    end
+    if flag then seen[key] = {} end
+    add(1, key)
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
 for _, initializer in ipairs { '{}', "setmetatable({}, { __mode = 'k' })" } do
     TEST_FRAME('local cache = ' .. initializer .. '\n' .. [[
 ---@param value table

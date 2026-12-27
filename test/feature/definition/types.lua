@@ -1631,3 +1631,12 @@ function second:run() end
 local items
 return items[1].<?run?>
 ]]
+
+TEST_DEF [[
+---@class ParentAssignment
+local P = {}
+function P:run() end
+---@class ChildAssignment: ParentAssignment
+local C = {}
+C.<?<!run!>?> = <!function(self) end!>
+]]

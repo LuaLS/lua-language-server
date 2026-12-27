@@ -1,5 +1,31 @@
 ---@diagnostic disable: await-in-sync
 
+TEST_FRAME([[
+---@class Base<E: Base<E>>
+local Base = {}
+---@return string
+function Base:name() end
+---@class Child: Base<Child>
+local Child = {}
+---@type Child
+local <?child?>
+local <?name?> = child:name()
+]], function (marks, uri)
+    local child = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    lt.assertEquals(child.items[1].label, 'local child: Child')
+    local name = assert(ls.feature.hover(uri, marks['?'][2][1]))
+    lt.assertEquals(name.items[1].label, 'local name: string')
+end)
+
+TEST_HOVER([[
+---@class Base<T>
+local Base = {}
+---@class Child: Base<string, integer>
+local Child = {}
+---@type Child
+local <?child?>
+]], 'local child: Child')
+
 TEST_FRAME([=[
 ---@class Logger
 ---@field levels string[]
@@ -718,7 +744,7 @@ return <?t?>
     local function verify()
         local _, ready = vm:withEvaluation(ls.vm.evaluateTableValue, uri, ast, value, nil, nil, read)
         lt.assertEquals(ready, false)
-        lt.assertEquals(next(value), nil)
+        lt.assertEquals(next(assert(value)), nil)
     end
     verify()
     lt.assertEquals(ls.feature.hover(uri, last)?.items[1].label, 'local t: { x?: 1 }')

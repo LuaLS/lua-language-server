@@ -209,3 +209,42 @@ function Lib.other.find() end
 overloads('Lib.io.find', 2)
 expect("Lib.io.find('size')", 'integer')
 expect('Lib.other.find()', 'boolean')
+
+publish('partial.lua', [[
+---@meta
+Partial = {}
+---@param value integer
+---@return string
+function Partial.read(value) end
+---@param value Absent.Collection<number>
+---@return Absent.Collection<number>
+function Partial.read(value) end
+---@type Absent.Collection<number>
+collection = nil
+]])
+overloads('Partial.read', 2)
+expect('Partial.read(1)', 'string')
+expect('Partial.read(collection)', 'Absent.Collection<number>')
+
+do
+    ---@async
+    local function record(field)
+        publish('record.lua', [[
+---@meta
+---@return integer
+function fetchRecord() end
+---@param options { id: integer, extra }
+---@return { id: integer, ]] .. field .. [[ }
+function fetchRecord(options) end
+]])
+        overloads('fetchRecord', 2)
+        expect('fetchRecord()', 'integer')
+        expect('fetchRecord({ id = 1, extra = true }).id', 'integer')
+    end
+    record('extra')
+    expect('fetchRecord({ id = 1, extra = true }).extra', 'unknown')
+    record('extra: string')
+    expect('fetchRecord({ id = 1, extra = true }).extra', 'string')
+    record('extra?')
+    expect('fetchRecord({ id = 1, extra = true }).extra', 'unknown | nil')
+end

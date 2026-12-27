@@ -150,6 +150,22 @@ function M.global(scope, name)
     return message(scope, name)
 end
 
+---@param scope Scope
+---@param name string
+---@return boolean
+local function mayBeUnavailable(scope, name)
+    local suffix = '.' .. name
+    for _, root in ipairs(scope.roots) do
+        if root.kind == 'builtin' then
+            for key in pairs(builder.unavailable[root.uri] or {}) do
+                if key:sub(-#suffix) == suffix then return true end
+            end
+            return false
+        end
+    end
+    return false
+end
+
 --- 只为能追溯到当前内置库的字段补充版本信息。
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -158,6 +174,7 @@ end
 ---@return string?
 function M.field(param, receiver, name)
     local scope, uri = param.scope, param.uri
+    if not mayBeUnavailable(scope, name) then return nil end
     local vm = scope.vm
     local graph = vm:getGraph(uri)
     for _ = 1, 8 do

@@ -2,6 +2,7 @@
 ---@alias VM.SnapshotDeclarations { lists: table<string, VM.StoredNodes>, permissions?: VM.MemberPermissions, patterns?: string }
 
 local memberNames = require 'vm.member-names'
+local fieldKeys = require 'vm.field-key'
 local mergeVisibility = require 'parser.visibility'
 
 --- 读取首个局部名称，跳过前置属性。
@@ -80,9 +81,10 @@ local function environmentRoot(ast, nodeId)
         local keyNode = receiver and ast.next[receiver]
         local kind = ast.kind[keyNode]
         local key
-        if kind == 'field-name' or kind == 'string' or kind == 'integer'
-        or kind == 'float' or kind == 'boolean' then
+        if kind == 'field-name' then
             key = ast.data[keyNode]
+        else
+            key = fieldKeys.literalOf(ast, keyNode)
         end
         if key == nil then
             return
@@ -139,7 +141,8 @@ local function collect(ast, matchName)
             local key = ast.first[entry]
             if type(ast.data[key]) == 'string' then
                 local name = ast.data[key]
-                if not visibility and matchName and ast.kind[key] == 'cat-entry-name' then
+                if not visibility and matchName
+                and (ast.kind[key] == 'cat-entry-name' or ast.kind[key] == 'cat-string') then
                     visibility = matchName(name)
                     if visibility then
                         permissions = permissions or {}
@@ -191,6 +194,9 @@ local function collect(ast, matchName)
                     arg = ast.next[arg]
                 end
             end
+        elseif kind == 'table-name' or kind == 'table-index' then
+            local key = fieldKeys.functionKey(ast, nodeId)
+            if key then add('method-initializer:' .. key, nodeId) end
         elseif kind == 'cat-declareclass' then
             add('factory:declaration', nodeId)
         elseif kind == 'block' or nodeId == ast.root then
@@ -236,13 +242,16 @@ local function collect(ast, matchName)
                 if name then
                     add('global:' .. name, target)
                     add('write-alias:' .. name, target)
+                elseif isFieldTarget(ast.kind[target]) then
+                    local root = environmentRoot(ast, ast.first[target])
+                    local key = root and ast.data[root] and 'dynamic-member:' .. ast.data[root]
+                    if key and not declarations[key] then add(key, target) end
                 end
                 local receiver = ast.first[target]
                 local key = receiver and ast.next[receiver]
-                if isFieldTarget(ast.kind[target])
-                and (ast.kind[key] == 'field-name' or ast.kind[key] == 'string')
-                and type(ast.data[key]) == 'string' then
-                    add('field-write:' .. ast.data[key], target)
+                if isFieldTarget(ast.kind[target]) then
+                    local fixed = ast.kind[key] == 'field-name' and ast.data[key] or fieldKeys.literalOf(ast, key)
+                    if fixed ~= nil then add(fieldKeys.writeIndex(fixed), target) end
                 end
                 target = ast.next[target]
             end

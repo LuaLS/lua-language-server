@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+## 4.0.5 (Preview)
+`2026-12-28`
+
+* `NEW` Use `---|>` to preselect an argument and `---|+` to insert unused flags at the cursor. Try it with `debug.getinfo` and `debug.sethook`. [See examples](https://github.com/LuaLS/lua-language-server/blob/main/doc/type-system.en.md#preselecting-and-appending-argument-values).
+* `NEW` Infer callback parameters inside table constructors from the expected field or array element type. Explicit parameter annotations take precedence.
+* `NEW` Complete field names and jump to their declarations in nested table arguments, typed assignments and return values.
+* `NEW` Infer generic class arguments separately for each call to a class table. Missing type information falls back to declared defaults or `any`.
+* `FIX` Reduce diagnostic time and memory use for large local and global tables, nested writes and generated `@meta` files.
+* `FIX` Speed up hover and completion for large classes and forwarded factory results. Checking calls with many overloads is also faster.
+* `FIX` Complete quoted fields and jump to their declarations in table constructors. Member completion now inserts brackets when needed and hides inaccessible fields.
+* `FIX` Find References and Rename now follow the same method across instances, including methods assigned as function literals. Rename stops on ambiguous calls. Excluding declarations also excludes writes.
+* `FIX` Go to Definition and Go to Implementation could miss inherited or overloaded methods, select a shadowed method or list calls as definitions. Rename now preserves quotes around string keys.
+* `FIX` Restore event choices and callback types when compatible `@meta` files extend the same function. Local aliases now respect addon overrides of built-in functions.
+* `FIX` Restore signature help and argument checks for optional calls and callable tables. Remove duplicate overloads and select the matching signature as you type.
+* `FIX` Show distinct overloads, generic constraints, callback types and parameter descriptions in signature help. Restore missing parameter types in hover and completion details.
+* `FIX` Preserve argument choices, callback types, overloads and type checks through `pcall`, `xpcall`, `coroutine.wrap` and custom wrappers, including varargs and multiple returns.
+* `FIX` Restore file and module path completion, navigation and duplicate-load warnings in forwarded calls. Attach async diagnostics and `await` hints to the correct calls.
+* `FIX` Prefer specific callback and array types over a bare generic in unions. Restore callback and iterator types, accept valid subclasses and prevent stack overflows in calls with multiple callbacks.
+* `FIX` Keep table keys and nested array element types in generic calls. Check array arguments and account for field updates and deletions when selecting overloads.
+* `FIX` Keep generic arguments when passing subclasses, chaining methods that return `self` or calling methods as functions. Check receiver types and conflicting type arguments.
+* `FIX` Keep valid parameters, return values and overloads when another type has the wrong number of generic arguments. The declaration still reports the error.
+* `FIX` Prevent failures on recursive function aliases and generic bounds. Preserve array and tuple parameters in inline function types.
+* `FIX` Restore fields, methods and event completions on nested and inherited classes, including classes with index signatures, missing bases or members declared in another file.
+* `FIX` Preserve class members when factories, aliases or fallback tables initialize globals and subclasses. Respect explicitly declared field types after later writes.
+* `FIX` Keep module fields, method signatures and definition links through aliases, `table` and `Lua.Module<T>` annotations, broad index signatures and unresolved sibling fields.
+* `FIX` Restore field types and definitions for sparse numeric keys, index zero and boolean keys on tables and classes.
+* `FIX` Keep methods and nested fields added before a return. Discard overwritten values and keep changes to separate factory results independent.
+* `FIX` Fix false type errors after guards, fallback expressions and conditional assignments. Preserve boolean results for comparisons and negation while respecting calls that never return.
+* `FIX` Lua 5.5 `global` declarations could appear as locals, lose annotations or ignore a custom `_ENV`. Wildcard declarations could trigger a redundant value warning.
+* `FIX` Omitted field types in inline records now default to `unknown`. Use `number[]` for an array of numbers, since `{number}` declares a field named `number`.
+* `FIX` Check `@type` on table fields and assignments to global subtables. Highlight the offending field when overloads or union members agree on the error.
+* `FIX` Fix checks for generic parameter scope, undefined types in fields and base classes, and enums containing values such as `math.huge`.
+* `FIX` Avoid false warnings on the first field of a deprecated class, a deprecated module's own exports, empty declaration stubs and native class tables in `@meta` files.
+* `FIX` Parse LuaCats descriptions, Markdown links, alias attributes and union choices correctly. Preserve backtick completions containing spaces or parentheses. An `@name` tag no longer interrupts diagnostics.
+
 ## 4.0.4 (Preview)
 `2026-12-26`
 

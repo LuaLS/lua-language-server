@@ -207,12 +207,13 @@ M.lockPrint = false
 ---@param message string
 ---@return boolean?
 function M:applyPrint(timeStamp, level, sourceStr, message)
-    if self.option.print then
+    local output = self.option.print
+    if output then
         if M.lockPrint then
             return
         end
         M.lockPrint = true
-        local suc, prevent = pcall(self.option.print, timeStamp, level, sourceStr, message)
+        local suc, prevent = pcall(output, timeStamp, level, sourceStr, message)
         M.lockPrint = false
         return suc and prevent
     end

@@ -57,6 +57,9 @@ test.require 'test.feature.definition.special'
 test.require 'test.feature.definition.bug'
 test.require 'test.feature.definition.types'
 test.require 'test.feature.definition.record-alias'
+test.require 'test.feature.definition.open-table'
+test.require 'test.feature.definition.global-table'
+test.require 'test.feature.definition.returned-table'
 test.require 'test.feature.definition.builtin-tools'
 
 TEST_FRAME([=[
@@ -506,6 +509,27 @@ return t.x, t.missing
     end
     check(leftCaller, left, 9)
     check(rightCaller, right, 9)
+    local leftAnnotation = scope.uri / 'left' / 'annotation.lua'
+    local rightAnnotation = scope.uri / 'right' / 'annotation.lua'
+    local directCode = [[
+---@type Module<'sample'>
+local t
+return t.x
+]]
+    local leftDirect <close> = ls.file.setServerText(leftAnnotation, directCode)
+    local rightDirect <close> = ls.file.setServerText(rightAnnotation, directCode)
+    assert(scope:awaitSnapshot(leftAnnotation))
+    assert(scope:awaitSnapshot(rightAnnotation))
+    check(leftAnnotation, left, 9)
+    check(rightAnnotation, right, 9)
+    lt.assertEquals(vm:getMainReturn(leftAnnotation), 1)
+    lt.assertEquals(vm:getMainReturn(rightAnnotation), 2)
+    local fields = ls.feature.completion(leftAnnotation, assert(directCode:find('t.x', 1, true)) + 1)
+    local found = false
+    for _, item in ipairs(fields) do
+        if item.label == 'x' then found = true end
+    end
+    assert(found)
     local missing = assert(code:find('t.missing', 1, true)) + 1
     lt.assertEquals(#ls.feature.definition(leftCaller, missing), 0)
 
@@ -513,11 +537,15 @@ return t.x, t.missing
     check(leftCaller)
     assert(scope:awaitSnapshot(left))
     check(leftCaller, left, 10)
+    check(leftAnnotation, left, 10)
+    lt.assertEquals(vm:getMainReturn(leftAnnotation), 3)
+    lt.assertEquals(vm:getMainReturn(rightAnnotation), 2)
     leftFile:setServerText("return import 'sample'")
     rightFile:setServerText("return import 'sample'")
     assert(scope:awaitSnapshot(left))
     assert(scope:awaitSnapshot(right))
     check(leftCaller)
+    check(leftAnnotation)
     rightFile:setServerText('return { x = 2 }')
     assert(scope:awaitSnapshot(right))
     vm:publish(left, nil)
@@ -528,7 +556,7 @@ return t.x, t.missing
     assert(scope:awaitSnapshot(rightCaller))
     check(rightCaller)
 
-    for _, uri in ipairs { right, leftCaller, rightCaller } do
+    for _, uri in ipairs { right, leftCaller, rightCaller, leftAnnotation, rightAnnotation } do
         vm:publish(uri, nil)
     end
     table.remove(scope.roots)
@@ -830,7 +858,31 @@ do
     local function include(path) end
     include 'sample'
 end
-]], function (_, caller, scope)
+---@param ... ModName
+local function many(...) end
+---@type fun(...: ModName)
+local inline
+---@type fun<...P,...R>(fn: fun(...P): (...R), ...P): (...R)
+local invoke
+local api = {}
+---@param path ModName
+function api:single(path) end
+---@param tag string
+---@param ... ModName
+function api:paths(tag, ...) end
+many(<?'sample'?>, <?'sample'?>)
+inline('case', <?'sample'?>)
+api:single(<?'sample'?>)
+api.single(api, <?'sample'?>)
+api:paths('tag', 'case', <?'sample'?>)
+invoke(invoke, many, 'case', <?'sample'?>)
+---@type fun<T: ModName>(...T[])
+local spread
+---@type fun<T: ModName>(...: T?)
+local optional
+spread('case', <?'sample'?>)
+invoke(optional, nil, <?'sample'?>)
+]], function (marks, caller, scope)
     local root = New 'Scope.Root' (scope, 'workspace', scope.uri, scope.fs, scope.config)
     scope.roots[#scope.roots+1] = root
     local target = scope.uri / 'sample' / 'init.lua'
@@ -898,6 +950,13 @@ end
     local shadowed = assert(text:find("'sample'", start + 8, true)) + 2
     lt.assertEquals(#ls.feature.definition(caller, shadowed), 0)
     expectBuiltinHover(shadowed)
+    for _, mark in ipairs(marks['?']) do
+        local offset = mark[1] + 3
+        local result = assert(ls.feature.definition(caller, offset)[1])
+        lt.assertEquals(result.uri, target)
+        assert(assert(ls.feature.hover(caller, offset)).value:find(target, 1, true))
+        lt.assertEquals(ls.feature.completion(caller, offset)[1].label, 'sample')
+    end
 
     local selfName = assert(caller:match('/([^/]+)%.lua$'))
     local selfPrefix = assert(text:find("'case'", 1, true)) + 4

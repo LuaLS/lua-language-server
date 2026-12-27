@@ -1,5 +1,23 @@
 ---@diagnostic disable: await-in-sync
 
+TEST_FRAME([[
+---@class Base<E: Base<E>>
+local Base = {}
+---@return string
+function Base:name() end
+---@class Child: Base<Child>
+local Child = {}
+---@type Child
+local child
+child:<??>
+]], function (marks, uri)
+    local labels = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        labels[item.filterText or item.label] = true
+    end
+    lt.assertEquals(labels, { name = true })
+end, { ['Lua.completion.showWord'] = 'Disable' })
+
 for _, expression in ipairs {
     'api.get()',
     'api.get(1)',
@@ -190,6 +208,18 @@ game:ev<??>
 end
 
 TEST_FRAME([[
+---@generic T: number
+---@param value T[] # the items
+---@param fallback T | "#id" # marker
+---@return T[]
+local function filterValues(value, fallback) end
+filterVal<??>
+]], function (marks, uri)
+    local item = assert(ls.feature.completion(uri, marks['?'][1][1])[1])
+    lt.assertEquals(item.detail, 'function filterValues<T: number>(value: T[], fallback: T | "#id")')
+end, { ['Lua.completion.callSnippet'] = 'Disable' })
+
+TEST_FRAME([[
 ---@param id integer
 ---@return string, boolean
 local function queryInfo(id) end
@@ -259,6 +289,11 @@ io.stdin:seek('set', <??>)
 ---@type integer[]
 local ids
 table.sort(ids, fun<??>)
+load("", "chunk", <??>)
+os.setlocale(nil, <??>)
+debug.getinfo(1, "Sl<??>")
+debug.sethook(function() end, "c<??>")
+loadfile("file", <??>)
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local metaRoot
@@ -273,6 +308,7 @@ table.sort(ids, fun<??>)
         metaRoot.uri / 'tools-lua.lua',
         metaRoot.uri / 'basic.lua',
         metaRoot.uri / 'io.lua',
+        metaRoot.uri / 'debug.lua',
         metaRoot.uri / 'os.lua',
         metaRoot.uri / 'table.lua',
         metaRoot.uri / 'utf8.lua',
@@ -350,6 +386,26 @@ table.sort(ids, fun<??>)
         else
             assert(not next(labels), 'unexpected enum at mark ' .. (15+i))
         end
+    end
+    for index, expected in pairs {
+        [1] = "'collect'", [2] = '"collect"', [3] = '"r"', [4] = '"l"', [5] = "'l'",
+        [16] = "'r'", [18] = "'cur'",
+        [20] = "'l'", [21] = "'cur'", [25] = '"bt"', [26] = '"all"', [29] = '"bt"',
+    } do
+        local matches = ls.feature.completion(uri, marks['?'][index][1])
+        lt.assertEquals(matches[1]?.label, expected, 'standard library default at mark ' .. index)
+        assert(matches[1].preselect, 'missing preselection at mark ' .. index)
+    end
+    for index, expected in pairs { [27] = 'Lfnrtu', [28] = 'lr' } do
+        local cursor = marks['?'][index][1]
+        local flags = {}
+        for _, item in ipairs(ls.feature.completion(uri, cursor)) do
+            local edit = assert(item.textEdit)
+            lt.assertEquals(edit.start, cursor)
+            lt.assertEquals(edit.finish, cursor)
+            flags[#flags+1] = edit.newText
+        end
+        lt.assertEquals(table.concat(flags), expected, 'standard library flags at mark ' .. index)
     end
     local comparator
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][24][1])) do
@@ -477,6 +533,193 @@ choose(<??>)
     end
     assert(options['"选项1"'] and options['"选项1"'].documentation == '注释1')
     assert(options['"选项2"'] and options['"选项2"'].documentation == '注释2')
+end)
+
+TEST_FRAME([[
+---@param mode? string @说明
+---|> "r" # read
+---| "w"
+local function open(mode) end
+open("<??>")
+]], function (marks, uri)
+    local matches = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#matches, 2)
+    lt.assertEquals(matches[1].label, '"r"')
+    lt.assertEquals(matches[1].documentation, 'read')
+    lt.assertEquals(matches[2].label, '"w"')
+    assert(matches[1].preselect and not matches[2].preselect)
+end)
+
+TEST_FRAME([[
+---@param callback @说明
+---|`function(data) end`
+---|`function(err) end`
+local function use(callback) end
+use(fun<??>)
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            found[item.label] = assert(item.textEdit).newText
+        end
+    end
+    lt.assertEquals(found['function(data) end'], 'function(data) end')
+    lt.assertEquals(found['function(err) end'], 'function(err) end')
+end)
+
+TEST_FRAME([[
+---@alias Family
+---| "inet" IPv4
+---| "inet6": IPv6
+--- Local
+---
+--- socket
+---|> "unix"
+---@param family Family
+local function connect(family) end
+connect("<??>")
+connect("in<??>")
+]], function (marks, uri)
+    local selected = ls.feature.completion(uri, marks['?'][1][1])[1]
+    lt.assertEquals(selected.label, '"unix"')
+    lt.assertEquals(selected.documentation, 'Local\n\nsocket')
+    assert(selected.preselect)
+
+    local matches = ls.feature.completion(uri, marks['?'][2][1])
+    lt.assertEquals(#matches, 2)
+    local docs = {}
+    for _, item in ipairs(matches) do
+        assert(not item.preselect)
+        docs[item.label] = item.documentation
+    end
+    lt.assertEquals(docs['"inet"'], 'IPv4')
+    lt.assertEquals(docs['"inet6"'], 'IPv6')
+end)
+
+for _, marker in ipairs { '|', '|>' } do
+    TEST_FRAME([[
+---@alias Mode
+---| "read" # read access
+---{} "write" # write access
+---{} "append"
+---@param mode Mode
+local function open(mode) end
+open(<??>)
+open("re<??>")
+open("wr<??>")
+]] % { marker, marker }, function (marks, uri)
+        local options = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            if item.kind == ls.spec.CompletionItemKind.EnumMember then
+                options[item.label] = item
+            end
+        end
+        local read = assert(options['"read"'])
+        local write = assert(options['"write"'])
+        lt.assertEquals(read.documentation, 'read access')
+        lt.assertEquals(write.documentation, 'write access')
+        lt.assertEquals(write.preselect or false, marker == '|>')
+        assert(not read.preselect and not options['"append"'].preselect)
+
+        local matches = ls.feature.completion(uri, marks['?'][2][1])
+        lt.assertEquals(#matches, 1)
+        lt.assertEquals(matches[1].label, '"read"')
+        assert(not matches[1].preselect)
+
+        matches = ls.feature.completion(uri, marks['?'][3][1])
+        lt.assertEquals(#matches, 1)
+        lt.assertEquals(matches[1].label, '"write"')
+        lt.assertEquals(matches[1].preselect or false, marker == '|>')
+    end)
+end
+
+TEST_FRAME([[
+---@alias Level
+---| 1
+---|> 3 # high
+---@alias Pin
+---| `gpio.A`
+---|> `gpio.B`
+---@param level Level
+---@param pin Pin
+local function set(level, pin) end
+set(<??>)
+set(1, <??>)
+set(1, gpio.A<??>)
+---@param level 1|3
+local function plain(level) end
+plain(<??>)
+]], function (marks, uri)
+    for index, label in ipairs { '3', 'gpio.B', 'gpio.A' } do
+        local matches = ls.feature.completion(uri, marks['?'][index][1])
+        local selected = assert(matches[1])
+        lt.assertEquals(selected.label, label)
+        lt.assertEquals(selected.preselect or false, index ~= 3)
+        lt.assertEquals(selected.textEdit?.newText, label)
+        if index == 1 then
+            lt.assertEquals(selected.documentation, 'high')
+            lt.assertEquals(matches[2].label, '1')
+        end
+    end
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][4][1])) do
+        assert(item.kind ~= ls.spec.CompletionItemKind.EnumMember)
+    end
+end)
+
+TEST_FRAME([[
+---@alias First
+---|> "x" # first
+---| "y"
+---@alias Second
+---| "x" # second
+---|> "y"
+---@alias Wrapped Second
+---@overload fun(kind: 1, mode: First)
+---@param kind 2
+---@param mode Wrapped
+local function choose(kind, mode) end
+choose(2, "<??>")
+choose(1, "<??>")
+]], function (marks, uri)
+    for index, label in ipairs { '"y"', '"x"' } do
+        local matches = ls.feature.completion(uri, marks['?'][index][1])
+        lt.assertEquals(matches[1].label, label)
+        assert(matches[1].preselect and not matches[2].preselect)
+        local x = index == 1 and matches[2] or matches[1]
+        lt.assertEquals(x.documentation, index == 1 and 'second' or 'first')
+    end
+end)
+
+TEST_FRAME([[
+---@param flags string
+---|+ "a"
+---|+ "b"
+---|+ "c"
+local function set(flags) end
+set(<??>)
+set("aa<??>b")
+set("\97<??>b")
+set("abc<??>")
+set('ab<??>]], function (marks, uri)
+    local options = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            options[#options+1] = assert(item.textEdit).newText
+        end
+    end
+    lt.assertEquals(options, { '"a"', '"b"', '"c"' })
+
+    for index = 2, 3 do
+        local cursor = marks['?'][index][1]
+        local matches = ls.feature.completion(uri, cursor)
+        lt.assertEquals(#matches, 1)
+        lt.assertEquals(matches[1].textEdit, { start = cursor, finish = cursor, newText = 'c' })
+    end
+    lt.assertEquals(ls.feature.completion(uri, marks['?'][4][1]), {})
+    local cursor = marks['?'][5][1]
+    local matches = ls.feature.completion(uri, cursor)
+    lt.assertEquals(#matches, 1)
+    lt.assertEquals(matches[1].textEdit, { start = cursor, finish = cursor, newText = "c'" })
 end)
 
 TEST_FRAME([[
@@ -3028,6 +3271,31 @@ local Logger = Class 'Logger'
     lt.assertEquals(#items, 1)
     lt.assertEquals(items[1].label, 'debug(...)')
 end)
+
+for _, annotation in ipairs {
+    '---@return self',
+    '---@overload fun(self: Parent, value: string): self',
+} do
+    TEST_FRAME([[
+---@class Parent
+local parent = {}
+]] .. annotation .. '\n' .. [[
+function parent:chain(value) end
+---@class Child: Parent
+---@field childOnly integer
+local child = {}
+child:chain('x').<??>
+]], function (marks, uri)
+        local kinds = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            kinds[item.label] = item.kind
+        end
+        lt.assertEquals(kinds, {
+            childOnly = ls.spec.CompletionItemKind.Field,
+            ['chain(self, value)'] = ls.spec.CompletionItemKind.Method,
+        })
+    end)
+end
 
 TEST_FRAME([[
 ---@class OverloadCompletionParent
@@ -6230,6 +6498,31 @@ local l = {
 }
 ]], { 'a', 'b', 'children' }, ls.spec.CompletionItemKind.Property)
 
+do
+    local items = TEST_FRAME([[
+local _ENV = {}
+---@class OptionObj
+---@field a boolean
+---@field b boolean
+---@param x OptionObj[]
+local function f(x)
+end
+
+f({ {<??>} })
+]], function (catched, uri)
+        return ls.feature.completion(uri, catched['?'][1][1])
+    end)
+    local fields = {}
+    for _, item in ipairs(items) do
+        assert(item.label ~= '...')
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            fields[#fields+1] = item.label
+        end
+    end
+    table.sort(fields)
+    lt.assertEquals(fields, { 'a', 'b' })
+end
+
 for _, script in ipairs {
     [[
 local _ENV = {}
@@ -6276,17 +6569,6 @@ local l = {
         children = <??>
     }
 }
-]],
-    [[
-local _ENV = {}
----@class OptionObj
----@field a boolean
----@field b boolean
----@param x OptionObj[]
-local function f(x)
-end
-
-f({ {<??>} })
 ]],
     [[
 local _ENV = {}

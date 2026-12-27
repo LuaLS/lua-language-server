@@ -2,6 +2,307 @@
 
 格式：断言 / 证据 / 代码 / 状态。
 
+## 泛型类型索引和记录形参按目标键读取实参（2026-12-27）
+
+- 断言：固定键类型索引和具名记录不因不相交的写入失去原字段。泛型键已绑定为常量时沿用同一读点。布尔键、稀疏数值键和具名字段可以分别取得值。重载顺序和同一实参绑定多个泛型不影响选择。
+- 反例：可能同名的字符串键、未知键、同名条件覆盖、捕获写入及依赖完整表结构的复合类型不能沿用局部字段结果。原始泛型透传继续使用原表。
+- 证据：`test/vm/type-index-argument.lua`、[声明包复测](../../../../docs/v4-meta-audit.md#泛型类型索引和记录形参按目标键读取实参)。
+- 代码：`script/vm/field.lua`、`script/vm/signature-index.lua`、`script/vm/signature.lua`、`script/vm/signature-overload.lua`。
+- 状态：已验证。
+
+## 显式元数据函数与内置库同路径时的来源选择（2026-12-27）
+
+- 断言：显式元数据的唯一静态函数与内置库方法同路径时，全局名及稳定别名解析到项目函数。显式库类型按类声明解析，内置库内部保留原有实现。撤销项目声明、切换根目录后重新判断。
+- 反例：普通用户文件不自动取得优先级。局部遮蔽、词法环境重绑、重复键、动态写入或条件写入都不足以证明替代关系。同级冲突不能按发布顺序选择。后续的别名写入不改变此前读点的签名。
+- 证据：`test/vm/meta-member.lua`、`test/lsp/stdio-restoration.mjs`、[三包签名及导航复测](../../../../docs/v4-meta-audit.md#显式元数据函数与内置库同路径时的来源选择)。
+- 代码：`script/vm/meta-member.lua`、`script/vm/global-alias.lua`、`script/vm/global-preference.lua`、`script/vm/ast.lua`、`script/vm/field.lua`、`script/vm/method-references.lua`。
+- 状态：已验证。
+
+## 类表函数字段的跨实例引用与重命名（2026-12-27）
+
+- 断言：同一组类方法实现既可以来自具名声明，也可以来自固定字符串键的构造器函数或静态函数赋值。从定义和调用查到同一组引用，关闭包含声明后只剩读取。跳转到子类覆盖赋值的定义时保留当前写入。
+- 反例：同名的其他类、子类自行覆盖和普通构造器值不合并。实例单独覆盖，即使没有后续读取，也不能只改类和其他实例。动态覆盖、重复键和重绑时拒绝不完整编辑。
+- 证据：`test/feature/references/method.lua`、`test/feature/rename.lua`、`test/feature/definition/types.lua`、`test/feature/implementation/init.lua`、[声明包复测](../../../../docs/v4-meta-audit.md#类表函数字段的跨实例引用与重命名)。
+- 代码：`script/vm/class-field.lua`、`script/vm/class-initializer.lua`、`script/vm/method-references.lua`、`script/feature/references.lua`、`script/feature/rename.lua`、`script/feature/definition.lua`。
+- 状态：已验证。
+
+## 按方法实现集合查找跨实例引用与重命名（2026-12-27）
+
+- 断言：绑定到同一整组方法实现的实例、类表、稳定别名、隐式接收者和继承调用共享引用。只补充重载的子类字段注解参加同一方法的改名。文件变更后按当前快照重算。
+- 反例：子类独立实现、普通值遮挡和同名无关表不属于该组。两个实例可能指向不同实现、只有部分实现重叠、实例另有单独写入或目标名已被占用时，不能返回不完整编辑。共享注解不能证明两个工作区的实现相同。
+- 证据：`test/feature/references/method.lua`、`test/feature/references/init.lua`、`test/feature/rename.lua`、`test/lsp/stdio-restoration.mjs`、[方法引用复查](../../../../docs/v4-meta-audit.md#按方法实现集合查找跨实例引用与重命名)。
+- 代码：`script/vm/method-references.lua`、`script/vm/class-field.lua`、`script/feature/navigation.lua`、`script/feature/references.lua`、`script/feature/rename.lua`、`script/language-server/capability/language-features/rename.lua`。
+- 状态：已验证。
+
+## 字段实现只定位实际写入（2026-12-27）
+
+- 断言：共享表的直接成员和别名成员只在根名、环境与整条静态路径相同时匹配。转到实现保留实际赋值、方法和能定位的构造器字段。查找引用还包括读取。固定字符串键可与同名点字段共同重命名，编辑不含引号。
+- 反例：读取、调用、局部遮蔽、改绑后的新对象、分支路径冲突、其他环境与动态键不能作为原表的实现。子表字段不匹配父表同名键。重名或内容含转义且与原文不一致时拒绝整次改名。
+- 证据：`test/feature/implementation/init.lua`、`test/feature/implementation/field.lua`、`test/feature/references/field.lua`、`test/feature/rename.lua`、[X4 导航核查](../../../../docs/v4-meta-audit.md#字段实现只定位实际写入)。
+- 代码：`script/feature/navigation.lua`、`script/feature/implementation.lua`、`script/feature/references.lua`、`script/feature/rename.lua`。
+- 状态：成立。
+
+## 跨文件共享公开类的工厂与同名默认值（2026-12-27）
+
+- 断言：外部读取时，单次无条件写入的相容工厂、同路径默认表和无注解表可保留共同的公开类。根名定义保留各处来源，类查询不返回唯一对象绑定。撤回、重发、改变工厂返回注解和释放求值缓存后重新计算。
+- 反例：不同类、文件局部类、冲突的父类类型参数、确定的标量、错误默认路径、条件写入、同文件重绑不满足条件。类名相同不足以从冲突的同名方法中选取实现。
+- 证据：`test/vm/global-factory.lua`、`test/vm/global-preference.lua`、[两版 Umbrella 对照](../../../../docs/v4-meta-audit.md#跨文件共享公开类的工厂与同名默认值)。
+- 代码：`script/vm/global-preference.lua`、`script/vm/environment-field.lua`、`script/vm/vm.lua`。
+- 状态：成立。
+
+## 全局名从静态字段取得类实例（2026-12-27）
+
+- 断言：唯一共享绑定可保留静态字段提供的类、类型别名和后续确定的方法。具名声明和精确键不被不相容写入覆盖。只有确定的顶层方法优先于宽泛索引，导航命中方法写入。
+- 反例：标量、可空值、动态键、重绑、多个来源和私有环境不能据此认定唯一实例。不能提前读取同名全局类稍后定义的方法。其他实例不获得本次新增的成员。混合赋值与条件写入不越过宽泛索引。
+- 证据：`test/vm/global-factory.lua`、[静态字段与工厂对照](../../../../docs/v4-meta-audit.md#全局名从静态字段取得类实例)。
+- 代码：`script/vm/class-initializer.lua`、`script/vm/environment-field.lua`、`script/vm/class-export.lua`、`script/vm/field.lua`。
+- 状态：成立。
+
+## 宽泛全局表按原路径补默认值（2026-12-27）
+
+- 断言：以同路径旧值或表构造器初始化宽泛表时，旧表里的方法和初始项仍可用于签名、补全、定义和参数检查。没有旧表时可读取默认构造式的初始项。宽泛表别名和静态子表同样适用。
+- 反例：已有表时不得取默认表独有的字段。换表、置空后再初始化、读取其他路径或改用显式记录都不能继续沿用旧表的字段。
+- 证据：`test/vm/global-preference.lua`、[跨文件调用](../../../../docs/v4-meta-audit.md#宽泛全局表按原路径补默认值)。
+- 代码：`script/vm/environment-field.lua`、`script/vm/field-key.lua`。
+- 状态：成立。
+
+## 行内记录省略字段类型（2026-12-27）
+
+- 断言：记录中省略值类型的具名键、整数索引与布尔索引按 `unknown` 读取，可选字段保留空值。相邻已标类型字段和跨文件重载仍可求值，改为显式类型后重新求值。
+- 反例：省略字段类型不允许省略该必填字段。已有冒号但缺少类型仍有语法错误。单个名为 `number` 的字段不提供数字数组元素。
+- 证据：`test/parser/cats.lua`、`test/vm/type-value.lua`、`test/vm/meta-overload.lua`、`test/feature/diagnostic-vm.lua`。[核查记录](../../../../docs/v4-meta-audit.md#行内记录省略字段类型)。
+- 代码：`script/parser/cats.lua`、`script/vm/annotation.lua`。
+- 状态：成立。
+
+## 逻辑非和比较的确定结果（2026-12-27）
+
+- 断言：语法完整时，无声明调用作为逻辑非或比较的操作数仍有布尔结果。确定的逻辑非保留精确真值，比较两侧的 `never` 及其别名保留不正常返回的结论。补齐或替换声明后，逻辑非从布尔类型变为具体真值，撤回时恢复布尔类型。
+- 反例：未写完的操作数、未闭合的调用、循环别名、返回推断重入和模块读取重入不能据此补齐。短路取到未知调用、算术和一元负号也不能由这条规则补齐。
+- 证据：`test/vm/operator.lua`、`test/vm/module-table.lua`、`test/feature/diagnostic-vm.lua`。[实测](../../../../docs/v4-meta-audit.md#逻辑非和比较的确定结果)中未定义全局的报告数不变，14 处错误赋值恢复诊断，12 处无正常结果的比较不再误报。
+- 代码：`script/parser/expression.lua`、`script/vm/expression.lua`、`script/vm/annotation.lua`、`script/vm/semantic.lua`、`script/vm/signature.lua`。
+- 状态：成立。
+
+## 模块别名与宽泛子表的成员来源（2026-12-27）
+
+- 断言：有成员无法求值时，经稳定局部别名导出仍能查到正常成员和未完成成员的定义。局部表的宽泛子表可沿固定键或别名读取初值和追加写入。工厂同次返回的多处引用共享改写，第二次调用取得原值，捕获的外部表继续共享。
+- 反例：未知键仍不确定，显式删除保留空值。普通记录和索引字典按显式声明读取。重绑后的新表不沿用旧成员，捕获后出现改写的全局路径不能用最终状态补齐。
+- 证据：`test/vm/module-table.lua`、`test/vm/return-fields.lua`、`test/feature/module-index.lua`。[跨文件对照](../../../../docs/v4-meta-audit.md#模块别名与宽泛子表的成员来源)覆盖悬浮、跳转、错误实参、错误字段写入和文档更新。
+- 代码：`script/vm/global-alias.lua`、`script/vm/table.lua`、`script/vm/field.lua`、`script/vm/returned-table.lua`、`script/vm/signature.lua`。
+- 状态：成立。
+
+## 局部表长写入序列的数字和布尔下标（2026-12-27）
+
+- 断言：在长写入历史中，等值数值、负数、稀疏键、非整数和布尔键按 Lua 键相等规则读取，与同文字符串分开。中间读点不会看到后续覆盖，已缓存为普通表的接收者按实际对象区分。
+- 反例：动态键及调用效果不可按不同的固定键排除。通过别名动态改写布尔键时，较早的读取保留原值和可能的覆盖值，后续固定写入覆盖两者。重置求值缓存后结果不变。
+- 证据：`test/vm/flow.lua`、`test/vm/field-key.lua`。[规模对照](../../../../docs/v4-meta-audit.md#局部表长写入序列的数字和布尔下标)中 144 份边界样例保留相同的 270 条诊断。6,144 组写入用时 1.483 秒，诊断后回收的 Lua 堆为 18.86 MiB。
+- 代码：`script/vm/field-write-index.lua`、`script/vm/field.lua`。
+- 状态：成立。
+
+## 全局表模块导出的未完成成员（2026-12-27）
+
+- 断言：直接返回全局表或固定子表时，缺少类型实参的函数和未知调用的结果不再抹去同表已知成员。错误声明自身的诊断和定义位置保留。重发依赖后原先不确定的字段可得到具体值。
+- 反例：同一返回节点的普通求值仍未完成。动态键、条件覆盖、函数内写入与递归重入不能据此组成稳定记录。原有自定义加载器的返回声明仍优先。
+- 证据：`test/vm/module-table.lua`、`test/feature/module-index.lua`。Scribunto 标准包库对照中 14 个成员全部可补全和跳转，11 个有具体类型，[另 3 处的源声明仍有问题](../../../../docs/v4-meta-audit.md#全局表模块导出的未完成成员)。
+- 代码：`script/vm/semantic.lua`、`script/vm/table.lua`、`script/vm/environment-field.lua`。
+- 状态：成立。
+
+## 静态全局数据表的嵌套写入检查（2026-12-27）
+
+- 断言：检查同一来源的顶层静态数据写入时，可跨过唯一的无约束空表，按字符串、数值及布尔键查询可见性。无需为赋值左侧的各个读点缓存全量父表。实际读值和跳转仍按对应读点确定。
+- 反例：受类型约束的子表、父表重绑、条件或动态写入、显式转换、全局别名改写及跨文件冲突不得借用此快捷结果。引入或撤回其他来源时必须重新判定。
+- 证据：`test/vm/namespace-data.lua`、`test/feature/diagnostic/closed-table.lua`、`test/vm/cache.lua`。384 组嵌套写入，普通脚本 2.730 → 0.063 秒、112.97 → 5.99 MiB，声明类表 2.794 → 0.062 秒、112.97 → 5.99 MiB。384 份边界用例的 214 条赋值错误、167 条注入错误和 314 条字段未定义逐项相同。见[核查记录](../../../../docs/v4-meta-audit.md#静态全局数据表的嵌套写入检查)。
+- 代码：`script/vm/namespace-field.lua`、`script/vm/field.lua`、`script/feature/diagnostic/providers/assign-type-mismatch.lua`。
+- 状态：成立。
+
+## 模块表的固定下标和定义位置（2026-12-27）
+
+- 断言：导出表保留静态下标、具名成员和最后的可确定定义。连续数组只记录构造来源和被改写位置。同一代内完整的普通模块结果可复用，快照替换后必须更新。
+- 反例：动态键、未确定的末项展开、部分值及递归占位不能用于确认完整模块。重名类字段、精确键和类型索引不能被普通初始化项覆盖。重复的字面量索引仍有歧义。
+- 证据：`test/vm/module-table.lua`、`test/feature/module-index.lua`。串行诊断 1,536 个独立调用，每组另有一个已知的类型错误，均准确报出一条。复用完整模块结果后，增加按需的精确索引映射，稀疏键 1.299 → 0.229 秒，混合键 1.348 → 0.226 秒，回收后 Lua 堆分别为 5.92 → 5.97、5.85 → 5.88 MiB。连续数组 0.409 → 0.415 秒，均为 5.46 MiB。单次工作区诊断观察，不作固定阈值。
+- 代码：`script/vm/field.lua`、`script/vm/field-key.lua`、`script/vm/type.lua`、`script/vm/class-table.lua`、`script/vm/class-export.lua`、`script/vm/environment-field.lua`、`script/vm/declarations.lua`、`script/vm/table.lua`、`script/vm/semantic.lua`。
+- 状态：成立。
+
+## 全局类表别名与宽泛表的子字段（2026-12-27）
+
+- 断言：全局类表在外部通过明确的局部别名访问，可见固定子表的后续写入和定义位置。宽泛表声明的全局字面量及其具名子表保留已知初始化项和后续字段声明。外部读取唯一纯数据表可以按键复用结果。
+- 反例：显式具名字段、普通实例和别名重绑不触发同一规则。经另一局部别名改写叶子后不能读回全局初值。增加写入来源、重置或撤回原文件必须清除已存结果。
+- 证据：`test/feature/global-class-alias.lua`、`test/vm/cache.lua`。384 项独立读取在 `6780bf2f2` 和当前版本上按相同顺序串行诊断。直接读取 4.410 → 2.956 秒，回收后 Lua 堆 181.71 → 110.61 MiB。局部别名读取 2.851 → 2.879 秒，110.64 → 110.84 MiB；基线别名丢失类型。均为单次观察。
+- 代码：`script/vm/global-alias.lua`、`script/vm/environment-field.lua`、`script/vm/field.lua`、`script/vm/table.lua`。
+- 状态：成立。
+
+## 模块导出的静态类子表优先于宽泛索引（2026-12-27）
+
+- 断言：返回点仍能确认的固定字符串键类子表，在模块外优先于宽泛索引。读取、定义、声明、补全和实参检查使用同一个子表。中间表声明了宽泛索引时也可恢复它的子表。
+- 反例：具名字段和精确键声明仍优先。原表内部读取、普通实例、无类绑定、动态或条件覆盖、别名替换与其他文件改写同键均不得沿用该优先级。
+- 证据：`test/feature/module-class.lua`。另有整个 Celeste 包的模块导入、错误实参与方法候选对照。
+- 代码：`script/vm/class-export.lua`、`script/vm/class-initializer.lua`、`script/vm/class-field.lua`、`script/vm/field.lua`、`script/vm/semantic.lua`。
+- 状态：成立。
+
+## 局部记录的字段推断与实参检查（2026-12-27）
+
+- 断言：局部表传给具名记录时，普通泛型调用、类表调用、重载选择和赋值检查都读取该时刻的可达字段。工厂返回前的写入有效，各次调用后的修改独立。
+- 反例：字段写入 `nil` 后不能继续按原值推断，单分支赋值保留缺失路径。外层同名字段不参与内层记录。无法证明安全的动态键和捕获写入不能提供过时的证据。
+- 证据：`test/vm/record-input.lua` 覆盖别名、嵌套与循环、跨文件工厂和重载。`test/feature/record-input.lua` 核对实参和赋值的诊断范围。
+- 代码：`script/vm/signature-index.lua`、`script/vm/signature-overload.lua`、`script/vm/constructor-check.lua`、`script/vm/flow-append.lua`、`script/vm/field.lua`。
+
+## 泛型类表按调用推断类型实参（2026-12-27）
+
+- 断言：类表实参的证据优先于声明默认值，各次调用和各个重载独立推断。继承时参数改名和复合实参均保留声明位置。缺少证据时按声明顺序求默认值，仍未绑定的类参数为 `any`。
+- 反例：必填槽显式传入 `nil` 可以提供证据，缺参不能。重载自身声明的同名泛型不替换实例上的类参数。显式实例保留已有类型实参，显式裸类型仍校验必填实参数量。
+- 证据：`test/vm/generic-class-call.lua` 覆盖别名、默认值、继承、调用运算符、方法、显式实例和重新发布。`test/feature/generic-class-call.lua` 覆盖活动签名、缺少类型实参和跨文件约束诊断。
+- 代码：`script/vm/generic-class-call.lua`、`script/vm/signature-overload.lua`、`script/vm/signature.lua`、`script/feature/diagnostic/signature-info.lua`。
+
+## 类表自身的调用重载（2026-12-27）
+
+- 断言：直接调用由类声明绑定的表可以使用本类和父类的调用签名。全局表写入常量、方法后仍能调用，变更一个局部变量不影响保存旧表的别名。
+- 反例：重新绑定到没有类声明的表后，原有重载不再适用。显式函数类型按自身签名调用。其他文件或其他类的调用运算符不控制局部表能否使用重载。
+- 证据：`test/vm/operator.lua` 核对局部、全局和子表以及继承、重绑、显式类型。`test/feature/diagnostic/signature-pack.lua` 核对错误参数和旧别名的活动签名。
+- 代码：`script/vm/ast.lua`、`script/vm/environment-field.lua`、`script/vm/signature-overload.lua`。
+
+## 全局表导出成员的定义和子表类声明（2026-12-27）
+
+- 断言：全局表及其别名通过模块导出后，初始化键、确定的后续写入和跨文件子表成员保留定义位置。子表绑定的类在追加方法后保留同名字段及继承声明。
+- 反例：方法写入前的读取仍为 `nil`。重绑父表或子表后不沿用原类的字段，撤回类声明后同名初始化项重新可见。多来源的定义不因选择优先导出而丢失。
+- 证据：`test/feature/definition/global-table.lua` 核对具体文件和范围、字符串与数字及布尔下标、移动定义、撤回末次写入和切换导出。`test/vm/shared-field.lua` 核对方法前后的读取及两种重绑。`test/vm/global-preference.lua` 核对跨文件候选。
+- 代码：`script/vm/environment-field.lua`、`script/vm/class-table.lua`、`script/vm/type.lua`、`script/vm/field.lua`。
+
+## 表构造式中部分具名字段无法求值（2026-12-27）
+
+- 断言：局部表或模块表有无法求值的具名项时，仍可查询独立字段、方法签名和子表上的可达写入。未知项本身为 `any`。显式字段注解、覆盖、删除和先写后重绑按实际读点处理。
+- 反例：未确定的键和无法展开的末项不据此确定整个表。普通调用仍区分未求出的实参和已知表。临时查询不把不完整的模块当作完整导出复用。
+- 证据：`test/vm/module-table.lua` 核对普通表、宽泛表及其类型别名、类表、条件重绑和嵌套写入。发布提供初始化函数的文件再撤回，字段依次为 `any`、`81`、`any`。`test/feature/definition/open-table.lua` 核对补全、定义、悬浮、明确缺失和类型错误。另由 `test/vm/evaluation.lua` 和 `test/vm/type-value.lua` 约束泛型实参与原表查询。
+- 代码：`script/vm/table.lua`、`script/vm/semantic.lua`、`script/vm/field.lua`、`script/feature/diagnostic/providers/undefined-field.lua`。
+
+## 直接返回子表时的对象身份和写入（2026-12-27）
+
+- 断言：直接返回本次调用新建的子表、保存的别名或包含子表的多返回值时，保留各返回点可达的写入。同次调用的相同对象共享写入，下次调用新建的对象独立。
+- 反例：外部原有对象通过子表返回仍共享。局部闭包经父表写入时使用调用当时的子表，经提前保存的别名写入时仍修改原对象。后一个返回槽触发的写入不改变前面已读出的标量。
+- 证据：`test/vm/returned-table.lua`、`test/vm/worker.lua`、`test/feature/definition/returned-table.lua`。涵盖重绑、联合、动态键、重复的同名路径、多个返回槽和四次增量快照。跨文件校验补全、跳转、悬浮、实参类型与删除。
+- 代码：`script/vm/returned-table.lua`、`script/vm/flow.lua`、`script/vm/field.lua`、`script/vm/field-write-index.lua`、`script/vm/signature.lua`。
+- 状态：成立。
+
+## 嵌套子表与转发工厂的返回来源（2026-12-27）
+
+- 断言：同一工厂创建并放入返回值的子表保留已知字段和方法，多个字段或返回槽指向同一子表时共享写入。转发在当前函数内新建的工厂结果时，调用之间互不影响。局部变量分别接收不同返回槽时，不把同一调用表达式作为同一对象的证据。
+- 反例：转发外部已有的对象继续共享。动态键不产生确定成员。闭包只定义而未执行时不能提供后续写入。分支可绕过时保留初值，删除后不能从内层返回值恢复旧方法。
+- 证据：`test/vm/returned-table.lua`、`test/vm/worker.lua`、`test/feature/definition/returned-table.lua` 覆盖静态键、相互引用、两层工厂、多返回值、局部闭包、跨文件定义和四次连续编辑。14 层双出口转发保留最内层字段、各层末次覆盖和唯一来源。
+- 代码：`script/vm/returned-table.lua`、`script/vm/flow.lua`、`script/vm/field.lua`、`script/vm/signature.lua`。
+
+## 工厂返回表的成员与每次调用的独立写入（2026-12-27）
+
+- 断言：函数返回新建普通表时，按可达返回点恢复追加、覆盖和删除的成员。同一调用的两个返回槽可指向同一张表，不同调用的写入独立。固定键在所有分支重写时，旧值退出联合。
+- 反例：外层创建的共享表保留同一身份。可绕过的写入保留原值。动态键先写后被固定键完全覆盖时，仅对该键排除旧值。其他表和其他键不受影响。
+- 证据：`test/vm/returned-table.lua`、`test/vm/flow.lua`、`test/vm/worker.lua`、`test/feature/definition/returned-table.lua`。新建表的方法删除后消失，第二个对象的方法签名与定义保留。函数外连续编辑四个版本后，分支写入仍指向当前图。
+- 代码：`script/vm/returned-table.lua`、`script/vm/signature.lua`、`script/vm/field.lua`、`script/vm/flow-field-coverage.lua`。
+
+## 宽泛表声明的已知成员与返回值（2026-12-27）
+
+- 断言：稳定局部表声明为 `table` 或其别名时，直接读取、经别名写入、模块导出和推断的函数返回均能保留已知字段和方法。未知字段仍然不确定。不同导出表合流时调换顺序仍能取得两种返回类型。
+- 反例：重绑、闭包重绑、转换、非构造式初始化、显式记录、字典和 `any` 不能按该路径恢复字段。两个相同宽泛声明的表不共享写入。
+- 证据：`test/vm/return-fields.lua`、`test/feature/definition/open-table.lua` 覆盖字段类型、调用诊断、补全、定义及依赖更新。修改源文件中的方法返回注解后，使用处从字符串切换到布尔值。
+- 代码：`script/vm/table.lua`、`script/vm/field.lua`、`script/vm/signature.lua`、`script/vm/union.lua`。
+
+## 从外层声明推断表内回调形参（2026-12-27）
+
+- 断言：赋值、传参和返回表构造式时，明确的类型沿静态字段和数组位置为回调形参提供输入。其他实参可以确定泛型和选择重载。
+- 反例：显式形参注解（含 `any`）和字段注解优先。动态键、没有签名的表、互相冲突的候选、重复使用或重绑的函数不能靠此路径取得形参类型。
+- 证据：`test/vm/constructor-callback.lua`、`test/vm/function-context.lua`、`test/feature/hover/constructor-callback.lua`。修改声明后检查参数悬浮、成员补全和函数体诊断，撤回声明后旧类型消失。
+- 代码：`script/vm/constructor-callback.lua`、`script/vm/signature-context.lua`、`script/vm/ast.lua`。
+
+## 包装调用和变参中的候选说明与回调输入（2026-12-27）
+
+- 断言：泛型数组显式展开后，其中的每个回调使用由其他实参确定的形参类型。
+- 证据：`test/vm/callback-overload.lua` 检查函数别名、数组别名、内联函数和嵌套转发中的声明与读取。
+- 反例：形参重复接收整个数组时，单独传入的函数不取得数组元素的输入。
+- 代码：`script/vm/signature-context.lua`、`script/vm/signature.lua`。
+
+## 变参位置的回调输入（2026-12-27）
+
+- 断言：变参中的回调可以按每个实参位置查询参数输入。内联签名、别名、泛型和方法的接收者移位沿用同一规则。
+- 证据：`test/vm/callback-overload.lua` 逐项检查回调形参声明与读取。固定输入可为重复的泛型回调确定字符串，类方法实现的第三个参数仍使用声明的变参类型。
+- 反例：同一个回调传入两次、显式标为 `any` 或多个重载分别接收字符串和整数时，该形参保持 `any`。
+- 代码：`script/vm/signature-context.lua`、`script/vm/signature.lua`。
+
+## 转发实参中的回调和补全（2026-12-26）
+
+- 断言：将函数及其实参一并转发时，内层回调可从选中的重载、普通泛型输入和末尾的多返回值获得类型。补全按内层的当前实参位置取所有匹配声明。
+- 证据：`test/vm/signature-forward.lua`、`test/vm/callback-overload.lua`、`test/feature/completion-forward.lua` 覆盖嵌套转发、显式前置参数、方法、跨文件重载和预选项。
+- 反例：外层重载明确不转发、内层回调输入仍有歧义或同一局部回调有多个读点时，不借用另一条路径的输入。
+- 实测：140 个回调样本、23 个边界样本和 81 个补全位置符合预期。三个包通过 `pcall` 转发 481 个事件，472 个回调参数均与声明相符。
+- 代码：`script/vm/signature-context.lua`、`script/vm/signature-forward.lua`、`script/vm/signature-overload.lua`。
+- 状态：已验证。
+
+## 直接注解中的模块查询位置（2026-12-26）
+
+- 断言：直接使用自定义模块别名时以注解文件为模块查找起点。通过加载函数的返回签名使用时仍按调用文件选择。两个目录的同名模块各自返回 1 和 2，更新左侧后分别返回 3 和 2，定义位置随之移动。
+- 反例：模块间形成无法求值的循环后不再返回旧定义。内置 `Lua.Module` 标注的局部变量和静态字段能读到字符串成员，也能分别检出拼错字段和赋给整数的错误。
+- 实测：`1a3820391` 上直接注解的定义查询为零，四处错误均漏报。修改后直接注解有成员补全，字段跳转命中对应模块，四条诊断均定位到预期范围。
+- 证据：`test/feature/definition/init.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/vm/annotation.lua`。
+- 状态：成立。
+
+## 全局别名的成员写入与隐式接收者的晚写字段（2026-12-26）
+
+- 断言：同一文件中两个全局名通过顶层直接赋值指向同一张表时，经别名写入的方法可在异文件通过原名读取、跳转和补全。别名重绑保留原表已有写入，原名重绑后旧方法的值和定义同时失效。
+- 反例：局部同名变量、私有环境、条件建立或可能已改绑的别名不追加成员。撤回写入后重新查询不保留旧成员。
+- 断言：局部普通表冒号方法通过隐式接收者读取晚写字段时，首次可能执行前完成的唯一确定写入可给出值和定义。复制到同一张表上的方法仍按原方法的实际使用时机检查。
+- 反例：提前取走方法、整表提前传给外部函数、经其他方法或复制后的方法提前调用、顶层早读、重绑后写入和拼错字段仍报告缺失。
+- 实测：`f6201daf6` 上两例状态都是 `missing`。修复后全局别名方法的调用结果为 `integer`，晚写字段读到 42。luanti-full-api 和 TTSLua 分别减少 1 条和 3 条 `type-undefined-field`。
+- 证据：`test/vm/shared-field.lua`、`test/vm/narrowing.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/vm/global-alias.lua`、`script/vm/ast.lua`、`script/vm/environment-field.lua`、`script/vm/flow-call-writes.lua`。
+- 状态：成立。
+
+## 局部子表的类绑定和跨文件成员（2026-12-26）
+
+- 断言：局部模块子表直接绑定类后，点号和冒号方法都能从异文件的实例上调用。查定义得到声明文件，补全能合并两份类声明，撤回其中一份后只移除该份的方法。
+- 反例：遮蔽同名根变量、替换子表或父表、有条件地替换子表、通过动态键覆盖时，新增方法不挂到旧类。闭包定义后替换子表也不沿用旧绑定。改写无关字段不影响查找。
+- 实测：`a9fdec158` 查询跨文件的 `count` 返回 `missing`。修复后调用结果分别为 `integer` 和 `string`。luvit 的 `discordia/extensions.lua` 减少 22 条 `type-inject-field`。普通实例的额外字段和精确类的未声明字段仍报告。
+- 证据：`test/vm/global-class.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/vm/class-initializer.lua`、`script/vm/ast.lua`。
+
+## 大量带类型的全局占位字段（2026-12-26）
+
+- 断言：带类型的空值字段和同文件的同名导出可以使用固定路径索引。经局部环境别名替换根表后，旧索引失效并读到新值。无法走索引时，固定键的字段注入检查与赋值检查均不缓存完整接收者。
+- 实测：`bb1854d44` 在原配置下扫描 umbrella-unstable 或单独扫描其 3,832 个带类型字段的 ModelKey.lua 都触发 2 GiB Lua 堆保护。换回 `74858958e` 的字段模块，单文件诊断 43.420 秒，其中注入检查 42.924 秒。当前版本只改按键求值时为 7.540 秒，加入固定路径查询后两次为 0.249 和 0.254 秒，GC 后均为 11.03 MiB，三条诊断一致。
+- 同一限制下整包 2,837 个文件完成诊断，墙钟 33.296 秒，GC 后 177.02 MiB。相对旧模块的 376 条诊断，仅减少 8 条将显式声明的 `UIFont` 常量当成空值的参数类型误报。GC 后统计不代表峰值。
+- 证据：`test/vm/cache.lua`、`test/vm/global-class.lua`。代码：`script/vm/namespace-field.lua`、`script/vm/field.lua`、`script/vm/environment-field.lua`。
+
+## 普通项目的共享路径与局部表查询（2026-12-26）
+
+- 断言：普通脚本与声明文件可以共用全局固定路径，补写方法时无须先展开同文件中唯一且不带类型约束的空表。局部表的长写入序列按读点截断后，仍按原顺序处理别名、动态键和调用效果。同名方法的接收者只在已缓存普通表值的前缀内按身份区分。
+- 反例：父表重绑、函数下再挂子路径、字段类型转换和类字段约束保留普通求值。跨文件路径的撤回、重新发布及清空局部表缓存不会沿用旧的表身份。密集动态下标和反复向未知函数传入同一字段仍需逐次检查。
+- 实测：以 `5341047c2` 为基线，2 GiB 上限下串行扫描 8 种普通项目，各 300 和 1,000 项，16 组诊断明细一致。以下为千项夹具工作区诊断墙钟秒数及 GC 后 Lua 堆 MiB，单次计时不含采样。
+
+| 夹具 | 原耗时 | 现耗时 | 原堆大小 | 现堆大小 |
+| --- | ---: | ---: | ---: | ---: |
+| 五个文件在同一全局表的隐式父路径下各挂 200 张空表和同名方法 | 35.455 | 0.145 | 1060.23 | 9.71 |
+| 五个文件直接向全局表挂空表和同名方法 | 12.142 | 0.163 | 360.62 | 9.64 |
+| 局部表逐项写入并读取不同字段 | 1.701 | 0.157 | 5.81 | 5.90 |
+| 局部子表分别定义并调用同名方法 | 2.588 | 0.315 | 8.39 | 8.57 |
+| 每个闭包读取同一外层字段 | 0.592 | 0.157 | 6.88 | 7.05 |
+| 每次写入新键后均传入同一字段 | 2.317 | 1.464 | 10.38 | 10.47 |
+| 每四项插入一次动态键写入 | 1.191 | 1.082 | 5.73 | 5.80 |
+| 仅定义局部表方法 | 0.106 | 0.105 | 6.74 | 6.83 |
+
+- 对照：在同一份含项目配置、bee.lua 声明、`script`、`main.lua` 和 `test.lua` 的临时副本上分别运行基线和当前 VM。375 个文件均无语法错误，40 条诊断一致，耗时 25.287 和 25.335 秒。191 份 C# 声明复测 14.405 秒，GC 后 195.00 MiB，与上轮 36,572 条诊断一致。
+- 证据：`test/vm/cache.lua`、`test/vm/flow.lua`、`test/vm/narrowing.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/vm/namespace-field.lua`、`script/vm/field-write-index.lua`、`script/vm/field.lua`、`script/vm/flow.lua`。
+
+## 生成声明中的共享字段路径（2026-12-26）
+
+- 断言：多个 `@meta` 文件仅以空表和函数补充全局固定路径时，隐式父表的成员存在性可以按声明来源和当前文件的首次可见位置判定。查询不会把兄弟路径的表值或函数签名写入该读点的值缓存。清除求值缓存、替换和撤回声明会清除路径索引。
+- 反例：显式父表覆盖、不同来源对同一字段赋表、非空根表、根类声明字段及另一文件扩展根类时，仍需普通查询。仅用索引报告一级字段缺失曾令 11 文件分组多出 1 条诊断，恢复根表可检查性判断后消失。标准库版本检查仅在不可用清单中存在同名成员时追溯定义，仍须核实接收者来源。
+- 实测：191 份本地 C# 声明，2 GiB 限制下原整组超过 240 秒。优化后工作区诊断 14.267 秒，GC 后 195.00 MiB。最大文件的未定义字段检查累计从 209.380 秒降至 0.550 秒，包含让出。11 份文件的分组从 22.907 秒降至 0.325 秒，GC 后从 595.84 MiB 降至 14.10 MiB，1,976 条诊断逐条一致。
+- 证据：`test/vm/cache.lua`、`test/feature/diagnostic-vm.lua`、`test/feature/diagnostic/version.lua`。
+- 代码：`script/vm/namespace-field.lua`、`script/vm/field.lua`、`script/vm/vm.lua`、`script/feature/diagnostic/builtin-version.lua`、`script/feature/diagnostic/providers/undefined-field.lua`、`script/feature/diagnostic/providers/assign-type-mismatch.lua`。
+
+## 连续短路初始化中的字段写入（2026-12-26）
+
+- 断言：能证明所有来路共享同一写入顺序时，读点直接使用对应长度的前缀，多个出口共同拥有的写入取最短前缀。无法证明时仍由通用流分析求交。检查共享全局表固定键的赋值时，局部结果不写入完整接收者缓存。同一文件的单来源计划只收集相关键，部分计划不作为完整计划复用。
+- 证据：`test/vm/flow.lua` 的两出口、分支来源不同、回边和动态键用例，`test/vm/cache.lua` 的单键写入后再读其他字段和完整接收者，`test/lsp/incremental.lua` 的短路共享序列复用。
+- 实测：FicsIt Networks 的 `FINLuaDocumentation.lua` 为 1,331,106 字节、80,297 个节点。原工作区诊断超过 2 GiB Lua 堆限制。改动后同一限制下完整诊断结束，GC 后为 22.76 MiB。前 2,000 行单独诊断的中间对照从 121.092 秒降至 0.896 秒，两次均为 724 条。截取样本缺少后文声明，诊断数量不能和完整文件比较。
+- 代码：`script/vm/flow-write-prefix.lua`、`script/vm/flow-read.lua`、`script/vm/field.lua`、`script/vm/environment-field.lua`。
+
 ## 多文件交替访问共享表（2026-12-24）
 
 - 断言：多个文件交替读取同一全局表，可以按读点复用写入计划。同名字段写入未重绑的局部新表时，仍不共享求值结果。

@@ -1,5 +1,38 @@
 # 事实台账：绑定阶段诊断
 
+## 固定字符串键的补全和定义跳转
+
+- 断言：外部读取私有或受保护的固定字符串键、写入私有键以及读取匹配私有命名模式的键时，报告 `invisible`。子类方法读取父类私有键也报告。
+- 反例：本类方法可以访问这些成员，子类方法可访问受保护成员，显式公开的固定键即使命中私有命名模式也不报告。构造式和点号补全只显示当前位置可见的字段。
+- 证据：`test/feature/diagnostic/member-names.lua`、`test/feature/completion-key.lua`。
+- 代码：`script/vm/declarations.lua`、`script/vm/class-field.lua`、`script/vm/member-access.lua`、`script/vm/constructor-fields.lua`。
+
+## 类前的弃用标记不传给首个字段
+
+- 断言：类前与字段前各有一个弃用标记时，类变量读取及被标记字段的读写均报告，未标记的首字段不报告。
+- 反例：类与后续变量间有空行，或同组内出现后一个未标记的类时，不把类标记传给新变量。跨文件撤回和恢复字段标记，只有该字段的读取随之变化。
+- 证据：`test/feature/diagnostic/deprecated-meta.lua`。
+- 代码：`script/feature/diagnostic/providers/deprecated.lua`。
+
+## Lua 5.5 显式全局声明的类型与环境
+
+- `test/feature/global-declaration.lua` 中，带前置常量属性的两个全局名分别取整数与字符串类型，两个错误初值各自报告一次。无初值的声明保留显式类型。通配声明无多余值诊断，多出一个真实初值时仍报告一次。
+- 同一套件核对类字段、函数输入与返回、表内回调、后续覆写和多返回值。局部或隐式环境重绑后，裸名与环境表字段读回相同的写入。跨文件改类型、撤回和恢复时悬浮、定义与未定义诊断随之更新，私有名在外部始终没有定义。
+
+## 按实际变参位置保留别名查询和模块路径功能
+
+- 断言：同一个变参加载器通过 `Lua.RequireName` 以两个不同模块名加载相同文件时，`different-requires` 标出两个实参，全量和按文件检查一致。方法和回调转发保留实际位置。
+- 反例：`Lua.ModName` 仅提供路径编辑能力，不参与加载记录。空变参、普通数组、无关类型及被遮蔽的同名声明不按元素或外层别名命中。
+- 测试：`test/feature/diagnostic/different-requires.lua`、`test/feature/metaprogram.lua`、`test/feature/definition/init.lua`。
+
+## 已弃用模块的声明与使用（2026-12-26）
+
+- 断言：声明文件内，给本文件已弃用的局部或全局模块定义静态成员、直接返回模块时，根名称不报 `deprecated`。
+- 反例：动态下标赋值、函数体内读取、传参、建立别名和调用方法仍报告。普通文件的成员定义和导出仍按读取处理。
+- 实测：Skynet、Penlight、Garry's Mod 和 smbx2-lunalua 共减少 67 条。Skynet 的两处实参和 luvit 的一处弃用字段读取仍报告。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/feature/diagnostic/deprecated-meta.lua`。
+- 代码：`script/feature/diagnostic/providers/deprecated.lua`。
+
 ## 循环和条件分支错用关键字（2026-12-22）
 
 - 断言：`while` 和两种 `for` 错用 `then`，或 `if`、`elseif` 错用 `do` 时，只在错误关键字上报告预期项。保留块体、局部变量与后续返回语句。
@@ -288,6 +321,11 @@
 
 - `test/feature/diagnostic-vm.lua` 覆盖未标注形参、回调上下文、显式 any、局部初始化失败和直接别名转发。默认关闭，旧配置、抑制和等级使用 no-unknown 仍生效，显式新键优先。
 - `test/feature/completion-vm.lua` 验证诊断名称补全写入 cannot-infer-type。
+
+## 转发调用的异步回调约束（2026-12-27）
+
+- `test/feature/diagnostic/forwarded-async.lua` 在目标保存、同步限制、直接调用回调三种情况下同时核对 `await-in-sync`、`not-yieldable`、行内提示和签名头。点调用与冒号调用、嵌套转发、同名形参、重载顺序和可空泛型回调分别验证。
+- 相同测试在内置 Lua 5.1 声明下，对传给 `pcall` 和 `xpcall` 的异步目标及异步错误处理函数均报告 `not-yieldable`。Lua 5.2 至 5.5 及 LuaJIT 声明下，异步目标在同步调用者内触发两处 `await-in-sync`，异步错误处理函数仍触发 `not-yieldable`。
 
 ## 异步回调传播（2026-12-14）
 

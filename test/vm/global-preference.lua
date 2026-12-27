@@ -232,3 +232,77 @@ engine.players[false] = 'guest'
     vm:publish('test.lua', nil)
     check('1')
 end
+
+---@async
+local function checkUnknown(vm, expression)
+    local ast = publish(vm, 'unknown.lua', 'return ' .. expression)
+    lt.assertEquals(vm:getFieldStatus('unknown.lua', returnRead(ast)), 'unknown', expression)
+end
+
+-- 同一路径补表默认值保留已有成员，实际换表后从新表开始。
+for _, prefix in ipairs { '', '---@meta\n' } do
+    local vm = ls.vm.create()
+    local lib = prefix .. [[
+---@alias Options table
+---@type Options
+api = api or { initial = 1 }
+---@param id integer
+---@return string
+function api.find(id) end
+]]
+    local defaults = [[
+---@type table
+api = api or { unused = 2 }
+]]
+    local tail = [[
+api.active = true
+]]
+    publish(vm, 'lib.lua', lib .. defaults .. defaults .. tail)
+    lt.assertEquals(read(vm, 'api'), 'table')
+    lt.assertEquals(read(vm, 'api.find(1)'), 'string')
+    lt.assertEquals(read(vm, 'api.initial'), '1')
+    lt.assertEquals(read(vm, 'api.active'), 'true')
+    checkUnknown(vm, 'api.unused')
+    local ast = publish(vm, 'use.lua', 'local copy = api\nreturn copy.find(1)')
+    local field = assert(ast.first[returnRead(ast)])
+    local names = vm:getFieldCompletionNames('use.lua', assert(ast.first[field]))
+    assert(names.find and names.initial and names.active and not names.unused)
+    local definitions = assert(vm:getFieldDefinitions('use.lua', field))
+    lt.assertEquals(#definitions['lib.lua'], 1)
+    publish(vm, 'lib.lua', lib .. defaults)
+    lt.assertEquals(read(vm, 'api.find(1)'), 'string')
+    publish(vm, 'lib.lua', lib .. 'api = api or {}\n' .. tail)
+    lt.assertEquals(read(vm, 'api.find(1)'), 'string')
+    lt.assertEquals(read(vm, 'api.initial'), '1')
+    publish(vm, 'lib.lua', 'api = { initial = 3 }\n' .. defaults .. tail)
+    lt.assertEquals(read(vm, 'api.initial'), '3')
+    publish(vm, 'lib.lua', lib .. defaults .. 'function api.find() return false end')
+    lt.assertEquals(read(vm, 'api.find()'), 'false')
+    publish(vm, 'lib.lua', lib .. 'api = {}\n' .. defaults .. tail)
+    checkUnknown(vm, 'api.initial')
+    checkUnknown(vm, 'api.find')
+    publish(vm, 'lib.lua', lib .. 'api = nil\n' .. defaults .. tail)
+    lt.assertEquals(read(vm, 'api.unused'), '2')
+    checkUnknown(vm, 'api.find')
+    publish(vm, 'lib.lua', lib .. '---@type table\napi = other or {}\n' .. tail)
+    checkUnknown(vm, 'api.initial')
+    publish(vm, 'lib.lua', lib .. '---@type { flag: boolean }\napi = api or {}\n')
+    lt.assertEquals(read(vm, 'api.flag'), 'boolean')
+end
+
+do
+    local vm = ls.vm.create()
+    publish(vm, 'lib.lua', [[
+api = {}
+---@type table
+api.users = { initial = 1 }
+function api.users.get() return true end
+---@type table
+api['users'] = api.users or { unused = 2 }
+function api.users.put() return 3 end
+]])
+    lt.assertEquals(read(vm, 'api.users.get()'), 'true')
+    lt.assertEquals(read(vm, 'api.users.put()'), '3')
+    lt.assertEquals(read(vm, 'api.users.initial'), '1')
+    checkUnknown(vm, 'api.users.unused')
+end

@@ -12,11 +12,11 @@ ls.feature.calls = M
 ---@param ast LuaParser.Ast
 ---@param callee integer
 ---@param allowCandidate? boolean
----@param incompleteArgument? integer
+---@param cursor? { position: integer, pending?: boolean, recovery: integer }
 ---@return VM.Signature[]
 ---@return integer
 ---@return boolean? candidate
-local function signatures(scope, uri, ast, callee, allowCandidate, incompleteArgument)
+local function signatures(scope, uri, ast, callee, allowCandidate, cursor)
     return scope.vm:withEvaluation(function (context) ---@async
         local value, complete = ls.vm.evaluateNode(context, uri, callee)
         local fallback = allowCandidate and not complete
@@ -37,7 +37,7 @@ local function signatures(scope, uri, ast, callee, allowCandidate, incompleteArg
                 end
             end
         else
-            value = ls.vm.resolveCallable(scope.vm, value)
+            value = ls.vm.resolveCallSite(scope.vm, uri, callee, value)
         end
         local candidates
         if ls.vm.isSignature(value) then
@@ -47,9 +47,13 @@ local function signatures(scope, uri, ast, callee, allowCandidate, incompleteArg
         else
             return {}, 1
         end
-        local pending = #candidates > 1 and incompleteArgument or nil
-        local singleGeneric = #candidates == 1 and next(candidates[1].generics) ~= nil
-        local args = ls.vm.evaluateCallArguments(context, uri, ast, callee, pending, singleGeneric)
+        local position = (#candidates > 1 or candidates[1]?.forwarding) and cursor?.position or nil
+        local pending = cursor?.pending and position or nil
+        local allowUnknown = position ~= nil or #candidates == 1 and next(candidates[1].generics) ~= nil
+        local args = ls.vm.evaluateCallArguments(context, uri, ast, callee, pending, allowUnknown)
+        if not args and position then
+            args = ls.vm.evaluateCallArguments(context, uri, ast, callee, cursor?.recovery, true)
+        end
         if not args then
             return candidates, 1, fallback
         end
@@ -58,19 +62,28 @@ local function signatures(scope, uri, ast, callee, allowCandidate, incompleteArg
             args.arguments.n = pending - 1
             args.incompleteTail = true
         end
+        args.editingArgument = position
+        args.signatureHelp = allowCandidate
         local matches = #candidates > 1 and ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, candidates, args)
+        local selected = matches and matches[1] or candidates[1]
         local active = 1
         local result = {}
         for i, candidate in ipairs(candidates) do
-            if matches and candidate == matches[1] then
+            if candidate == selected then
                 active = i
             end
             local instance
             if next(candidate.generics) then
                 local pack = ls.vm.evaluateSignatureCall(context, uri, ast, callee, candidate, args)
-                instance = pack?.signature
+                instance = ls.feature.helper.callInstance(pack)
+                if not instance and allowCandidate and candidate.forwarding and args.arguments.alternatives then
+                    instance = ls.vm.forwardedSignature(context, uri, ast, callee, candidate, args)
+                end
             end
             result[i] = instance or candidate
+        end
+        if active == 1 and #candidates > 1 then
+            active = ls.vm.forwardedOverride(context, uri, ast, callee, candidates, result, args) or active
         end
         return result, active, fallback
     end)
@@ -84,6 +97,57 @@ end
 local function displaySignature(vm, ast, callee, signature)
     local kind = ast.kind[callee]
     return ls.vm.signatureForCall(vm, signature, kind == 'method' or kind == 'safe-method')
+end
+
+---@async
+---@param scope Scope
+---@param signature VM.Signature
+---@param comments? table<string, string>
+---@param runs? Feature.CommentRuns
+---@return (fun(node: integer, owner?: VM.Signature): string?)?
+---@return table<VM.SignatureEntry|string, string>?
+local function helpView(scope, signature, comments, runs)
+    local view = docs.signatureTypeView(scope, signature)
+    if not signature.forwardedView then return view end
+    local views = { [signature] = view }
+    local notes = {}
+    local source = signature
+    while source do
+        for _, entry in ipairs(source.parameters) do
+            notes[entry] = comments?[entry.name]
+        end
+        notes['...'] = comments?['...']
+        source = source.forwardedView
+        if source then
+            views[source] = docs.signatureTypeView(scope, source)
+            local _, params = docs.signature(scope, source, true, runs)
+            comments = params
+        end
+    end
+    return function (node, owner)
+        return views[owner or signature]?(node)
+    end, notes
+end
+
+---@param items LSP.SignatureInformation[]
+---@param byLabel? table<string, integer[]>
+---@param item LSP.SignatureInformation
+---@return integer
+local function appendSignature(items, byLabel, item)
+    if byLabel then
+        local group = byLabel[item.label]
+        if group then
+            for _, position in ipairs(group) do
+                if ls.util.equal(items[position], item) then return position end
+            end
+        else
+            group = {}
+            byLabel[item.label] = group
+        end
+        group[#group+1] = #items + 1
+    end
+    items[#items+1] = item
+    return #items
 end
 
 --- 用渲染后的签名前缀和完整形参生成客户端的参数标签。
@@ -111,15 +175,14 @@ function M.helpWithLabels(scope, uri, ast, text, offset, parameterLabels)
             goto continue
         end
         local index = 0
-        local incompleteArgument
+        local pending
         local arg = ast.next[callee]
         while arg do
             local first, last = guide.getRange(ast, arg)
             if last >= cursor then
                 if index > 0 and first > cursor and last == finish
                 and text:sub(cursor + 1, first):find('[\r\n]') then
-                    local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
-                    incompleteArgument = index + (method and 2 or 1)
+                    pending = true
                 end
                 break
             end
@@ -128,36 +191,47 @@ function M.helpWithLabels(scope, uri, ast, text, offset, parameterLabels)
             end
             arg = ast.next[arg]
         end
-        local candidates, active, fallback = signatures(scope, uri, ast, callee, true, incompleteArgument)
+        local argument
+        if index > 0 or arg then
+            local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
+            local position = index + (method and 2 or 1)
+            argument = { position = position, pending = pending, recovery = arg and position or position - 1 }
+        end
+        local candidates, active, fallback = signatures(scope, uri, ast, callee, true, argument)
         if #candidates == 0 then
             return nil
         end
         local items = {}
+        local activeItem = 1
         local viewOverload = #candidates > 1 and docs.overloadLiteral or nil
+        local byLabel = viewOverload and {} or nil
         local runs = viewOverload and {} or nil
         for i, candidate in ipairs(candidates) do
             local signature = displaySignature(scope.vm, ast, callee, ls.vm.signatureForDisplay(scope.vm, candidate))
             local parameters = {}
             local description, comments = docs.signature(scope, candidate, true, runs)
-            local label, prefix, parts = ls.vm.viewSignatureParts(signature, true, true, nil, viewOverload)
+            local viewType, notes = helpView(scope, signature, comments, runs)
+            local literals = viewOverload or signature.forwardedOverloads and docs.overloadLiteral or nil
+            local label, prefix, parts = ls.vm.viewSignatureParts(signature, true, true, viewType, literals)
             local labels = parameterLabels?(prefix, parts)
             for index, entry in ipairs(signature.parameters) do
                 parameters[index] = {
                     label = labels?[index] or entry.name or entry.type,
-                    documentation = comments?[entry.name],
+                    documentation = notes?[entry] or not notes and comments?[entry.name] or nil,
                 }
             end
             if signature.variadic then
-                parameters[#parameters+1] = { label = labels?[#parts] or '...', documentation = comments?['...'] }
+                parameters[#parameters+1] = { label = labels?[#parts] or '...', documentation = (notes or comments)?['...'] }
             end
-            items[i] = {
+            local position = appendSignature(items, byLabel, {
                 documentation = description,
                 label = fallback and ls.feature.helper.unresolvedSignature(label) or label, parameters = parameters,
                 activeParameter = math.max(0, math.min(index, #parameters - 1)),
-            }
+            })
+            if i == active then activeItem = position end
         end
         do
-            return { signatures = items, activeSignature = active - 1, activeParameter = items[active].activeParameter }
+            return { signatures = items, activeSignature = activeItem - 1, activeParameter = items[activeItem].activeParameter }
         end
         ::continue::
     end
@@ -340,7 +414,7 @@ function M.hints(scope, uri, ast, first, last, task)
                 and not (ast.kind[arg] == 'read' and ast.data[arg] == entry.name) then
                     hints[#hints+1] = {
                         offset = at, text = entry.name .. ':', kind = 2,
-                        tooltip = ls.vm.viewSignature(signature, true, true),
+                        tooltip = ls.vm.viewSignature(signature, true, true, docs.signatureTypeView(scope, signature)),
                         uri = signature.uri, source = signature.node,
                     }
                 end

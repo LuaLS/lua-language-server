@@ -31,6 +31,18 @@ end
 
 ---@alias Feature.Rename.Target { node: integer, name: string, first: integer, last: integer, annotation: boolean, field: boolean }
 
+---@param ast LuaParser.Ast
+---@param text string
+---@param node integer
+---@return Range?
+local function keyRange(ast, text, node)
+    local key = ast.data[node]
+    if type(key) ~= 'string' then return nil end
+    local source = ls.feature.sourceNode(ast, text, node)
+    local range = source:stringRange(1, #key)
+    if range and source:source(range) == key then return range end
+end
+
 --- 确认光标在可编辑标识符内，排除运算符和接收者。
 ---@param scope Scope
 ---@param ast LuaParser.Ast
@@ -38,8 +50,34 @@ end
 ---@param offset integer
 ---@return Feature.Rename.Target?
 function M.target(scope, ast, text, offset)
-    for _, node in ipairs(ls.feature.helper.collectSources(ast, offset)) do
+    local sources = ls.feature.helper.collectSources(ast, offset)
+    for _, node in ipairs(sources) do
         local kind = ast.kind[node]
+        if kind == 'string' then
+            for _, parent in ipairs(sources) do
+                local owner = ast.kind[parent]
+                if (navigation.fieldKinds[owner] or owner == 'index') and ast.next[ast.first[parent]] == node
+                or owner == 'table-index' and ast.first[parent] == node then
+                    local range = keyRange(ast, text, node)
+                    if not range or offset < range[1] or offset > range[2] then return nil end
+                    return {
+                        node = node, name = ast.data[node], first = range[1], last = range[2],
+                        annotation = false, field = true,
+                    }
+                end
+            end
+        end
+        if kind == 'cat-entry-name' and navigation.classFieldOwner(ast, node) then
+            local first, last = guide.getRange(ast, node)
+            local name = ast.data[node]
+            if first <= offset and offset <= last and type(name) == 'string'
+            and (scope.vm:getDeclarations('field-write:' .. name) or scope.vm:getDeclarations('method-initializer:' .. name)) then
+                return {
+                    node = node, name = name, first = first, last = last,
+                    annotation = false, field = true,
+                }
+            end
+        end
         if symbols[kind] or aliasName(ast, node) then
             local first, last = guide.getRange(ast, node)
             if kind == 'table-name' or kind == 'class' then
@@ -145,13 +183,27 @@ end
 local function hasField(scope, uri, ast, offset, name)
     for _, node in ipairs(ls.feature.helper.collectSources(ast, offset)) do
         local kind = ast.kind[node]
-        if navigation.fieldKinds[kind] then
+        if navigation.fieldKinds[kind] or kind == 'index' then
             local receiver = ast.first[node]
             return receiver and scope.vm:getFieldCompletionNames(uri, receiver)[name] ~= nil or false
+        elseif kind == 'cat-entry-name' then
+            local owner = navigation.classFieldOwner(ast, node)
+            local class = owner and ast.data[owner]
+            if type(class) == 'string' then
+                local fields = scope.vm:getClassFieldDefinitions(uri, class, name)
+                for source, targets in pairs(fields or {}) do
+                    local snapshot = assert(scope.vm.files[source])
+                    for _, field in ipairs(targets) do
+                        if snapshot.data[field] == name then return true end
+                    end
+                end
+            end
         elseif kind == 'table' then
             local field = ast.first[node]
             while field do
-                if ast.kind[field] == 'table-name' and ast.data[field] == name then
+                local key = ast.first[field]
+                if ast.kind[field] == 'table-name' and ast.data[field] == name
+                or ast.kind[field] == 'table-index' and ast.kind[key] == 'string' and ast.data[key] == name then
                     return true
                 end
                 field = ast.next[field]
@@ -172,7 +224,8 @@ local function fieldDocs(scope, locations, name, replacement)
         local uri = loc.uri
         local ast = scope.vm:getCurrentSnapshot(uri)
         local document = scope.documents[uri]
-        if not ast or not document or not document:findSnapshotNode(loc.range[1], 'table-name') then
+        if not ast or not document
+        or not document:findSnapshotNode(loc.range[1], 'table-name') and not document:findSnapshotNode(loc.range[1], 'table-index') then
             goto continue
         end
         local graph = scope.vm:getBindings(uri)
@@ -273,10 +326,14 @@ function M.locations(scope, uri, target, name, task)
         if not identifier.valid(name, version, unicodeName) then
             return nil
         end
-        locations = ls.feature.referencesInScope(scope, uri, target.first, true)
+        locations = ls.feature.helper.renameReferences(scope, uri, target.first)
         local document = scope.documents[uri]
-        if target.field and not fieldDocs(scope, locations, target.name, name) then
-            return nil
+        if target.field then
+            local count = #locations
+            if not fieldDocs(scope, locations, target.name, name) then return nil end
+            if #locations ~= count then
+                locations = ls.feature.helper.organizeResultsByRange(locations)
+            end
         end
         if not target.field and document and document.ast then
             parameterDocs(document.ast, document, target.name, locations)
@@ -287,15 +344,25 @@ function M.locations(scope, uri, target, name, task)
     end
     local selected = false
     for _, loc in ipairs(locations) do
-        if loc.uri == uri and loc.range[1] == target.first then
-            selected = true
-        end
         local other = scope.documents[loc.uri]
         local ast = scope.vm:getCurrentSnapshot(loc.uri)
-        local first, last = loc.range[1], loc.range[2]
-        if not other or not ast or scope:testUri(loc.uri) ~= 'workspace' and scope:findRoot(loc.uri)?.kind ~= 'shared'
-        or other.text:sub(first + 1, last) ~= target.name then
+        if not other or not ast or scope:testUri(loc.uri) ~= 'workspace' and scope:findRoot(loc.uri)?.kind ~= 'shared' then
             return nil
+        end
+        local first, last = loc.range[1], loc.range[2]
+        if other.text:sub(first + 1, last) ~= target.name then
+            if not target.field then return nil end
+            local node = other:findSnapshotNode(first, 'string', ast)
+            if not node or ast.data[node] ~= target.name then return nil end
+            local start, finish = guide.getRange(ast, node)
+            if start ~= first or finish ~= last then return nil end
+            local range = keyRange(ast, other.text, node)
+            if not range then return nil end
+            loc.range = range
+            first = range[1]
+        end
+        if loc.uri == uri and first == target.first then
+            selected = true
         end
         if target.field then
             if hasField(scope, loc.uri, ast, first, name) then

@@ -27,7 +27,7 @@ end
 
 --- 将同一段顺序执行的唯一赋值，按初始声明所在的作用域配对。
 ---@param build VM.FlowBuild
----@param guards table<integer, table<VM.FlowEdge, true>>
+---@param guards table<integer, VM.FlowSourceGuards>
 ---@param nilBit integer
 ---@param nonNil integer
 ---@return VM.PairedSource?

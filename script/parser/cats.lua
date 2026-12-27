@@ -1,4 +1,5 @@
 local lexer = require 'parser.lexer'.new()
+local candidates = require 'parser.candidates'
 local guide = require 'parser.guide'
 local mergeVisibility = require 'parser.visibility'
 
@@ -6,6 +7,12 @@ local operators = {
     ['|'] = { level = 1, kind = 'cat-union' },
     ['&'] = { level = 2, kind = 'cat-intersection' },
     ['-'] = { level = 3, kind = 'cat-subtract' },
+}
+local internalTags = {
+    name = true, template = true, boolean = true, integer = true, string = true,
+    array = true, index = true, tuple = true, table = true, paren = true,
+    call = true, ['function'] = true, optional = true, maybe = true,
+    union = true, intersection = true, subtract = true, reference = true, described = true,
 }
 local builtinTypes = {
     any          = true,
@@ -50,7 +57,9 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         return annotation
     end
     local tokens = lexer:parse(text)
-    ---@type fun(minimum: integer, outer?: string): integer?
+    local firstLine = tokens.nls[1] and text:find('[\r\n][ \t]*|') and text:find('[\r\n]')
+    local headerTail, nextNote
+    ---@type fun(minimum: integer, outer?: string, marker?: '>'|'+', leading?: string): integer?
     local expression
     local nesting = 0
 
@@ -70,10 +79,38 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     ---@return integer? position
     local function operatorPeek()
         local token, kind, position = peek()
-        if kind == 'NL' and operators[tokens:peek(1)] then
-            return tokens:next()
+        if kind == 'NL' then
+            if operators[tokens:peek(1)] then
+                return tokens:next()
+            end
+            if firstLine and position then
+                local bar, note = candidates.following(text, position)
+                if bar then
+                    nextNote = note
+                    tokens:fastForward(bar)
+                    return tokens:peek()
+                end
+            end
         end
         return token, kind, position
+    end
+
+    ---@param operator string
+    ---@return ('>'|'+')?
+    ---@return string? leading
+    local function consumeOperator(operator)
+        if operator == '|' and select(2, tokens:peek(-1)) == 'NL' then
+            local leading = nextNote or ''
+            nextNote = nil
+            local marker = tokens:peek(1)
+            if marker == '>' or marker == '+' then
+                tokens:next(2)
+                return marker, leading
+            end
+            tokens:next()
+            return nil, leading
+        end
+        tokens:next()
     end
 
     ---@param symbol string
@@ -125,6 +162,12 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             end
         elseif position and kind == 'cat-name' then
             local spelling = text:match('^[%a_`\128-\255][%w_`\128-\255%.%*%-]*', position + 1)
+            if name == '`' then
+                local code = text:match('^`[^`\r\n]+`', position + 1)
+                if code and (not spelling or #code > #spelling) then
+                    spelling = code
+                end
+            end
             if spelling and spelling:find('`', 1, true) then
                 local finish = position + #spelling
                 tokens:fastForward(finish)
@@ -166,6 +209,16 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             tokens:fastForward(finish)
         end
         return add(kind, offset + position, offset + finish, name)
+    end
+
+    ---@param ahead integer
+    ---@return boolean
+    local function startsProse(ahead)
+        local word, kind = tokens:peek(ahead)
+        if kind ~= 'Word' or word == 'async' or word == 'fun' then return false end
+        local nextToken, nextKind = tokens:peek(ahead + 1)
+        return nextKind == 'Word' or nextKind == 'Num' or nextToken == ':'
+            or nextToken == '`' or nextToken == '"' or nextToken == "'"
     end
 
     ---@param ahead integer
@@ -269,6 +322,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         local key
         local mode
         local pack
+        local fieldErrors = kind == 'cat-table-field' and #ast.errors
         if token == '[' and (kind == 'cat-table-field' or kind == 'cat-field-entry') then
             tokens:next()
             nesting = nesting + 1
@@ -328,7 +382,12 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
         local separator = key and consume(':')
         local value
-        if separator or not key or mode == 'variadic' or mode == 'spread' or bareType then
+        local description = mode == 'spread' and not separator and nesting == 0
+                        and not builtinTypes[tokens:peek()]
+                        and select(2, tokens:peek()) == 'Word'
+                        and select(2, tokens:peek(1)) == 'Word'
+                        and select(2, tokens:peek(2)) == 'Word'
+        if not description and (separator or not key or mode == 'variadic' or mode == 'spread' or bareType) then
             value = expression(1, kind)
             if value then
                 local _, valueFinish = guide.getRange(ast, value)
@@ -338,6 +397,11 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 report('expected-cat-type', nil, finish)
             elseif not key then
                 return nil
+            end
+        elseif fieldErrors and key and #ast.errors == fieldErrors and (tokenKind == 'Word' or token == '[') then
+            local ending = peek()
+            if ending == '}' or ending == ',' or ending == ';' then
+                value = add('cat-implicit-unknown', finish, finish)
             end
         end
         if kind == 'cat-type-parameter' then
@@ -374,6 +438,10 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             end
         end
         local nodeId = add(kind, start, finish, mode)
+        if kind == 'cat-param' and separator and not pack and (mode == 'variadic' or mode == 'variadic-optional') then
+            ast.variadicElements = ast.variadicElements or {}
+            ast.variadicElements[nodeId] = true
+        end
         ast.first[nodeId] = key or value
         if key then
             ast.next[key] = pack or value
@@ -535,24 +603,47 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         return identifier('cat-name')
     end
 
+    ---@param beforeType boolean
+    ---@param outer? string
+    local function skipHeaderTail(beforeType, outer)
+        if not firstLine or nesting > 0 or headerTail then return end
+        local token, kind, position = tokens:peek()
+        if not position or position >= firstLine - 1 then return end
+        if token == '@' or beforeType and token == '#'
+        or outer == 'cat-param-entry' and kind == 'Word' and candidates.startsWithLiteral(text) then
+            headerTail = position
+            tokens:fastForward(firstLine - 1)
+        end
+    end
+
     ---@param minimum integer
     ---@param outer? string
+    ---@param marker? '>'|'+'
+    ---@param leading? string
     ---@return integer?
-    function expression(minimum, outer)
+    function expression(minimum, outer, marker, leading)
         if minimum == 1 then
-            operatorPeek()
-            consume('|')
+            skipHeaderTail(true)
+            if operatorPeek() == '|' then
+                marker, leading = consumeOperator('|')
+            end
         end
         local left = term(outer)
         if not left then
             return nil
+        end
+        if marker then
+            ast.candidateMarkers = ast.candidateMarkers or {}
+            ast.candidateMarkers[left] = marker
         end
         local start, finish = guide.getRange(ast, left)
         while true do
             local token, _, position = peek()
             if token == '[' then
                 if nesting == 0 and offset + position > finish
-                and text:find('^%[[%a_][%w_]*%][ \t]*=[^=]', position + 1) then
+                and (text:find('^%[[%a_][%w_]*%][ \t]*=[^=]', position + 1)
+                  or text:find('^%[[^%]\r\n]*%]%(', position + 1)
+                  or text:find('^%[[%a_][%w_]*[ \t]*=', position + 1)) then
                     break
                 end
                 tokens:next()
@@ -572,6 +663,8 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 ast.next[left] = index
                 left = nodeId
             elseif token == '<' or token == '(' then
+                if token == '(' and nesting == 0 and offset + position > finish
+                and startsProse(1) then break end
                 tokens:next()
                 nesting = nesting + 1
                 finish = offset + position + 1
@@ -579,7 +672,12 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 ast.first[nodeId] = left
                 finish = list(nodeId, left, finish)
                 local closing = token == '<' and '>' or ')'
+                local contentEnd = finish
                 finish = expect(closing, 'expected-cat-generic-end', finish)
+                if token == '<' and finish == contentEnd then
+                    ast.incompleteTypeArguments = ast.incompleteTypeArguments or {}
+                    ast.incompleteTypeArguments[nodeId] = true
+                end
                 nesting = nesting - 1
                 guide.setRange(ast, nodeId, start, finish)
                 left = nodeId
@@ -599,26 +697,31 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 break
             end
         end
+        if not leading then skipHeaderTail(false, outer) end
         while true do
-            local description = consume('#')
+            local description, ending = candidates.description(text, tokens, leading)
+            leading = nil
             if description then
-                local ending = text:find('[\r\n]', description - offset + 1) or #text + 1
-                local value = text:sub(description - offset + 1, ending - 1):match('^%s*(.-)%s*$')
-                local nodeId = add('cat-described', start, offset + ending - 1, value)
+                if ending then finish = offset + ending end
+                local nodeId = add('cat-described', start, finish, description)
                 ast.first[nodeId] = left
-                left, finish = nodeId, offset + ending - 1
-                tokens:fastForward(ending - 1)
+                left = nodeId
             end
             local operator, _, position = operatorPeek()
             local info = operator and operators[operator]
             if not info or info.level < minimum then
                 return left
             end
-            tokens:next()
+            if operator == '-' and nesting == 0 and offset + position > finish
+            and (outer == 'cat-param-entry' or outer == 'cat-field-entry' or outer == 'cat-return-entry')
+            and not builtinTypes[tokens:peek(1)] and startsProse(1) then
+                return left
+            end
+            local nextMarker, note = consumeOperator(operator)
             while select(2, tokens:peek()) == 'NL' do
                 tokens:next()
             end
-            local right = expression(info.level + 1, outer)
+            local right = expression(info.level + 1, outer, nextMarker, note)
             if right then
                 local _, rightFinish = guide.getRange(ast, right)
                 finish = rightFinish
@@ -643,7 +746,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     local attributes
     local following, _, followingStart = tokens:peek()
     if  following == '(' and tag ~= 'param'
-    and (offset + followingStart == finish or tag == 'enum' or tag == 'class' or tag == 'field') then
+    and (offset + followingStart == finish or tag == 'enum' or tag == 'class' or tag == 'alias' or tag == 'field') then
         attributes, finish = parseAttributes(offset + followingStart)
     end
     local classAnnotation
@@ -655,7 +758,9 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             finish = nameFinish
         end
     end
-    local annotation = classAnnotation or add(tag == 'enum' and 'cat-alias' or 'cat-' .. tag, start, finish)
+    local annotation = classAnnotation
+                    or internalTags[tag] and add('cat-unknown', start, finish, tag)
+                    or add(tag == 'enum' and 'cat-alias' or 'cat-' .. tag, start, finish)
 
     ---@param child? integer
     local function addChild(child)
@@ -889,10 +994,12 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             addChild(add('cat-payload', offset + position, offset + ending, text:sub(position + 1, ending)))
         end
     end
-    local tailStart, tail = text:match('^[ \t]*[@#]?[ \t]*()([^\r\n]*)', finish - offset + 1)
+    local tailStart, tail = text:match('^[ \t]*[@#]?[ \t]*()([^\r\n]*)', (headerTail or finish - offset) + 1)
     tail = tail?:gsub('[ \t]+$', '')
     if tail and tail ~= '' then
+        local ending = finish
         addChild(add('cat-tail', offset + tailStart - 1, offset + tailStart + #tail - 1, tail))
+        if headerTail then finish = ending end
     end
     if ast.kind[annotation] ~= 'class' then
         guide.setRange(ast, annotation, start, finish)

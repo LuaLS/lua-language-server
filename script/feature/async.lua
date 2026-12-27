@@ -20,6 +20,16 @@ local function candidates(vm, uri, ast, callee, value)
     end)
 end
 
+---@async
+---@param slot VM.SignatureEntry
+---@param argument integer
+---@param getCallable async fun(node: integer): VM.Value?
+---@return boolean
+local function asyncArgument(slot, argument, getCallable)
+    if slot.callbackAsync ~= nil then return slot.callbackAsync end
+    return ls.vm.isAsyncCallback(getCallable(argument))
+end
+
 --- 回调可以让出和本次调用可能让出分开判断。只有所有候选都要求同步时才拒绝异步实参。
 ---@async
 ---@param vm VM
@@ -63,15 +73,16 @@ function M.inspect(vm, uri, ast, call, getCallable, visit, follow)
             while arg do
                 index = index + 1
                 local slot = ls.vm.signatureParameterAt(signature, index)
-                local propagates = slot and signature.asyncParameters?[slot.name]
-                if propagates and not yielding and ls.vm.isAsyncCallback(getCallable(arg)) then
+                local propagates = slot and ls.vm.asyncParameter(signature, index)
+                if slot and propagates and not yielding and asyncArgument(slot, arg, getCallable) then
                     yielding = true
                 end
-                if visit then
-                    if slot and (propagates or ls.vm.isAsyncCallback(slot.value)) then
+                if visit and slot then
+                    local allowed = propagates ~= nil or ls.vm.acceptsAsyncCallback(vm, signature, slot)
+                    if allowed then
                         accepted = accepted or {}
                         accepted[arg] = true
-                    elseif slot and not slot.generic and (slot.type == 'function' or ls.vm.isFunctionSignature(slot.value)) then
+                    elseif allowed == false and asyncArgument(slot, arg, getCallable) then
                         checked = checked or {}
                         checked[arg] = (checked[arg] or 0) + 1
                     end
@@ -88,7 +99,7 @@ function M.inspect(vm, uri, ast, call, getCallable, visit, follow)
         end
         if checked then
             for arg, count in pairs(checked) do
-                if count == #signatures and ls.vm.isAsyncCallback(getCallable(arg)) then
+                if count == #signatures then
                     visit(arg, false)
                 end
             end
@@ -109,18 +120,20 @@ function M.hintQuery(vm, uri, ast, task, propagate)
     local known = {}
 
     ---@param source Uri
+    ---@param tree LuaParser.Ast
     ---@return async fun(node: integer): VM.Value?
-    local function lookup(source)
+    local function lookup(source, tree)
         ---@async
         ---@param node integer
         ---@return VM.Value?
         local function get(node)
             local value = vm:evaluate(source, node)
-            return ls.vm.resolveCallable(vm, value)
+            local callable = ls.vm.resolveCallSite(vm, source, node, value)
+            return ls.vm.callSiteParameters(vm, source, tree, node, callable)
         end
         return get
     end
-    local get = lookup(uri)
+    local get = lookup(uri, ast)
 
     ---@async
     ---@param call integer
@@ -157,7 +170,7 @@ function M.hintQuery(vm, uri, ast, task, propagate)
         local steps = 0
         for _, target in ipairs(pending) do
             local tree = target.ast
-            local resolve = lookup(target.uri)
+            local resolve = lookup(target.uri, tree)
             ---@async
             ---@param parent integer
             ---@return boolean

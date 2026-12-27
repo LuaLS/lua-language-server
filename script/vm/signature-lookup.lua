@@ -161,7 +161,7 @@ end
 function ls.vm.lookupCallbackInput(context, uri, ast, site, index)
     local vm = context.vm
     local callee, ready = vm:evaluate(uri, site.callee)
-    local callable = ready and ls.vm.resolveCallable(vm, callee)
+    local callable = ready and ls.vm.resolveCallSite(vm, uri, site.callee, callee)
     if not callable then return nil end
     local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, site.callee, site.position)
     if not complete or not call or call.arguments.alternatives then return nil end

@@ -2,6 +2,8 @@ local constructor = require 'vm.constructor-check'
 
 local aliases = { ['&&'] = 'and', ['||'] = 'or', ['!'] = 'not', ['!='] = '~=' }
 
+local comparisons = { ['=='] = true, ['~='] = true, ['<'] = true, ['<='] = true, ['>'] = true, ['>='] = true }
+
 local unaryOperators = {
     ['~'] = function (value) return ~value end,
     ['-'] = function (value) return -value end,
@@ -176,6 +178,33 @@ local function operate(context, uri, operator, left, right, unary)
     return ls.vm.typeValue(resultType), true
 end
 
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param left integer
+---@param right? integer
+---@return VM.Value?
+---@return boolean
+local function evaluateComparison(context, uri, left, right)
+    if not right then return nil, false end
+    local recursion = context.recursionCount
+    for i = 1, 2 do
+        local value, complete = ls.vm.evaluateNode(context, uri, i == 1 and left or right)
+        if complete then
+            local abstract = ls.vm.asType(value)
+            if abstract?.aliases then
+                value, complete = ls.vm.expandAliases(value)
+                if not complete then return nil, false end
+                abstract = ls.vm.asType(value)
+            end
+            if abstract?.type == 'never' then return abstract, true end
+        elseif recursion ~= context.recursionCount then
+            return nil, false
+        end
+    end
+    return ls.vm.typeValue('boolean'), true
+end
+
 --- 求值括号及一元、二元表达式。
 ---@async
 ---@param context VM.Evaluation
@@ -193,8 +222,15 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
         child = ast.next[nodeId]
         if not child or not ast.next[child] then return nil, false end
     end
+    if not child or ast.incompleteOperations?[nodeId] then return nil, false end
+    operator = aliases[operator] or operator
+    if comparisons[operator] then
+        return evaluateComparison(context, uri, child, ast.next[child])
+    end
+    local recursion = context.recursionCount
     local left, complete = ls.vm.evaluateNode(context, uri, child)
     if not complete then
+        if operator == 'not' and recursion == context.recursionCount then return ls.vm.typeValue('boolean'), true end
         return nil, false
     end
     if kind == 'paren' then
@@ -217,7 +253,6 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
         members:add(b)
         return members:result(), true
     end
-    operator = aliases[operator] or operator
     if operator == 'and' or operator == 'or' or operator == 'not' or operator == '??' then
         return evaluateLogical(context, uri, ast, ast.next[child], operator, left)
     end
@@ -235,14 +270,6 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     local right, rightComplete = ls.vm.evaluateNode(context, uri, rightNode)
     if not rightComplete then
         return nil, false
-    end
-    if  operator == '=='
-    or  operator == '~='
-    or  operator == '<'
-    or  operator == '<='
-    or  operator == '>'
-    or  operator == '>=' then
-        return ls.vm.typeValue('boolean'), true
     end
     right, rightComplete = ls.vm.expandAliases(right)
     if not rightComplete then

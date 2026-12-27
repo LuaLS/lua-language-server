@@ -84,7 +84,7 @@ print(name, count)
 
 A named `@meta` declaration takes priority over a path with the same module name. The file only uses its declared name. Other files follow the order of templates in `runtime.path`. Distance breaks ties within a template. See [module declarations](type-system.en.md#module-declarations).
 
-The old `@module` annotation on a variable can lose its type and jump target. Link the name to the result in the loader signature, or give the variable an explicit export type. A jump with `@source` may stop at the Lua declaration instead of opening the external source.
+Replace a V3 `@module` annotation on a variable with [`Lua.Module<T>`](type-system.en.md#custom-loaders), or link the module name to the result in the loader signature. A jump with `@source` may stop at the Lua declaration instead of opening the external source.
 
 ### Standard library types
 

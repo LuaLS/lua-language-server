@@ -1,4 +1,4 @@
----@alias VM.TypeRoot { priority: integer }
+---@alias VM.TypeRoot { priority: integer, kind?: string }
 
 ---@class VM
 local VM = Class 'VM'

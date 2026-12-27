@@ -105,9 +105,9 @@ function ls.vm.confirmNilWrites(context, uri, graph, read, declaration, declared
     if not graph.reassignedLocals[declaration] then return declared end
     local expanded, complete = ls.vm.expandAliases(declared)
     if not complete or not contains(expanded, maybeNil) then return declared end
-    local nonNil = graph.flowReads[read]?.nonNilSources
+    local facts = graph.flowReads[read]?.sourceFacts
     for _, source in ipairs(sources) do
-        if source ~= declaration and not nonNil?[source] then
+        if source ~= declaration and not ls.vm.isNonNilFact(facts?[source]) then
             local value, known = ls.vm.evaluateLocalSource(context, uri, graph, source)
             if known then
                 local written, ready = ls.vm.expandAliases(value)

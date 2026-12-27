@@ -528,3 +528,81 @@ end, {
         ['type-param-mismatch'] = 'Any',
     },
 })
+
+TEST_FRAME([[
+---@deprecated
+---@class LegacyRecord
+---@field current integer
+---@deprecated
+---@field obsolete integer
+local LegacyRecord = {}
+local alias = <?LegacyRecord?>
+---@type LegacyRecord
+local instance
+local x = instance.current
+local y = instance.<?obsolete?>
+instance.<?obsolete?> = 1
+
+---@deprecated
+---@class LegacyOptions
+---@field identifier string
+
+local current = {}
+---@type LegacyOptions
+local options
+local name = options.identifier
+print(current)
+
+---@deprecated
+---@class Detached
+
+local untouched = {}
+print(untouched)
+
+---@deprecated
+---@class FirstClass
+---@class LastClass
+local LastClass = {}
+print(LastClass)
+]], function (marks, uri)
+    local actual = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'deprecated' then
+            actual[#actual+1] = { diag.start, diag.finish }
+        end
+    end
+    lt.assertEquals(actual, marks['?'])
+end)
+
+TEST_FRAME([[
+---@type Options
+local options
+local value = options.first
+local other = options.<?second?>
+]], function (marks, uri, scope)
+    local source = scope.uri / 'deprecated-options.lua'
+    local file <close> = ls.file.setServerText(source, '')
+    local function check(code, expected)
+        file:setServerText(code)
+        assert(scope:awaitSnapshot(source))
+        local actual = {}
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'deprecated' then
+                actual[#actual+1] = { diag.start, diag.finish }
+            end
+        end
+        lt.assertEquals(actual, expected and marks['?'] or {})
+    end
+    local code = [[
+---@meta
+---@deprecated
+---@class Options
+---@field first integer
+---@deprecated
+---@field second integer
+]]
+    check(code, true)
+    check((code:gsub('%-%-%-@deprecated\n%-%-%-@field', '---@field')), false)
+    check(code, true)
+    scope.vm:publish(source, nil)
+end)

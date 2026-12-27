@@ -238,11 +238,13 @@ function M.addPattern(self, pat, base)
     if self.options.ignoreCase then
         base = base:lower()
     end
-    if not self.patternMap[base] then
-        self.patternMap[base] = {}
+    local patterns = self.patternMap[base]
+    if not patterns then
+        patterns = {}
+        self.patternMap[base] = patterns
     end
     local pattern = self:parsePattern(pat)
-    table.insert(self.patternMap[base], pattern)
+    table.insert(patterns, pattern)
 end
 
 ---@param self Glob.Instance

@@ -11,6 +11,146 @@ end
 
 do
     local vm = newVM()
+    local decl = [[
+---@class Module
+---@field sub Service
+local M = {}
+---@class Service
+M.sub = {}
+---@return integer
+function M.sub.count() end
+---@return string
+function M.sub:name() end
+]]
+    publishCode(vm, 'lib.lua', decl)
+    local ast = publishCode(vm, 'usage.lua', [[
+---@type Service
+local service
+return service.count(), service:name()
+]])
+    local count = returnRead(ast)
+    local name = assert(ast.next[count])
+    local field = assert(ast.first[count])
+    local receiver = assert(ast.first[field])
+    lt.assertEquals(vm:getFieldStatus('usage.lua', field), 'found')
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('usage.lua', count)), 'integer')
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('usage.lua', name)), 'string')
+    local definitions = assert(vm:getFieldDefinitions('usage.lua', field))
+    assert(definitions['lib.lua'] and #definitions['lib.lua'] == 1)
+    local names = vm:getFieldCompletionNames('usage.lua', receiver)
+    assert(names.count and names.name)
+    publishCode(vm, 'extra.lua', [[
+local M = {}
+---@class Service
+M.sub = {}
+function M.sub.reset() end
+]])
+    local merged = vm:getFieldCompletionNames('usage.lua', receiver)
+    assert(merged.count and merged.name and merged.reset)
+    vm:publish('extra.lua', nil)
+    local remaining = vm:getFieldCompletionNames('usage.lua', receiver)
+    assert(remaining.count and remaining.name and not remaining.reset)
+    publishCode(vm, 'lib.lua', decl:gsub('M.sub = {}', 'M.sub = {}\nM.sub = {}'))
+    lt.assertEquals(vm:getFieldStatus('usage.lua', field), 'missing')
+    publishCode(vm, 'lib.lua', decl)
+    lt.assertEquals(vm:getFieldStatus('usage.lua', field), 'found')
+    ---@async
+    local function nested(target, change, expected)
+        publishCode(vm, 'lib.lua', [[
+local M = { api = {} }
+---@class Service
+]] .. target .. ' = {}\n' .. change .. [[
+
+function M.api.sub.count() end
+]])
+        lt.assertEquals(vm:getFieldStatus('usage.lua', field), expected, target .. ' ' .. change)
+    end
+    nested('M.api.sub', 'M.api.other = {}', 'found')
+    nested('M.api.sub', 'M.api = {}', 'missing')
+    nested('M.api.sub', 'M.api[k] = {}', 'missing')
+    nested('M.api.sub', 'M[k] = {}', 'missing')
+    nested('M.api.sub', 'if replace then M.api.sub = {} end', 'missing')
+    nested('M.api.sub', 'local M = { api = { sub = {} } }', 'missing')
+    nested('M.api["sub"]', '', 'found')
+    ---@async
+    local function install(change, expected)
+        publishCode(vm, 'lib.lua', [[
+local M = {}
+---@class Service
+M.sub = {}
+local function install()
+    function M.sub.count() end
+end
+]] .. change .. '\ninstall()')
+        lt.assertEquals(vm:getFieldStatus('usage.lua', field), expected, change)
+    end
+    install('M.other = {}', 'found')
+    install('M.sub = {}', 'missing')
+    install('M[key] = {}', 'missing')
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'factory.lua', [[
+---@class Parent
+local Parent = {}
+---@return Parent
+local function create() end
+---@class Child: Parent
+local Child = create()
+---@return integer
+function Child:iter() end
+Child.__pairs = Child.iter
+return Child:iter(), Child.iter
+]])
+    local call = returnRead(ast)
+    local read = assert(ast.next[call])
+    lt.assertEquals(vm:getFieldStatus('factory.lua', read), 'found')
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('factory.lua', call)), 'integer')
+    assert(vm:getFieldDefinitions('factory.lua', read))
+    local names = vm:getFieldCompletionNames('factory.lua', assert(ast.first[read]))
+    assert(names.iter)
+    ---@async
+    local function checkFactory(resultType, expected, replacement)
+        local code = [[
+---@class Parent
+local P
+---@class Specific: Child
+local S
+---@class Unrelated
+local U
+---@return {}
+local function create() end
+---@class Child: Parent
+local C = create()
+{}
+return C, create()
+]] % { resultType, replacement or '' }
+        local root = publishCode(vm, 'factory.lua', code)
+        local result = returnRead(root)
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('factory.lua', result)), expected, code)
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('factory.lua', assert(root.next[result]))), resultType, code)
+    end
+    checkFactory('Parent', 'Child')
+    checkFactory('Unrelated', 'Unrelated')
+    checkFactory('Specific', 'Specific')
+    checkFactory('Parent', 'Parent', 'C = create()')
+
+    local generic = publishCode(vm, 'factory.lua', [[
+---@class Box<T>
+---@field value T
+local Box
+---@return Box<string>
+local function create() end
+---@class Child: Box<integer>
+local Child = create()
+return Child.value
+]])
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('factory.lua', returnRead(generic))), 'string')
+end
+
+do
+    local vm = newVM()
     publishCode(vm, 'root.lua', 'app = {}')
     publishCode(vm, 'extra.lua', 'app.service.count = 3')
     local reader = publishCode(vm, 'reader.lua', 'return app.service.clock, app.service.count')
@@ -53,6 +193,103 @@ Service = {}
 app.service = app.service or Service
 ]])
     lt.assertEquals(vm:getFieldStatus('reader.lua', clock), 'missing')
+end
+
+-- 读取保留已写入的值及补充成员，再次写入仍以别名中的声明为准。
+do
+    local vm = newVM()
+    publishCode(vm, 'root.lua', [[
+app = {}
+---@alias Options { threads?: integer, label?: string }
+---@type Options
+app.options = {}
+]])
+    publishCode(vm, 'init.lua', [[
+app.options.threads = 4
+app.options.debug = true
+]])
+    local ast = publishCode(vm, 'read.lua', 'return app.options.threads, app.options.label, app.options.debug')
+    local threads = returnRead(ast)
+    local label = assert(ast.next[threads])
+    local debugFlag = assert(ast.next[label])
+    lt.assertEquals(vm:evaluate('read.lua', threads), 4)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('read.lua', label)), 'string | nil')
+    lt.assertEquals(vm:evaluate('read.lua', debugFlag), true)
+    publishCode(vm, 'edit.lua', 'app.options.threads = 8')
+    local target = assert(vm:getGraph('edit.lua')).fieldWrites[1].target
+    local value, ready, direction = ls.vm.getFieldExpectedValue(vm, 'edit.lua', target)
+    lt.assertEquals(ready, true)
+    lt.assertEquals(direction, 'field')
+    lt.assertEquals(ls.vm.viewValue(value), 'integer | nil')
+end
+
+-- 全局根表的读值来自后续写入，写入约束仍来自原声明。
+do
+    local vm = newVM()
+    publishCode(vm, 'config.lua', [[
+---@alias Settings { size?: integer, name?: string }
+---@type Settings
+Config = {}
+Config.size = 4
+Config.enabled = true
+]])
+    local ast = publishCode(vm, 'read.lua', 'return Config.size, Config.name, Config.enabled')
+    local size = returnRead(ast)
+    local name = assert(ast.next[size])
+    local enabled = assert(ast.next[name])
+    lt.assertEquals(vm:evaluate('read.lua', size), 4)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('read.lua', name)), 'string | nil')
+    lt.assertEquals(vm:evaluate('read.lua', enabled), true)
+    local config = vm:evaluate('read.lua', ast.first[size])
+    local names = ls.vm.getTypeFieldCompletionNames(vm, config, 'read.lua')
+    assert(names.size and names.name and names.enabled)
+    publishCode(vm, 'edit.lua', 'Config.size = 8')
+    local target = assert(vm:getGraph('edit.lua')).fieldWrites[1].target
+    local value, ready, direction = ls.vm.getFieldExpectedValue(vm, 'edit.lua', target)
+    lt.assertEquals(ready, true)
+    lt.assertEquals(direction, 'field')
+    lt.assertEquals(ls.vm.viewValue(value), 'integer | nil')
+end
+
+-- 其他文件向同名全局表提供成员，不能把普通 table 声明变成封闭记录。
+do
+    local vm = newVM()
+    publishCode(vm, 'library.lua', [[
+---@class Library
+Lib = {}
+function Lib.read() end
+]])
+    publishCode(vm, 'extension.lua', [[
+---@type table
+Lib = Lib or {}
+function Lib.write() end
+]])
+    local graph = assert(vm:getGraph('extension.lua'))
+    local target = graph.globalFieldWrites[1].target
+    lt.assertEquals(vm:getFieldWriteStatus('extension.lua', target, 'write'), 'unknown')
+end
+
+-- 外部子表的类型约束跟随声明文件更新，普通空表不提供写入约束。
+do
+    local vm = newVM()
+    publishCode(vm, 'root.lua', 'app = {}')
+    publishCode(vm, 'options.lua', '---@type { threads?: integer }\napp.options = {}')
+    publishCode(vm, 'edit.lua', 'app.options.threads = false')
+    local target = assert(vm:getGraph('edit.lua')).fieldWrites[1].target
+    ---@async
+    local function check(expected)
+        local value, ready, direction = ls.vm.getFieldExpectedValue(vm, 'edit.lua', target)
+        lt.assertEquals(direction, expected and 'field' or nil)
+        if expected then
+            lt.assertEquals(ready, true)
+            lt.assertEquals(ls.vm.viewValue(value), expected)
+        end
+    end
+    check('integer | nil')
+    publishCode(vm, 'options.lua', '---@type { threads?: string }\napp.options = {}')
+    check('string | nil')
+    publishCode(vm, 'options.lua', 'app.options = {}')
+    check(nil)
 end
 
 for _, initializer in ipairs {

@@ -1,6 +1,7 @@
 local appendFlow = require 'vm.flow-append'
 local writePrefix = require 'vm.flow-write-prefix'
 local createCoverIndex = require 'vm.flow-cover'
+local branchWrites = require 'vm.flow-field-coverage'
 
 ---@alias VM.FlowReadWrite {
 ---    write: VM.FieldWrite,
@@ -8,6 +9,7 @@ local createCoverIndex = require 'vm.flow-cover'
 ---    rank?: integer,
 ---    coveredBy?: table<VM.FieldWrite, true>,
 ---    coverage?: table<VM.FieldWrite, true>,
+---    branch?: VM.BranchCoverage,
 ---    rebindings?: table<integer, true>,
 --- }
 
@@ -151,6 +153,8 @@ end
 
 --- 固定键只可能被同键或动态键覆盖。动态键在求值前仍需和所有写入比较。
 ---@alias VM.FlowWriteIndex {
+---    reached: VM.FlowPoint[],
+---    branches?: VM.BranchIndex,
 ---    all: VM.FieldWrite[],
 ---    dynamic: VM.FieldWrite[],
 ---    group: table<VM.FieldWrite, VM.FieldWrite[]>,
@@ -166,8 +170,9 @@ end
 ---@param definite table<VM.FlowPoint, table<VM.FieldWrite, true>?>
 ---@param entryPoint VM.FlowPoint
 ---@param index VM.FlowWriteIndex
+---@param build { ast: LuaParser.Ast, graph: VM.Graph }
 ---@return VM.FlowReadWrite[]
-local function collectFieldWrites(point, order, predecessors, pointWrites, definite, entryPoint, index)
+local function collectFieldWrites(point, order, predecessors, pointWrites, definite, entryPoint, index, build)
     if not index.hasWrites[point] then
         return {}
     end
@@ -187,6 +192,7 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
         end
     end
     local required = definite[point] or {}
+    local hasCovers = next(required) or next(collected)
     local visited = { [point] = true }
     -- 每层只遍历入队时已经存在的节点，首次访问的层数就是最短距离。
     local pending = { point }
@@ -288,14 +294,20 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
         end
         return coveredBy
     end
+    local branches = branchWrites(build, point, entryPoint, predecessors, collected, writePoints, writeOrders, index)
     local writes = {}
     for write, conditional in pairs(collected) do
         local group = index.group[write]
-        local coveredBy = collectCovers(write, group or index.all)
-        if group and #index.dynamic > 0 then
-            coveredBy = collectCovers(write, index.dynamic, coveredBy)
+        local coveredBy
+        if hasCovers then
+            coveredBy = collectCovers(write, group or index.all)
+            if group and #index.dynamic > 0 then
+                coveredBy = collectCovers(write, index.dynamic, coveredBy)
+            end
         end
-        writes[#writes+1] = writePrefix.candidate(write, ranks[write], conditional, coveredBy, coverage)
+        local item = writePrefix.candidate(write, ranks[write], conditional, coveredBy, coverage)
+        if branches then item.branch = branches[write] end
+        writes[#writes+1] = item
     end
     table.sort(writes, function (left, right)
         return left.write.finish < right.write.finish
@@ -691,16 +703,19 @@ end
 
 ---@param origin VM.FlowPoint
 ---@param declaration integer
----@param guards table<VM.FlowEdge, true>
----@return table<VM.FlowPoint, true>
-local function collectUnguardedPaths(origin, declaration, guards)
-    local reached, pending = { [origin] = true }, { origin }
+---@param guards VM.FlowSourceGuards
+---@return table<VM.FlowPoint, integer>
+local function collectSourcePaths(origin, declaration, guards)
+    local reached, pending = { [origin] = guards.all }, { origin }
     while #pending > 0 do
         local point = table.remove(pending)
         if point == origin or not lastLocalEffect(point, declaration, false) then
+            local incoming = reached[point]
             for _, edge in ipairs(point.edges) do
-                if not guards[edge] and not reached[edge.target] then
-                    reached[edge.target] = true
+                local previous = reached[edge.target] or 0
+                local allowed = incoming & (guards.edges[edge] or guards.all)
+                if allowed & ~previous ~= 0 then
+                    reached[edge.target] = previous | allowed
                     pending[#pending+1] = edge.target
                 end
             end
@@ -712,12 +727,12 @@ end
 ---@param origin VM.FlowPoint
 ---@param declaration integer
 ---@param guard VM.FlowInitialCallGuard
----@param cache table<VM.FlowEdge, table<VM.FlowPoint, true>>
----@return table<VM.FlowPoint, true>
+---@param cache table<VM.FlowEdge, table<VM.FlowPoint, integer>>
+---@return table<VM.FlowPoint, integer>
 local function unguardedCallPaths(origin, declaration, guard, cache)
     local paths = cache[guard.edge]
     if not paths then
-        paths = collectUnguardedPaths(origin, declaration, { [guard.edge] = true })
+        paths = collectSourcePaths(origin, declaration, { all = 1, edges = { [guard.edge] = 0 } })
         cache[guard.edge] = paths
     end
     return paths
@@ -728,7 +743,7 @@ end
 ---@param entry VM.FlowPoint
 ---@param reached VM.FlowPoint[]
 ---@param guards table<integer, VM.FlowInitialCallGuard[]>
----@param cache table<VM.FlowEdge, table<VM.FlowPoint, true>>
+---@param cache table<VM.FlowEdge, table<VM.FlowPoint, integer>>
 ---@param creationFacts VM.FlowCreationFacts
 local function recordParameterCreationGuards(graph, owner, entry, reached, guards, cache, creationFacts)
     local sites
@@ -872,13 +887,13 @@ end
 ---@param reached VM.FlowPoint[]
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param proofs VM.ClosureReadProofs
----@param nonNilGuards table<integer, table<VM.FlowEdge, true>>
+---@param sourceGuards table<integer, VM.FlowSourceGuards>
 ---@param callGuards table<integer, VM.FlowInitialCallGuard[]>
 ---@param creationFacts VM.FlowCreationFacts
-function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proofs, nonNilGuards, callGuards, creationFacts)
+function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proofs, sourceGuards, callGuards, creationFacts)
     local graph = build.graph
     local unwrittenPaths = {}
-    local unguardedPaths = {}
+    local sourcePaths = {}
     local callPaths = {}
     recordParameterCreationGuards(graph, owner, entry, reached, callGuards, callPaths, creationFacts)
     local writesCapturedHere = {}
@@ -987,19 +1002,20 @@ function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proof
                     end
                 end
             end
-            local guards = nonNilGuards[declaration]
+            local guards = sourceGuards[declaration]
             if guards and origins and sources and #sources > 1 then
                 for _, source in ipairs(sources) do
-                    local unguarded = unguardedPaths[source]
-                    if not unguarded then
-                        unguarded = collectUnguardedPaths(origins[source], declaration, guards)
-                        unguardedPaths[source] = unguarded
+                    local paths = sourcePaths[source]
+                    if not paths then
+                        paths = collectSourcePaths(origins[source], declaration, guards)
+                        sourcePaths[source] = paths
                     end
-                    if not unguarded[point] then
+                    local fact = paths[point]
+                    if fact and fact ~= guards.all then
                         local flow = graph.flowReads[read] or {}
-                        local nonNil = flow.nonNilSources or {}
-                        nonNil[source] = true
-                        flow.nonNilSources = nonNil
+                        local facts = flow.sourceFacts or {}
+                        facts[source] = fact
+                        flow.sourceFacts = facts
                         graph.flowReads[read] = flow
                     end
                 end
@@ -1067,7 +1083,7 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
     local graph = build.graph
     local pointWrites = {}
     ---@type VM.FlowWriteIndex
-    local writeIndex = { all = {}, dynamic = {}, group = {}, hasWrites = {} }
+    local writeIndex = { reached = reached, all = {}, dynamic = {}, group = {}, hasWrites = {} }
     ---@type table<VM.FlowKey, VM.FieldWrite[]>
     local groups = {}
     for _, point in ipairs(reached) do
@@ -1096,9 +1112,9 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
     if #writeIndex.all == 0 then
         return
     end
-    local definite = solveFieldWrites(reached, predecessors, entry, pointWrites, writeIndex.hasWrites)
     local prefix = writePrefix.branches(build, entry, reached, predecessors, pointWrites, writeIndex.all)
-    for pointIndex, point in ipairs(reached) do
+    local definite
+    for _, point in ipairs(reached) do
         -- 同一点内两次字段写入之间的可达写入相同。带接收者重绑定信息的列表不能共享。
         graph.flowCheckpoint?()
         local shared
@@ -1111,14 +1127,17 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
                 local node = assert(event.node)
                 local kind = ast.kind[node]
                 if kind == 'field' or kind == 'safe-field'
-                or kind == 'read' and (not graph.definitions[node] or returnedTables[node]) then
+                or returnedTables[node] or kind == 'read' and not graph.definitions[node] then
                     local receiver = ast.first[node]
                     local declaration = ast.kind[receiver] == 'read' and graph.definitions[receiver]
                     local sources = receiver and graph.valueReads[receiver]
                     local rebind = declaration and sources and not graph.capturedWrites[declaration]
                         and not graph.castReads[receiver] and not graph.declaredTypes[declaration]
-                    shared = shared or prefix?(pointIndex, written)
-                          or collectFieldWrites(point, index, predecessors, pointWrites, definite, entry, writeIndex)
+                    shared = shared or prefix?(point, written)
+                    if not shared then
+                        definite = definite or solveFieldWrites(reached, predecessors, entry, pointWrites, writeIndex.hasWrites)
+                        shared = collectFieldWrites(point, index, predecessors, pointWrites, definite, entry, writeIndex, build)
+                    end
                     local writes = shared
                     if rebind then
                         for i, candidate in ipairs(shared) do
@@ -1133,6 +1152,7 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
                                 local rebindings = collectFieldRebindings(point, index, predecessors, declaration, target)
                                 writes[i] = writePrefix.candidate(candidate.write, candidate.rank, nil,
                                     candidate.coveredBy, candidate.coverage, rebindings)
+                                writes[i].branch = candidate.branch
                             end
                         end
                     end
@@ -1146,6 +1166,34 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
     end
     if exits and #exits > 0 then
         local common = {}
+        if prefix and not definite then
+            local first = prefix(exits[1], 0)
+            if first then
+                local limit = #first
+                for i = 2, #exits do
+                    local writes = prefix(exits[i], 0)
+                    if not writes then
+                        limit = -1
+                        break
+                    end
+                    limit = math.min(limit, #writes)
+                    if limit > 0 and first[limit] ~= writes[limit] then
+                        for n = 1, limit do
+                            if first[n].write ~= writes[n].write then
+                                limit = n - 1
+                                break
+                            end
+                        end
+                    end
+                    if limit == 0 then return common end
+                end
+                if limit >= 0 then
+                    for i = 1, limit do common[first[i].write] = true end
+                    return common
+                end
+            end
+        end
+        definite = definite or solveFieldWrites(reached, predecessors, entry, pointWrites, writeIndex.hasWrites)
         for write in pairs(definite[exits[1]] or {}) do
             local required = true
             for index = 2, #exits do

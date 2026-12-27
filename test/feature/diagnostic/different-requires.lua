@@ -93,6 +93,17 @@ invoke(modules.open, modules, 'sample.init')
     stage(method, true, 1, 1)
     stage(method .. '\n', false, 1)
 
+    local batch = forwarding .. [[
+---@param ... Lua.RequireName
+local function loadMany(...) end
+---@type fun(...: Lua.RequireName)
+local inline
+]]
+    stage(batch .. "loadMany('other', 'sample.init')", true, 1, 1)
+    stage(batch .. "inline('other', 'sample.init')", false, 1)
+    stage(batch .. "invoke(invoke, loadMany, 'other', 'sample.init')", true, 1, 1)
+    stage(batch:gsub('Lua%.RequireName', 'Lua.ModName') .. "loadMany('other', 'sample.init')", true, 0, 0)
+
 
     local prefix = "local load = loadByName\nreturn load('lua', "
     local argument = "'sample.init'"

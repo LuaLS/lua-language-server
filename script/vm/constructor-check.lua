@@ -117,6 +117,40 @@ function M.acceptsFallback(ast, node, value, target, graph)
     return complete and derivedClass(expanded, base)
 end
 
+--- 还原已有表在声明处绑定的类，构造式自身仍按原始字段检查。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param value? VM.Value
+---@return VM.Value?
+---@return VM.TableSource?
+function M.assignmentClass(vm, uri, node, value)
+    local origin = type(value) == 'table' and vm.tableSources[value]
+    if not origin or origin.uri == uri and origin.node == node then return nil end
+    local graph = vm:getBindings(origin.uri)
+    local binding = graph?.tableClassBindings[origin.node]
+    local class = binding and graph?.classTypes[binding]
+    if not class then return nil end
+    return ls.vm.evaluateNamedType(vm, origin.uri, vm.files[origin.uri].data[class]), origin
+end
+
+--- 判断目标是否明确允许无字段约束的表。
+---@async
+---@param target? VM.Value
+---@return boolean
+function M.acceptsPlainTable(target)
+    local expanded, complete = ls.vm.expandAliases(target)
+    if not complete then return false end
+    local plain = ls.vm.typeValue('table')
+    local union = ls.vm.asUnion(expanded)
+    if not union then return ls.vm.sameTypeMember(expanded, plain) end
+    for _, member in union:each() do
+        if ls.vm.sameTypeMember(member, plain) then return true end
+    end
+    return false
+end
+
 --- 判断目标类型中是否有继承对应基础类型的类。
 ---@async
 ---@param target? VM.Value
@@ -174,6 +208,10 @@ function M.localTable(vm, uri, node, value, target, comparisons)
     local assigned = comparisons.classAssignments
     local origin = vm.tableSources[value]
     if not assigned and not origin then return nil end
+    if origin then
+        local record = ls.vm.recordInputAtRead(vm, uri, node, value, target)
+        if record then return record end
+    end
     local graph = vm.graphs[uri]
     local declaration = graph?.definitions[node]
     if not graph or not declaration
@@ -258,6 +296,9 @@ function M.field(compare, source, key, value, expected, strict, seen, depth)
     while ast.kind[child] == 'paren' do child = ast.first[child] end
     if ast.kind[child] == 'table' and type(value) == 'table' and seen.sources[value]?.node == child then
         seen.constructing[value] = true
+    elseif type(value) == 'table'
+    and (ast.kind[child] == 'read' or ast.kind[child] == 'field' or ls.vm.isCall(ast.kind[child])) then
+        value = ls.vm.recordInputAtRead(seen.vm, seen.uri, child, value, expected) or value
     end
     local result, cause = compare(value, expected, strict, seen, depth)
     if result == false and (type(key) == 'string' or type(key) == 'number' or type(key) == 'boolean') then

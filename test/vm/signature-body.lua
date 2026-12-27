@@ -17,6 +17,193 @@ local function expect(text, expected)
     lt.assertEquals(ls.vm.viewValue(value), expected, text)
 end
 
+vm:publish('index.lua', parse(test.includeCodes.indexTable))
+for _, parameter in ipairs { 'table<K, V>', '{ [K]: V }' } do
+    local declaration = [[
+---@generic K, V
+---@param items ]] .. parameter .. '\n' .. [[
+---@return K, V
+local function entry(items) end
+]]
+    local typed = declaration .. [[
+---@type table<string, integer>
+local items
+local key, value = entry(items)
+]]
+    expect(typed .. 'return key', 'string')
+    expect(typed .. 'return value', 'integer')
+    expect(declaration .. [[
+local items = { x = 1 }
+local alias = items
+alias.x = 'new'
+local _, value = entry(items)
+items.x = false
+return value
+]], '"new"')
+    expect(declaration .. [[
+local items = { x = 1 }
+---@type string
+local name
+items[name] = 'new'
+local _, value = entry(items)
+return value
+]], 'any')
+    expect(declaration .. [[
+local items = { x = 1 }
+local function change()
+    items.x = false
+end
+change()
+local _, value = entry(items)
+return value
+]], 'any')
+    expect(declaration .. [[
+local items = { config = { x = 1 } }
+local function change()
+    items.config.x = false
+end
+change()
+return entry(items)
+]], '"config"')
+    for _, case in ipairs {
+        { '{ 42 }', '1', '42' },
+        { '{ x = false }', '"x"', 'false' },
+        { '{ x = 42 }', '"x"', '42' },
+    } do
+        local literal, key, value = table.unpack(case)
+        local direct = declaration .. 'local key, value = entry(' .. literal .. ')\n'
+        local indirect = declaration .. 'local items = ' .. literal .. '\nlocal key, value = entry(items)\n'
+        expect(direct .. 'return key', key)
+        expect(direct .. 'return value', value)
+        expect(indirect .. 'return key', key)
+        expect(indirect .. 'return value', value)
+    end
+end
+vm:publish('index.lua', nil)
+
+local array = [[
+---@generic T
+---@param xs T[]
+---@return T
+local function first(xs) end
+]]
+expect(array .. [[
+local xs = { 10, 20 }
+---@type integer
+local index
+xs[index] = 'changed'
+return first(xs)
+]], 'any')
+expect(array .. [[
+local xs = { 10, 20 }
+change(xs)
+return first(xs)
+]], 'any')
+expect(array .. [[
+local xs = { 10, 20 }
+local alias = xs
+change(xs)
+return first(alias)
+]], 'any')
+expect(array .. 'return first({ 10, 20 })', '10 | 20')
+expect(array .. [[
+local xs = { 10, 20 }
+return first(xs)
+]], '10 | 20')
+
+expect(array .. [[
+local xs = { 10, 20 }
+xs[1] = 30
+return first(xs)
+]], '30 | 20')
+
+expect(array .. [[
+---@param (readonly) list number[]
+local function inspect(list) end
+local xs = { 10, 20 }
+inspect(xs)
+print(xs[1])
+local value = first(xs)
+xs[1] = false
+return value
+]], '10 | 20')
+expect(array .. [[
+---@param (mutable) list number[]
+local function change(list) end
+local xs = { 10, 20 }
+change(xs)
+return first(xs)
+]], 'any')
+
+local matrix = [[
+---@generic T
+---@param xs T[][]
+---@return T
+local function first(xs) end
+]]
+expect(matrix .. 'return first({ { 1, 2 }, { 2, 3 } })', '1 | 2 | 3')
+expect(matrix .. [[
+local xs = { { 1, 2 }, { 2, 3 } }
+return first(xs)
+]], '1 | 2 | 3')
+expect(matrix .. [[
+local xs = { { 1, 2 }, { 2, 3 } }
+xs[1][1] = 4
+return first(xs)
+]], '4 | 2 | 3')
+for _, change in ipairs {
+    'change(xs[1])',
+    'local row = xs[1]; change(row)',
+    'local function mutate() xs[1][1] = false end; mutate()',
+} do
+    expect(matrix .. 'local xs = { { 1, 2 } }\n' .. change .. '\nreturn first(xs)', 'any')
+end
+
+for _, parameter in ipairs { 'T[] | (fun(): T)', '(fun(): T) | T[]' } do
+    local declaration = [[
+---@generic T
+---@param source ]] .. parameter .. '\n' .. [[
+---@return T
+local function first(source) end
+]]
+    expect(declaration .. [[
+local items = { 10, 20 }
+return first(items)
+]], '10 | 20')
+    expect(declaration .. [[
+---@type integer[]
+local items
+return first(items)
+]], 'integer')
+    expect(declaration .. [[
+---@type fun(): integer
+local get
+return first(get)
+]], 'integer')
+end
+
+local nested = [[
+---@generic T
+---@param source T[] | T[][]
+---@return T
+local function element(source) end
+]]
+expect(nested .. [[
+---@type integer[]
+local items
+return element(items)
+]], 'integer')
+expect(nested .. [[
+---@type integer[][]
+local items
+return element(items)
+]], 'integer')
+expect(nested:gsub('T%[%] | T%[%]%[%]', 'T[][] | T[]') .. [[
+---@type integer[][]
+local items
+return element(items)
+]], 'integer')
+
 local recursive = [[
 local function build(depth, width)
     if depth == 0 then return 1 end

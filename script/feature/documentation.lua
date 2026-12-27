@@ -175,6 +175,36 @@ end
 
 ---@param ast LuaParser.Ast
 ---@param node integer
+---@param value? integer
+---@param tail? integer
+---@return string?
+local function parameterNote(ast, node, value, tail)
+    if ast.kind[tail] == 'cat-tail' and ast.kind[value] ~= 'cat-described' then
+        return ast.data[tail]
+    end
+    if not value then return nil end
+    local _, headerEnd = guide.getRange(ast, ast.annotationComments[node] or node)
+    local start, finish = guide.getRange(ast, value)
+    if start >= headerEnd then return nil end
+    if ast.kind[value] == 'cat-described' then return ast.data[value] end
+    local edge = math.min(finish, headerEnd)
+    local child = ast.first[value]
+    while child do
+        local left, right = guide.getRange(ast, child)
+        if left >= edge then return nil end
+        if right < edge then
+            child = ast.next[child]
+        elseif right == edge and ast.kind[child] == 'cat-described' then
+            return ast.data[child]
+        else
+            child = ast.first[child]
+        end
+    end
+    return nil
+end
+
+---@param ast LuaParser.Ast
+---@param node integer
 ---@return table<string, string>
 local function parameters(ast, node)
     local result = {}
@@ -186,11 +216,7 @@ local function parameters(ast, node)
             local value = ast.next[name]
             local tail = ast.next[entry]
             if ast.kind[name] == 'cat-entry-name' then
-                if ast.kind[value] == 'cat-described' then
-                    result[ast.data[name]] = ast.data[value]
-                elseif ast.kind[tail] == 'cat-tail' then
-                    result[ast.data[name]] = ast.data[tail]
-                end
+                result[ast.data[name]] = parameterNote(ast, node, value, tail)
             end
         end
         node = ast.next[node]
@@ -257,6 +283,106 @@ function M.markdown(scope, uri, node, runs)
     local raw = readComments(scope, uri, node, runs)
     if not raw or raw == '' then return nil end
     return M.description(scope, uri, node, raw)
+end
+
+---@param ast LuaParser.Ast
+---@param text string
+---@param node integer
+---@param parts string[]
+---@param bindings? table<string, string>
+local function appendTypeText(ast, text, node, parts, bindings)
+    local first = ast.first[node]
+    local kind = ast.kind[node]
+    if bindings and kind == 'cat-name' then
+        local replacement = bindings[ast.data[node]]
+        if replacement then
+            parts[#parts+1] = replacement
+            return
+        end
+    elseif bindings and kind == 'cat-function' and ast.kind[first] == 'cat-generics' then
+        bindings = ls.util.tableMerge({}, bindings)
+        local entry = ast.first[first]
+        while entry do
+            bindings[ast.data[ast.first[entry]]] = nil
+            entry = ast.next[entry]
+        end
+    end
+    if first and kind == 'cat-described' then
+        appendTypeText(ast, text, first, parts, bindings)
+        return
+    end
+    local right = first and ast.next[first]
+    if first and right and kind == 'cat-union' then
+        appendTypeText(ast, text, first, parts, bindings)
+        parts[#parts+1] = ' | '
+        appendTypeText(ast, text, right, parts, bindings)
+        return
+    end
+    local cursor, finish = guide.getRange(ast, node)
+    local child = first
+    while child do
+        local start, last = guide.getRange(ast, child)
+        local base = child == first and (kind == 'cat-generic' or kind == 'cat-call')
+        if not base and start >= cursor and last <= finish then
+            if start > cursor then parts[#parts+1] = text:sub(cursor + 1, start) end
+            appendTypeText(ast, text, child, parts, bindings)
+            cursor = last
+        end
+        child = ast.next[child]
+    end
+    if finish > cursor then parts[#parts+1] = text:sub(cursor + 1, finish) end
+end
+
+---@param ast LuaParser.Ast
+---@param text string
+---@param node integer
+---@param bindings? table<string, string>
+---@return string
+local function signatureTypeText(ast, text, node, bindings)
+    local parts = {}
+    appendTypeText(ast, text, node, parts, bindings)
+    local result = table.concat(parts)
+    return (result:gsub('[ \t]*[\r\n]+[ \t]*%-%-%-[ \t]*', ' '))
+end
+
+--- 从签名所属的当前快照读取尚未实例化的泛型表达式与约束。
+---@param scope Scope
+---@param signature VM.Signature
+---@return (fun(node: integer): string?)?
+function M.signatureTypeView(scope, signature)
+    local uri = signature.uri
+    if not uri or not next(signature.generics) then return nil end
+    local document = scope:getDocument(uri)
+    local ast = document?.ast
+    if not document or not ast or ast ~= scope.vm.files[uri] then return nil end
+    local genericPacks = {}
+    for _, entry in ipairs(signature.parameters) do
+        if entry.genericPack then genericPacks[entry.type] = true end
+    end
+    return function (node)
+        while ast.kind[node] == 'cat-described' do node = ast.first[node] end
+        if not ast.kind[node] then return nil end
+        if ast.kind[node] == 'cat-intersection' then
+            local regular, packs = {}, {}
+            local member = ast.first[node]
+            while member do
+                local text = signatureTypeText(ast, document.text, member, signature.displayBindings)
+                if ast.kind[member] == 'cat-name' and genericPacks[ast.data[member]] then
+                    packs[#packs+1] = text
+                else
+                    regular[#regular+1] = text
+                end
+                member = ast.next[member]
+            end
+            if #regular > 0 and #packs > 0 then
+                for _, pack in ipairs(packs) do
+                    regular[#regular+1] = pack
+                end
+                return table.concat(regular, ' & ')
+            end
+        end
+        return signatureTypeText(ast, document.text, node, signature.displayBindings)
+    end
 end
 
 --- 提取签名所属声明的正文和参数说明，保留正文里的 Markdown 与手册链接。

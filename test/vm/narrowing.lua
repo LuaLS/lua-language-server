@@ -143,9 +143,12 @@ do
     check('if x ~= nil then ok = true end', 'boolean', 'x ~= nil', nil, 'boolean?')
     check('if x ~= nil then ok = true end', 'boolean | nil', 'not not x', nil, 'boolean?')
     check('if x or enabled then ok = test() end', 'string | nil')
-    check('if x then x = nil; ok = test() end', 'string | nil')
-    check('if x then ok = test(); x = nil end', 'string | nil')
-    check('if x then x, ok = nil, true end', 'string | nil')
+    check('if x then x = nil; ok = test() end', 'nil')
+    check('if x then ok = test(); x = nil end', 'nil')
+    check('if x then x, ok = nil, true end', 'nil')
+    check('if enabled and x then x = nil; ok = test() end', 'string | nil')
+    check('if enabled and x then ok = test(); x = nil end', 'string | nil')
+    check('if enabled and x then x, ok = nil, true end', 'string | nil')
     check('if enabled then ok, ok = true, false end', 'string | nil')
     check('if enabled then local x = 1; if x then ok = true end end', 'string | nil')
     check('while enabled do if x then ok = test() else ok = false end end', 'string')
@@ -1047,6 +1050,29 @@ view = nil
         results[#results+1] = value
     end
     lt.assertEquals(results, { 1, 'second', 'second', 3 })
+end
+
+do
+    local vm = newVM()
+    local ast = snapshot.parse([[
+local M = {}
+function M:check() return self.ready end
+M.ready = 42
+return M
+]])
+    vm:publish('later.lua', ast)
+    local read, target
+    for node in guide.eachKind(ast, 'field') do
+        if ast.data[ast.first[node]] == 'self' then
+            read = node
+        else
+            target = ast.next[ast.first[node]]
+        end
+    end
+    assert(read and target)
+    lt.assertEquals(vm:getFieldStatus('later.lua', read), 'found')
+    lt.assertEquals(vm:evaluate('later.lua', read), 42)
+    lt.assertEquals(vm:getFieldDefinitions('later.lua', read), { ['later.lua'] = { target } })
 end
 
 local maybeField = [[
@@ -2169,6 +2195,16 @@ local function check(ignored, checked) end
 check(nil, box.value)
 return box['value']
 ]], 'string')
+    expectFieldReturnType(fields .. [[
+local verify = check
+verify(nil, box.value)
+return box['value']
+]], 'string')
+    expectFieldReturnType(fields .. [[
+local verify = check
+if flag then verify(nil, box['value']) end
+return box.value
+]], optional)
     expectFieldReturnType(fields .. [[
 check(nil, nil ~= box['value'])
 return box.value

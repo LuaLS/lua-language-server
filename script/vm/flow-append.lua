@@ -5,7 +5,7 @@
 ---@field capturedArrayWriters? table<integer, true>
 ---@field tableArguments? table<integer, VM.ReachedTableArguments>
 
----@alias VM.TableArgument { callee: integer, position: integer }
+---@alias VM.TableArgument { callee: integer, position: integer, depth?: integer }
 ---@alias VM.TableArgumentBuild { steps: VM.TableArgument[], bits: table<VM.FlowEvent, integer>, bindings: table<integer, integer> }
 ---@alias VM.ReachedTableArguments { steps: VM.TableArgument[], mask: integer, previous?: VM.ReachedTableArguments }
 
@@ -53,22 +53,32 @@ function M.capturedEmptyTable(ast, graph, receiver)
 end
 
 local function argumentBinding(ast, graph, owner, node, tableReads)
-    for depth = 1, 12 do
-        while ast.kind[node] == 'paren' do node = ast.first[node] end
+    local nested, read
+    for _ = 1, 12 do
+        while ast.kind[node] == 'paren' or ast.kind[node] == 'field' or ast.kind[node] == 'safe-field' do
+            if ast.kind[node] ~= 'paren' then
+                if ast.kind[ast.next[ast.first[node]]] == 'field-name' then return nil end
+                nested = (nested or 0) + 1
+            end
+            node = ast.first[node]
+        end
         if ast.kind[node] ~= 'read' then return nil end
         local binding = graph.definitions[node]
         if not binding then return nil end
         local init = graph.declaredInitializers[binding]
         local kind = ast.kind[init]
-        if kind ~= 'table' and kind ~= 'read' and kind ~= 'paren' then return nil end
         if graph.localOwners[binding] ~= owner or not stableLocal(graph, binding) then return nil end
-        if tableReads and depth == 1 then
+        if tableReads and not nested then
+            read = read or node
             local source = init
             while ast.kind[source] == 'paren' do source = ast.first[source] end
-            if ast.kind[source] == 'table' then tableReads[node] = true end
+            if ast.kind[source] == 'table' or ast.kind[source] == 'call' or graph.declaredReturnSlots[binding]
+            or ast.kind[source] == 'field' and ls.vm.getFixedFieldKey(ast, ast.first[source]) ~= nil then
+                tableReads[read] = true
+            end
         end
         if kind == 'table' then
-            return binding
+            return binding, nested
         end
         node = init
     end
@@ -78,6 +88,10 @@ local function argumentRead(ast, graph, node)
     local kind = ast.kind[node]
     if kind == 'read' then
         local init = graph.declaredInitializers[graph.definitions[node]]
+        if ast.kind[init] == 'read' or ast.kind[init] == 'paren' then
+            local binding, depth = argumentBinding(ast, graph, graph.readOwners[node], node)
+            if binding and not depth then return node, binding end
+        end
         if ast.first[init] then return node end
     elseif kind == 'field' or kind == 'safe-field' or kind == 'method' or kind == 'safe-method' then
         local receiver = ast.first[node]
@@ -107,10 +121,11 @@ local function propagate(graph, entry, bindings, bits, fields)
                 mask = mask & ~(bindings[event.declaration] or 0)
             elseif mask ~= 0 and event.kind == 'read' then
                 local node = event.node
+                local binding
                 if fields then
-                    node = argumentRead(fields, graph, node)
+                    node, binding = argumentRead(fields, graph, node)
                 end
-                local visible = mask & (bindings[graph.definitions[node]] or 0)
+                local visible = mask & (bindings[binding or graph.definitions[node]] or 0)
                 if visible ~= 0 then masks[node] = visible end
             end
         end
@@ -124,6 +139,39 @@ local function propagate(graph, entry, bindings, bits, fields)
         end
     end
     return masks
+end
+
+--- 登记有明确类型约束的赋值右侧，按该次读取合并各分支的字段写入。
+---@param build VM.FlowBuild
+---@param owner integer
+---@param node integer
+---@param tableReads table<integer, true>
+function M.recordAssignment(build, owner, node, tableReads)
+    local ast, graph = build.ast, build.graph
+    local kind = ast.kind[node]
+    if kind ~= 'local' and kind ~= 'global' and kind ~= 'assign' then return end
+    local target = ast.first[node]
+    if kind == 'assign' then
+        local value = target
+        for _ = 1, ast.data[node] do value = ast.next[value] end
+        for _ = 1, ast.data[node] do
+            if not value then return end
+            local binding = graph.definitions[target]
+            if graph.declaredTypes[target] or graph.declaredTypes[binding] then
+                argumentBinding(ast, graph, owner, value, tableReads)
+            end
+            target, value = ast.next[target], ast.next[value]
+        end
+        return
+    end
+    if ast.kind[target] == 'prefix-attribute' then target = ast.next[target] end
+    while ast.kind[target] == 'name' do
+        local value = graph.declaredInitializers[target]
+        if value and graph.declaredTypes[target] then
+            argumentBinding(ast, graph, owner, value, tableReads)
+        end
+        target = ast.next[target]
+    end
 end
 
 --- 登记局部表实参的字段读点，并收集空表和列表可能受到的调用写入。
@@ -141,7 +189,7 @@ function M.recordArguments(build, owner, point, tableReads)
         local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
         local arg, slot = ast.next[callee], method and 2 or 1
         while arg do
-            local binding = argumentBinding(ast, graph, owner, arg, tableReads)
+            local binding, depth = argumentBinding(ast, graph, owner, arg, tableReads)
             if binding then
                 local batches = build.tableArguments or {}
                 local batch = batches[#batches]
@@ -151,7 +199,7 @@ function M.recordArguments(build, owner, point, tableReads)
                     build.tableArguments = batches
                 end
                 local bit = 1 << #batch.steps
-                batch.steps[#batch.steps+1] = { callee = callee, position = slot }
+                batch.steps[#batch.steps+1] = { callee = callee, position = slot, depth = depth }
                 batch.bits[event] = (batch.bits[event] or 0) | bit
                 batch.bindings[binding] = (batch.bindings[binding] or 0) | bit
             end

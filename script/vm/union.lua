@@ -45,6 +45,21 @@ function M:each()
     return nextMember, self, 0
 end
 
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean
+local function sameMember(left, right)
+    if left == right then return true end
+    if not ls.vm.sameTypeMember(left, right) then return false end
+    local a, b = ls.vm.asType(left), ls.vm.asType(right)
+    if a?.prototype ~= b?.prototype then return false end
+    return a?.type ~= 'table'
+        or a?.exportRecord == b?.exportRecord
+       and a?.fieldInitializer?.uri == b?.fieldInitializer?.uri
+       and a?.fieldInitializer?.node == b?.fieldInitializer?.node
+       and a?.fieldInitializer?.literal == b?.fieldInitializer?.literal
+end
+
 --- 添加成员，展平联合并去重。
 ---@param value? VM.Value
 function M:add(value)
@@ -94,8 +109,7 @@ function M:add(value)
         for index, member in self:each() do
             local previous = member
             if speculative then previous = ls.vm.speculativeBase(member) end
-            if  ls.vm.sameTypeMember(previous, base)
-            and (previous == base or ls.vm.asType(previous)?.prototype == ls.vm.asType(base)?.prototype) then
+            if sameMember(previous, base) then
                 if value ~= base then return end
                 if previous ~= member then
                     self[index] = value

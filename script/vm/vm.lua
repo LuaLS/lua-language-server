@@ -11,9 +11,25 @@ local native = require 'luals.native'
 ---@alias VM.ParseState { version: integer, configRevision: integer, prefix?: integer, session?: integer, edit?: VM.DiagnosticEdit }
 ---@alias VM.ParseWorker Async.Master|Scope.GraphBatch|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): (LuaParser.Ast?, LuaParser.PackedColumns?, VM.SnapshotDeclarations?) }
 ---@alias VM.Declarations table<Uri, integer[]>
----@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, exposedField?: integer, returns?: integer[], iterationIndex?: VM.Type, iterationArray?: VM.Type }
+---@alias VM.TableSource {
+---    uri: Uri,
+---    node: integer,
+---    fields: table<any, integer>,
+---    fieldTypes?: table<any, integer>,
+---    exposedField?: integer,
+---    sharedType?: VM.Type|false,
+---    sharedFields?: table<VM.FlowKey, VM.RecordField>,
+---    partialFields?: boolean,
+---    fieldLiterals?: table<integer, table>,
+---    returns?: integer[],
+---    returnedBase?: table,
+---    instance?: VM.ReturnedInstance,
+---    iterationIndex?: VM.Type,
+---    iterationArray?: VM.Type,
+---}
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
----@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, recursionCount?: integer, forwarding?: table<VM.Signature, true>, inferring: table<Uri, table<integer, true>> }
+---@alias VM.FieldQuery { uri: Uri, globalRoot?: integer, values: table<Uri, table<integer, VM.Value>>, literals: table<integer, table> }
+---@alias VM.Evaluation { vm: VM, thread: thread, fieldQuery?: VM.FieldQuery, callReceivers?: table<VM.FieldWrite, { value?: VM.Value }>, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, recursionCount?: integer, forwarding?: table<VM.Signature, true>, genericCallbacks?: table<VM.Signature|VM.OverloadSet, true>, callbacks?: table<VM.UniqueCall|VM.CallbackContext, VM.Signature|false>, inferring: table<Uri, table<integer, true>> }
 
 ---@class VM
 ---@field parseStates table<Uri, VM.ParseState?>
@@ -25,7 +41,7 @@ local native = require 'luals.native'
 ---@field metaScope? Scope
 ---@field memberPermissions table<Uri, VM.MemberPermissions?>
 ---@field resolveEnvironment? fun(context: VM.Evaluation, uri: Uri, node: integer, name: string): VM.Value?, boolean?
----@field metaFaults? table[]
+---@field metaFaults? { origin: table, paths: table[][], message: string }[]
 ---@field meta? { files: table<Uri, table[]>, registry?: table, names?: table<string, table[]>, editor?: { vm: VM } }
 ---@field resources? table<Uri, Meta.Resource>
 ---@field metaAliases? table<LuaParser.Ast, table<string, table>>
@@ -36,9 +52,11 @@ local native = require 'luals.native'
 ---@field directGlobalWrites table<string, VM.Declarations>
 ---@field preferredGlobals table<string, VM.GlobalPreference|false>
 ---@field classWriteSources? table<Uri, table<Uri, true>>
+---@field sharedClassPaths? table<string, VM.ClassFieldPath>
 ---@field sharedFieldValues table<string, VM.SharedFieldCache>
 ---@field recentFieldPlans? VM.SharedFieldPlanEntry[]
 ---@field externalFieldPlans table<string, VM.ExternalFieldPlan>
+---@field namespaceFields table<string, VM.NamespaceField|false>
 local M = Class 'VM'
 
 --- 判断节点种类是否为调用。
@@ -121,6 +139,7 @@ function M:__init(enableCustomAliases, resolveModule)
     self.latestGlobalWrites = {}
     self.sharedFieldValues = {}
     self.externalFieldPlans = {}
+    self.namespaceFields = {}
     self.environment = {}
 end
 
@@ -143,10 +162,14 @@ end
 local function clearValues(vm)
     vm.indexAliases = nil
     vm.classTables = nil
+    vm.globalFactories = nil
+    vm.preferredGlobals = {}
+    vm.metaNamespaces = nil
     vm.receiverHints = nil
     vm.sharedFieldValues = {}
     vm.recentFieldPlans = nil
     vm.externalFieldPlans = {}
+    vm.namespaceFields = {}
     vm.values = {}
 end
 
@@ -281,10 +304,14 @@ function M:flushPublications()
         self.directGlobalWrites = {}
         self.preferredGlobals = {}
         self.classWriteSources = nil
+        self.metaNamespaces = nil
+        self.sharedClassPaths = nil
         self.latestGlobalWrites = {}
         self.sharedFieldValues = {}
+        self.globalFactories = nil
         self.recentFieldPlans = nil
         self.externalFieldPlans = {}
+        self.namespaceFields = {}
         if self.meta or self.metaAliases then registry.invalidate(self) end
         if publishing and self.resources then
             require 'metaprogram.resources'.clear(self, reset)

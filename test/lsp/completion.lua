@@ -915,5 +915,49 @@ local function event(name) end
     assert(not full.isIncomplete and find(full, 'GlobalEventName') and find(full, '"started"'))
 end
 
+do
+    local editor = client({ 'detail', 'documentation' }, true, true)
+    file:setClientText([[
+---@param mode string
+---| "a"
+---|> "z"
+local function choose(mode) end
+choose()
+---@param flags string
+---|+ "a"
+---|+ "b"
+local function set(flags) end
+set("ax")
+]], file.clientVersion + 1)
+    ---@async
+    local function query(position)
+        return harness.invoke('textDocument/completion', {
+            textDocument = { uri = uri },
+            position = position,
+            context = { triggerKind = 1 },
+        }, 'utf-16', editor)
+    end
+    local options = query({ line = 4, character = #'choose(' }).items
+    lt.assertEquals(options[1].label, '"z"')
+    lt.assertEquals(options[1].preselect, true)
+    local found = false
+    for i = 2, #options do
+        assert(not options[i].preselect)
+        assert(options[1].sortText < options[i].sortText)
+        if options[i].label == '"a"' then found = true end
+    end
+    assert(found)
+
+    local cursor = { line = 9, character = #'set("a' }
+    local flags = query(cursor)
+    lt.assertEquals(flags.isIncomplete, true)
+    lt.assertEquals(#flags.items, 1)
+    lt.assertEquals(flags.items[1].label, '"b"')
+    lt.assertEquals(flags.items[1].textEdit, {
+        range = { start = cursor, ['end'] = cursor },
+        newText = 'b',
+    })
+end
+
 scope.config:set(scope.uri, 'Lua.completion.enable', false)
 lt.assertEquals(complete(server), nil)

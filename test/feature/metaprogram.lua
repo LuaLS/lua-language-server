@@ -400,10 +400,53 @@ local function invoke(...) end
 invoke(loadPath, 'one')
 invoke(api.load, api, 'two')
 invoke(other, 'other')
+---@generic T: PathKey
+---@param ... T
+local function batch(...) end
+---@type fun(tag: integer, ...: PathKey)
+local inline
+---@param ... PathKey
+function api:batch(...) end
+batch('a', 'b')
+inline(0)
+inline(1, 'c', 'd')
+api:batch('e', 'f')
+api.batch(api, 'g', 'h')
+invoke(api.batch, api, 'i', 'j')
+invoke(invoke, batch, 'k', 'l')
+invoke(invoke, loadPath, 'm')
+---@type fun<T: PathKey>(...T[])
+local spread
+---@type fun<T: PathKey>(...: T[])
+local arrays
+---@type fun<T: PathKey>(v: T?)
+local nullable
+spread('n', 'o')
+arrays({'p'}, {'q'})
+nullable('r')
+---@type fun<...P, ...R>(fn: fun(...P): (...R)): fun(...P): (...R)
+local make
+local saved = make(batch)
+local savedPath = make(loadPath)
+local savedMethod = make(api.load)
+local savedOther = make(other)
+saved('s', 't')
+savedPath('u')
+savedMethod(api, 'v')
+savedOther('w')
 --[[@@@diagnostic forwarded-paths { status = 'Any' }
 for call, index in callsWithType('PathKey') do
     local arg = call:arg(index)
-    push(arg:range(), index .. '/' .. arg:viewLiteral())
+    local value = arg:viewLiteral()
+    if value == 'u' or value == 'v' then
+        local path, slot = call:arg('path')
+        assert(slot == index and path:viewLiteral() == value)
+        assert(not call:arg('other'))
+    elseif value == 't' then
+        local min, max = call:argCount()
+        assert(min == 2 and max == 2)
+    end
+    push(arg:range(), index .. '/' .. value)
 end
 ]]
 ]=], function (_, uri)
@@ -413,7 +456,12 @@ end
         if item.code == 'forwarded-paths' then found[#found+1] = item.message end
     end
     table.sort(found)
-    lt.assertEquals(found, { '2/one', '3/two' })
+    lt.assertEquals(found, {
+        '1/a', '1/n', '1/r', '1/s', '1/u',
+        '2/b', '2/c', '2/e', '2/g', '2/o', '2/one', '2/t', '2/v',
+        '3/d', '3/f', '3/h', '3/i', '3/k', '3/m', '3/two',
+        '4/j', '4/l',
+    })
 end)
 
 do
@@ -435,7 +483,7 @@ do
 ]=], function (_, uri, scope)
         local vm = scope.vm
         local ast = assert(vm.files[uri])
-        local id = assert(next(ast.customOffsets))
+        local id = assert(next(assert(ast.customOffsets)))
         local text = scope:getDocument(uri).text
         assert(require('metaprogram.runtime').alias(vm, uri, id, 'value', ast.data[id], uri, {}))
         local reports = {}
@@ -670,7 +718,7 @@ error('alias failure')
     ---@async
     local function check(source)
         local ast = assert(vm.files[uri])
-        local id = assert(next(ast.customOffsets))
+        local id = assert(next(assert(ast.customOffsets)))
         local body = ast.customSections[id].hover
         local ok = require('metaprogram.runtime').alias(vm, uri, id, 'hover', body, uri, {})
         assert(not ok)
@@ -707,13 +755,13 @@ return 42
     check(0)
     local ast = assert(vm.files[uri])
     assert(not vm.metaAliases?[ast])
-    local id = assert(next(ast.customOffsets))
+    local id = assert(next(assert(ast.customOffsets)))
     assert(require('metaprogram.runtime').alias(vm, uri, id, 'value', ast.data[id], uri, {}))
     check(1)
     vm:publish(uri, parse('local unrelated = true\n' .. text))
     check(1)
     local moved = assert(vm.files[uri])
-    local movedId = assert(next(moved.customOffsets))
+    local movedId = assert(next(assert(moved.customOffsets)))
     local retained = assert(vm.metaAliases)[moved]['value' .. movedId]
     assert(not retained.fn and not next(retained.cache))
     assert(require('metaprogram.runtime').alias(vm, uri, movedId, 'value', moved.data[movedId], uri, {}))
@@ -721,7 +769,7 @@ return 42
     vm:publish(uri, parse((text:gsub('42', '43'))))
     check(0)
     local changed = assert(vm.files[uri])
-    local changedId = assert(next(changed.customOffsets))
+    local changedId = assert(next(assert(changed.customOffsets)))
     assert(require('metaprogram.runtime').alias(vm, uri, changedId, 'value', changed.data[changedId], uri, {}))
     check(1)
     vm:publish(uri, parse((text:gsub('42', '43'):gsub('Example', 'Another'))))

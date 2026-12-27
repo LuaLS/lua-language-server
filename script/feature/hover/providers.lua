@@ -59,48 +59,13 @@ local function viewHoverSignature(param, signature, showLiteral)
         if render then return preview:union(union, render) end
         return preview:compact(union, true)
     end
-    local genericPacks = {}
     local attributes = signature.variadicReadonly or signature.variadicMutable or signature.variadicDeferred
     for _, entry in ipairs(signature.parameters) do
-        if entry.genericPack then
-            genericPacks[entry.type] = true
-        end
         attributes = attributes or entry.readonly or entry.mutable or entry.deferred
     end
     if attributes then preview.maxLevel = math.max(preview.maxLevel, 2) end
-    local uri = signature.uri
-    local document = uri and param.scope:getDocument(uri)
-    local ast = document?.ast
-    if not document or not ast then
-        return ls.vm.viewSignature(signature, true, true, nil, viewUnion, preview.level >= 2)
-    end
-    return ls.vm.viewSignature(signature, true, true, function (node)
-        if not ast.kind[node] then
-            return nil
-        end
-        if ast.kind[node] == 'cat-intersection' then
-            local regular, packs = {}, {}
-            local member = ast.first[node]
-            while member do
-                local start, finish = guide.getRange(ast, member)
-                local text = document.text:sub(start + 1, finish)
-                if ast.kind[member] == 'cat-name' and genericPacks[ast.data[member]] then
-                    packs[#packs+1] = text
-                else
-                    regular[#regular+1] = text
-                end
-                member = ast.next[member]
-            end
-            if #regular > 0 and #packs > 0 then
-                for _, pack in ipairs(packs) do
-                    regular[#regular+1] = pack
-                end
-                return table.concat(regular, ' & ')
-            end
-        end
-        local start, finish = guide.getRange(ast, node)
-        return document.text:sub(start + 1, finish)
-    end, viewUnion, preview.level >= 2)
+    local viewType = docs.signatureTypeView(param.scope, signature)
+    return ls.vm.viewSignature(signature, true, true, viewType, viewUnion, preview.level >= 2)
 end
 
 --- 调用处只展示匹配的重载。无法确定实参时保留声明签名。
@@ -142,7 +107,7 @@ local function callSignatures(param, callee, signatures, overload)
                 if next(signature.generics) then
                     local pack, ok = ls.vm.evaluateSignatureCall(context, param.uri, ast, callee, signature, call)
                     if ok then
-                        instance = pack?.signature
+                        instance = ls.feature.helper.callInstance(pack)
                     end
                 end
                 result[#result+1] = instance or signature
@@ -150,6 +115,23 @@ local function callSignatures(param, callee, signatures, overload)
         end
         return result
     end)
+end
+
+---@param param Feature.Hover.Param
+---@param target integer
+---@return integer?
+local function hoveredCallee(param, target)
+    local ast = param.snapshot
+    for _, source in ipairs(param.sources) do
+        if ls.vm.isCall(ast.kind[source]) then
+            local callee = ast.first[source]
+            local unwrapped = callee
+            while ast.kind[unwrapped] == 'paren' do
+                unwrapped = ast.first[unwrapped]
+            end
+            if unwrapped == target then return callee end
+        end
+    end
 end
 
 --- 追加函数签名的展示行。
@@ -162,7 +144,17 @@ end
 local function pushSignatures(items, value, param, target, candidate)
     local receiver = ls.vm.asType(value)
     if receiver?.aliases then receiver = ls.vm.asType(ls.vm.expandAliases(value)) end
-    value = ls.vm.resolveCallable(param.vm, value)
+    local callee
+    if target then
+        ---@cast param Feature.Hover.Param
+        callee = hoveredCallee(param, target)
+    end
+    if callee then
+        ---@cast param Feature.Hover.Param
+        value = ls.vm.resolveCallSite(param.vm, param.uri, callee, value)
+    else
+        value = ls.vm.resolveCallable(param.vm, value)
+    end
     local signatures
     local overload = ls.vm.isOverloadSet(value)
     if overload then
@@ -173,25 +165,12 @@ local function pushSignatures(items, value, param, target, candidate)
         return
     end
     local showLiteral = false
-    if target and (overload or next(signatures[1].generics)) then
+    if callee and (overload or next(signatures[1].generics)) then
         ---@cast param Feature.Hover.Param
-        local ast = param.snapshot
-        for _, source in ipairs(param.sources) do
-            if ls.vm.isCall(ast.kind[source]) then
-                local callee = assert(ast.first[source])
-                local unwrapped = callee
-                while ast.kind[unwrapped] == 'paren' do
-                    unwrapped = ast.first[unwrapped]
-                end
-                if unwrapped == target then
-                    local matched = callSignatures(param, callee, signatures, overload)
-                    if matched then
-                        signatures = matched
-                        showLiteral = overload and #matched == 1
-                    end
-                    break
-                end
-            end
+        local matched = callSignatures(param, callee, signatures, overload)
+        if matched then
+            signatures = matched
+            showLiteral = overload and #matched == 1
         end
     end
     local seen = {}
@@ -866,7 +845,7 @@ local function nameItems(param, nodeId)
     elseif kind == 'varargs' then
         prefix = ''
     elseif kind == 'name' then
-        prefix = 'local'
+        prefix = graph.environments[nodeId] ~= nil and 'global' or 'local'
     elseif kind == 'table-name' then
         prefix = '(field)'
     else
@@ -927,8 +906,8 @@ local function nameItems(param, nodeId)
         pushSignatures(items, value, param, nodeId)
     end
     if classNode then
-        local binding = kind == 'name' and 'local'
-                     or prefix == 'global' and graph.globalWrites?[nodeId] and 'global'
+        local binding = kind == 'name' and prefix == 'local' and 'local'
+                     or prefix == 'global' and (kind == 'name' or graph.globalWrites?[nodeId]) and 'global'
                      or nil
         pushDeclaredClassView(items, param, uri, uri, classNode, value, binding == 'global', binding)
     else

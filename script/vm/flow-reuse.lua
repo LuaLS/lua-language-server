@@ -169,6 +169,7 @@ function ls.vm.restoreFunctionFlow(old, graph, owner, reads)
                     end
                     mapped[i] = writePrefix.candidate(write, entry.rank, entry.conditional,
                         remap(graph, entry.coveredBy, packed and coverIndex), remap(graph, entry.coverage), entry.rebindings)
+                    if entry.branch then mapped[i].branch = entry.branch end
                 end
             end
             remapped[writes] = mapped

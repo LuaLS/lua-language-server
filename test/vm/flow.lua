@@ -405,6 +405,175 @@ do
     end
 end
 
+-- 两个出口共享前 16 条写入。出口所在点之后的写入只在另一条路径出现。
+do
+    local writes = {}
+    ---@type VM.FlowEvent[]
+    local events = {}
+    ---@type VM.FlowPoint
+    local entry = { events = events, edges = {} }
+    for i = 1, 16 do
+        local write = { target = i, finish = i, initializer = false, scope = 1 }
+        events[i] = { kind = 'field-write', write = write }
+        writes[write] = true
+    end
+    ---@type VM.FlowPoint
+    local early = { edges = {} }
+    ---@type VM.FlowPoint
+    local more = { edges = {}, events = {
+        { kind = 'field-write', write = { target = 17, finish = 17, initializer = false, scope = 1 } },
+    } }
+    ---@type VM.FlowPoint
+    local last = { edges = {} }
+    local parents = { [early] = { entry }, [more] = { entry }, [last] = { more } }
+    local build = { ast = { first = {} }, graph = { definitions = {}, fieldReadWrites = {} } }
+    ---@cast build VM.FlowBuild
+    local common = ls.vm.readFieldWrites(build, entry, { entry, early, more, last }, parents, {}, { last, early })
+    lt.assertEquals(common, writes)
+end
+
+-- 同名字段按已求出的表身份区分，读点之前的别名写入仍然生效。
+do
+    local code = { 'local t = {}' }
+    for i = 1, 64 do
+        code[#code+1] = 't.k' .. i .. ' = {}'
+        code[#code+1] = 't.k{}.id = {}' % { i, i }
+    end
+    code[#code+1] = [[
+t.alias = t.k1
+local first = t.k1.id
+local last = t.k64.id
+t.alias.id = 100
+local updated = t.k1.id
+return first, last, updated
+]]
+    local vm = newVM()
+    local ast = publishCode(vm, table.concat(code, '\n'))
+    local expected = { first = 1, last = 64, updated = 100 }
+    ---@async
+    local function check()
+        local index = 0
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'read' and expected[ast.data[node]] then
+                index = index + 1
+                local value, complete = vm:evaluate('test.lua', node)
+                lt.assertEquals(complete, true)
+                lt.assertEquals(value, expected[ast.data[node]])
+            end
+        end
+        lt.assertEquals(index, 3)
+    end
+    check()
+    vm:resetValues()
+    check()
+end
+
+-- 长写入历史共享前缀时，各读点只看当时可达的同名写入和可能命中的动态写入。
+do
+    local code = { 'local t = {}', 'local alias = t' }
+    for i = 1, 80 do
+        code[#code+1] = 't.k{} = {}' % { i, i }
+    end
+    code[#code+1] = [[
+local value = t.k1
+use(value)
+local value = alias.k80
+use(value)
+---@type string
+local key = ...
+alias[key] = 81
+local value = t.k1
+use(value)
+t['k1'] = 82
+local value = alias.k1
+use(value)
+if flag then alias.k1 = 83 end
+local value = t.k1
+use(value)
+]]
+    expectReadViews(table.concat(code, '\n'), { '1', '80', '81 | 1', '82', '83 | 82' })
+end
+
+-- 固定数字和布尔键按实际键区分，动态写入和别名仍参与覆盖。
+do
+    local code = { 'local t = {}', 'local alias = t' }
+    for i = 1, 80 do
+        code[#code+1] = 't[{}] = {}' % { i, i }
+    end
+    code[#code+1] = [[
+t[false] = 81
+t["false"] = 82
+t[-2] = 83
+t[1.5] = 84
+local value = alias[1.0]
+use(value)
+local value = alias[(80)]
+use(value)
+local value = alias[false]
+use(value)
+local value = alias["false"]
+use(value)
+local value = alias[-(2)]
+use(value)
+local value = alias[1.5]
+use(value)
+---@type integer
+local key = ...
+alias[key] = 85
+local value = t[1]
+use(value)
+local value = t[false]
+use(value)
+t[1.0] = 86
+local value = alias[1]
+use(value)
+t[false] = nil
+local value = alias[false]
+use(value)
+]]
+    expectReadViews(table.concat(code, '\n'), {
+        '1', '80', '81', '82', '83', '84', '85 | 1', '81', '86', 'nil',
+    })
+end
+
+-- 已缓存接收者的同一下标按表身份分开，重新求值后仍可逐个读取。
+do
+    local code = { 'local rows = {}' }
+    for i = 1, 48 do
+        code[#code+1] = 'rows[{}] = ' % { i } .. '{}'
+        code[#code+1] = 'rows[{}][false] = {}' % { i, i }
+    end
+    code[#code+1] = [[
+local alias = rows[35]
+---@type boolean
+local flag = ...
+alias[flag] = 49
+local before = rows[35][false]
+alias[false] = 50
+return rows[1][false], before, rows[35][false], rows[48][false]
+]]
+    local vm = newVM()
+    local ast = publishCode(vm, table.concat(code, '\n'))
+    local graph = assert(vm:getGraph('test.lua'))
+    local result = ast.first[graph.returnFlows[ast.root].returns[1]]
+    local function check() ---@async
+        for _, write in ipairs(graph.fieldWrites) do
+            local _, ready = vm:evaluate('test.lua', ast.first[write.target])
+            assert(ready)
+        end
+        local node = result
+        for _, expected in ipairs { '1', '49 | 35', '50', '48' } do
+            local value, complete = vm:evaluate('test.lua', node)
+            assert(complete)
+            lt.assertEquals(ls.vm.viewValue(value), expected)
+            node = ast.next[node]
+        end
+    end
+    check()
+    vm:resetValues()
+    check()
+end
+
 -- 短路不改变已执行的写入。动态键写入后，较早的读点仍保留当时的值。
 do
     local code = { 'local t = {}', 'local key = "x"' }
@@ -440,6 +609,7 @@ return first, second, third, t.x
     end
     local writes = graph.fieldReadWrites[result]
     assert(writes[#writes].conditional and writes[#writes - 1].conditional)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('test.lua', result)), '23 | 24')
 end
 
 -- 大量确定写入后，只有只读的循环才能共享循环前的写入。
@@ -642,3 +812,67 @@ end
 if b then
 end
 ]], {})
+
+do
+    local code = { 'local t = {}', 't.n = 0', 'if flag then' }
+    for i, arm in ipairs { 'left', 'right' } do
+        if i == 2 then code[#code+1] = 'else' end
+        for n = 1, 32 do
+            code[#code+1] = 't.n = {}' % { i * 100 + n }
+            if n == 16 or n == 32 then
+                code[#code+1] = 'local {}{} = t.n' % { arm, n }
+            end
+        end
+    end
+    code[#code+1] = 'end\nreturn t.n'
+    local vm = newVM()
+    local ast = publishCode(vm, table.concat(code, '\n'))
+    local graph = assert(vm:getGraph('test.lua'))
+    local expected = { left16 = 116, left32 = 132, right16 = 216, right32 = 232 }
+    local first = {}
+    for name, field in pairs(graph.declaredInitializers) do
+        local label = ast.data[name]
+        if field and expected[label] then
+            lt.assertEquals(vm:evaluate('test.lua', field), expected[label])
+            local writes = assert(graph.fieldReadWrites[field])
+            lt.assertEquals(#writes, expected[label] % 100 + 1)
+            first[label] = writes[2]
+        end
+    end
+    assert(first.left16 and first.left16 == first.left32)
+    assert(first.right16 and first.right16 == first.right32)
+    assert(first.left16 ~= first.right16)
+    local result = ast.first[graph.returnFlows[ast.root].returns[1]]
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('test.lua', result)), '132 | 232')
+end
+
+do
+    ---@param n integer
+    ---@return VM.FlowPoint
+    local function point(n)
+        ---@type VM.FieldWrite
+        local write = { finish = n, target = n, initializer = false, scope = 1 }
+        return { edges = {}, events = { { kind = 'field-write', write = write, key = 'v' } } }
+    end
+    local entry = point(1)
+    local points = { entry }
+    local predecessors, exits = {}, {}
+    for arm = 1, 2 do
+        local previous = entry
+        for _ = 1, 8 do
+            local nextPoint = point(#points + 1)
+            predecessors[nextPoint] = { previous }
+            points[#points+1] = nextPoint
+            previous = nextPoint
+        end
+        ---@type VM.FlowPoint
+        local exit = { edges = {} }
+        predecessors[exit] = { previous }
+        exits[arm] = exit
+        points[#points+1] = exit
+    end
+    local build = { ast = { kind = {}, first = {} }, graph = { definitions = {}, fieldReadWrites = {} } }
+    ---@cast build VM.FlowBuild
+    local common = assert(ls.vm.readFieldWrites(build, entry, points, predecessors, {}, exits))
+    lt.assertEquals(common, { [assert(entry.events)[1].write] = true })
+end

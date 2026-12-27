@@ -916,6 +916,11 @@ end
         if index >= 3 then modes = modes .. ' n a l L' end
         checkOptions(6, modes)
         checkOptions(7, modes)
+        for position = 6, 7 do
+            local matches = ls.feature.completion(uri, marks['?'][position][1])
+            lt.assertEquals(matches[1].label, index >= 3 and "'l'" or "'*l'", version)
+            assert(matches[1].preselect, version)
+        end
         checkOptions(1, gcOptions[index])
         local tags = 'nil boolean number string table function thread userdata'
         checkOptions(3, index == 6 and tags .. ' cdata' or tags)
@@ -1027,6 +1032,14 @@ end
     checkJit([[
 ---@param x any
 local function inspect(x)
+    if type(x) == 'cdata' then return x end
+    if type(x) == 'string' then return x end
+end
+]], { 'cdata', 'string' })
+    checkJit([[
+---@param data any
+local function inspect(data)
+    local x = data or false
     if type(x) == 'cdata' then return x end
     if type(x) == 'string' then return x end
 end

@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local constructorFields = require 'vm.constructor-fields'
 local navigation = require 'feature.navigation'
 local declarationKinds = navigation.declarationKinds
 local classMemberKinds = navigation.fieldKinds
@@ -677,9 +678,9 @@ local function tableAssignmentFieldDefinitions(param, nodeId)
         if ast.kind[source] == 'table' then
             local expected, complete = ls.feature.helper.getTableAssignmentType(param.vm, param.uri, ast, param.sources, source)
             if complete then
-                for _, field in ipairs(ls.vm.getNamedRecordFields(param.vm, expected) or {}) do
+                for _, field in ipairs(constructorFields(param.vm, expected) or {}) do
                     if field.name == ast.data[nodeId] then
-                        return field.sources
+                        return ls.vm.fieldSources(field)
                     end
                 end
             end
@@ -689,27 +690,37 @@ local function tableAssignmentFieldDefinitions(param, nodeId)
     return nil
 end
 
+---@param param Feature.Definition.Param
+---@return integer?
+local function expressionNode(param)
+    if param.snapshot.kind[param.sources[1]] == 'string' then
+        local node = navigation.symbolNode(param, {})
+        if node and param.snapshot.kind[node] == 'table-index' then return node end
+    end
+    for _, kind in ipairs(expressionKinds) do
+        local node = param.document:findSnapshotNode(param.offset, kind)
+        if node then return node end
+    end
+end
+
 --- 内置语义定义跳转：取光标处的值，定位创建该值的源码节点。
 ls.feature.provider.definition(function (param, action) ---@async
-    local nodeId
-    for _, kind in ipairs(expressionKinds) do
-        nodeId = param.document:findSnapshotNode(param.offset, kind)
-        if nodeId then
-            break
-        end
-    end
+    local nodeId = expressionNode(param)
     if not nodeId then
         return
     end
-    if param.snapshot.kind[nodeId] == 'table-name' then
-        local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
-        local definitions = param.vm:getTableArgumentFieldDefinitions(param.uri, nodeId)
-        if not definitions then
-            originStart, originFinish = definitionRange(param.snapshot, nodeId)
+    local keyKind = param.snapshot.kind[nodeId]
+    if keyKind == 'table-name' or keyKind == 'table-index' then
+        local key = keyKind == 'table-index' and param.snapshot.first[nodeId] or nodeId
+        local originStart, originFinish = guide.getRange(param.snapshot, key)
+        local definitions = tableAssignmentFieldDefinitions(param, key)
+        if definitions then
+            originStart, originFinish = definitionRange(param.snapshot, key)
             if param.offset > originFinish then
                 return
             end
-            definitions = tableAssignmentFieldDefinitions(param, nodeId)
+        else
+            definitions = param.vm:getTableArgumentFieldDefinitions(param.uri, nodeId)
         end
         if not definitions then
             return
@@ -732,9 +743,12 @@ ls.feature.provider.definition(function (param, action) ---@async
         return
     end
     local graph = param.vm:getGraph(param.uri)
+    local write = graph?.fieldWritesByNode?[nodeId]
     local value
     if declarationKinds[param.snapshot.kind[nodeId]] or graph?.globalWrites?[nodeId] then
         value = param.vm:evaluateDeclaration(param.uri, nodeId)
+    elseif write and not write.methodVisibility and param.snapshot.kind[write.initializer] == 'function' then
+        value = param.vm:evaluateFieldWrite(param.uri, nodeId)
     else
         value = param.vm:evaluate(param.uri, nodeId)
     end

@@ -87,14 +87,35 @@ local function parameter(ast, graph, fn, name)
     return nil
 end
 
+---@param vm VM
+---@param signature VM.Signature
+---@param name string
+---@return integer?
+local function signatureParameter(vm, signature, name)
+    local file, target = signature.uri, signature.node
+    if file and target then
+        local source = vm.files[file]
+        if source and source.kind[target] == 'function' then
+            local graph = vm:getBindings(file)
+            local index = graph and parameter(source, graph, target, name)
+            if index then return index end
+        end
+    end
+    local offset = ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0
+    if offset == 1 and name == 'self' then return 1 end
+    for i, slot in ipairs(signature.parameters) do
+        if slot.name == name then return i + offset end
+    end
+    if signature.variadicName == name then return #signature.parameters + offset + 1 end
+    return nil
+end
+
 ---@param param Feature.Diagnostic.Param
 ---@param id integer
 ---@param node Meta.WrapNode
----@param source LuaParser.Ast
----@param graph VM.Graph
----@param fn integer
+---@param parameterIndex fun(name: string): integer?
 ---@return table
-local function wrapCall(param, id, node, source, graph, fn)
+local function wrapCall(param, id, node, parameterIndex)
     local uri, ast = param.uri, param.ast
     local call = node(uri, id)
     local callee = ast.first[id]
@@ -140,7 +161,7 @@ local function wrapCall(param, id, node, source, graph, fn)
     function call:arg(key)
         local index
         if type(key) == 'string' then
-            index = parameter(source, graph, fn, key)
+            index = parameterIndex(key)
         elseif math.type(key) == 'integer' and key >= 1 then
             index = key
         end
@@ -240,6 +261,9 @@ function M.install(env, param, node, range, declaration)
     local function query(name, calls)
         local matches = {}
         local function collect(id, file, source, graph, fn)
+            local function parameterIndex(key)
+                return parameter(source, graph, fn, key)
+            end
             local nextTag = tag.each(source, graph, fn, name)
             while true do
                 local annotation, text, start, finish = nextTag()
@@ -249,10 +273,10 @@ function M.install(env, param, node, range, declaration)
                 local item = range(file, start, finish)
                 if item then
                     item.text = text
-                    local target = calls and wrapCall(param, id, node, source, graph, fn) or node(uri, id)
+                    local target = calls and wrapCall(param, id, node, parameterIndex) or node(uri, id)
                     if not calls then
                         target.paramIndex = function (_, key)
-                            return parameter(source, graph, fn, key)
+                            return parameterIndex(key)
                         end
                     end
                     matches[#matches+1] = { target, item }
@@ -296,19 +320,18 @@ function M.install(env, param, node, range, declaration)
         end
         local results, seen = {}, {}
         if next(types) then
+            local lastId, lastSignature, call
             require 'metaprogram.typed-calls'.each(vm, uri, ast, types, function (id, position, _, signature)
                 local key = id .. '#' .. position
                 if seen[key] then return end
                 seen[key] = true
-                local file, target = signature.uri, signature.node
-                if not file or not target then return end
-                local source = vm.files[file]
-                if not source then return end
-                local graph = vm:getBindings(file)
-                if graph then
-                    local call = wrapCall(param, id, node, source, graph, target)
-                    results[#results+1] = { call, position }
+                if id ~= lastId or signature ~= lastSignature then
+                    lastId, lastSignature = id, signature
+                    call = wrapCall(param, id, node, function (name)
+                        return signatureParameter(vm, signature, name)
+                    end)
                 end
+                results[#results+1] = { call, position }
             end, param.getCallable, param.nodes?.calls)
         end
         local index = 0

@@ -10,10 +10,12 @@ arg = {}
 ---@narrow v
 function assert(v, ...) end
 
----@alias Lua.GcOptions
----| "collect"      # ---#DESTAIL 'cgopt.collect'
+---@alias(local) Lua.GcControl
+---|>"collect"      # ---#DESTAIL 'cgopt.collect'
 ---| "stop"         # ---#DESTAIL 'cgopt.stop'
 ---| "restart"      # ---#DESTAIL 'cgopt.restart'
+
+---@alias Lua.GcOptions Lua.GcControl
 ---| "count"        # ---#DESTAIL 'cgopt.count'
 ---#if VERSION >= 5.5 then
 ---| "step"         # ---#DESTAIL 'cgopt.step>5.5'
@@ -44,7 +46,7 @@ function assert(v, ...) end
 ---#else
 ---#DES 'collectgarbage'
 ---#end
----@overload fun(opt?: 'collect'|'stop'|'restart'): integer
+---@overload fun(opt?: Lua.GcControl): integer
 ---@overload fun(opt: 'step', size?: integer): boolean
 ---#if VERSION == 5.2 then
 ---@overload fun(opt: 'count'): (number, integer)
@@ -122,7 +124,7 @@ function ipairs(t) end
 ---@alias Lua.LoadMode
 ---| "b"  # ---#DESTAIL 'loadmode.b'
 ---| "t"  # ---#DESTAIL 'loadmode.t'
----| "bt" # ---#DESTAIL 'loadmode.bt'
+---|>"bt" # ---#DESTAIL 'loadmode.bt'
 
 ---#if VERSION <= 5.1 and not JIT then
 ---#DES 'load<5.1'

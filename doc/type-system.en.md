@@ -36,6 +36,55 @@ An **intersection** uses `&` and requires the same value to meet both requiremen
 
 Annotations describe requirements. They do not add fields to a table at runtime. Before reading the score from a signup, check that this particular record has one.
 
+### Preselecting and appending argument values
+
+Use `>` after the union separator on a continuation line to mark a preferred argument. Matching preferred values appear first. If several match, LuaLS preselects the first in declaration order.
+
+```lua
+---@alias Mode
+---| "append"
+---|> "write"
+---@param mode Mode
+local function open(mode) end
+```
+
+Completion at an empty argument preselects `write`. Type `a` inside the quotes and only `append` matches. Preselection has no effect on what happens at runtime when you omit the argument.
+
+For flags that can be combined, as in `debug.getinfo`, use `+` to mark each string that completion can insert.
+
+```lua
+---@param flags string
+---|+ "n" # Name
+---|+ "S" # Source
+---|+ "l" # Line number
+local function inspect(flags) end
+```
+
+With `Sl` already entered, only `n` is offered. Accepting it between the two letters gives `Snl`. LuaLS checks both sides of the cursor and leaves the existing text intact. The `string` type here allows combinations. Both markers affect argument completion only. They leave the declared type unchanged and do not check for duplicate flags.
+
+### Documenting argument choices
+
+Describe the parameter on its own line. Put each choice's description above it or after its value. Use `#` to separate a description that could be read as part of the type.
+
+```lua
+---@param mode @Access mode
+--- Read an existing file
+---|> "r"
+---| "w" Write a new file
+local function open(mode) end
+```
+
+Completion shows each mode's description. This parameter accepts only the two listed strings. To accept other strings, add `string` between the parameter name and the description.
+
+Enclose a single line of code in backticks to suggest a callback with spaces and parentheses. Backticks supply only the text to insert. To accept callbacks, declare the parameter as `function` or give it a specific function signature.
+
+```lua
+---@param callback function
+---| `function(data) end` # Handle data
+---| `function(err) end` # Handle errors
+local function listen(callback) end
+```
+
 ### Combining types and operator precedence
 
 ```lua
@@ -902,6 +951,15 @@ At the call site, `T` is the literal type `'sample'`. `Lua.Module<T>` is a trans
 local lib = import('sample')
 local price = lib.price  -- 42
 ```
+
+In a declaration file, a variable or field can take the type of a module's first return value directly. Use this form to replace a V3 `@module` annotation on a variable.
+
+```lua
+---@type Lua.Module<'sample'>
+local lib
+```
+
+LuaLS resolves the module relative to the file containing the type annotation. For a loader's return type, it resolves the module relative to the file that calls the loader.
 
 If a function already exists, put the annotations above its implementation. A declaration alone cannot load a module at runtime.
 

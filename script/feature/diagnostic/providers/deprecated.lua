@@ -1,6 +1,7 @@
 local writeTargets = require 'feature.write-targets'
 local guide = require 'parser.guide'
 local blockScope = require 'feature.diagnostic.block-scope'
+local meta = require 'feature.diagnostic.meta'
 
 local TAG_DEPRECATED = ls.spec.DiagnosticTag.Deprecated
 
@@ -80,7 +81,7 @@ local function collectDeprecated(ast, blocks)
     for _, info in ipairs(blocks.list) do
         checkpoint()
         local statement = ast.first[info.node]
-        local group, deprecated
+        local group, deprecated, deprecatedClass
         while statement do
             checkpoint()
             local kind = ast.kind[statement]
@@ -88,20 +89,21 @@ local function collectDeprecated(ast, blocks)
             if isAnnotation(kind) then
                 if statementGroup ~= group then
                     group = statementGroup
-                    deprecated = nil
+                    deprecated, deprecatedClass = nil, nil
                 end
                 if kind == 'cat-deprecated' then
                     deprecated = true
-                end
-                if kind == 'cat-field' and deprecated and group then
+                elseif kind == 'class' then
+                    deprecatedClass, deprecated = deprecated, nil
+                elseif kind == 'cat-field' and deprecated and group then
                     mark(statement)
                     deprecated = nil
                 end
             else
-                if deprecated and group then
+                if group and (deprecated or deprecatedClass and not ast.detachedStatements?[statement]) then
                     mark(statement)
                 end
-                group, deprecated = nil, nil
+                group, deprecated, deprecatedClass = nil, nil, nil
             end
             statement = ast.next[statement]
         end
@@ -236,6 +238,32 @@ end
 local emptyIndex = { locals = {}, globals = {}, fields = {}, methods = {} }
 
 ---@async
+---@param ast LuaParser.Ast
+---@param checkpoint async fun()
+---@return table<integer, true>
+local function declarationReads(ast, checkpoint)
+    local reads = {}
+    local statement = ast.first[ast.root]
+    while statement do
+        checkpoint()
+        local kind = ast.kind[statement]
+        local target = ast.first[statement]
+        if kind == 'return' and ast.kind[target] == 'read' and not ast.next[target] then
+            reads[target] = true
+        elseif kind == 'function-declaration' or kind == 'global-function' or kind == 'assign' then
+            for _ = 1, kind == 'assign' and ast.data[statement] or 1 do
+                if not target then break end
+                local root = ls.vm.fieldPathRoot(ast, target)
+                if root and root ~= target then reads[root] = true end
+                target = ast.next[target]
+            end
+        end
+        statement = ast.next[statement]
+    end
+    return reads
+end
+
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function deprecatedProvider(param, callback)
@@ -254,13 +282,17 @@ local function deprecatedProvider(param, callback)
     end
     local graph = vm:getGraph(param.uri)
     local targets = writeTargets.getAsync(ast, checkpoint)
+    local ignoredReads
+    if (next(current.locals) or next(current.globals)) and meta.isFile(param.scope, param.uri) then
+        ignoredReads = declarationReads(ast, checkpoint)
+    end
     local beforeQuery = ls.await.step(1)
     for node, kind in ipairs(ast.kind) do
         checkpoint()
         -- 弃用字段的赋值也需要报告，函数声明名和普通变量写入除外。
         if  (kind == 'read' or kind == 'field' or kind == 'method')
         and not targets.functions[node]
-        and not (kind == 'read' and targets.assignments[node]) then
+        and not (kind == 'read' and (targets.assignments[node] or ignoredReads?[node])) then
             local declaration = graph?.definitions?[node]
             local deprecated
             if declaration then

@@ -2,6 +2,254 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 类表的固定数字键与布尔键（2026-12-27）
+
+- 断言：非精确类直接绑定的表初始化项和固定下标写入可提供数字或布尔键的值及来源。构造式字段的类型声明在实例读取和写入检查中生效，显式同键类字段或索引声明优先。
+- 反例：数字与同文字符串、布尔假值与同文字符串是不同的键。类表重绑后的新写入不能归入原类。显式泛型父类的同一字段在不同实例上独立替换。
+- 证据：`test/vm/table-annotations.lua`、`test/feature/class-index.lua`。含继承、补全、跨文件修改和重新发布，以及错误的整数、字符串写入位置。
+- 代码：`script/vm/field-key.lua`、`script/vm/declarations.lua`、`script/vm/ast.lua`、`script/vm/class-initializer.lua`、`script/vm/class-field.lua`、`script/vm/field.lua`。
+- 状态：成立。
+
+## 受约束泛型从回调形参确定子类（2026-12-27）
+
+- 断言：形参只从回调输入得到一个满足基类约束的子类时，可用该子类检查直接回调和记录字段。一个类有多份声明仍能提供唯一类型。接收者和独立的明确输入优先，独立输入为动态类型时仍检查声明约束。
+- 反例：无关类、字符串、不同子类的交集或未能唯一确定的联合不构成单一子类证据。传入基类对象时，不能用只接受子类的回调覆盖该输入。其他回调形参和返回值中的明确冲突仍报告。
+- 证据：`test/feature/callback-subclass.lua` 核对错误位置、两种实参顺序、接收者、别名、重载、转发、动态输入、泛型基类和多处声明。`test/vm/callback-subclass.lua` 核对返回值、更新声明、联合分支和记录字段改写。
+- 代码：`script/vm/signature.lua`、`script/vm/signature-inference.lua`、`script/vm/signature-index.lua`、`script/vm/annotation.lua`。
+
+## 全局工厂初始化的类与继承字段比较（2026-12-27）
+
+- `test/vm/global-factory.lua` 核对稳定共享全局绑定的直接读取、局部别名、显式环境访问和跨文件调用。定义前的顶层读取没有后续函数，函数体内延迟读取可见。重发、撤回、多来源、私有环境、重绑及释放缓存后重新查询均有断言。实参冲突的泛型父类、无关类和更具体子类保留工厂的实际类型。
+- `test/vm/type-compatibility.lua` 在子类独有的字段省略泛型实参时，普通赋值和严格子类型检查仍能验证父类。覆盖同名字段为错误类型、可选或只读，以及固定数字键类型冲突，均不相容。
+- `test/feature/diagnostic/class-return.lua` 保留缺泛型实参、父类值赋给子类和方法实参类型错误，无连带的注入或继承误报。`test/feature/constructor-fields.lua` 在跨文件工厂结果上验证签名、内层属性候选与声明位置。
+
+## 合并指向同一字段的类型错误（2026-12-27）
+
+- `test/feature/diagnostic-vm.lua` 对照重复重载、联合分支、回调数组和返回值。相同字段与类型恢复最内层值的范围，字段或返回类型冲突时保留整表范围，第三个重复候选不能覆盖冲突。
+- `test/feature/diagnostic/forwarded-callback.lua` 使用标准库的保护调用复查嵌套记录、数组元素和进一步转发。正确实参仍不报告。`test/vm/type-value.lua` 核对混合联合的不同顺序与单项变化。
+
+## 缺少泛型声明时保留签名和重载（2026-12-27）
+
+- `test/feature/diagnostic-vm.lua` 同时验证缺少声明的名称及确定冲突的实参。没有可见声明时，同名类型的实参差异不足以证明冲突，异名和确定的基础类型仍能检出。
+- `test/vm/meta-overload.lua` 验证一个重载缺少参数化类型的声明时仍能查询整组并匹配两种调用。`test/vm/generic-defaults.lua` 核对跨文件发布、局部可见性、别名切换、移除声明、嵌套类型、字面量及错误的参数数量。
+
+## 内联变参的单项类型和显式展开（2026-12-27）
+
+- `test/feature/diagnostic/forwarded-callback.lua` 核对按单项传完整数组或元组、展开二维数组、比较器及回调数组。固定元组前后可有其他形参，联合分支不能交叉，各类错误落在错误值或缺参调用上。
+- `test/feature/forwarded-signature.lua` 覆盖多层包装中重复元素的类型、已绑定泛型的元组项和联合分支。`test/vm/signature-pack.lua` 对照递归函数别名及无有效目标的循环，后者仍返回不完整。
+
+## 关联实参的重载和转发检查（2026-12-27）
+
+- `test/feature/diagnostic/forwarded-callback.lua` 验证同源返回值必须整组匹配重载。直接使用、分别绑定、嵌套转发、保存后调用都能拒绝交叉组合，包含布尔和空值。独立来源的普通联合不据此报告，显式元组联合沿用其整组限制。
+- 同一文件核对 `pcall`、`xpcall`、同名外层泛型及多层转发中未绑定和带约束泛型的区别。`test/feature/forwarded-signature.lua` 验证签名帮助保留目标参数、泛型作用域和多条路径的返回类型。
+
+## 变参与泛型类实参的独立检查（2026-12-27）
+
+- `test/feature/diagnostic/forwarded-callback.lua` 核对直接和转发调用中多个比较器分别报错。可选、别名、继承、重叠联合和未知类型均有反例。多个独立值不能给出一致类型时不据此报错。
+- 同一测试核对固定比较器配合普通变参、数组变参和不定长返回值。零到多个字符串不能单独证明比较器冲突，确定的字符串前缀与括号取单值能确定冲突。普通回调变参逐个检查。
+- `test/vm/generic-class-argument.lua` 核对两种参数顺序下，诊断新增的约束不改变原有泛型返回类型。
+
+## 普通变参的完整类型与泛型约束（2026-12-27）
+
+- `test/feature/forwarded-signature.lua` 验证可选变参允许零个值，直接调用、返回的包装函数及一次和两次转发都在错误的数组实参上报告 `type-param-mismatch`，前一个正确数组不报。联合、受约束的回调、数组和无约束泛型一起检查。
+- 外层布尔泛型与目标的数字泛型同名时，目标的两个数字通过，后续字符串报错。没有约束的变参允许混合值。活动参数标签及说明分别验证，`@vararg` 也保留数组元素类型。
+
+## 多次使用的原样返回回调（2026-12-27）
+
+- 断言：已证明的原样返回关系可以在各次回调输入已知时独立实例化。返回类型明确冲突时报告在回调实参上。
+- 证据：`test/vm/generic-callback.lua` 覆盖不同输入、交换返回槽、原样转交、回调串联和可选输入。`test/vm/callback-union.lua` 对照经转发的多组实参。`test/feature/diagnostic/signature-pack.lua` 核对固定和推导出的返回约束。
+- 反例：缺少必要输入、循环依赖、不同分支给出的回调输入互相冲突时，不借用单一候选推断。显式宽类型保留，多处使用的回调定义仍没有单一参数上下文。
+- 实测：Penlight 的 60 个正确赋值均通过，60 个错误赋值从检出 28 个增至 60 个。
+- 代码：`script/vm/signature-callback.lua`、`script/vm/signature-context.lua`、`script/vm/signature.lua`、`script/vm/signature-overload.lua`、`script/vm/signature-forward.lua`。
+- 状态：已验证。
+
+## 转发调用中的泛型类实参和重载检查（2026-12-26）
+
+- 断言：转发后的泛型类冲突在类实参处报告，包装前缀不能当作内层输入。同一回调的多个可行重载分别检查，保留参数关联。
+- 证据：`test/feature/diagnostic/forwarded-callback.lua` 对照保护调用、带接收者的方法、多个转发层级、相容联合、未知值、只有默认值以及跨文件声明替换和恢复，按起止位置断言。重载互换参数类型时交叉组合仍须拒绝。
+- 实测：Umbrella 的 180 个错误包装调用从无报告变为命中 190 个错误实参，42 条多余参数误报消失。另有 220 个构造错误调用恢复报告。1122 个首返回值悬浮与基线一致。
+- 代码：`script/vm/signature-forward.lua`、`script/vm/signature.lua`、`script/vm/signature-overload.lua`。
+- 状态：已验证。
+
+## 继承重载的补全开销（2026-12-26）
+
+- 断言：同一声明位置的重载仍可能使用不同的类类型实参。同一次重载筛选可复用已确定的顶层类比较，严格和宽松结果分别保存。
+- 证据：`test/vm/type-compatibility.lua` 中 `Handler<string>` 和 `Handler<integer>` 的重载都来自同一字段声明，两种比较均不相容。使用不同泛型实参的标签及其派生类能分别选中对应的重载。
+- 实测：Luvit 34 组事件名补全各请求两次，总耗时由 30277 毫秒降为 916 毫秒，候选统计一致。
+- 代码：`script/vm/signature-overload.lua`、`script/vm/type.lua`。
+- 状态：已验证。
+
+## 同一重载集合的相容性检查（2026-12-26）
+
+- 断言：逐条检查重载时可优先验证同一位置的同一签名。包含未实例化泛型的集合即使与自身比较，仍可能得到未知。
+- 证据：`test/vm/type-compatibility.lua` 对严格和宽松比较分别核对相同集合、共享条目、顺序颠倒、覆盖不全和未决泛型。
+- 实测：相同的 45 个 Luvit 保护调用，两轮打开文件后的诊断耗时从 2080、2115 毫秒降为 519、522 毫秒，错误实参位置全部保留。
+- 代码：`script/vm/signature-overload.lua`。
+- 状态：已验证。
+
+## 转发继承的函数字段（2026-12-26）
+
+- 断言：完整转发函数字段或用元编程复制形参后，命中子类事件仍按子类约束检查回调，不能用父类同名事件放过错误实参。
+- 证据：`test/vm/signature-forward.lua` 覆盖直接调用、一次和两次包装的返回值与回调参数。`test/feature/diagnostic/forwarded-callback.lua` 核对完整转发和省略接收者时的错误位置。
+- 反例：子类未指定的事件仍使用父类通用签名。替换返回类型的元编程签名仍返回指定类型。
+- 实测：三个包的 481 个包装调用均通过，换成布尔值后 481 个错误实参均被报告。
+- 代码：`script/vm/signature.lua`。
+- 状态：已验证。
+
+## 泛型类实参的独立检查（2026-12-26）
+
+- 断言：普通实参能独立确定函数泛型时，类实例或其父类对应的类型实参若与之确定不相容，`type-param-mismatch` 指向该类实参。交换顺序不影响检查。调用结果仍按全部输入合并。
+- 证据：`test/feature/diagnostic/signature-pack.lua` 覆盖别名、继承、数组、可空形参、多个比较器、联合分支和重载。`test/vm/generic-class-argument.lua` 核对正反顺序下的返回值。
+- 反例：省略普通实参时不拿泛型默认值代替独立依据。类型未知、类型实参仍有交集或有重载可以接受时不追加诊断。联合中的每个实例按自身的整组类型实参检查。
+- 实测：Umbrella 的 15 个比较器调用和 3 个数值转换调用共恢复 19 处错误定位，21 个合法调用通过。
+- 代码：`script/vm/signature.lua`、`script/vm/signature-inference.lua`。
+- 状态：已验证。
+
+## 继承事件与混合索引记录（2026-12-26）
+
+- 断言：同一混合记录与自身相容。调整索引和字段顺序后仍然等价。继承这类字段的派生类可作为基类事件的接收者。
+- 证据：`test/vm/type-compatibility.lua` 覆盖单索引、多索引、可空值、字段变更和索引值变更。`test/vm/callback-overload.lua` 核对事件回调形参的声明和读取。
+- 反例：混合记录与仅有必需具名字段的记录仍返回未知，不能只看同名字段就跳过其余索引。
+- 实测：Luvit 的 Stream 两个错误事件恢复回调参数类型和事件补全。Luvit 与两个 NodeMCU 包的 481 个错误回调实参均在对应布尔值处报告类型不匹配。
+- 代码：`script/vm/type.lua`。
+- 状态：已验证。
+
+## 显式重载的泛型类接收者（2026-12-26）
+
+- 断言：方法重载和函数类型注解的首参显式标注泛型类时，后续实参不能覆盖接收者的已知类型实参。该位置仍按显式形参计数。
+- 证据：`test/vm/signature-forward.lua` 核对父类、异文件别名、类型注解、两种元素类型和转发调用；`test/feature/diagnostic/signature-pack.lua` 核对后续实参的错误位置。
+- 实测：HC 的 `remove` 三种参数数量与三种调用形式均恢复检查，十二处漏报全部消除。原有合法调用全部通过。
+- 反例：非方法的普通函数类型即使首参名为 `self`，仍按普通实参合并候选。
+- 代码：`script/vm/signature-overload.lua`。
+- 状态：已验证。
+
+## 显式接收者与方法重载（2026-12-26）
+
+- 断言：已标注接收者的冒号方法通过点号、保存的函数和包装函数调用时均检查显式传入的首参。泛型容器的键和值按接收者绑定，重载只用其中一项时也能推断。
+- 证据：`test/feature/diagnostic/signature-pack.lua` 核对错传接收者、后续形参、重载作用域及原型与实例不同的反例。`test/vm/signature-forward.lua` 验证异文件重载、转发、同名泛型和两种键值顺序。
+- 反例：显式 `any` 和无约束泛型仍可接收布尔值。显式列出接收者的重载不继承主签名的首参限制。
+- 实测：六个声明包的十五组方法中，四十二处错误接收者从只报十四处变为全部报告，六十次合法调用无误报。
+- 代码：`script/vm/signature.lua`、`script/vm/signature-overload.lua`、`script/vm/signature-pack.lua`、`script/feature/diagnostic/providers/param-type-mismatch.lua`。
+- 状态：已验证。
+
+## 泛型类作为普通实参（2026-12-26）
+
+- 断言：从泛型类、其子类及全部成员都匹配的联合实参按位置取得类型。普通形参和回调使用本次调用的候选，声明发生变化后按新父类重新绑定。
+- 证据：`test/vm/generic-class-argument.lua` 覆盖空类、约束、默认实参、反序别名、继承、联合、嵌套类型、回调和跨文件重新发布。`test/feature/diagnostic/signature-pack.lua` 对照构造及复制后不同元素类型的参数诊断。
+- 代码：`script/vm/generic.lua`、`script/vm/signature-inference.lua`、`script/vm/signature.lua`。
+- 状态：已验证。只有同名字段的其他类不能提供类型实参，现有索引表的键值推断仍然生效。
+
+## 包装后的泛型函数和重载（2026-12-26）
+
+- 断言：返回函数复用唯一回调的完整无约束参数包和返回包时，后续调用保留泛型、重载和方法接收者。错误参数报在该次调用的对应位置。
+- 证据：`test/vm/signature-forward.lua` 覆盖泛型、原样返回形参、交换返回值、嵌套包装、接收者及未确定的关系。`test/feature/diagnostic/signature-pack.lua` 加载六种运行时的标准库声明，并核对自定义包装器的错误参数和错误接收者。
+- 代码：`script/vm/signature-forward.lua`、`script/vm/signature-pack.lua`、`script/vm/signature.lua`。
+- 状态：已验证。多个来源、交换两个包、受约束的包和内层遮蔽不会直接沿用源签名。
+
+## 泛型函数作为回调实参（2026-12-26）
+
+- 断言：给定外层的具体调用输入，传入的显式泛型函数和重载能提供实例化后的返回值。可选输入包含空值，约束冲突报在回调实参处。
+- 证据：`test/vm/generic-callback.lua` 覆盖迭代器状态与控制值、末尾调用展开、别名作用域、参数顺序、重载和回调之间的依赖。`test/feature/diagnostic/signature-pack.lua` 对照固定签名、可空回调、可选输入、类型上界及返回槽不相容的诊断位置。
+- 代码：`script/vm/signature-callback.lua`、`script/vm/signature-context.lua`、`script/vm/signature.lua`、`script/vm/vm.lua`、`script/feature/diagnostic/providers/param-type-mismatch.lua`。
+- 状态：已验证。没有可用输入、只有循环依赖或存在多个无法区分的回调分支时，不假定其中某个实例。
+
+## 转发回调的输入与返回约束（2026-12-26）
+
+- 断言：回调形参共享显式泛型包时，转发输入要同时满足外层包约束和所选回调的形参。回调返回值按实际选中的签名检查。
+- 证据：`test/vm/signature-forward.lua` 对照普通值、具体回调、形参包展开和投影、可空输入、重载筛选、同名内层包及点号与冒号调用。`test/feature/diagnostic/signature-pack.lua` 核对输入报在转发实参、输出报在回调位置，覆盖后续槽位、数组约束和未选中的重载。后者还直接加载六种运行时的标准库声明，复核保护调用与协程包装后的参数名、类型和诊断。
+- 代码：`script/vm/signature-forward.lua`、`script/vm/signature-pack.lua`、`script/vm/signature-inference.lua`、`script/vm/signature-context.lua`、`script/vm/signature.lua`、`script/vm/signature-overload.lua`、`script/feature/diagnostic/providers/param-type-mismatch.lua`。
+- 状态：已验证。宽函数、显式 `any` 与仍有歧义的重载不提供确定的转发输入。
+
+## 泛型分支与迭代器（2026-12-26）
+
+- 断言：同一实参同时匹配裸泛型和返回该泛型的具体函数时，按具体函数确定形参和返回值。数组与嵌套数组同理。上游回调产生的类型满足下游的输入约束时能够保留。
+- 证据：`test/vm/callback-union.lua` 对照二维数组、可选泛型、三分支换序、回调联合、末尾实参展开与缺位。明确接受数字的回调接收整数迭代器，输出仍为整数。`test/vm/function-context.lua` 核对别名和局部函数。`test/vm/iterator-union.lua` 核对逐成员调用、状态表、终止分支、空值别名及布尔假值。
+- 反例：两个同等的裸泛型不任选其一。显式 `any` 和具有不同输入的多个回调不提供上下文。不相容的具体回调可按普通泛型值传递，返回的是函数本身。含非函数的迭代器联合不能只取可调用部分。
+- 代码：`script/vm/signature.lua`、`script/vm/signature-inference.lua`、`script/vm/signature-context.lua`、`script/vm/signature-overload.lua`。
+- 状态：成立。
+
+## 多个重载提供相同的回调输入（2026-12-26）
+
+- 断言：其他实参无法排除主签名或重载时，各候选能独立给出同一形参列表即可获得回调输入。回调的参数名与结果不影响该列表。
+- 证据：`test/vm/callback-overload.lua` 对比内联函数与单一使用点的局部函数、主签名中的联合、两个显式重载和顺序相反的联合成员。luastg-flux 的 `ListBox` 在三至六个实参下，回调索引的声明与读取均为整数。此前五、六个实参下均为 `any`。
+- 反例：更换任一形参类型、可选标记、变参或用宽函数、`any` 替代具体函数，保留 `any`。
+- 代码：`script/vm/signature-context.lua`、`script/vm/type.lua`。
+- 状态：成立。
+
+## 多回调、泛型初值与字面量合并（2026-12-26）
+
+- 断言：两个共享同一泛型的回调分别原样返回形参时，查询形参和检查实参都能完成。两个回调都计算整数和时，形参声明和读取均为整数。回调串联时，前一个回调可确定的返回值能传给后一个。
+- 证据：`test/vm/function-context.lua` 的 `combine` 修改前栈溢出，仅拦截重入时读点退回 `any`。修改后同一文件的 `chain` 在两个回调都执行运算时也返回整数。`test/feature/diagnostic/signature-pack.lua` 检查合法调用没有报错以及返回字符串的错误回调范围。
+- 证据：`test/vm/evaluation.lua` 对照同类字面量联合、整数数组与字面量数组的两种顺序以及不相容的元素。原有的单参回调用例继续返回 `42`。给 `fold` 增加初值重载后，省略初值仍可检查返回值，传入初值 `0` 时求和结果为整数，给泛型加字面量约束后仍能拒绝其他值。
+- 反例：只依据参数数量筛选会忽略其他实参只能匹配较长签名的情况。另一个回调的形参无法独立确定时不能缓存临时的宽类型。
+- 代码：`script/vm/signature-context.lua`、`script/vm/signature-callback.lua`、`script/vm/signature-inference.lua`、`script/vm/signature-overload.lua`、`script/vm/signature.lua`、`script/feature/diagnostic/signature-info.lua`。
+- 状态：定向与全量测试通过。
+
+## 泛型父类与局部数组传参（2026-12-26）
+
+- 断言：使用自身作父类类型实参的子类可以继承方法。显式泛型类接收者决定方法的键、值和返回类型，错误参数不会放宽接收者已确定的类型。
+- 证据：`test/feature/hover.lua` 与 `test/feature/completion-vm.lua` 覆盖递归约束，另有父类实参过多的悬浮反例。`test/feature/diagnostic/class-return.lua` 覆盖点号和冒号调用、继承、跨实例调用及参数与赋值错误的范围。
+- 证据：`test/vm/evaluation.lua` 中未注解局部数组的第二项在构造后写入，原先推断为 `any`，现在得到两个数字字面量的联合。`test/vm/signature-body.lua` 覆盖一维、二维和迭代器工厂的联合形参。
+- 反例：动态下标、未知调用、可修改参数、行别名逃逸和闭包写入不能沿用原始元素。把标量元素传出、只读调用和调用后写入不撤销已知候选。闭包只改写子表字段时仍保留外层字典键。
+- 代码：`script/vm/generic.lua`、`script/vm/class-field.lua`、`script/vm/signature.lua`、`script/vm/signature-inference.lua`、`script/vm/signature-index.lua`、`script/vm/signature-context.lua`、`script/vm/flow-append.lua`、`script/vm/table.lua`。
+- 状态：定向测试与全量测试通过。
+
+## 方法链与复合泛型的调用结果（2026-12-26）
+
+- 断言：方法直接返回 `self` 时，链式调用能检查子类方法的实参。局部字典、原样返回形参的回调和可区分的泛型联合均能向返回槽提供类型候选。
+- 证据：`test/feature/diagnostic-composite-types.lua` 核对点号、冒号两处错误实参和三处错误赋值的位置。`test/feature/completion-vm.lua` 核对普通和重载方法之后的子类字段与继承方法。
+- 证据：`test/vm/function-context.lua` 核对回调原样返回第一个或第二个形参，以及字符串重载与回调共存。`test/vm/signature-body.lua` 对照直接传表和局部传表、固定键覆写、布尔假值、显式索引类型和联合分支顺序。
+- 反例：动态键与闭包写入不能只依据表初值推断。二维数组同时匹配一维和二维泛型分支时不选定其中一个。多个回调形参互不相容时仍保留未知类型。
+- 代码：`script/vm/signature.lua`、`script/vm/signature-index.lua`、`script/vm/field.lua`、`script/vm/signature-context.lua`、`script/vm/signature-inference.lua`。
+- 状态：定向测试和全量测试通过。
+
+## 数组、复合泛型与枚举实参（2026-12-26）
+
+- 断言：已知标量不能传给数组、写入数组字段或作为数组返回。复合泛型形参拒绝错误的回调、索引表和元素类型。二维表的直接构造式提供内层元素候选。枚举成员为抽象数字时仍拒绝字符串和布尔值。
+- 反例：普通泛型的数组约束展开后检查元素，显式泛型包的数组约束仍逐项要求数组。向无显式类型的局部列表追加新字面量不会反向限制已有元素。带约束的裸泛型仍比较原约束。递归枚举悬浮保留名称，普通数字成员和显式数组类型的实参继续通过。
+- 证据：`test/feature/diagnostic-composite-types.lua` 核对诊断位置，`test/vm/type-compatibility.lua`、`test/vm/evaluation.lua` 和 `test/vm/type-value.lua` 分别核对相容性、多行元素合并和枚举联合。原有 `test/feature/diagnostic-vm.lua` 的变参转发与 `test/feature/hover.lua` 的递归枚举通过。
+- 代码：`script/vm/type.lua`、`script/vm/signature.lua`、`script/vm/table.lua`、`script/vm/annotation.lua` 与 `script/feature/diagnostic/signature-info.lua`。
+
+## 父类工厂返回值与局部子类读取（2026-12-26）
+
+- 断言：返回父类的普通工厂初始化显式子类时，局部绑定的稳定读取保留子类方法、定义和补全。直接调用工厂仍返回父类。
+- 反例：父类值赋给子类仍报告 `type-assign-mismatch`。工厂返回无关类、更具体的子类、泛型实参不相容的父类或绑定被重新赋值时，读取保留实际结果。
+- 实测：`a9fdec158` 把 Penlight 的 `OrderedMap.set` 和 `OrderedMap.iter` 判为未定义。修复后两条消失，原有赋值诊断保留。
+- 证据：`test/vm/global-class.lua`、`test/feature/diagnostic/class-return.lua`。
+- 代码：`script/vm/semantic.lua`。
+
+## 方法体内接收者的泛型约束（2026-12-26）
+
+- 断言：冒号方法的 `self` 标注为受 `Parent` 约束的 `T` 时，声明和读点都求为 `Parent`。传给要求 `Parent` 的形参或直接返回给 `T` 均通过。子类调用时返回值仍为 `Child`。
+- 反例：同样的签名返回整数仍报告 `type-return-mismatch`。
+- 实测：修复前声明读取保留未绑定的名字 `T`，在传参和返回时各多报一条。luvit 的 `core.lua` 中 `Object:extend` 返回接收者的诊断消失。
+- 证据：`test/vm/function-context.lua`、`test/feature/diagnostic/class-return.lua`。
+- 代码：`script/vm/semantic.lua`、`script/vm/signature.lua`。
+
+## 原生类声明表与类型消息（2026-12-26）
+
+- 断言：显式 `@meta` 文件可以把绑定原生类的空表传给 `setmetatable`、接受 `table` 的函数和接受可空表别名的函数。已有类表不符合目标类型时，传参、赋值和返回值诊断均显示参与比较的类名。
+- 反例：要求整数字段的记录拒绝缺少该字段的声明表。原生实例和方法的隐式接收者仍不能传给表参数，普通空表不能传给原生类参数。
+- 实测：修复前，三处传入声明表的调用都报错。Skynet 的 `stm.lua` 中两端均显示 `table` 的参数错误消失。
+- 证据：`test/feature/diagnostic/class-return.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/vm/constructor-check.lua`、`script/vm/type.lua`、`script/feature/diagnostic/assignment.lua`。
+
+## 全局根表的写入约束（2026-12-26）
+
+- 断言：第一次合法写入后，全局记录的可选整数字段和整数字典仍拒绝字符串，带 `never` 兜底的记录仍拒绝额外键。跨文件读取别名记录可以看到已写入的值、补充的字段及未写入的可选类型。
+- 反例：整表替换后不沿用旧声明。只标注 `table` 的全局空表可以连续添加方法和普通字段，使用自身旧值补默认空表时也一样。另一文件为同名表提供类和方法时，新增方法的写入状态为未知。
+- 实测：`bb1854d44` 漏报三处写入错误。FicsIt Networks 原有 60 条 `type-inject-field`。只处理单来源根表后还剩同名库的 `log`，调整多来源合并后 60 条均消失，仅余 `FINMicrocontroller` 类型未定义。
+- 证据：`test/feature/diagnostic/closed-table.lua`、`test/vm/global-class.lua`。
+- 代码：`script/vm/environment-field.lua`、`script/vm/field.lua`。
+
+## 全局子表的显式写入类型（2026-12-26）
+
+- 断言：全局表成员赋值上的 `@type` 为子表提供写入约束。可选整数字段可以连续写入不同整数或清空，写入函数或字符串会在赋值右侧报告 `type-assign-mismatch`。数组和字典在已有写入后仍按元素类型检查。
+- 反例：开放记录补写的字段不会变成新的声明。将子表整体替换为无注解的空表后，旧记录的字段约束不再适用。跨文件更改或移除注解会更新同一写入点的期望类型。
+- 实测：`74858958e` 对可选整数字段写入函数时漏报。只读取子表声明后，先写 1 再写 2 以及更改额外字段的类型均误报。将补写的值与声明分开后，读取仍保留已写入的 4、新增布尔成员和未写入的可选字符串类型，后续整数写入按声明通过。
+- 证据：`test/feature/diagnostic/closed-table.lua`、`test/vm/global-class.lua`。
+- 代码：`script/vm/environment-field.lua` 的 `sharedMemberValue` 读取赋值目标的类型，`descendFieldTree` 与 `withBaseWrites` 通过 `exportRecord` 保留后续读值。写入检查沿用 `script/vm/field.lua` 的 `getFieldExpectedValue`。
+
 ## 多层字段使用自身旧值补默认值（2026-12-25）
 
 - 断言：同一次赋值的右侧使用 `or`，左操作数和赋值目标的根名称、绑定、词法环境与完整固定键路径一致时，该处缺失字段的命中状态为未知。求值仍允许读到初始化前的空值。

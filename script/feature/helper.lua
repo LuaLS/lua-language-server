@@ -1,9 +1,32 @@
 local guide = require 'parser.guide'
 local lexer = require 'parser.lexer'.new()
 local assignment = require 'feature.diagnostic.assignment'
+local info = require 'feature.diagnostic.signature-info'
 
 ---@class Feature.Helper
 ls.feature.helper = {}
+
+--- 从调用结果取得用于展示的实例，多组实参须来自同一声明且完整签名一致。
+---@async
+---@param pack? VM.ValuePack
+---@return VM.Signature?
+function ls.feature.helper.callInstance(pack)
+    if not pack or pack.signature then return pack?.signature end
+    local alternatives = pack.alternatives
+    if not alternatives then return nil end
+    local first = alternatives[1]?.signature
+    if not first then return nil end
+    local label
+    for index = 2, #alternatives do
+        local other = alternatives[index].signature
+        if not other or first.uri ~= other.uri or first.node ~= other.node then return nil end
+        if first ~= other then
+            label = label or ls.vm.viewSignature(first, true, true, nil, nil, true)
+            if ls.vm.viewSignature(other, true, true, nil, nil, true) ~= label then return nil end
+        end
+    end
+    return first
+end
 
 --- 在签名首行末尾标明当前调用目标尚未解析。
 ---@param label string
@@ -100,7 +123,89 @@ function ls.feature.helper.collectSources(ast, offset)
     return sources
 end
 
---- 查询赋值目标为表构造提供的声明类型。
+---@param ast LuaParser.Ast
+---@param parent integer
+---@param current integer
+---@return string|number|boolean|nil
+local function constructorKey(ast, parent, current)
+    local sequence = 0
+    local field = ast.first[parent]
+    while field do
+        if ast.kind[field] == 'table-item' then sequence = sequence + 1 end
+        local key, value = ls.vm.constructorField(ast, field, sequence)
+        if value == current then return key end
+        field = ast.next[field]
+    end
+    return nil
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param sources integer[]
+---@param tableNode integer
+---@return VM.CallbackContext?
+local function constructorContext(vm, uri, ast, sources, tableNode)
+    local current = tableNode
+    local path = {}
+    for i, source in ipairs(sources) do
+        local kind = ast.kind[source]
+        if kind == 'paren' and ast.first[source] == current then
+            current = source
+        elseif ast.tableFieldAnnotations[source] then
+            local annotation, value = ls.vm.tableFieldDeclaration(ast, source)
+            if annotation and value == current then
+                return { source = 'type', node = annotation, path = path }
+            end
+        elseif kind == 'table' and source ~= current then
+            local key = constructorKey(ast, source, current)
+            if key == nil then return nil end
+            table.insert(path, 1, key)
+            current = source
+        elseif kind == 'local' or kind == 'assign' or kind == 'global' then
+            local targets, values = assignment.split(ast, source)
+            for index, value in ipairs(values) do
+                if value ~= current then goto continue end
+                local target = targets[index]
+                if not target then return nil end
+                local graph = vm:getGraph(uri)
+                local annotation = graph?.declaredTypes[target]
+                                or graph?.fieldWritesByNode[target]?.declaredType
+                                or graph?.declaredTypes[graph?.definitions[target]]
+                if annotation then
+                    return { source = 'type', node = annotation, path = path }
+                elseif ast.kind[target] == 'field' or ast.kind[target] == 'index' then
+                    return { source = 'field', node = target, path = path }
+                end
+                ::continue::
+            end
+            return nil
+        elseif ls.vm.isCall(kind) then
+            if #path == 0 then return nil end
+            local index = ls.vm.constructorArgumentIndex(ast, source, current)
+            if index then return { source = 'argument', node = source, position = index, path = path } end
+            return nil
+        elseif kind == 'return' then
+            local value, index = ast.first[source], 1
+            while value and value ~= current do
+                value, index = ast.next[value], index + 1
+            end
+            if not value then return nil end
+            for j = i + 1, #sources do
+                local owner = sources[j]
+                if ast.kind[owner] == 'function' then
+                    return { source = 'return', node = owner, position = index, path = path }
+                end
+            end
+            return nil
+        elseif kind == 'function' then
+            return nil
+        end
+    end
+    return nil
+end
+
+--- 沿静态字段和数组位置查询表构造式的赋值、实参或返回声明。
 ---@async
 ---@param vm VM
 ---@param uri Uri
@@ -110,63 +215,10 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 function ls.feature.helper.getTableAssignmentType(vm, uri, ast, sources, tableNode)
-    local current = tableNode
-    local path = {}
-    for _, source in ipairs(sources) do
-        if ast.kind[source] == 'paren' and ast.first[source] == current then
-            current = source
-        elseif ast.kind[source] == 'table' and source ~= current then
-            local sequence = 0
-            local field = ast.first[source]
-            while field do
-                local kind = ast.kind[field]
-                local key, value
-                if kind == 'table-item' then
-                    sequence = sequence + 1
-                    key, value = sequence, ast.first[field]
-                elseif kind == 'table-name' then
-                    key, value = ast.data[field], ast.first[field]
-                elseif kind == 'table-index' then
-                    local index = ast.first[field]
-                    if ast.kind[index] == 'string' or ast.kind[index] == 'integer'
-                    or ast.kind[index] == 'float' or ast.kind[index] == 'boolean' then
-                        key, value = ast.data[index], ast.next[index]
-                    end
-                end
-                if value == current and key ~= nil then
-                    table.insert(path, 1, key)
-                    current = source
-                    break
-                end
-                field = ast.next[field]
-            end
-        elseif ast.kind[source] == 'local' or ast.kind[source] == 'assign' or ast.kind[source] == 'global' then
-            local targets, values = assignment.split(ast, source)
-            for index, value in ipairs(values) do
-                if value == current then
-                    local target = targets[index]
-                    local graph = vm:getGraph(uri)
-                    local declaration = target and (graph?.definitions[target] or target)
-                    local annotation = declaration and graph?.declaredTypes[declaration]
-                    local expected, complete
-                    if annotation then
-                        expected, complete = ls.vm.evaluateType(vm, uri, annotation)
-                    elseif ast.kind[target] == 'field' or ast.kind[target] == 'index' then
-                        expected, complete = ls.vm.getFieldExpectedValue(vm, uri, target)
-                    end
-                    for _, key in ipairs(path) do
-                        if not complete then
-                            break
-                        end
-                        expected, complete = ls.vm.evaluateTypeField(vm, expected, key, uri)
-                    end
-                    return expected, complete == true
-                end
-            end
-            break
-        end
-    end
-    return nil, false
+    local site = constructorContext(vm, uri, ast, sources, tableNode)
+    if not site then return nil, false end
+    local expected = ls.vm.expectedConstructorType(vm, uri, ast, site)
+    return expected, expected ~= nil
 end
 
 ---@alias Feature.CustomModule { uri: Uri, path: string, searcher: string, name?: string, documentation?: table }
@@ -402,19 +454,7 @@ end
 ---@return Uri? aliasUri
 ---@return integer? aliasNode
 local function argumentCallback(vm, signature, index, event)
-    local declaration, slot = ls.vm.parameterOrigin(signature, index)
-    local uri = declaration.uri
-    if not slot or not uri then
-        return nil
-    end
-    local value = slot.value
-    if slot.generic then
-        local constraint = declaration.generics[slot.type]
-        if type(constraint) ~= 'number' then
-            return nil
-        end
-        value = ls.vm.evaluateType(vm, uri, constraint)
-    end
+    local value = ls.vm.argumentDeclarationType(vm, signature, index)
     return aliasCallback(vm, value, event)
 end
 
@@ -505,7 +545,8 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
             local callee = ast.first[call]
             if not callee then return nil end
             local kind = ast.kind[callee]
-            local index = (kind == 'method' or kind == 'safe-method') and 2 or 1
+            local method = kind == 'method' or kind == 'safe-method'
+            local index = 1
             local argument = ast.next[callee]
             while argument do
                 if unwrapParens(ast, argument) == node then
@@ -515,9 +556,11 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
                             return nil
                         end
 
-                        value = ls.vm.callSiteParameters(scope.vm, uri, ast, callee, ls.vm.resolveCallable(scope.vm, value))
+                        local callable = ls.vm.resolveCallSite(scope.vm, uri, callee, value)
+                        value = ls.vm.callSiteParameters(scope.vm, uri, ast, callee, callable)
                         if ls.vm.isSignature(value) then
-                            local callback = argumentCallback(scope.vm, value, index, event)
+                            local position = index + info.parameterOffset(scope.vm, value, method)
+                            local callback = argumentCallback(scope.vm, value, position, event)
                             if callback then
                                 return node, callback
                             end
@@ -528,7 +571,8 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
                             )
                                             or value.signatures
                             for _, signature in ipairs(signatures) do
-                                local callback = argumentCallback(scope.vm, signature, index, event)
+                                local position = index + info.parameterOffset(scope.vm, signature, method)
+                                local callback = argumentCallback(scope.vm, signature, position, event)
                                 if callback then
                                     return node, callback
                                 end
@@ -762,6 +806,9 @@ function ls.feature.helper.pushNavigationSources(vm, uri, node, sources, push)
         local ast = assert(vm.files[source])
         for _, target in ipairs(nodes) do
             local targetStart, targetFinish = guide.getRange(ast, target)
+            if ast.kind[target] == 'table-name' then
+                targetFinish = targetStart + #ast.data[target]
+            end
             push {
                 uri = source,
                 range = { targetStart, targetFinish },

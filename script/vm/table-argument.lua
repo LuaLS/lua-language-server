@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local constructorFields = require 'vm.constructor-fields'
 ---@type VM.SignatureOverloadAPI
 local signatureOverload = require 'vm.signature-overload'
 
@@ -6,13 +7,42 @@ local signatureOverload = require 'vm.signature-overload'
 local M = Class 'VM'
 
 ---@param ast LuaParser.Ast
+---@param node? integer
+---@return integer?
+local function unwrap(ast, node)
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    return node
+end
+
+--- 定位表构造式所在的实参，方法接收者占首位。
+---@param ast LuaParser.Ast
+---@param callNode integer
+---@param tableNode integer
+---@return integer?
+function ls.vm.constructorArgumentIndex(ast, callNode, tableNode)
+    local callee = ast.first[callNode]
+    if not callee then return nil end
+    tableNode = unwrap(ast, tableNode)
+    local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
+    if method and unwrap(ast, ast.first[callee]) == tableNode then return 1 end
+    local index = method and 2 or 1
+    local argument = ast.next[callee]
+    while argument do
+        if unwrap(ast, argument) == tableNode then return index end
+        index = index + 1
+        argument = ast.next[argument]
+    end
+    return nil
+end
+
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return integer? callNode
 ---@return integer? argumentIndex
 local function findTableArgument(ast, nodeId)
-    local tableNode
-    for candidate, kind in ipairs(ast.kind) do
-        if kind == 'table' then
+    local tableNode = ast.kind[nodeId] == 'table' and nodeId
+    if not tableNode then
+        for candidate in guide.eachKind(ast, 'table') do
             local child = ast.first[candidate]
             while child do
                 if child == nodeId then
@@ -21,42 +51,13 @@ local function findTableArgument(ast, nodeId)
                 end
                 child = ast.next[child]
             end
-            if tableNode then
-                break
-            end
+            if tableNode then break end
         end
     end
-    if ast.kind[nodeId] == 'table' then
-        tableNode = nodeId
-    end
-    if not tableNode then
-        return
-    end
-    local function unwrap(node)
-        while node and ast.kind[node] == 'paren' do
-            node = ast.first[node]
-        end
-        return node
-    end
-    for callNode, kind in ipairs(ast.kind) do
-        if ls.vm.isCall(kind) then
-            local callee = ast.first[callNode]
-            if callee then
-                local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
-                if method and unwrap(ast.first[callee]) == tableNode then
-                    return callNode, 1
-                end
-                local argumentIndex = method and 2 or 1
-                local argument = ast.next[callee]
-                while argument do
-                    if unwrap(argument) == tableNode then
-                        return callNode, argumentIndex
-                    end
-                    argumentIndex = argumentIndex + 1
-                    argument = ast.next[argument]
-                end
-            end
-        end
+    if not tableNode then return end
+    for callNode in guide.eachKind(ast, 'call', 'safe-call') do
+        local index = ls.vm.constructorArgumentIndex(ast, callNode, tableNode)
+        if index then return callNode, index end
     end
 end
 
@@ -95,11 +96,9 @@ local function getTableArgumentCompletionNames(context, uri, tableNode, offset)
                 collect(member)
             end
         else
-            local fields = ls.vm.getNamedRecordFields(vm, expanded)
-            if not fields then
-                recordOnly = false
-                return
-            end
+            local fields, only = constructorFields(vm, expanded, uri, tableNode)
+            if not only then recordOnly = false end
+            if not fields then return end
             for _, field in ipairs(fields) do
                 names[field.name] = true
                 optional[field.name] = field.optional == true and optional[field.name] ~= false
@@ -161,7 +160,12 @@ end
 function M:getTableArgumentFieldDefinitions(uri, nodeId)
     return self:withEvaluation(function (context) ---@async
         local ast = self.files[uri]
-        if not ast or ast.kind[nodeId] ~= 'table-name' then
+        if not ast then return end
+        local key = nodeId
+        if ast.kind[nodeId] == 'table-index' then
+            key = ast.first[nodeId]
+            if ast.kind[key] ~= 'string' then return end
+        elseif ast.kind[nodeId] ~= 'table-name' then
             return
         end
         local callNode, argumentIndex = findTableArgument(ast, nodeId)
@@ -172,7 +176,7 @@ function M:getTableArgumentFieldDefinitions(uri, nodeId)
         if not complete or not values then
             return
         end
-        local name = ast.data[nodeId]
+        local name = ast.data[key]
         if not name then
             return
         end
@@ -196,13 +200,13 @@ function M:getTableArgumentFieldDefinitions(uri, nodeId)
                 end
                 return
             end
-            local fields = ls.vm.getNamedRecordFields(self, expanded)
+            local fields = constructorFields(self, expanded)
             if not fields then
                 return
             end
             for _, field in ipairs(fields) do
                 if field.name == name then
-                    definitions = ls.vm.mergeFieldSources(definitions, field.sources)
+                    definitions = ls.vm.mergeFieldSources(definitions, ls.vm.fieldSources(field))
                 end
             end
         end

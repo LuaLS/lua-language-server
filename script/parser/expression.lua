@@ -691,8 +691,22 @@ local function create(context)
         return node
     end
 
+    ---@param node integer
+    ---@param previous integer
+    local function markIncomplete(node, previous)
+        for index = #ast.errors, previous + 1, -1 do
+            local issue = ast.errors[index]
+            if not issue.annotation and (issue.code:sub(1, 9) == 'expected-' or issue.code:sub(1, 11) == 'unfinished-') then
+                ast.incompleteOperations = ast.incompleteOperations or {}
+                ast.incompleteOperations[node] = true
+                return
+            end
+        end
+    end
+
     function expression(minimum, noMethod, statement)
         local token, _, start = expressionPeek()
+        local previous = #ast.errors
         local left
         if token and unary[token] then
             ---@cast start -nil
@@ -710,6 +724,9 @@ local function create(context)
             end
             left = add('unary', start, finish, token)
             ast.first[left] = operand
+            if #ast.errors > previous and (token == 'not' or token == '!') then
+                markIncomplete(left, previous)
+            end
         else
             left = term(noMethod)
             if not left then
@@ -776,6 +793,7 @@ local function create(context)
             local binary = add('binary', leftStart, math.max(leftFinish, finish), operator)
             ast.first[binary] = left
             ast.next[left] = right
+            if level == 3 and #ast.errors > previous then markIncomplete(binary, previous) end
             if right and firstCast then
                 ast.next[right] = firstCast
             end

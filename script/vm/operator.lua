@@ -1,4 +1,5 @@
 local generic = require 'vm.generic'
+local classCall = require 'vm.generic-class-call'
 
 local unary = { ['-'] = 'unm', ['~'] = 'bnot', ['#'] = 'len' }
 local binary = {
@@ -180,15 +181,10 @@ end
 ---@param operand? VM.Value
 ---@return VM.Value?
 function ls.vm.operatorOperand(vm, operand)
-    local source = type(operand) == 'table' and vm.tableSources[operand]
-    if source then
-        local graph = vm:getBindings(source.uri)
-        local binding = graph?.tableClassBindings[source.node]
-        local owner = binding and graph?.classTypes[binding]
-        if owner then
-            local name = assert(vm.files[source.uri]).data[owner]
-            return ls.vm.evaluateNamedType(vm, source.uri, name) or operand
-        end
+    local uri, owner = classCall.owner(vm, operand)
+    if uri and owner then
+        local name = assert(vm.files[uri]).data[owner]
+        return ls.vm.evaluateNamedType(vm, uri, name) or operand
     end
     return operand
 end

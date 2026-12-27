@@ -106,3 +106,26 @@ function SharedClass:_method() end
     check(b, true)
     check(a, false)
 end
+
+TEST_FRAME([[
+---@class LiteralAccess
+---@field private ['secret'] integer
+---@field protected ['guarded'] integer
+---@field ['_internal'] integer
+---@field public ['_public'] integer
+local Base = {}
+function Base:test()
+    return self.secret, self._internal, self.guarded
+end
+---@class LiteralChild: LiteralAccess
+local Child = {}
+function Child:read()
+    return self.<?secret?>, self.guarded
+end
+---@type LiteralAccess
+local obj
+obj[<?'secret'?>] = 1
+return obj.<?secret?>, obj.<?guarded?>, obj.<?_internal?>, obj._public
+]], checkInvisible, {
+    ['Lua.doc.privateName'] = { '_*' },
+})

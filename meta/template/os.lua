@@ -91,7 +91,7 @@ function os.remove(filename) end
 function os.rename(oldname, newname) end
 
 ---@alias Lua.LocaleCategory
----| "all"
+---|>"all"
 ---| "collate"
 ---| "ctype"
 ---| "monetary"

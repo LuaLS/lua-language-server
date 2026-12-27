@@ -1,5 +1,51 @@
 # 事实台账：注解诊断
 
+## 函数签名按槽容忍已确认的泛型实参数量错误（2026-12-27）
+
+- 断言：形参或返回槽中的类、别名拒绝给定实参数量时，声明保留 `cats-type-argument-count`，签名中仅该槽为 `any`，其余槽和独立重载可用于匹配、求值和诊断。回调按内层槽处理。
+- 反例：可见泛型同名、接受当前数量的任一声明、允许省略的默认值和未闭合的类型实参列表不触发该恢复。约束不符仍按原有路径处理。
+- 证据：`test/vm/signature-arity.lua`、`test/feature/signature-arity.lua`、`test/feature/partial-signature.lua`、`test/lsp/stdio-completion.mjs`。
+- 代码：`script/vm/signature-arity.lua`、`script/vm/signature.lua`、`script/parser/cats.lua`、`script/feature/diagnostic/providers/undefined-doc-name.lua`。
+- 状态：已验证。
+
+## 续行候选说明与反引号代码（2026-12-26）
+
+- 断言：首行参数说明、候选前的独立文档行和候选行尾的普通说明都保留后续联合成员。带空格和括号的反引号代码完整补全，代码内的参数名不参与类型名检查。
+- 反例：首行字面量的 `#` 说明仍对应这个字面量。真实类型调用中的未声明名字仍报告。没有字符串基础类型的别名继续拒绝未列出的字符串。
+- 实测：在 `26f253451` 上，LÖVE 和 luvit 放过了错误字符串，LuaSocket 与 TTSLua 拒绝了合法的后续成员。修复后四个调用样例都接受合法值并报告错误值。NodeMCU 的文件模式与驱动强度分别恢复 6 项与 5 项候选。
+- 证据：`test/parser/cats.lua`、`test/parser/snapshot.lua`、`test/feature/completion-vm.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/parser/candidates.lua`、`script/parser/cats.lua`、`script/feature/semantic/annotations.lua`。
+- 状态：成立。
+
+## 泛型可见范围和嵌套类型名（2026-12-26）
+
+- 断言：同一形参列表的约束可以引用后面的形参。类的字段、重载、方法以及方法内的嵌套函数可引用类泛型。函数签名和函数体内能看到自己的泛型参数。字段、回调和基类实参中的未定义类型名按名称范围报告。
+- 反例：相邻类、独立函数、内联函数类型之后的别名不能沿用前一声明的泛型。未定义基类和未定义实参各报告一次，基类名称只报 `cats-undefined-class`。
+- 实测：`6484e29d7` 会在 umbrella-unstable 的约束中误报三处 `T`，同时漏掉 luvit 的两个 `discordia.aliases.Embed` 字段引用。修复后前者消失，后者均能定位。hc 的类重载中使用本类参数仍合法。
+- 证据：`test/feature/diagnostic-vm.lua`。
+- 代码：`script/feature/diagnostic/generic-scope.lua`、`script/feature/diagnostic/doc-type.lua`、`script/feature/diagnostic/providers/undefined-doc-name.lua`、`script/feature/diagnostic/providers/undefined-doc-class.lua`、`script/vm/ast.lua`。
+- 状态：成立。
+
+## 别名属性空白与旧默认候选标记（2026-12-26）
+
+- 断言：别名标签和属性列表间可以有水平空白。带空格的局部别名在当前文件遮蔽项目别名，其他文件仍解析到原来的类型。首个与后续联合候选的说明和字面量位置保留。最初只验证默认标记不影响顺序，后续由下述预选行为取代。
+- 反例：别名名称之后的括号仍为类型表达式。行内联合分隔符后直接出现右尖括号仍报告缺少类型。字符串中的右尖括号仍是字面量。
+- 实测：相对 `89eb9c936`，TTSLua 的 `cats-undefined-name` 减少 242 条，其中 `bool` 191 条、`int` 48 条、`exact` 3 条。NodeMCU ESP8266 与 luvit 的 `syntax-expected-cat-type` 分别减少 3 条和 1 条。
+- 证据：`test/parser/cats.lua`、`test/project/type-visibility.lua`、`test/feature/completion-vm.lua`。代码：`script/parser/cats.lua`、`script/parser/init.lua`。
+
+## 形参候选的预选和追加（2026-12-26）
+
+- 断言：续行中的 `>` 使匹配的候选优先，只预选一个。别名嵌套、泛型约束和重载保留对应候选的标记与说明。字符串内的 `+` 排除光标两侧已有的候选，识别转义后的字符，插入范围为空。
+- 反例：不匹配前缀的默认项和其他重载的说明不参与补全。行内联合不能使用这两个标记。五个含标记声明包的 122 条诊断无增减。
+- 证据：`test/parser/cats.lua`、`test/feature/completion-vm.lua`、`test/feature/stdlib.lua`、`test/lsp/completion.lua`。代码：`script/feature/completion/string.lua`、`script/vm/signature-overload.lua`、`script/vm/annotation.lua`。
+
+## 注解正文和类型节点的边界（2026-12-26）
+
+- 断言：`@name` 与内部类型名节点分开，保留标签名和正文。参数说明中的括号、方括号选项、Markdown 链接和短横线后的普通词组，以及展开返回值后的连续说明单词，不再作为类型名检查。真实缺失的参数类型仍报告在类型名上。
+- 反例：带空格的索引、调用、两侧为独立名字的差集和显式展开的类型仍保留对应节点。用户需要消除歧义时可以用 `#` 标出说明。
+- 证据：`test/parser/cats.lua`、`test/feature/diagnostic-vm.lua`。修改前，含 `@name` 的最小用例在未定义类型诊断中访问空值。修复后 MoonLoader 的 11 个文件解析错误为 0，诊断正常完成，保留 4 条字段注入和 4 条未定义字段诊断。
+- 代码：`script/parser/cats.lua`、`script/feature/diagnostic/providers/undefined-doc-name.lua`。
+
 ## LuaCats 诊断前缀和 V3 输入（2026-12-25）
 
 - 断言：`3.19.4` 的 `script/proto/diagnostic.lua` 中，`doc-field-no-class` 是唯一以 `doc-` 开头的诊断。它和另外 12 个 V3 名称都映射到对应的 `cats-` ID。用 `undefined-doc-name` 设为 `Error` 后，未抑制的位置报告 `cats-undefined-name`，等级为 `Error`。
@@ -121,7 +167,7 @@
 - 断言：顶层注解通过 `ast.annotationGroups[注解节点]` 关联到注释分组，连续注释行（含无标签的 `---` 文档行）保持同组，空行或代码行断开分组；分组只挂在注解根节点上，其内部子节点没有分组。`---@class` 注解的节点为 `class` 类型，`ast.data` 为类名，范围只有类名的 token；属性、泛型与基础类型是它的子节点（`cat-attributes`、`cat-generics`、基础类型表达式）。`circle-doc-class` 诊断采用 class 节点范围，不延伸到继承类型表达式。`---@alias` 为 `cat-alias`，首子节点是 `cat-entry-name` 名称。注解类型名统一为 `cat-name`，含反引号的模板名保存在 `ast.data` 里。
 - 证据：`test/feature/diagnostic-vm.lua`（`doc-field-no-class` 的空行断开与 `---doc` 续行、`undefined-doc-name` 的文件类型、可见泛型形参及泛型实参未定义名精确范围、`undefined-doc-class` 的基础名、`circle-doc-class` 的循环类名精确范围及无环反例）。
 - 代码：`script/feature/diagnostic/annotation-scope.lua` 按分组收集注解与末行；`script/feature/diagnostic/doc-type.lua` 提供文件类型表、基础类型收集与定义判定。
-- 状态：成立（2026-12-03）；2026-12-05 补测确认 `circle-doc-class` 诊断采用类名范围，不延伸至继承类型表达式。泛型可见性按块从声明处向后可见，未按具体类型表达式收窄；已定义泛型类型的实参中出现未定义类型名时应报告，基线跳过该实参的行为不沿用。
+- 状态：成立（2026-12-03）；2026-12-05 补测确认 `circle-doc-class` 诊断采用类名范围，不延伸至继承类型表达式。当时泛型可见性按块从声明处向后可见，现已由[按声明检查](#泛型可见范围和嵌套类型名2026-12-26)替代；已定义泛型类型的实参中出现未定义类型名时应报告，基线跳过该实参的行为不沿用。
 
 ## F2 函数签名注解的归属按紧贴函数语句上方的分组判定
 

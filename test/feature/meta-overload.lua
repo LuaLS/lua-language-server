@@ -54,3 +54,57 @@ function Events.count(key) end
     scope.vm:publish(source, nil)
     scope.vm:flushPublications()
 end, { ['Lua.completion.callSnippet'] = 'Disable', ['Lua.completion.showParams'] = false })
+
+TEST_FRAME([[
+Events.add('ready', function(count) print(count) end)
+Events.add('leave', function(text) print(text) end)
+Events.add('', function() end)
+]], function (_, uri, scope)
+    local a = scope.uri / 'base.lua'
+    local b = scope.uri / 'extra.lua'
+    local function source(event, name, kind)
+        return '---@meta\nEvents = {}\n' .. [[
+---@param event string
+---@param fn function
+---@overload fun(event: '{}', fn: fun({}: {}))
+function Events.add(event, fn) end
+]] % { event, name, kind }
+    end
+    local base <close> = ls.file.setServerText(a, source('ready', 'count', 'integer'))
+    local extra <close> = ls.file.setServerText(b, source('leave', 'text', 'string'))
+    assert(scope:awaitSnapshot(a))
+    assert(scope:awaitSnapshot(b))
+    local doc = assert(scope:getDocument(uri))
+    local function pos(text)
+        local offset = assert(doc.text:find(text, 1, true))
+        return offset
+    end
+    for _, case in ipairs { { 'ready', 'count', 'integer' }, { 'leave', 'text', 'string' } } do
+        local event, name, kind = case[1], case[2], case[3]
+        local hover = assert(ls.feature.hover(uri, pos(name)))
+        assert(hover.value:find(name .. ': ' .. kind, 1, true), hover.value)
+        local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, pos(event)))
+        lt.assertEquals(#help.signatures, 3)
+        local active = help.signatures[help.activeSignature + 1]
+        assert(active.label:find("'" .. event .. "'", 1, true), active.label)
+    end
+    local labels = {}
+    for _, item in ipairs(ls.feature.completion(uri, pos("''"))) do
+        labels[item.label] = (labels[item.label] or 0) + 1
+    end
+    lt.assertEquals(labels["'ready'"], 1)
+    lt.assertEquals(labels["'leave'"], 1)
+    local locations = {}
+    for _, loc in ipairs(ls.feature.definition(uri, pos('add'))) do
+        if loc.range[2] - loc.range[1] == 3 then
+            locations[loc.uri] = true
+        end
+    end
+    assert(locations[a] and locations[b])
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        assert(diag.code ~= 'type-param-mismatch' and diag.code ~= 'undefined-field', diag.message)
+    end
+    scope.vm:publish(a, nil)
+    scope.vm:publish(b, nil)
+    scope.vm:flushPublications()
+end)

@@ -3,6 +3,8 @@ local time = require 'bee.time'
 local guide = require 'parser.guide'
 local navigation = require 'feature.navigation'
 local typeReferences = require 'vm.type-references'
+local methodReferences = require 'vm.method-references'
+local globalAlias = require 'vm.global-alias'
 local writeTargets = require 'feature.write-targets'
 local declarationKinds = navigation.declarationKinds
 local fieldKinds = navigation.fieldKinds
@@ -19,6 +21,9 @@ local localLocations = navigation.localLocations
 ---@field includeDeclaration boolean
 ---@field referenceNode? integer
 ---@field indexed Location[]
+---@field method? boolean
+---@field checkpoint? async fun(): boolean
+---@field interrupted? boolean
 
 ---@type Feature.Provider<Feature.References.Param>
 local providers = ls.feature.helper.providers()
@@ -77,14 +82,130 @@ local function collectGlobalReferences(param, checkpoint)
     end)
 end
 
+---@param ast LuaParser.Ast
+---@param node integer
+---@return boolean
+local function isFieldWrite(ast, node)
+    local kind = ast.kind[node]
+    if kind == 'table-name' or kind == 'table-index' then return true end
+    local targets = writeTargets.get(ast)
+    return targets.assignments[node] == true or targets.functions[node] == true
+end
+
+---@param ast LuaParser.Ast
+---@param node integer
+---@return string? key
+---@return integer? owner
+local function methodKey(ast, node)
+    local kind = ast.kind[node]
+    if kind == 'cat-entry-name' then
+        local owner = navigation.classFieldOwner(ast, node)
+        local name = ast.data[node]
+        if owner and type(name) == 'string' then return name, owner end
+    elseif kind == 'table-name' or kind == 'table-index' then
+        local name = ast.data[kind == 'table-name' and node or ast.first[node]]
+        if type(name) == 'string' then return name end
+    elseif fieldKinds[kind] or kind == 'index' then
+        local key = ls.vm.getFixedFieldKey(ast, ast.first[node])
+        if type(key) == 'string' then return key end
+    end
+    return nil
+end
+
+---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return VM.MethodReference?
+---@return string?
+---@return VM.Declarations? writes
+local function methodReference(vm, uri, node)
+    local key, owner = methodKey(assert(vm.files[uri]), node)
+    if not key then return nil end
+    local writes = vm:getDeclarations('field-write:' .. key)
+    if not writes then
+        if not vm:getDeclarations('method-initializer:' .. key) then return nil end
+        writes = {}
+    end
+    if owner then
+        return methodReferences.fromDeclaration(vm, uri, owner, node, key), key, writes
+    end
+    return methodReferences.resolve(vm, uri, node, key), key, writes
+end
+
+--- 核对同一共享字段在不同工作区实际绑定的方法实现。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return VM.Declarations?
+function ls.feature.helper.methodImplementations(vm, uri, node)
+    local selected = methodReference(vm, uri, node)
+    if selected and not selected.ambiguous then return selected.methods end
+end
+
+---@async
+---@param param Feature.References.Param
+---@param renaming? boolean
+---@return boolean complete
+local function collectMethodReferences(param, renaming)
+    local ast, vm = param.snapshot, param.vm
+    local node = param.referenceNode
+    if not node then return true end
+    local selected, key, writes = methodReference(vm, param.uri, node)
+    if not selected or not key or not writes then return true end
+    if selected.ambiguous or ast.kind[node] ~= 'cat-entry-name'
+    and navigation.conflictingFieldWrite(vm, param.uri, node, writes[param.uri], selected.methods[param.uri]) then
+        return not renaming
+    end
+    param.method = true
+    local results = param.indexed
+    ---@type Range
+    local origin = { guide.getRange(ast, node) }
+    local unsafe = false
+    if param.includeDeclaration then
+        if renaming and not methodReferences.verify(vm, key, selected.methods, writes, param.checkpoint) then return false end
+        ls.feature.helper.pushNavigationSources(vm, param.uri, node, selected.methods, function (location)
+            results[#results+1] = location
+        end)
+    end
+    local complete = methodReferences.eachField(vm, key, function (uri, snapshot, field, owner) ---@async
+        local other
+        if uri == param.uri and field == node then
+            other = selected
+        elseif owner then
+            other = methodReferences.fromDeclaration(vm, uri, owner, field, key)
+        else
+            other = methodReferences.resolve(vm, uri, field, key)
+        end
+        if not other then return end
+        local same, overlap = methodReferences.compare(selected.methods, other.methods)
+        if not overlap then return end
+        if other.ambiguous or not same
+        or not owner and navigation.conflictingFieldWrite(vm, uri, field, writes[uri], selected.methods[uri]) then
+            unsafe = true
+            return
+        end
+        local name = owner and field or snapshot.next[snapshot.first[field]]
+        if not name then return end
+        results[#results+1] = {
+            uri = uri,
+            range = { guide.getRange(snapshot, name) },
+            originRange = origin,
+        }
+    end, param.checkpoint, writes, param.includeDeclaration)
+    return complete and not (renaming and unsafe)
+end
+
 ---@async
 ---@param scope Scope
 ---@param uri Uri
 ---@param offset integer
 ---@param includeDeclaration? boolean
 ---@param checkpoint? async fun(): boolean
+---@param renaming? boolean
 ---@return Location[]
-local function collect(scope, uri, offset, includeDeclaration, checkpoint)
+local function collect(scope, uri, offset, includeDeclaration, checkpoint, renaming)
     local snapshot, document = scope.vm:getCurrentSnapshot(uri), scope.documents[uri]
     if not snapshot or not document then
         return {}
@@ -100,12 +221,38 @@ local function collect(scope, uri, offset, includeDeclaration, checkpoint)
         sources = ls.feature.helper.collectSources(snapshot, offset),
         includeDeclaration = includeDeclaration ~= false,
         indexed = {},
+        checkpoint = checkpoint,
     }
     param.referenceNode = findReferenceNode(param)
     if not collectTypeReferences(param, checkpoint) then return {} end
     if not collectGlobalReferences(param, checkpoint) then return {} end
+    if not collectMethodReferences(param, renaming) then return {} end
     local results = providers.runner(param)
+    if param.interrupted then return {} end
     return ls.feature.helper.organizeResultsByRange(results)
+end
+
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param offset integer
+---@param includeDeclaration? boolean
+---@param renaming? boolean
+---@return Location[]
+local function collectCurrent(scope, uri, offset, includeDeclaration, renaming)
+    local vm = scope.vm
+    local revision, generation = vm.inputRevision, vm.generation
+    local task = ls.task.getCurrentTask()
+    local deadline = time.monotonic() + 8
+    return collect(scope, uri, offset, includeDeclaration, function () ---@async
+        if task and time.monotonic() >= deadline then
+            task:delay()
+            deadline = time.monotonic() + 8
+            return class.isValid(scope) and scope.vm == vm
+               and vm.inputRevision == revision and vm.generation == generation
+        end
+        return true
+    end, renaming)
 end
 
 --- 在当前快照中收集引用，长查询按文件让出调度。
@@ -119,19 +266,17 @@ function ls.feature.references(uri, offset, includeDeclaration)
     if not snapshot or not document or not scope then
         return {}
     end
-    local vm = scope.vm
-    local revision, generation = vm.inputRevision, vm.generation
-    local task = ls.task.getCurrentTask()
-    local deadline = time.monotonic() + 8
-    return collect(scope, uri, offset, includeDeclaration, function () ---@async
-        if task and time.monotonic() >= deadline then
-            task:delay()
-            deadline = time.monotonic() + 8
-            return class.isValid(scope) and scope.vm == vm
-               and vm.inputRevision == revision and vm.generation == generation
-        end
-        return true
-    end)
+    return collectCurrent(scope, uri, offset, includeDeclaration)
+end
+
+--- 在同一代快照内收集完整改名范围，遇到方法歧义时拒绝部分编辑。
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param offset integer
+---@return Location[]
+function ls.feature.helper.renameReferences(scope, uri, offset)
+    return collectCurrent(scope, uri, offset, true, true)
 end
 
 --- 在指定项目的语义上下文中收集引用。
@@ -155,151 +300,17 @@ function ls.feature.provider.references(callback, priority)
     end
 end
 
-local symbolKinds = { 'read', 'name', 'param', 'vararg-param', 'field', 'safe-field', 'method', 'safe-method', 'table-name' }
+local symbolKinds = { 'read', 'name', 'param', 'vararg-param', 'field', 'safe-field', 'method', 'safe-method', 'index', 'table-name', 'cat-entry-name' }
 
 --- 查找光标处最内层的符号节点。
 ---@param param Feature.References.Param
 ---@return integer?
 local function findSymbolNode(param)
-    for _, kind in ipairs(symbolKinds) do
-        local nodeId = param.document:findSnapshotNode(param.offset, kind)
-        if nodeId then
-            return nodeId
-        end
-    end
+    return navigation.symbolNode(param, symbolKinds)
 end
 
----@param prefix (string|number|boolean)[]
----@param suffix (string|number|boolean)[]
----@return (string|number|boolean)[]
-local function appendFieldPath(prefix, suffix)
-    local combined = {}
-    for _, key in ipairs(prefix) do
-        combined[#combined+1] = key
-    end
-    for _, key in ipairs(suffix) do
-        combined[#combined+1] = key
-    end
-    return combined
-end
-
----@param vm VM
----@param uri Uri
----@param ast LuaParser.Ast
----@param graph VM.Graph?
----@param receiver integer
----@return string? name
----@return (string|number|boolean)[]? path
-local function sharedGlobalFieldPath(vm, uri, ast, graph, receiver)
-    if not graph then
-        return nil
-    end
-    local root, path = ls.vm.fieldPathRoot(ast, receiver)
-    if type(root) ~= 'number' then
-        return nil
-    end
-
-    local function declarationOf(node)
-        local declaration = graph.definitions[node]
-        if declaration then
-            return declaration
-        end
-        local start = guide.getRange(ast, node)
-        return vm:getVisibleLocals(uri, start)[ast.data[node]]
-    end
-
-    ---@type { node?: integer, path?: (string|number|boolean)[], declaration?: integer, exit?: true }[]
-    local pending = { { node = root, path = path or {} } }
-    local seen = {}
-    local resolvedName
-    local resolvedPath
-    while #pending > 0 do
-        local task = pending[#pending]
-        pending[#pending] = nil
-        if task.exit then
-            seen[assert(task.declaration)] = nil
-        else
-            local currentNode = assert(task.node)
-            local currentPath = assert(task.path)
-            local declaration = declarationOf(currentNode)
-            if not declaration then
-                local name = ast.data[currentNode]
-                if type(name) ~= 'string' then
-                    return nil
-                end
-                local isShared
-                for source, nodes in pairs(vm:getDeclarations('global:' .. name) or {}) do
-                    local sourceGraph = vm:getGraph(source)
-                    for _, target in ipairs(nodes) do
-                        if sourceGraph?.globalWrites?[target] then
-                            isShared = true
-                            break
-                        end
-                    end
-                    if isShared then
-                        break
-                    end
-                end
-                if not isShared
-                or resolvedName and resolvedName ~= name
-                or resolvedPath and not ls.vm.fieldPathsEqual(resolvedPath, currentPath) then
-                    return nil
-                end
-                resolvedName = name
-                resolvedPath = currentPath
-            else
-                if seen[declaration] then
-                    return nil
-                end
-                seen[declaration] = true
-                pending[#pending+1] = { exit = true, declaration = declaration }
-                local sources = graph.valueReads[currentNode]
-                local branches = {}
-                if sources ~= nil then
-                    if sources == false or #sources == 0 then
-                        return nil
-                    end
-                    for _, source in ipairs(sources) do
-                        local initializer = graph.declaredInitializers[source]
-                        local nextRoot, nextPath
-                        if type(initializer) == 'number' then
-                            nextRoot, nextPath = ls.vm.fieldPathRoot(ast, initializer)
-                        end
-                        if type(nextRoot) ~= 'number' then
-                            return nil
-                        end
-                        branches[#branches+1] = {
-                            node = nextRoot,
-                            path = appendFieldPath(nextPath or {}, currentPath),
-                        }
-                    end
-                else
-                    if graph.reassignedLocals[declaration] or graph.capturedWrites[declaration] then
-                        return nil
-                    end
-                    local initializer = graph.initializers[declaration]
-                        or graph.declaredInitializers[declaration]
-                    local nextRoot, nextPath
-                    if type(initializer) == 'number' then
-                        nextRoot, nextPath = ls.vm.fieldPathRoot(ast, initializer)
-                    end
-                    if type(nextRoot) ~= 'number' then
-                        return nil
-                    end
-                    branches[#branches+1] = {
-                        node = nextRoot,
-                        path = appendFieldPath(nextPath or {}, currentPath),
-                    }
-                end
-                for index = #branches, 1, -1 do
-                    pending[#pending+1] = branches[index]
-                end
-            end
-        end
-    end
-
-    return resolvedName, resolvedPath
-end
+local appendFieldPath = navigation.appendFieldPath
+local sharedGlobalFieldPath = navigation.sharedGlobalFieldPath
 
 --- 内置词法引用：局部、形参、全局与同接收者的字段/方法。
 findReferenceNode = function (param)
@@ -346,215 +357,84 @@ ls.feature.provider.references(function (param, action) ---@async
     local nodeId = param.referenceNode
     local ast = param.snapshot
     local kind = nodeId and ast.kind[nodeId]
-    if not nodeId or kind ~= 'table-name' and not fieldKinds[kind] then
+    if param.method or not nodeId or kind ~= 'table-name' and kind ~= 'table-index'
+    and kind ~= 'index' and not fieldKinds[kind] then
         return
     end
     local graph = param.vm:getGraph(param.uri)
     local push, originStart, originFinish = localLocations(param, nodeId, action)
-    local targets = writeTargets.get(ast)
 
-    ---@param receiver integer
-    ---@return integer? declaration
-    ---@return (string|number|boolean)[]? path
-    local function resolveDeclaration(receiver)
-        if not receiver then
-            return nil, nil
-        end
-        local root, path = ls.vm.fieldPathRoot(ast, receiver)
-        if type(root) ~= 'number' then
-            return nil, nil
-        end
-        local function declarationOf(node)
-            local declaration = graph?.definitions?[node]
-            if not declaration then
+    ---@param key string
+    ---@param declaration? integer
+    ---@param root? integer
+    ---@param path? VM.FlowKey[]
+    local function collectFields(key, declaration, root, path)
+        navigation.eachLocalField(param, graph, key, declaration, root, path, function (node, name)
+            if not param.includeDeclaration and isFieldWrite(ast, node) then return end
+            if ast.kind[node] == 'table-name' then
                 local start = guide.getRange(ast, node)
-                declaration = param.vm:getVisibleLocals(param.uri, start)[ast.data[node]]
-            end
-            return declaration
-        end
-
-        local declaration = declarationOf(root)
-        local currentPath = path or {}
-        local seen = {}
-        while declaration do
-            if seen[declaration] then
-                return nil, currentPath
-            end
-            seen[declaration] = true
-            local sources = graph?.valueReads?[root]
-            local source
-            local initializer
-            if sources ~= nil then
-                if sources == false or #sources ~= 1 then
-                    return nil, currentPath
-                end
-                source = sources[1]
-                initializer = graph?.declaredInitializers?[source]
+                push(start, start + #key)
             else
-                if graph?.reassignedLocals?[declaration] or graph?.capturedWrites?[declaration] then
-                    return nil, currentPath
-                end
-                initializer = graph?.initializers?[declaration]
-                    or graph?.declaredInitializers?[declaration]
+                push(guide.getRange(ast, name))
             end
-            if type(initializer) ~= 'number' then
-                return source or declaration, currentPath
-            end
-            local nextRoot, nextPath = ls.vm.fieldPathRoot(ast, initializer)
-            if type(nextRoot) ~= 'number' then
-                return source or declaration, currentPath
-            end
-            currentPath = appendFieldPath(nextPath or {}, currentPath)
-            root = nextRoot
-            declaration = declarationOf(root)
-        end
-        return nil, currentPath
+        end)
     end
 
-    ---@param key VM.Value
-    ---@param receiverDeclaration? integer
-    ---@param receiverName? string
-    ---@param receiverPath? (string|number|boolean)[]
-    local function collectFields(key, receiverDeclaration, receiverName, receiverPath)
-        for node, nodeKind in ipairs(ast.kind) do
-            if fieldKinds[nodeKind] then
-                local otherReceiver = ast.first[node]
-                local otherName = otherReceiver and ast.next[otherReceiver]
-                if otherName and ast.data[otherName] == key then
-                    local sameReceiver
-                    if receiverDeclaration then
-                        local otherDeclaration, otherPath
-                        if type(otherReceiver) == 'number' then
-                            otherDeclaration, otherPath = resolveDeclaration(otherReceiver)
-                        end
-                        sameReceiver = otherDeclaration == receiverDeclaration
-                            and ls.vm.fieldPathsEqual(otherPath or {}, receiverPath or {})
-                        if not sameReceiver and ast.kind[otherReceiver] == 'read' then
-                            local resolvedDeclaration
-                            if type(otherReceiver) == 'number' then
-                                resolvedDeclaration = resolveDeclaration(otherReceiver)
-                            end
-                            sameReceiver = resolvedDeclaration ~= nil
-                                and receiverName ~= nil
-                                and ast.data[resolvedDeclaration] == receiverName
-                        end
-                        if  not sameReceiver
-                        and ast.kind[otherReceiver] == 'read'
-                        and not graph?.definitions?[otherReceiver]
-                        then
-                            local owner = navigation.tableOwner(ast, graph, guide.getRange(ast, node))
-                            sameReceiver = owner ~= nil and owner == receiverDeclaration
-                        end
-                    elseif otherReceiver and ast.kind[otherReceiver] == 'read' then
-                        sameReceiver = not graph?.definitions?[otherReceiver]
-                            and ast.data[otherReceiver] == receiverName
-                    else
-                        sameReceiver = false
-                    end
-                    if sameReceiver and (param.includeDeclaration or not targets.assignments[node]) then
-                        push(guide.getRange(ast, otherName))
-                    end
-                end
-            elseif nodeKind == 'table-name' and ast.data[node] == key then
-                if receiverDeclaration
-                and type(key) == 'string'
-                and (param.includeDeclaration or not targets.assignments[node])
-                then
-                    local owner = navigation.tableOwner(ast, graph, guide.getRange(ast, node))
-                    if owner ~= nil and owner == receiverDeclaration then
-                        local start = guide.getRange(ast, node)
-                        push(start, start + #key)
-                    end
-                end
-            end
-        end
-    end
-
-    if kind == 'table-name' then
-        local key = ast.data[nodeId]
+    if kind == 'table-name' or kind == 'table-index' then
+        local key = ast.data[kind == 'table-name' and nodeId or ast.first[nodeId]]
         local owner = navigation.tableOwner(ast, graph, originStart)
-        if key ~= nil and owner then
-            collectFields(key, owner, nil)
+        if type(key) == 'string' and owner then
+            collectFields(key, owner)
         end
         return
     end
 
-    if fieldKinds[kind] then
-        local receiver = ast.first[nodeId]
-        local nameNode = receiver and ast.next[receiver]
-        if not nameNode then
-            return
-        end
-        local key = ast.data[nameNode]
-        if key == nil then
-            return
-        end
-        if type(receiver) ~= 'number' then
-            return
-        end
-        local receiverDeclaration, receiverPath = resolveDeclaration(receiver)
-        local receiverName = receiver and ast.kind[receiver] == 'read' and ast.data[receiver] or nil
-        collectFields(key, receiverDeclaration, receiverName, receiverPath)
-        if receiver and (kind == 'field' or kind == 'safe-field'
-        or kind == 'method' or kind == 'safe-method') then
-            local sharedName, path = sharedGlobalFieldPath(param.vm, param.uri, ast, graph, receiver)
-            if sharedName then
-                local fields = param.vm:getSharedEnvironmentFieldDefinitions(
-                    param.uri,
-                    nodeId,
-                    sharedName,
-                    appendFieldPath(path or {}, { key })
-                )
-                for uri, locations in pairs(fields or {}) do
-                    local targetAst = param.vm.files[uri]
-                    if targetAst then
-                        for _, location in ipairs(locations) do
-                            local start, finish = guide.getRange(targetAst, location)
-                            action.push {
-                                uri = uri,
-                                range = { start, finish },
-                                originRange = { originStart, originFinish },
-                            }
-                        end
-                    end
-                end
-                for source, targetAst in pairs(param.vm.files) do
-                    local targetGraph
-                    for target, targetKind in ipairs(targetAst.kind) do
-                        if targetKind == 'field' or targetKind == 'safe-field'
-                        or targetKind == 'method' or targetKind == 'safe-method' then
-                            local targetReceiver = targetAst.first[target]
-                            local targetName = targetReceiver and targetAst.next[targetReceiver]
-                            if targetName and targetAst.data[targetName] == key then
-                                local targetSharedName, targetPath
-                                if type(targetReceiver) == 'number' then
-                                    targetGraph = targetGraph or param.vm:getGraph(source)
-                                    targetSharedName, targetPath = sharedGlobalFieldPath(
-                                        param.vm,
-                                        source,
-                                        targetAst,
-                                        targetGraph,
-                                        targetReceiver
-                                    )
-                                end
-                                if targetSharedName == sharedName
-                                and ls.vm.fieldPathsEqual(targetPath or {}, path or {}) then
-                                    local start, finish = guide.getRange(targetAst, targetName)
-                                    action.push {
-                                        uri = source,
-                                        range = { start, finish },
-                                        originRange = { originStart, originFinish },
-                                    }
-                                end
-                            end
-                        end
-                    end
-                end
+    local receiver = ast.first[nodeId]
+    if not receiver then return end
+    local key = ls.vm.getFixedFieldKey(ast, receiver)
+    if type(key) ~= 'string' then return end
+    local declaration, keys, root = navigation.fieldDeclaration(param, graph, receiver)
+    collectFields(key, declaration, root, keys)
+    if param.includeDeclaration then navigation.pushTableFields(param, nodeId, action.push, false) end
+    local sharedName, path = sharedGlobalFieldPath(param.vm, param.uri, ast, graph, receiver)
+    if not sharedName then return end
+    local fields = param.includeDeclaration and param.vm:getSharedEnvironmentFieldDefinitions(
+        param.uri,
+        nodeId,
+        sharedName,
+        appendFieldPath(path or {}, { key })
+    )
+    for uri, locations in pairs(fields or {}) do
+        local targetAst = param.vm.files[uri]
+        if targetAst then
+            for _, location in ipairs(locations) do
+                local start, finish = guide.getRange(targetAst, location)
+                action.push {
+                    uri = uri,
+                    range = { start, finish },
+                    originRange = { originStart, originFinish },
+                }
             end
         end
-        return
     end
-
+    local selected = globalAlias.metaMethod(param.vm, param.uri, ast, nodeId)
+    param.interrupted = not methodReferences.eachField(param.vm, key, function (source, targetAst, target) ---@async
+        local targetReceiver = targetAst.first[target]
+        local targetName = targetReceiver and targetAst.next[targetReceiver]
+        if not targetReceiver or not targetName then return end
+        local targetGraph = param.vm:getBindings(source)
+        local targetSharedName, targetPath = sharedGlobalFieldPath(param.vm, source, targetAst, targetGraph, targetReceiver)
+        if targetSharedName == sharedName
+        and ls.vm.fieldPathsEqual(targetPath or {}, path or {})
+        and (not selected or globalAlias.metaMethod(param.vm, source, targetAst, target) == selected)
+        and (param.includeDeclaration or not isFieldWrite(targetAst, target)) then
+            action.push {
+                uri = source,
+                range = { guide.getRange(targetAst, targetName) },
+                originRange = { originStart, originFinish },
+            }
+        end
+    end, param.checkpoint)
 end)
 
 ls.feature.provider.references(function (param, action) ---@async
@@ -612,7 +492,8 @@ ls.feature.provider.references(function (param, action)
     end
     local ast = param.snapshot
     local kind = ast.kind[nodeId]
-    if kind == 'table-name' or fieldKinds[kind] or kind == 'function' then
+    if kind == 'table-name' or kind == 'table-index' or kind == 'index' or fieldKinds[kind]
+    or kind == 'function' or kind == 'cat-entry-name' then
         return
     end
     local graph = param.vm:getGraph(param.uri)

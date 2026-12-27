@@ -33,7 +33,9 @@ local function redundantParameterProvider(param, callback)
             local found = info.each(value, collectMaximum)
             if found and not unbounded and maxParameters then
                 local callArgs = #arguments
-                if ast.kind[arguments[callArgs]] == 'varargs' then
+                local last = arguments[callArgs]
+                if ast.kind[last] == 'varargs'
+                or callArgs > maxParameters and ls.vm.isCall(ast.kind[last]) and info.expandedReturns(vm, param.uri, ast, last) == 0 then
                     callArgs = callArgs - 1
                 end
                 if callArgs > maxParameters then

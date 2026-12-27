@@ -2,6 +2,83 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 子类构造器键遮挡父类写入（2026-12-27）
+
+- 断言：普通子类构造器中的具名键及固定字符串键，可以遮挡父类的同名方法和常量写入。再派生一层后，取值、补全与定义仍选子类。
+- 反例：同类后续定义的方法仍覆盖构造器初值。删除键后恢复父类方法，重新发布又恢复子类。宽泛索引在子类已有同名键时有效，缺键时仍可命中继承的方法。
+- 证据：`test/vm/class-order.lua`、`test/feature/definition/method.lua` 和 [语言服务器对照](../../../../docs/v4-meta-audit.md#子类构造器键遮挡父类写入)。
+- 代码：`script/vm/class-field.lua`。
+- 状态：已验证。
+
+## 同一公开类的多处方法实现与字段引用过滤（2026-12-27）
+
+- 断言：同一公开类的多个同级方法实现可以同时导航。局部子类原表和稳定别名可定位缺失键对应的父类实现。查字段引用关闭包含声明时只列出读取和调用。
+- 反例：无注解同名表的方法不能仅凭全局名称变成类实例的方法。父类被覆盖、低优先级来源、其他类、改绑或显式转换不能混入。字段作为更长写入路径的接收者时仍然是读取。
+- 证据：`test/vm/shared-field.lua`、`test/feature/implementation/init.lua`、`test/feature/references/init.lua`、`test/feature/references/field.lua`、[Umbrella 导航复测](../../../../docs/v4-meta-audit.md#同一公开类的多处方法实现与字段引用过滤)。
+- 代码：`script/vm/class-field.lua`、`script/vm/field.lua`、`script/vm/global-preference.lua`、`script/vm/global-alias.lua`、`script/feature/references.lua`。
+- 状态：已验证。
+
+## 局部类表挂接的子表和方法（2026-12-27）
+
+- 断言：顶层稳定局部表的静态字段可以引用另一个已声明的局部类表。父类字段和子类实例能查询后续方法。普通表在挂接前后定义的静态成员均保留值和位置，外部通过原表及其别名写入保持共享。
+- 反例：父表、子表或路径可能被替换时，不能把后续方法归入旧类。显式约束保持优先。读取不能提前看到当前作用域的未来写入。类名与路径同名不能替代绑定。
+- 证据：`test/vm/class-table.lua`、`test/vm/module-table.lua`、[Luvit、DirectWrite 和 HC 对照](../../../../docs/v4-meta-audit.md#局部类表挂接的子表和方法)。
+- 代码：`script/vm/class-initializer.lua`、`script/vm/class-table.lua`、`script/vm/class-field.lua`、`script/vm/field.lua`、`script/vm/vm.lua`。
+- 状态：已验证。
+
+## 重载函数字段的导航（2026-12-26）
+
+- 断言：同组及继承的函数字段参与重载后，声明跳转覆盖各字段名，定义跳转额外保留实现，转到实现仍只列出实际方法。
+- 证据：`test/feature/definition/method.lua` 核对两个文件、三种读取写法、撤回子类声明、无实现、别名、私有父类、普通字段遮蔽和写入。
+- 实测：三个包 36 组事件字段的具体事件名声明位置从 28 处恢复到 481 处。每组恰有一个实现位置。
+- 代码：`script/vm/class-field.lua`。
+- 状态：已验证。
+
+## 具名方法与宽泛索引（2026-12-26）
+
+- 断言：固定字符串键已有确定的方法时，读取、补全和定义采用该方法，宽泛索引用于其余键。显式具名字段和精确键仍然优先。
+- 证据：`test/vm/class-order.lua` 覆盖继承、定义来源、精确键、同名显式字段、条件写入、替换和改名。`test/feature/partial-signature.lua` 核对声明前后的原型读取及实例签名。`test/feature/diagnostic/signature-pack.lua` 对照点号、冒号和固定下标调用的参数诊断。
+- 反例：未知键仍按索引读取。普通赋值、被非方法值覆盖的写入和条件写入不能据此替代索引。
+- 实测：Umbrella 稳定版 754 个类中，9,475 个去重方法名由全部显示普通字段变为 9,460 个有可调用补全。其余 15 个均有明确同名 `any` 字段，12 个在本类，3 个在父类。
+- 代码：`script/vm/class-field.lua`。
+- 状态：已验证。
+
+## 父类缺失时保留本类方法（2026-12-26）
+
+- 断言：父类不可解析时，当前类顶层无条件定义的点号、冒号方法仍能提供类型、补全与定义，实参检查保留类的泛型绑定。
+- 证据：`test/vm/class-order.lua` 先缺少父类，再补上并移除，确认本类方法始终可查，继承字段随之更新。`test/feature/diagnostic/signature-pack.lua` 验证已知方法的实参、返回值和未知调用。
+- 反例：条件、内层函数、非方法写入和被普通赋值覆盖的方法不能据此取得类型、补全和定义。私有方法对外仍报告不可见。
+- 实测：缩减 Umbrella 依赖后，两个列表的 `get` 都能跳到本类，六组结果保持元素类型，十二处错误使用全部报告。
+- 代码：`script/vm/class-field.lua`。
+- 状态：成立。
+
+## 异文件共享子表的方法与模块返回的全局类（2026-12-26）
+
+- 断言：同一路径下的类可以从其他文件取得方法。模块直接返回稳定的全局类表时保留显式字段与初始化项。
+- 证据：`test/vm/shared-field.lua` 核对三文件的点号、冒号方法以及多层路径、定义、补全、撤回和重新发布。`test/vm/class-table.lua` 核对返回类名、字符串字段和整数初始化值，同级构造函数覆盖子表后仍可见。
+- 反例：局部同名表、私有环境、动态键、父表重绑与晚初始化不能把其他对象的方法并给原类。兄弟路径的冲突不会抹掉本路径，精确类仍只接收允许的成员。模块返回重绑的新表不能继承原类字段。
+- 实测：luastg-flux 的 ImGui 目录中，`ListBox` 在五种接收者上均返回布尔值和整数。经 `require` 读取版本号得到字符串。定义落到两处重载和一处实现，错误标签和拼错的方法仍报告。
+- 代码：`script/vm/class-initializer.lua`、`script/vm/ast.lua`、`script/vm/declarations.lua`、`script/vm/vm.lua`、`script/vm/semantic.lua`。
+- 状态：成立。
+
+## 表构造式字段上的类型注解（2026-12-26）
+
+- 断言：具名字段和固定字符串下标字段的 `@type` 为读取和赋值检查提供声明。类绑定表与实例能读到同一字段类型，重新发布后均能读到更新。模块导出表的写入按展开别名后的字段来源检查。
+- 反例：错误初值、后续错误写入、错误的调用参数和函数体返回值仍报告不相容。末尾调用展开的第二个返回值不会套用第一个值的注解。
+- 实测：在 `6484e29d7` 上，TTSLua 的 `Info.lua` 被另一文件调用时漏掉两处错误传参和两处错误赋值。修复后均报告。初始化为空表的字符串字典按键读取后可返回字符串，返回整数的签名仍报错。
+- 证据：`test/vm/table-annotations.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/vm/table.lua`、`script/vm/field.lua`、`script/vm/class-field.lua`、`script/vm/class-initializer.lua`、`script/feature/diagnostic/providers/assign-type-mismatch.lua`。
+- 状态：成立。
+
+## 全局类继承和子表类的实例方法（2026-12-26）
+
+- 断言：全局子类直接初始化为表后，追加无关字段不会让异文件丢失继承方法。显式覆盖仍优先。全局子表绑定类后，变量类型和函数返回类型都能从该类取得方法、签名、定义与补全。
+- 反例：拼错的继承方法仍缺失。全局类表的根在另一文件初始化时，当前文件在子表初始化前仍报告缺失，初始化后可读。替换根或子表、条件覆盖、动态键覆盖及使用私有环境后，方法不会登记到原类。
+- 实测：`f6201daf6` 上两例状态都是 `missing`。修复后分别得到 `integer` 和 `string`，覆盖基类方法后得到 `boolean`。umbrella-unstable 的 15 条 `derive` 和 ftl-hyperspace 的 2 条 `GetShipManager` 缺失消失。
+- 证据：`test/vm/shared-field.lua`。
+- 代码：`script/vm/field.lua`、`script/vm/class-initializer.lua`、`script/vm/ast.lua`。
+- 状态：成立。
+
 ## 共享字段以局部类为默认值（2026-12-25）
 
 - 断言：跨文件对子字段的写入不覆盖同路径默认的稳定局部类。根表已有该字段或同文件更早给该路径赋值时，读点保留已有值。

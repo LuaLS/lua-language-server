@@ -289,6 +289,38 @@ lt.assertEquals(canCast(namedIndexTable, requiredRecord), nil)
 lt.assertEquals(ls.vm.isSubtype(literalRecord, requiredRecord), true)
 lt.assertEquals(ls.vm.isSubtype(emptyRecord, requiredRecord), false)
 
+local repeatedIndexTable = returnedValue [[
+---@type { [string]: integer, f: integer }
+local value
+return value
+]]
+local mixedCallbacks = returnedValue [[
+---@type { id: integer, [string]: function?, [number]: string }
+local value
+return value
+]]
+local sameCallbacks = returnedValue [[
+---@type { id: integer, [number]: string, [string]: function? }
+local value
+return value
+]]
+local changedIndex = returnedValue [[
+---@type { id: integer, [number]: boolean, [string]: function? }
+local value
+return value
+]]
+local changedName = returnedValue [[
+---@type { id: string, [number]: string, [string]: function? }
+local value
+return value
+]]
+lt.assertEquals(canCast(namedIndexTable, namedIndexTable), true)
+directions(namedIndexTable, repeatedIndexTable, true, true)
+directions(mixedCallbacks, sameCallbacks, true, true)
+lt.assertEquals(ls.vm.isSubtype(sameCallbacks, mixedCallbacks), true)
+lt.assertEquals(ls.vm.isSubtype(changedIndex, mixedCallbacks), nil)
+lt.assertEquals(ls.vm.isSubtype(changedName, mixedCallbacks), nil)
+
 local classTarget = returnedValue [[
 ---@class CompatibilityClass
 ---@field x integer
@@ -411,6 +443,14 @@ local value
 return value
 ]]
 local numberArray = ls.vm.createArray(number)
+lt.assertEquals(canCast(false, numberArray), false)
+lt.assertEquals(canCast(1, numberArray), false)
+lt.assertEquals(canCast('text', numberArray), false)
+lt.assertEquals(canCast(boolean, numberArray), false)
+lt.assertEquals(canCast(integer, numberArray), false)
+lt.assertEquals(canCast(string, numberArray), false)
+lt.assertEquals(canCast(any, numberArray), true)
+lt.assertEquals(canCast(never, numberArray), true)
 local integerTable = returnedValue [[
 return { [1] = 1, [2] = 2 }
 ]]
@@ -590,6 +630,28 @@ directions(integerToString, signature 'fun(other: integer): string', true, true)
 directions(unionOf(integerToString, stringToNumber), integerToString, false, true)
 directions(unionOf(integerToString, signature 'fun(other: integer): string'), integerToString, true, true)
 
+do
+    local generic = expectSignature(signature 'fun<T>(value: T): T')
+    local integerToString = expectSignature(integerToString)
+    local stringToNumber = expectSignature(stringToNumber)
+    local booleanToNumber = expectSignature(booleanToNumber)
+    local group = ls.vm.createOverloadSet { integerToString, stringToNumber, booleanToNumber }
+    local same = ls.vm.createOverloadSet { integerToString, stringToNumber, booleanToNumber }
+    local reverse = ls.vm.createOverloadSet { booleanToNumber, stringToNumber, integerToString }
+    local missing = ls.vm.createOverloadSet { integerToString, stringToNumber }
+    local unresolved = ls.vm.createOverloadSet { integerToString, stringToNumber, generic }
+    for _, strict in ipairs { false, true } do
+        lt.assertEquals(ls.vm.signatureCanCast(group, group, strict), true)
+        lt.assertEquals(ls.vm.signatureCanCast(group, same, strict), true)
+        lt.assertEquals(ls.vm.signatureCanCast(group, reverse, strict), true)
+        lt.assertEquals(ls.vm.signatureCanCast(missing, group, strict), false)
+        lt.assertEquals(ls.vm.signatureCanCast(group, missing, strict), true)
+        lt.assertEquals(ls.vm.signatureCanCast(unresolved, unresolved, strict), nil)
+        lt.assertEquals(ls.vm.signatureCanCast(group, unresolved, strict), nil)
+        lt.assertEquals(ls.vm.signatureCanCast(unresolved, group, strict), nil)
+    end
+end
+
 local overloadOnly = functionValue [[
 ---@param value boolean
 ---@overload fun(value: integer): string
@@ -708,6 +770,14 @@ do
 ---@field id integer
 ---@alias LabelA Label<'a'>
 ---@alias LabelB Label<'b'>
+---@class Handler<T>
+---@field accept fun(name: 'clear')
+---@field accept fun(name: 'set', value: T)
+---@alias Words Handler<string>
+---@alias Counts Handler<integer>
+---@class Selector
+---@field choose fun(token: Token<'player'>): integer
+---@field choose fun(token: Token<'item'>): string
 ]]
     lt.assertEquals(#ast.errors, 0)
     vm:publish('classes', ast)
@@ -730,6 +800,17 @@ do
     directions(named 'Output', named 'WideOutput', true, false)
     directions(named 'Input', named 'Output', false, false)
     directions(named 'LabelA', named 'LabelB', true, true)
+    local words = ls.vm.evaluateTypeField(vm, named 'Words', 'accept', 'classes')
+    local counts = ls.vm.evaluateTypeField(vm, named 'Counts', 'accept', 'classes')
+    assert(ls.vm.isOverloadSet(words) and ls.vm.isOverloadSet(counts))
+    directions(words, counts, false, false)
+    local choose = ls.vm.evaluateTypeField(vm, named 'Selector', 'choose', 'classes')
+    assert(ls.vm.isOverloadSet(choose))
+    for index, name in ipairs { 'PlayerTag', 'ItemTag', 'PlayerToken' } do
+        local selected = ls.vm.selectOverloadSignatures(choose.signatures, { named(name), n = 1 })
+        assert(selected and #selected == 1)
+        assert(selected[1] == choose.signatures[index == 2 and 2 or 1])
+    end
     directions(named 'PlayerTag', named 'ItemTag', false, false)
     lt.assertEquals(canCast(named 'PlayerToken', named 'PlayerTag'), true)
     lt.assertEquals(canCast(named 'PlayerToken', named 'ItemTag'), false)
@@ -849,4 +930,41 @@ return id + 1
     base(nil, 'table')
     base('table', 'table')
     base('integer', 'integer')
+end
+
+do
+    local vm = ls.vm.create()
+    local function compare(declarations, expected) ---@async
+        local ast = snapshot.parse([[
+---@class List<T>
+local List
+---@class Parent
+---@field private secret boolean
+---@field id integer
+---@field [1] string
+local Parent
+---@class Child: Parent
+---@field extra List
+]] .. declarations .. [[
+
+local Child
+---@type Child
+local child
+---@type Parent
+local parent
+return child, parent
+]])
+        lt.assertEquals(#ast.errors, 0, declarations)
+        vm:publish('child.lua', ast)
+        local node = returnRead(ast)
+        local child = vm:evaluate('child.lua', node)
+        local parent = vm:evaluate('child.lua', assert(ast.next[node]))
+        lt.assertEquals(canCast(child, parent), expected, declarations)
+        lt.assertEquals(ls.vm.isSubtype(child, parent), expected, declarations)
+    end
+    compare('', true)
+    compare('---@field id string', false)
+    compare('---@field id? integer', false)
+    compare('---@field (readonly) id integer', false)
+    compare('---@field [1] number', false)
 end

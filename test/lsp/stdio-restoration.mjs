@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -42,6 +43,17 @@ async function session(encoding, mode, scenario) {
     writeFileSync(join(root, 'modules', 'util.lua'), 'return {}\n')
     const second = join(temp, 'second')
     const library = join(temp, 'library')
+    if (mode === 'meta-methods') {
+        mkdirSync(library)
+        writeFileSync(join(root, '.luarc.json'), JSON.stringify({ 'workspace.library': [library] }))
+        writeFileSync(join(root, 'override.lua'), [
+            '---@meta', 'math = {}', '--- Parse a word.', '---@param word string', '---@return string',
+            'function math.abs(word) end',
+        ].join('\n'))
+        writeFileSync(join(library, 'addon.lua'), [
+            '---@meta', '---@return string', 'function os.clock() end',
+        ].join('\n'))
+    }
     if (mode === 'preload') {
         mkdirSync(join(library, 'sample'), { recursive: true })
         writeFileSync(join(library, 'sample', 'addon.lua'), 'FromAddon = 7')
@@ -78,6 +90,17 @@ async function session(encoding, mode, scenario) {
         writeFileSync(join(root, 'config.lua'), 'return { id = 0 }')
         for (const [dir, id] of [['server', 100], ['client', 200]]) {
             writeFileSync(join(root, dir, 'config.lua'), 'return { id = ' + id + ' }')
+            writeFileSync(join(root, dir, 'panel.lua'), [
+                '---@class SplitPanel',
+                'local Panel = {}',
+                'function Panel:display() end',
+                '---@type SplitPanel',
+                'local instance',
+                'instance:display()',
+                '---@type CommonPanel',
+                'local common',
+                'common:sync()',
+            ].join('\n'))
             writeFileSync(join(root, dir, 'call.lua'), [
                 "local cfg = dofile('config.lua')",
                 "local ext = dofile('配置 1.lua')",
@@ -90,6 +113,17 @@ async function session(encoding, mode, scenario) {
             'workspace.dofileRoots': ['../library'],
             '[./server]': { 'runtime.version': 'Lua 5.4' },
         }))
+        writeFileSync(join(root, 'shared', 'panels.lua'), [
+            '---@class SplitPanel',
+            '---@field display fun(self: SplitPanel)',
+            '',
+            '---@class CommonPanel',
+            'local Common = {}',
+            'function Common:sync() end',
+            '---@type SplitPanel',
+            'local shared',
+            'shared:display()',
+        ].join('\n'))
         writeFileSync(join(root, 'server', 'types.lua'), '---@alias PlayerId integer\nGame = 101\nServerOnly = true\n')
         writeFileSync(join(root, 'client', 'types.lua'), '---@alias PlayerId string\nGame = 202\n')
         writeFileSync(join(root, 'shared', 'utils.lua'), '---@type PlayerId\nlocal id\nreturn Game, id, ServerOnly\n')
@@ -231,7 +265,7 @@ async function session(encoding, mode, scenario) {
             textDocument: {
                 hover: { contentFormat: [contentFormat] }, definition: { linkSupport: true },
                 documentSymbol: { hierarchicalDocumentSymbolSupport: true },
-                ...(mode === 'function-docs' ? { signatureHelp: {
+                ...(['function-docs', 'meta-methods'].includes(mode) ? { signatureHelp: {
                     signatureInformation: { parameterInformation: { labelOffsetSupport: true } },
                 }, completion: { completionItem: {
                     documentationFormat: ['markdown'], resolveSupport: { properties: ['detail', 'documentation'] },
@@ -321,7 +355,7 @@ async function session(encoding, mode, scenario) {
         clearTimeout(timer)
         if (child.exitCode === null) child.kill()
         await closed
-        rmSync(temp, { recursive: true, force: true })
+        await rm(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
     }
 }
 
@@ -680,6 +714,7 @@ for (const encoding of ['utf-8', 'utf-16']) {
             '---@field (set) name string', '---@version demo >=1.2.3', '---@alias Box<T> T',
             '---@overload fun<T>(value: T, ...: string): T', 'local function test() end',
             'local a = "中文😀" ---@type string',
+            '---@alias Mode', '--- 说明文字比候选本身更长 😀', '---|> "r"', '---| "w" 写入',
         ]
         change(lines.join('\n'), 2)
         const tokens = async range => {
@@ -708,6 +743,11 @@ for (const encoding of ['utf-8', 'utf-16']) {
             assert.ok(full.some(t => t[0] === line && t[1] === word && t[2] === kind && t[3] === mod),
                 word + ' missing from ' + JSON.stringify(full))
         }
+        const choices = full.filter(t => t[0] >= 10)
+        assert.ok(choices.some(t => t[0] === 10 && t[2] === 'comment' && t[1].includes('😀')))
+        assert.ok(choices.some(t => t[0] === 11 && t[1] === '"r"' && t[2] === 'string'))
+        assert.ok(choices.some(t => t[0] === 12 && t[1] === '写入' && t[2] === 'comment'))
+        assert.deepEqual(await tokens({ start: pos(10, 0), end: pos(13, 0) }), choices)
         assert.deepEqual(await tokens({ start: pos(0, 4), end: pos(0, 9) }), [[0, 'class', 'keyword', 0]])
         const range = { start: pos(1, 0), end: pos(7, 0) }
         assert.deepEqual(await tokens(range), full.filter(t => t[0] >= 1 && t[0] < 7))
@@ -1174,6 +1214,46 @@ empty()`
     }
 })
 
+await session('utf-16', 'meta-methods', async ({ request, change, textDocument, folder, library }) => {
+    const lines = [
+        'local alias = math',
+        'local direct = math.abs("x")',
+        'local indirect = alias.abs("x")',
+        '---@type Lua.MathLib', 'local typed',
+        'local internal = typed.abs(1)',
+        'local clock = os.clock()',
+        'local candidate = alias.ab',
+    ]
+    change(lines.join('\n'), 2)
+    const query = (method, line, marker, extra = {}) => request('textDocument/' + method, {
+        textDocument, position: pos(line, marker ? lines[line].indexOf(marker) + 1 : lines[line].length), ...extra,
+    })
+    const owner = folder + '/override.lua'
+    for (const line of [1, 2]) {
+        const result = await query('signatureHelp', line, '(')
+        assert.equal(result.signatures.length, 1)
+        assert.match(result.signatures[0].label, /word: string/)
+        assert.match((await query('hover', line, line === 1 ? 'direct' : 'indirect')).contents.value, /string/)
+        for (const method of ['definition', 'implementation']) {
+            const links = await query(method, line, 'abs')
+            assert.deepEqual(links.map(link => link.targetUri ?? link.uri), [owner])
+        }
+        const refs = await query('references', line, 'abs', { context: { includeDeclaration: false } })
+        assert.deepEqual(refs.map(r => r.range.start.line).sort(), [1, 2])
+        const { documentChanges } = await query('rename', line, 'abs', { newName: 'parseWord' })
+        const counts = new Map(documentChanges.map(d => [d.textDocument.uri, d.edits.length]))
+        assert.deepEqual(counts, new Map([[owner, 1], [textDocument.uri, 2]]))
+    }
+    const [standard] = await query('definition', 5, 'abs')
+    assert.match(standard.targetUri, /\/math\.lua$/)
+    const [external] = await query('definition', 6, 'clock(')
+    assert.equal(external.targetUri, uriOf(join(library, 'addon.lua')))
+    const list = await query('completion', 7)
+    const candidate = (list.items ?? list).find(item => item.label.startsWith('abs'))
+    const detail = await request('completionItem/resolve', candidate)
+    assert.match(detail.documentation.value, /Parse a word\./)
+})
+
 await session('utf-16', 'meta-types', async ({ request, change, textDocument, root }) => {
     const path = join(root, 'skill.type')
     change(`-- preview
@@ -1452,6 +1532,26 @@ await session('utf-16', 'split', async ({ request, folder, library, second, even
     assert.deepEqual(edit.documentChanges.map(c => c.textDocument.uri).sort(), [
         folder + '/client/types.lua', folder + '/server/types.lua', uri,
     ])
+    const panelServer = folder + '/server/panel.lua'
+    const panelClient = folder + '/client/panel.lua'
+    const panels = folder + '/shared/panels.lua'
+    const renamePanel = (uri, line, column) => request('textDocument/rename', {
+        textDocument: { uri }, position: pos(line, column), newName: 'refresh',
+    })
+    const panelEdits = result => result.documentChanges.map(c => [c.textDocument.uri, c.edits.length]).sort()
+    const prompts = () => events.filter(e => e.method === 'window/showMessageRequest').length
+    const before = prompts()
+    choose(0)
+    assert.deepEqual(panelEdits(await renamePanel(panelServer, 8, 8)), [
+        [panelClient, 1], [panelServer, 1], [panels, 1],
+    ])
+    assert.equal(prompts(), before)
+    assert.deepEqual(panelEdits(await renamePanel(panelServer, 5, 10)), [[panelServer, 2]])
+    assert.equal(prompts(), before + 1)
+    assert.deepEqual(panelEdits(await renamePanel(panels, 8, 9)), [
+        [panelClient, 2], [panelServer, 2], [panels, 2],
+    ])
+    assert.equal(prompts(), before + 1)
     const server = folder + '/server/types.lua'
     const client = folder + '/client/types.lua'
     for (const [index, files] of [[0, [server]], [1, [server, uri]], [2, [server, client, uri]], [-1, null]]) {

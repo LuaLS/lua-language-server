@@ -10,16 +10,17 @@ end
 ---@async
 ---@param value? VM.Value
 ---@param last boolean
+---@param seen? table<Uri, table<integer, true?>>
 ---@return VM.ValuePack?
 ---@return boolean valid
-function ls.vm.expandSequence(value, last)
-    local expanded, complete = ls.vm.expandAliases(value)
+function ls.vm.expandSequence(value, last, seen)
+    local expanded, complete = ls.vm.expandSequenceAliases(value, seen)
     if not complete then return nil, false end
     local union = ls.vm.asUnion(expanded)
     if union then
         local packs = {}
         for _, member in union:each() do
-            local pack, valid = ls.vm.expandSequence(member, last)
+            local pack, valid = ls.vm.expandSequence(member, last, seen)
             if not pack then return nil, valid end
             packs[#packs+1] = pack
         end
@@ -37,13 +38,19 @@ function ls.vm.expandSequence(value, last)
     return nil, true
 end
 
-local function appendEntries(entries, pack, entry)
+local function appendEntries(entries, pack, entry, branch)
+    local first = #entries + 1
     local parameters = entry?.variadic and pack.parameters or nil
     for index = 1, pack.n do
         local value = pack[index]
         local param = parameters?[index]
         if param and not param.generic and not param.expression and not param.spread then
+            local source = param.argumentSource
+            if not source and param.sourceType and pack.parameterUri then
+                source = { uri = pack.parameterUri, node = param.sourceType }
+            end
             entries[#entries+1] = {
+                argumentSource = source,
                 name = param.name,
                 type = param.type,
                 value = param.value,
@@ -54,19 +61,100 @@ local function appendEntries(entries, pack, entry)
                 readonly = entry?.readonly or param.readonly,
                 mutable = entry?.mutable or param.mutable,
                 variadic = param.variadic,
+                repeated = param.variadic or nil,
             }
         else
+            local variadic = pack.variadic and index == pack.n or nil
             entries[#entries+1] = {
-                name = param?.name,
+                name = param?.name or entry?.variadic and variadic and '...' or nil,
                 type = ls.vm.valueType(value),
                 value = value, bound = true,
                 deferred = entry?.deferred,
                 readonly = entry?.readonly,
                 mutable = entry?.mutable,
-                variadic = pack.variadic and index == pack.n or nil,
+                variadic = variadic,
+                repeated = variadic,
             }
         end
     end
+    if entry?.expression and entry?.pack and pack.n > 0 then
+        entries[first].tupleInput = {
+            expression = entry.expression,
+            length = pack.n,
+            branch = branch,
+            alternatives = entry.pack.alternatives and #entry.pack.alternatives or nil,
+        }
+    end
+end
+
+--- 将方法作为回调传递时，把接收者及其声明类型放入首个形参。
+---@async
+---@param vm VM
+---@param signature VM.Signature
+---@return VM.Signature
+function ls.vm.signatureWithReceiver(vm, signature)
+    local uri = signature.methodOrigin?.uri or signature.uri
+    if not uri then return signature end
+    local full = ls.vm.signatureForCall(vm, signature, false)
+    if full == signature or signature.receiver then return full end
+    local graph = vm:getBindings(uri)
+    if not graph then return full end
+    local key = signature.methodOrigin?.node or graph.methodSignatures[signature.node] and signature.node or signature.name
+    if not key then return full end
+    return ls.vm.bindMethodReceiver(vm, uri, graph, key, full)
+end
+
+--- 读取回调的形参包，保留隐式接收者、参数名、可选性与变参属性。
+---@async
+---@param vm? VM
+---@param signature VM.Signature
+---@param first? integer
+---@return VM.ValuePack
+function ls.vm.signatureParameterPack(vm, signature, first)
+    if vm then signature = ls.vm.signatureWithReceiver(vm, signature) end
+    local parameters = signature.parameters
+    local count = #parameters
+    if signature.variadic then
+        parameters = table.move(parameters, 1, count, 1, {})
+        count = count + 1
+        parameters[count] = {
+            name = signature.variadicName and '...' .. signature.variadicName or '...',
+            type = signature.variadicType or 'any',
+            value = signature.variadicValue,
+            argumentSource = signature.variadicSource,
+            variadic = true,
+            readonly = signature.variadicReadonly,
+            mutable = signature.variadicMutable,
+            deferred = signature.variadicDeferred,
+        }
+    end
+    if first and first > 1 then
+        if parameters[count]?.variadic then first = math.min(first, count) end
+        parameters = table.move(parameters, first, count, 1, {})
+        count = #parameters
+    end
+    local slots = {
+        n = count,
+        parameters = parameters,
+        parameterUri = signature.uri,
+        variadic = parameters[count]?.variadic or nil,
+    }
+    for i, entry in ipairs(parameters) do
+        local value = entry.value
+        if entry.generic or entry.expression or entry.spread then
+            value = ls.vm.typeValue('any')
+        elseif value == nil then
+            value = ls.vm.typeValue(entry.type)
+        end
+        if entry.optional then
+            local union = ls.vm.createUnion()
+            union:add(value)
+            union:add(nil)
+            value = union:result()
+        end
+        slots[i] = value
+    end
+    return slots
 end
 
 --- 按位置展开签名中已知的返回序列，供展示和逐项检查使用。
@@ -97,15 +185,16 @@ end
 --- 展开签名中的确定序列，保留联合形参的每一个完整分支。
 ---@async
 ---@param signature VM.Signature
+---@param seen? table<Uri, table<integer, true?>>
 ---@return VM.Signature?
 ---@return boolean complete
-function ls.vm.expandSignaturePacks(signature)
+function ls.vm.expandSignaturePacks(signature, seen)
     local entries, variants
     for index, entry in ipairs(signature.parameters) do
         local pack = entry.pack
-        if not pack and entry.variadic and entry.value ~= nil then
+        if not pack and entry.variadic and not entry.repeated and entry.value ~= nil then
             local valid
-            pack, valid = ls.vm.expandSequence(entry.value, index == #signature.parameters)
+            pack, valid = ls.vm.expandSequence(entry.value, index == #signature.parameters, seen)
             if not valid then return nil, false end
         end
         if pack then
@@ -114,9 +203,9 @@ function ls.vm.expandSignaturePacks(signature)
             if alternatives and ls.vm.canCombinePacks(variants, alternatives) then
                 local nextVariants = {}
                 for _, prefix in ipairs(variants or { entries }) do
-                    for _, alternative in ipairs(alternatives) do
+                    for branch, alternative in ipairs(alternatives) do
                         local expanded = table.move(prefix, 1, #prefix, 1, {})
-                        appendEntries(expanded, alternative, entry)
+                        appendEntries(expanded, alternative, entry, branch)
                         nextVariants[#nextVariants+1] = expanded
                     end
                 end
@@ -140,7 +229,7 @@ function ls.vm.expandSignaturePacks(signature)
     end
     for index, entry in ipairs(signature.returns) do
         if entry.spread and not entry.pack and entry.value ~= nil then
-            local pack, valid = ls.vm.expandSequence(entry.value, index == #signature.returns)
+            local pack, valid = ls.vm.expandSequence(entry.value, index == #signature.returns, seen)
             if not valid then return nil, false end
             if pack then
                 entry = ls.util.tableMerge({}, entry)

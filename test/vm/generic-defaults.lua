@@ -221,3 +221,47 @@ check([[
 local function lookup(name) end
 return lookup 'integer'
 ]], 'integer')
+
+do
+    local path = 'dependency.lua'
+    ---@async
+    local function expectValue(expected)
+        local value, complete = vm:getMainReturn(uri)
+        assert(complete)
+        value, complete = ls.vm.expandAliases(value)
+        assert(complete)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
+        return assert(ls.vm.asType(value))
+    end
+    vm:publish(uri, snapshot.parse(typed('Pending.Box<integer>', '')))
+    local missing = expectValue('Pending.Box<integer>')
+    lt.assertEquals(missing.classes, nil)
+    lt.assertEquals(missing.aliases, nil)
+    vm:publish(path, snapshot.parse('---@class(local) Pending.Box<T>'))
+    lt.assertEquals(expectValue('Pending.Box<integer>').classes, nil)
+    vm:publish(path, snapshot.parse('---@class Pending.Box<T>'))
+    assert(expectValue('Pending.Box<integer>').classes)
+    vm:publish(path, snapshot.parse('---@alias Pending.Box<T> T'))
+    expectValue('integer')
+    vm:publish(path, snapshot.parse('---@alias Pending.Box<T> string'))
+    expectValue('string')
+    vm:publish(path, nil)
+    lt.assertEquals(expectValue('Pending.Box<integer>').classes, nil)
+end
+
+check(typed('Pending.Result<Pending.Box<integer>, false, nil>', ''), 'Pending.Result<Pending.Box<integer>, false, nil>')
+check([[
+---@type fun<T>(x: T): Pending.Box<T>
+local wrap
+return wrap(1)
+]], 'Pending.Box<1>')
+
+for _, sample in ipairs {
+    { 'Wrong<integer>', '---@alias Wrong<T, U> T' },
+    { 'Wrong<integer>', '---@class Wrong<T, U>' },
+    { 'table<integer>', '' },
+    { 'Pending.Box<Wrong<integer>>', '---@alias Wrong<T, U> T' },
+} do
+    local _, ready = evaluate(typed(sample[1], sample[2]))
+    lt.assertEquals(ready, false, sample[1])
+end

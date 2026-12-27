@@ -22,9 +22,9 @@ local function isHero(value) end
 ]]
 
 ---@async
-local function check(source, expected, returnedName)
+local function check(source, expected, returnedName, options)
     local vm = ls.vm.create()
-    local ast = parser.parse(types .. source)
+    local ast = parser.parse(types .. source, options)
     lt.assertEquals(#ast.errors, 0, source)
     vm:publish('guard', ast)
     local found = {}
@@ -859,4 +859,85 @@ end
     verify('and', 'Hero', true)
     verify('or', 'Unit', false)
     verify('and', 'Hero', false)
+end
+
+do
+    local partial = [[
+---@overload fun(v: boolean): 'flag'
+---@overload fun(v: string): 'text'
+---@overload fun(v: table): 'object'
+---@overload fun(v: function): 'call'
+---@overload fun(v: thread): 'task'
+]]
+    local domain = partial .. "---@overload fun(v: userdata): 'handle'\n"
+    local classify = [[
+local function tag(v) end
+---@param data any
+---@param fallback number
+local function read(data, fallback)
+    local x = data or fallback
+    if tag(x) == 'text' then return x end
+end
+]]
+    local numbers = "---@overload fun(v: number): 'num'\n"
+    local integers = "---@overload fun(v: integer): 'int'\n"
+    local floats = "---@overload fun(v: float): 'float'\n"
+    check(domain .. numbers .. classify, { 'string' })
+    check(domain .. integers .. floats .. classify, { 'string' })
+    check(domain .. integers .. classify, { 'number | truly' })
+    check(partial .. numbers .. classify, { 'number | truly' })
+    check(domain .. numbers .. classify:gsub('fallback number', 'fallback number?'), { 'nil | number | truly' })
+    check(domain .. numbers .. classify, { 'number | truly' }, nil, { version = 'Lua 5.1', jit = true })
+    check(domain .. numbers .. [[
+---@overload fun(v: nil): 'empty'
+local function tag(v) end
+---@param data any
+---@param fallback string | boolean | nil
+local function read(data, fallback)
+    local x = data or fallback
+    if tag(x) ~= 'text' then return x end
+end
+---@param data any
+---@param fallback string | nil
+local function present(data, fallback)
+    local x = data or fallback
+    if tag(x) == 'empty' then return x end
+    return x
+end
+---@param data any
+local function flag(data)
+    local x = data or false
+    if tag(x) ~= 'flag' then return x end
+    return x
+end
+]], { 'boolean | nil | truly', 'nil', 'string | truly', 'truly', 'false | true' })
+    check([[
+---@overload fun(v: boolean): false
+---@overload fun(v: string): true
+---@overload fun(v: table): false
+---@overload fun(v: function): false
+---@overload fun(v: thread): false
+---@overload fun(v: userdata): false
+---@overload fun(v: number): false
+local function isText(v) end
+local function wrapped(v) return isText(v) end
+---@param data any
+local function inspect(data)
+    local x = data or 1
+    if wrapped(x) then return x end
+end
+]], { 'string' }, 'x')
+    check(domain .. numbers .. [[
+local function tag(v) end
+---@param v truly
+local function test(v)
+    if tag(v) == 'flag' then return v end
+    if tag(v) == 'object' then return v end
+end
+---@param v any
+local function either(v)
+    local x = v or false
+    if tag(x) == 'text' then return x end
+end
+]], { 'true', 'table', 'string' })
 end

@@ -417,3 +417,57 @@ return first, second
         end
     end
 end
+
+do
+    ---@async
+    local function parameter(declaration, expected)
+        local ast = parse('---@type ' .. declaration .. '\nlocal fn\nreturn fn')
+        lt.assertEquals(#ast.errors, 0)
+        vm:publish('main', ast)
+        local fn, complete = vm:getMainReturn('main')
+        assert(complete and ls.vm.isSignature(fn))
+        lt.assertEquals(#fn.parameters, 1, declaration)
+        local entry = assert(ls.vm.signatureParameterAt(fn, 3))
+        lt.assertEquals(ls.vm.viewValue(entry.value), expected, declaration)
+    end
+    parameter('fun(...: integer[])', 'integer[]')
+    parameter('fun(...: integer[][])', 'integer[][]')
+    parameter('fun(...: [integer, string])', '[integer, string]')
+    parameter('fun(...integer[][])', 'integer[]')
+    parameter('fun(...([integer, string][]))', '[integer, string]')
+end
+
+expect([[
+---@alias Action<T> fun(...Action<T>): T
+---@type fun<T>(...Action<T>): integer
+local invoke
+local result = invoke()
+return result
+]], 'integer')
+
+expect([[
+---@alias Action fun(...Action): boolean
+---@type fun(...Action): integer
+local invoke
+local result = invoke()
+return result
+]], 'integer')
+
+expect([[
+---@alias Action fun(): ...Action
+---@type fun(): ...Action
+local invoke
+local result = invoke()
+return result
+]], 'Action')
+
+do
+    vm:publish('main', parse([[
+---@alias Cycle<T> Cycle<T>
+---@type fun<T>(...Cycle<T>): integer
+local invoke
+return invoke
+]]))
+    local _, complete = vm:getMainReturn('main')
+    lt.assertEquals(complete, false)
+end

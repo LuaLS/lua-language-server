@@ -239,6 +239,14 @@
 
 LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举、更新和移除命令。VS Code 扩展 SHALL 复用 LuaLS 的管理能力提供界面。项目通过 `Lua.workspace.addons` 声明启用的 Addon。语言服务 SHALL 在打开项目或刷新配置时提示缺失的包，SHALL NOT 因读取项目配置而自动下载安装或更新包。
 
+Addon 管理器 SHALL 仅向 LuaLS 提供 API 声明及其配套文档和分析设置。管理器 SHALL NOT 为用户程序分发、安装、更新或卸载 Lua 库实现、原生模块或其运行时依赖。
+
+#### Scenario: 项目只安装了声明包
+- **GIVEN** 项目尚未安装某个第三方库的运行时实现
+- **WHEN** 用户安装并为项目启用该库的 Addon
+- **THEN** LuaLS SHALL 能根据声明提供成员补全和定义跳转，无需加载该库的运行时实现
+- **AND** Addon 管理器 SHALL NOT 修改用户程序的模块搜索路径或把声明包登记为已安装的运行时库
+
 #### Scenario: 无编辑器时按项目安装缺失的包
 - **GIVEN** 项目配置列出了两个 Addon，其中一个已安装
 - **WHEN** 用户在项目目录显式执行不带包名的 Addon 安装命令

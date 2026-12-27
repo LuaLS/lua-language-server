@@ -3,98 +3,54 @@ local signatureOverload = require 'vm.signature-overload'
 local assignment = require 'feature.diagnostic.assignment'
 local isIdentChar = (require 'feature.completion.word').isIdentChar
 
+---@class Feature.ArgumentChoice
+---@field preferred? boolean
+---@field append? boolean
+---@field notes? table<string, true>
+
+---@class Feature.ArgumentChoices
+---@field hasDefault? boolean
+---@field literals table<string|integer|boolean, Feature.ArgumentChoice>
+---@field codes table<string, Feature.ArgumentChoice>
+
+---@param choices Feature.ArgumentChoices
 ---@param ast LuaParser.Ast
----@param node? integer
----@param values table<string, true>
----@param descriptions table<string, table<string, true>>
-local function collectDescribedStrings(ast, node, values, descriptions)
-    if not node then
-        return
-    end
+---@param node integer
+---@param note? string
+local function collectChoices(choices, ast, node, note)
     local kind = ast.kind[node]
-    if kind == 'cat-described' then
-        local valueNode = ast.first[node]
-        local value = ast.kind[valueNode] == 'cat-string' and ast.data[valueNode]
-        local description = ast.data[node]
-        if type(value) == 'string' and values[value] and type(description) == 'string' then
-            local set = descriptions[value]
-            if not set then
-                set = {}
-                descriptions[value] = set
-            end
-            set[description] = true
+    if kind == 'cat-union' or kind == 'cat-intersection' or kind == 'cat-subtract'
+    or kind == 'cat-optional' or kind == 'cat-maybe' or kind == 'cat-paren' or kind == 'cat-described' then
+        if kind == 'cat-described' then note = ast.data[node] end
+        local child = ast.first[node]
+        while child do
+            collectChoices(choices, ast, child, note)
+            child = ast.next[child]
         end
         return
     end
-    if kind ~= 'cat-union'
-    and kind ~= 'cat-intersection'
-    and kind ~= 'cat-subtract'
-    and kind ~= 'cat-optional'
-    and kind ~= 'cat-maybe'
-    and kind ~= 'cat-paren' then
+    local marker = ast.candidateMarkers?[node]
+    if not note and not marker then return end
+    local options = choices.literals
+    local key = ast.data[node]
+    if kind == 'cat-name' and type(key) == 'string' then
+        options = choices.codes
+        key = key:match('^`([^`]+)`$')
+    elseif kind ~= 'cat-string' and kind ~= 'cat-integer' and kind ~= 'cat-boolean' then
         return
     end
-    local child = ast.first[node]
-    while child do
-        collectDescribedStrings(ast, child, values, descriptions)
-        child = ast.next[child]
+    if key == nil then return end
+    local choice = options[key] or {}
+    options[key] = choice
+    if marker == '>' then
+        choices.hasDefault = true
+        choice.preferred = true
     end
-end
-
----@param scope Scope
----@param callable? VM.Value
----@param argumentIndex integer
----@param values VM.ValuePack
----@return table<string, string>
-local function getStringCompletionDocumentation(scope, callable, argumentIndex, values)
-    local available = {}
-    ---@param value? VM.Value
-    local function collectValue(value)
-        if type(value) == 'string' then
-            available[value] = true
-            return
-        end
-        local union = ls.vm.asUnion(value)
-        if union then
-            for _, member in union:each() do
-                collectValue(member)
-            end
-        end
+    if marker == '+' and kind == 'cat-string' then choice.append = true end
+    if note then
+        choice.notes = choice.notes or {}
+        choice.notes[note] = true
     end
-    for index = 1, values.n do
-        collectValue(values[index])
-    end
-    if not next(available) then
-        return {}
-    end
-
-    local signatures
-    if ls.vm.isOverloadSet(callable) then
-        signatures = callable.signatures
-    elseif ls.vm.isSignature(callable) then
-        signatures = { callable }
-    else
-        return {}
-    end
-    local descriptions = {}
-    for _, signature in ipairs(signatures) do
-        local full = ls.vm.signatureForCall(scope.vm, signature, false)
-        local parameter = ls.vm.signatureParameterAt(full, argumentIndex)
-        local ast = signature.uri and scope.vm.files[signature.uri]
-        if ast and parameter?.sourceType then
-            collectDescribedStrings(ast, parameter.sourceType, available, descriptions)
-        end
-    end
-    local documentation = {}
-    for value, notes in pairs(descriptions) do
-        local ordered = {}
-        for note in pairs(notes) do
-            ordered[#ordered+1] = note
-        end
-        table.sort(ordered)
-        documentation[value] = table.concat(ordered, '\n\n')
-    end
-    return documentation
 end
 
 --- 按上下文声明类型补全枚举和回调。
@@ -158,27 +114,46 @@ return function (param, action, callAnchor) ---@async
     while isIdentChar(param.document.text:sub(codeFinish + 1, codeFinish + 1)) do
         codeFinish = codeFinish + 1
     end
-    ---@async
-    local function collect(value, fromFieldOverload, documentationByValue)
-        local expanded, resolved = ls.vm.expandAliases(value)
-        if not resolved then
-            return
+    local preferred = 0
+    ---@param item CompletionItem
+    ---@param choice? Feature.ArgumentChoice
+    local function pushChoice(item, choice)
+        if choice?.preferred then
+            preferred = preferred + 1
+            param.argumentDefaults = param.argumentDefaults or {}
+            param.argumentDefaults[item] = preferred
         end
+        if choice?.notes then
+            item.documentation = table.concat(ls.util.getTableKeys(choice.notes, ls.util.stringLess), '\n\n')
+        end
+        action.push(item)
+    end
+    local appendRequested = false
+    ---@param expanded? VM.Value
+    ---@param fromFieldOverload? boolean
+    ---@param choices? Feature.ArgumentChoices
+    local function collectExpanded(expanded, fromFieldOverload, choices)
         local union = ls.vm.asUnion(expanded)
         if view and not union and not ls.vm.isSignature(expanded) then
             return
         end
         local code = ls.vm.asType(expanded)?.completionCode
+        local choice = code and choices?.codes[code]
+        if not stringNode and choices?.hasDefault
+        and (type(expanded) == 'number' or type(expanded) == 'boolean') then
+            choice = choices.literals[expanded]
+            code = tostring(expanded)
+        end
         if code and not stringNode and not seen[code] and code:sub(1, #codePrefix) == codePrefix then
             seen[code] = true
-            action.push {
+            pushChoice({
                 label = code,
                 kind = ls.spec.CompletionItemKind.EnumMember,
                 textEdit = { start = codeStart - 1, finish = codeFinish, newText = code },
-            }
+            }, choice)
         elseif union then
             for _, member in union:each() do
-                collect(member, fromFieldOverload, documentationByValue)
+                collectExpanded(member, fromFieldOverload, choices)
             end
         elseif ls.vm.isSignature(expanded) and not stringNode
         and ('function'):sub(1, #codePrefix) == codePrefix then
@@ -229,7 +204,7 @@ return function (param, action, callAnchor) ---@async
                     }
                 end
             end
-        elseif type(expanded) == 'string' and not seen[expanded] then
+        elseif type(expanded) == 'string' then
             local escaped = expanded:gsub('[%c\\\\' .. quote .. ']', function (char)
                 if char == '\\' or char == quote then
                     return '\\' .. char
@@ -237,25 +212,50 @@ return function (param, action, callAnchor) ---@async
                 return '\\{%03d}' % { char:byte() }
             end)
             escaped = ls.util.escapeInvalidUtf8(escaped)
-            if escaped:sub(1, #prefix) ~= prefix then
+            local label = quote .. escaped .. quote
+            if seen[label] then return end
+            local option = choices?.literals[expanded]
+            local append = stringNode and option?.append
+            if append then
+                if not appendRequested then
+                    appendRequested = true
+                    param.onIncomplete?()
+                end
+                if ast.data[stringNode]:find(expanded, 1, true) then return end
+            elseif escaped:sub(1, #prefix) ~= prefix then
                 return
             end
-            seen[expanded] = true
-            if documentationByValue and not stringNode and not tableNode and codePrefix == '' then
+            seen[label] = true
+            if choices and not stringNode and not tableNode and codePrefix == '' then
                 param.argumentLiteral = true
             end
-            local label = quote .. escaped .. quote
-            action.push {
-                label = label,
-                kind = ls.spec.CompletionItemKind.EnumMember,
-                textEdit = {
+            ---@type TextEdit
+            local edit
+            if append then
+                edit = {
+                    start = param.offset,
+                    finish = param.offset,
+                    newText = not closed and param.offset == finish and escaped .. quote or escaped,
+                }
+            else
+                edit = {
                     start = stringNode and start + 1 or start,
                     finish = stringNode and (closed and finish - 1 or finish) or finish,
                     newText = stringNode and (closed and escaped or escaped .. quote) or label,
-                },
-                documentation = documentationByValue?[expanded],
-            }
+                }
+            end
+            pushChoice({
+                label = label,
+                kind = ls.spec.CompletionItemKind.EnumMember,
+                textEdit = edit,
+            }, option)
         end
+    end
+    ---@async
+    ---@param value? VM.Value
+    local function collect(value)
+        local expanded, resolved = ls.vm.expandAliases(value)
+        if resolved then collectExpanded(expanded) end
     end
     local sources = param.sources
     ---@async
@@ -444,15 +444,19 @@ return function (param, action, callAnchor) ---@async
                 matched = before:match('^%s*%($') ~= nil or before:match(',%s*$') ~= nil
             end
             if matched then
+                ---@type Feature.ArgumentChoices
+                local choices = { literals = {}, codes = {} }
+                local function onSource(source, node)
+                    collectChoices(choices, source, node)
+                end
                 local values, complete = param.vm:withEvaluation(
-                    signatureOverload.evaluateCallParameterValues, param.uri, ast, call, index, index
+                    signatureOverload.evaluateCallParameterValues, param.uri, ast, call, index, index, nil, onSource
                 )
                 local callable, callableComplete = param.vm:evaluate(param.uri, callee)
                 local fromFieldOverload = index >= 2
                     and (ast.kind[callee] == 'field' or ast.kind[callee] == 'method'
                       or ast.kind[callee] == 'safe-field' or ast.kind[callee] == 'safe-method')
                     and ls.vm.isOverloadSet(callable)
-                local completionCallable = callable
                 if (not callableComplete or not ls.vm.isFunctionSignature(callable))
                 and (not complete or values?.n == 0)
                 and (ast.kind[callee] == 'field' or ast.kind[callee] == 'method'
@@ -471,12 +475,11 @@ return function (param, action, callAnchor) ---@async
                         } })
                         local fieldCallable, resolved = ls.vm.evaluateTypeField(param.vm, classValue, ast.data[key], param.uri)
                         if resolved then
-                            completionCallable = fieldCallable
                             fromFieldOverload = fromFieldOverload or index >= 2
                                 and ls.vm.isOverloadSet(fieldCallable)
                             values, complete = param.vm:withEvaluation(
                                 signatureOverload.evaluateCallParameterValues,
-                                param.uri, ast, call, index, index, fieldCallable
+                                param.uri, ast, call, index, index, fieldCallable, onSource
                             )
                         end
                     end
@@ -484,22 +487,20 @@ return function (param, action, callAnchor) ---@async
                 if not complete or not values then
                     return
                 end
-                local documentationByValue = getStringCompletionDocumentation(
-                    param.scope, completionCallable, index, values
-                )
                 for position = 1, values.n do
                     local value, resolved = values[position], true
-                    if tableNode then
-                        for _, key in ipairs(path) do
-                            value, resolved = ls.vm.evaluateTypeField(param.vm, value, key, param.uri)
-                            if not resolved then
-                                break
-                            end
-                        end
+                    for _, key in ipairs(path) do
+                        value, resolved = ls.vm.evaluateTypeField(param.vm, value, key, param.uri)
+                        if not resolved then break end
                     end
                     if resolved then
-                        collect(value, fromFieldOverload, documentationByValue)
+                        values[position] = ls.vm.expandArgumentAliases(value, onSource)
+                    else
+                        values[position] = nil
                     end
+                end
+                for position = 1, values.n do
+                    collectExpanded(values[position], fromFieldOverload, choices)
                 end
                 return
             end

@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local constructor = require 'vm.constructor-check'
 local M = {}
 
 ---@async
@@ -6,18 +7,21 @@ local M = {}
 ---@return string?
 local function callbackView(value)
     local union = ls.vm.asUnion(value)
+    local optional = false
     if union and union.n == 2 then
         for index = 1, 2 do
             if union[index] == nil then
-                local view = callbackView(union[3 - index])
-                if view then return view .. ' | nil' end
+                value = union[3 - index]
+                optional = true
+                break
             end
         end
     end
-    if ls.vm.isSignature(value) then
-        return (ls.vm.viewSignature(value):gsub('%s*\n%s*', ' '))
-    end
-    return nil
+    if not ls.vm.isSignature(value) then return nil end
+    local label, lines = ls.vm.viewSignature(value):gsub('%s*\n%s*', ' ')
+    if not optional then return label end
+    if lines > 0 then return '(' .. label .. ') | nil' end
+    return label .. ' | nil'
 end
 
 --- 在类型不匹配消息中展开可辨认的回调签名，保留可空分支。
@@ -27,6 +31,17 @@ end
 ---@return string
 function M.typeView(value, fallback)
     return callbackView(value) or fallback or ls.vm.viewValue(value)
+end
+
+--- 显示赋值检查实际采用的类名，保留匿名表和回调的原始表示。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param value? VM.Value
+---@return string
+function M.sourceView(vm, uri, node, value)
+    return M.typeView(constructor.assignmentClass(vm, uri, node, value) or value)
 end
 
 --- 追加构造式中失败的字段路径，定位到最内层的错误值或禁止写入的键。
@@ -84,6 +99,7 @@ function M.split(ast, statement)
     if ast.kind[node] == 'prefix-attribute' then
         node = ast.next[node]
     end
+    if ast.kind[node] == 'global-wildcard' then return targets, values end
     while node and ast.kind[node] == 'name' do
         targets[#targets+1] = node
         node = ast.next[node]

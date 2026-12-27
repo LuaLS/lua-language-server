@@ -279,3 +279,211 @@ if not actor then return nil end
 return actor.active, actor.stats
 ]], { 'boolean', 'Stats | nil' })
 end
+
+do
+    local vm = ls.vm.create()
+    local function lookup(before, after, expected) ---@async
+        local code = before .. [[
+
+---@param n integer
+---@return string
+function t.read(n) end
+]] .. after .. [[
+
+return t.read(1)
+]]
+        local ast = publish(vm, 'use', code)
+        local value, complete = vm:evaluate('use', returnRead(ast))
+        lt.assertEquals(complete and ls.vm.viewValue(value) == 'string', expected, code)
+    end
+    local header = '---@type table\nlocal t = {}'
+    lookup(header, '', true)
+    lookup('---@alias Open table\n---@type Open\nlocal t = {}', '', true)
+    lookup(header, 't = {}', false)
+    lookup(header, 'local function replace() t = {} end', false)
+    lookup(header, '---@cast t any', false)
+    lookup('---@type any\nlocal t = {}', '', false)
+    lookup('---@type table<string, any>\nlocal t = {}', '', false)
+    lookup('---@type table\nlocal t = factory()', '', false)
+    lookup('---@type {read:fun(n: integer): number}\nlocal t = {}', '', false)
+end
+
+do
+    local vm = ls.vm.create()
+    for _, result in ipairs { 't', '(t)', 'alias', 'alias, 42' } do
+        local code = [[
+local function make()
+    ---@type table
+    local t = { initial = 12 }
+    local alias = t
+    ---@type string
+    alias.name = 'text'
+    ---@return boolean
+    function t:check() end
+    return ]] .. result .. [[
+
+end
+local obj = make()
+return obj.initial, obj.name, obj:check(), obj.unknown
+]]
+        local ast = publish(vm, 'use', code)
+        local first = returnRead(ast)
+        local name = assert(ast.next[first])
+        local call = assert(ast.next[name])
+        local missing = assert(ast.next[call])
+        lt.assertEquals(vm:evaluate('use', first), 12, result)
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('use', name)), 'string', result)
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('use', call)), 'boolean', result)
+        lt.assertEquals(vm:getFieldStatus('use', missing), 'unknown', result)
+        local names = vm:getFieldCompletionNames('use', assert(ast.first[missing]))
+        assert(names.initial and names.name and names.check and not names.unknown)
+        local definitions = assert(vm:getFieldDefinitions('use', name))
+        lt.assertEquals(#assert(definitions.use), 1, result)
+    end
+end
+
+do
+    local vm = ls.vm.create()
+    local code = [[
+---@type table
+local left = {}
+---@type table
+local right = {}
+local alias = left
+---@return integer
+function alias.run() end
+---@return boolean
+function right.run() end
+return left.run(), right.run(), alias.run(), left.none
+]]
+    local ast = publish(vm, 'use', code)
+    local first = returnRead(ast)
+    local second = assert(ast.next[first])
+    local third = assert(ast.next[second])
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('use', first)), 'integer')
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('use', second)), 'boolean')
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('use', third)), 'integer')
+    lt.assertEquals(vm:getFieldStatus('use', assert(ast.next[third])), 'unknown')
+end
+
+do
+    local vm = ls.vm.create()
+    for _, key in ipairs { '.sub', '[false]', '[-2]', '[1]' } do
+        local field = key == '.sub' and 'sub' or key
+        for _, init in ipairs {
+            'local t = {}\n---@type table\nt' .. key .. ' = { first = 1 }',
+            '---@alias Open table\nlocal t = {\n---@type Open\n' .. field .. ' = { first = 1 } }',
+        } do
+            for _, result in ipairs { 't' .. key, 'alias' } do
+                local code = [[
+local function make()
+{}
+local alias = t{}
+alias.extra = 42
+---@param input string
+---@return boolean
+t{}.check = function (input) end
+return {}
+end
+local obj = make()
+return obj.first, obj.extra, obj.check('ok'), obj.none
+]] % { init, key, key, result }
+                local ast = publish(vm, 'use', code)
+                local first = returnRead(ast)
+                local extra = assert(ast.next[first])
+                local call = assert(ast.next[extra])
+                local missing = assert(ast.next[call])
+                lt.assertEquals(vm:evaluate('use', first), 1, code)
+                lt.assertEquals(vm:evaluate('use', extra), 42, code)
+                lt.assertEquals(ls.vm.viewValue(vm:evaluate('use', call)), 'boolean', code)
+                lt.assertEquals(vm:getFieldStatus('use', missing), 'unknown', code)
+                local names = vm:getFieldCompletionNames('use', assert(ast.first[missing]))
+                assert(names.first and names.extra and names.check and not names.none, code)
+                local definitions = assert(vm:getFieldDefinitions('use', extra))
+                lt.assertEquals(#assert(definitions.use), 1, code)
+            end
+        end
+    end
+end
+
+do
+    local vm = test.newIndexVM()
+    local ast = publish(vm, 'use', [[
+local t = {}
+---@type table
+t.left = { n = 1 }
+---@type table
+t.right = { n = 2 }
+local old = t.left
+local either = flag and t.left or t.right
+t.left = { n = 3 }
+---@type {n: number}
+t.record = { n = 4 }
+---@type table<string, string>
+t.dict = { n = 'ok' }
+return old.n, t.left.n, t.right.n, either.n, t.record.n, t.dict.n, old.missing
+]])
+    local node = returnRead(ast)
+    for _, expected in ipairs { '1', '3', '2', '1 | 2', 'number', 'string' } do
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('use', node)), expected)
+        node = assert(ast.next[node])
+    end
+    lt.assertEquals(vm:getFieldStatus('use', node), 'unknown')
+end
+
+do
+    local vm = ls.vm.create()
+    local ast = publish(vm, 'use', [[
+local function make()
+    local obj = {}
+    ---@type table
+    obj.sub = { first = 1 }
+    local alias = obj.sub
+    alias.extra = 42
+    return obj, alias, { obj.sub }
+end
+local a, alias, items = make()
+local b = make()
+alias.first = 8
+items[1].extra = 3
+a.sub.added = true
+return a.sub.first, alias.extra, items[1].added, b.sub.first, b.sub.extra, b.sub.added
+]])
+    local node = returnRead(ast)
+    for _, expected in ipairs { '8', '3', 'true', '1', '42' } do
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('use', node)), expected)
+        node = assert(ast.next[node])
+    end
+    lt.assertEquals(vm:getFieldStatus('use', node), 'unknown')
+end
+
+do
+    local vm = ls.vm.create()
+    local ast = publish(vm, 'use', [[
+local external = {}
+---@type table
+external.item = { first = 1 }
+local function get() return external.item end
+local function make()
+    ---@type table
+    local obj = { first = 2 }
+    if flag then obj.extra = 5 return obj end
+    obj.extra = 6
+    return obj
+end
+local x, y = get(), get()
+local a, b = make(), make()
+x.first = 42
+a.first = nil
+a.extra = 7
+return y.first, external.item.first, a.first, b.first, a.extra, b.extra, a.missing
+]])
+    local node = returnRead(ast)
+    for _, expected in ipairs { '42', '42', 'nil', '2', '7', '5 | 6' } do
+        local value, ready = vm:evaluate('use', node)
+        assert(ready, expected)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
+        node = assert(ast.next[node])
+    end
+    lt.assertEquals(vm:getFieldStatus('use', node), 'unknown')
+end

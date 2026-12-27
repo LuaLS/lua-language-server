@@ -115,6 +115,19 @@ end
 })
 
 check([[
+---@class Parent
+local Parent = {}
+---@return Parent
+local function create() end
+---@class Child: Parent
+local Child = create()
+function Child:iter() end
+Child.__pairs = Child.iter
+---@type Child
+local wrong = create()
+]], { 'type-assign-mismatch/create()', 'type-assign-mismatch/create()' })
+
+check([[
 ---@meta _
 ---@class Native: userdata
 local Native = {}
@@ -123,6 +136,60 @@ function Native:close() end
 local wrong = { }
 Native = {  }
 ]], { 'type-assign-mismatch/{ }', 'type-assign-mismatch/{  }' })
+
+check([[
+---@class Parent
+local Parent = {}
+---@generic T: Parent
+---@param self T
+---@return T
+function Parent:identity()
+    return self
+end
+---@generic T: Parent
+---@param self T
+---@return T
+function Parent:wrong()
+    return 42
+end
+---@param value Parent
+local function accept(value) end
+---@generic T: Parent
+---@param self T
+function Parent:check()
+    accept(self)
+end
+]], { 'type-return-mismatch/42' })
+
+check([[
+---@meta
+---@class Handle: userdata
+local Handle = {}
+setmetatable(Handle, Handle)
+---@param value table
+local function use(value) end
+use(Handle)
+---@alias MaybeTable table|nil
+---@param value MaybeTable
+local function optional(value) end
+optional(Handle)
+---@param value { id: integer }
+local function record(value) end
+record(Handle)
+function Handle:run()
+    use(self)
+end
+---@type Handle
+local instance
+use(instance)
+---@param value Handle
+local function native(value) end
+native({})
+native(instance)
+]], {
+    'type-param-mismatch/Handle', 'type-param-mismatch/self',
+    'type-param-mismatch/instance', 'type-param-mismatch/{}',
+})
 
 check([[
 ---@class Handle: userdata
@@ -575,3 +642,105 @@ emit({ id = 1 })
 ]], { 'type-param-mismatch/data', 'type-param-mismatch/other' }, {
     'type-param-mismatch/data', 'type-param-mismatch/other',
 })
+
+check([[
+---@class Map<K, V>: { [K]: V }
+local Map = {}
+---@generic K, V
+---@param self Map<K, V>
+---@param k K
+---@return V
+function Map:get(k) end
+---@generic K, V
+---@param self Map<K, V>
+---@param k K
+---@param v V
+function Map:set(k, v) end
+
+---@type Map<integer, string>
+local m
+m:set(1, 'ok')
+m.set(m, 2, 'ok')
+m:get(false)
+m:set(1, false)
+m.set(m, false, 'ok')
+---@type string
+local value = m:get(1)
+---@type integer
+local wrong = m:get(2)
+
+---@class Child: Map<integer, string>
+local Child = {}
+---@type Child
+local child
+child:set(1, 'ok')
+child:get(true)
+child.set(child, 1, 42)
+---@type string
+local inherited = child:get(1)
+---@type integer
+local invalid = child:get(2)
+]], {
+    'type-param-mismatch/false', 'type-param-mismatch/false', 'type-param-mismatch/false',
+    'type-assign-mismatch/m:get(2)',
+    'type-param-mismatch/true', 'type-param-mismatch/42',
+    'type-assign-mismatch/child:get(2)',
+})
+
+check([[
+---@class List<Item>
+local List = {}
+---@generic T
+---@param self List<T>
+---@param x T
+---@return T
+function List.take(self, x) end
+---@type List<integer>
+local nums
+---@type List<string>
+local texts
+---@type integer
+local first = nums:take(1)
+---@type string
+local nextValue = texts.take(texts, 'ok')
+nums:take('wrong')
+texts.take(texts, 2)
+---@type integer
+local last = nums.take(nums, 3)
+]], { "type-param-mismatch/'wrong'", 'type-param-mismatch/2' })
+
+TEST_FRAME([[
+---@class List<T>
+local List
+---@class Parent
+---@field id integer
+Parent = {}
+---@return Parent
+function Parent:derive() return self end
+---@class Child: Parent
+---@field extra List
+Child = Parent:derive()
+---@param key integer
+function Child:run(key) end
+---@type Child
+local child
+---@type Parent
+local assigned = child
+---@type Child
+local wrong = Parent:derive()
+Child:run(false)
+]], function (_, uri, scope)
+    local source = scope:getDocument(uri).text
+    local found = {}
+    for _, d in ipairs(ls.feature.diagnostic(uri)) do
+        if d.code == 'cats-type-argument-count' or d.code:find('^type%-') then
+            found[#found+1] = d.code .. '/' .. source:sub(d.start+1, d.finish)
+        end
+    end
+    table.sort(found)
+    lt.assertEquals(found, {
+        'cats-type-argument-count/List',
+        'type-assign-mismatch/Parent:derive()',
+        'type-param-mismatch/false',
+    })
+end)

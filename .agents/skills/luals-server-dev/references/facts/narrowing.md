@@ -3,6 +3,37 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 回退表达式中的真值类型守卫（2026-12-27）
+
+- 断言：开放索引和可空键别名经过短路回退后，完整的字面量返回重载能让提前返回后的当前读点和闭包读点都得到 `string`。排除字符串时保留开放真值与未排除的成员。纯真值匹配布尔标签时只得到 `true`。
+- 反例：漏掉用户数据、只覆盖整数、备用值可空却不接受空值，或 LuaJIT 下未覆盖 `cdata`，均保留输入。重赋数值后两处字符串传参仍各报告一次。
+- 证据：`test/vm/type-guard.lua`、`test/feature/type-guard.lua` 和 `test/feature/stdlib.lua`。两种运行时的语言服务器复查见 [声明包核查记录](../../../../docs/v4-meta-audit.md#回退表达式中的真值类型守卫)。
+- 代码：`script/parser/init.lua`、`script/vm/signature-overload.lua`、`script/vm/semantic.lua` 和 `script/vm/index-guard.lua`。
+- 状态：成立。
+
+## 嵌套表字段的分支覆盖（2026-12-27）
+
+- 断言：同一局部子表的同一固定键在每条来路均已写过时，合流读取只保留每条路径最后一次写入。字段直接传参、别名传参和传入外层记录所得的成员一致。
+- 证据：`test/vm/returned-table.lua`、`test/vm/flow.lua`、`test/vm/record-input.lua`、`test/feature/record-input.lua`。涵盖字符串、数字和布尔键，换表、删除、编辑后流复用、工厂、多返回值与长分支。
+- 反例：不同表的同名键、存在绕过路径和不能确定的闭包写入不能证明全部覆盖。分支执行相同次数的写入也不能证明两出口都经过一侧写入。
+- 代码：`script/vm/flow-field-coverage.lua`、`script/vm/flow-write-prefix.lua`、`script/vm/flow-read.lua`、`script/vm/field.lua`、`script/vm/signature-index.lua`。
+- 状态：成立。
+
+## 条件赋值合流时按来源保留真假判断（2026-12-27）
+
+- 断言：多个可达写入的读点只按各自的必经条件筛选该来源。真值条件同时排除 `false` 与 `nil`，不等于空值只排除 `nil`。明确写回的假值、空值和仍可为空的值保留。
+- 证据：`test/vm/flow-sources.lua`、`test/feature/diagnostic/flow-sources.lua`。推断值、显式声明、形参、循环、混合条件和失效路径均有对照。显式写入不受读点收窄限制，错误类型仍在赋值右侧报告。
+- 反例：能绕过判断、重绑、闭包写入以及类型转换不能继承旧判断。推测空值的例子中，另一来源写入可空值后先判空再合流，读点仍为 `string?~`。省去判断时为 `string | nil`。
+- `test/vm/narrowing.lua` 有三例在来源为真时直接将其清空，未进入分支的可空字符串也只能为空。用 24 个位置对照移除、正用、反用及替换条件标记，必然清空的 12 处均为 `nil`，允许绕过清空的 12 处均为 `string | nil`。
+- 代码：`script/vm/flow.lua`、`script/vm/flow-read.lua`、`script/vm/semantic.lua`、`script/vm/speculative.lua`。
+- 状态：成立。
+
+## 末次字段读取与调用断言（2026-12-26）
+
+- 断言：通过局部别名调用带真值断言的函数后，后续按同名固定下标读取的可空字段仍能收窄。若调用只出现在条件分支，合流后保留原类型。
+- 证据：`test/vm/narrowing.lua`、`test/vm/flow.lua`。顺序传入各不相同的字段时，原有绑定和可达性检查会重复传播没有后续读点的候选断言。
+- 代码：`script/vm/flow.lua` 的 `addRead` 和 `collectArgumentTruth`。键仍有其他读取或控制流可能重复时保留候选，已知签名的断言照常处理。
+
 ## 同步内联回调读取已判空的捕获变量（2026-12-25）
 
 - 断言：外层已判空的局部变量即使有闭包写入，只要全部重赋值都能证明非空，直接传入同步回调后读取时仍能排除空值。判真的可空布尔变量在回调中为 `boolean`。

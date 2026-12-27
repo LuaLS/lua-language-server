@@ -14,15 +14,31 @@ local info = require 'feature.diagnostic.signature-info'
 ---@return VM.FieldMismatch?
 ---@param argument integer
 local function accepts(vm, uri, signature, index, actual, comparisons, argument)
-    local entry = ls.vm.signatureParameterAt(signature, index)
-    if not entry or (actual == nil and entry.optional) then
-        return true
+    if index == 0 and not signature.receiver then return true end
+    local entry = signature.checkedInputs?[index]
+               or index == 0 and signature.receiver or ls.vm.signatureParameterAt(signature, index)
+    if not entry then return false end
+    local forwarded = signature.forwardedParameters
+    if forwarded and index == forwarded.forwarding.callback then
+        local expected = ls.vm.forwardedReturnMismatch(vm, signature, forwarded, comparisons)
+        if expected then return false, assignment.typeView(expected, 'function') end
+    elseif forwarded and index >= forwarded.first then
+        local name = forwarded.forwarding.pack
+        if type(signature.generics[name]) == 'number' then
+            local expect, view, known = info.expectedSlot(vm, uri, signature, { type = name, generic = true, genericPack = true })
+            if known then
+                local ok, mismatch = ls.vm.canAssign(vm, uri, argument, actual, expect, comparisons)
+                if ok == false then return false, assignment.typeView(expect, view or 'nil'), mismatch end
+            end
+        end
     end
+    if actual == nil and entry.optional then return true end
     local expect, view, hasExpected = info.expectedSlot(vm, uri, signature, entry)
     if not hasExpected then
         return true
     end
     local ok, mismatch = ls.vm.canAssign(vm, uri, argument, actual, expect, comparisons)
+    if ok == nil then ok = ls.vm.checkGenericCallback(vm, uri, actual, expect, comparisons) end
     if ok == false then
         return false, view and assignment.typeView(expect, view), mismatch
     end
@@ -43,25 +59,24 @@ end
 ---@return VM.FieldMismatch?
 ---@param argument integer
 ---@param hasNext boolean
-local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint, argument, hasNext)
+---@param getAlternatives? async fun(): VM.Signature[]
+local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint, argument, hasNext, getAlternatives)
     ---@async
     local function acceptsSignature(signature, actualValue)
         local parameterIndex = index + info.parameterOffset(vm, signature, methodCall)
-        if parameterIndex == 0 then
-            return true
-        end
         return accepts(vm, uri, signature, parameterIndex, actualValue, comparisons, argument)
     end
     ---@async
     ---@param value? VM.Value
     ---@param narrow? boolean
+    ---@param candidates? VM.Signature[]
     ---@return boolean accepted
     ---@return string? expectedView
     ---@return VM.FieldMismatch?
-    local function acceptsWhole(value, narrow)
-        local expectedView, mismatch, fieldView, ambiguous
+    local function acceptsWhole(value, narrow, candidates)
+        local expectedView, mismatch, fieldView
         local count = 0
-        for _, signature in ipairs(signatures) do
+        for _, signature in ipairs(candidates or signatures) do
             checkpoint()
             local accepted, view, detail = acceptsSignature(signature, value)
             if accepted then
@@ -71,8 +86,8 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
             else
                 expectedView = expectedView or view
                 if detail then
-                    if mismatch then ambiguous = true end
-                    mismatch, fieldView = detail, view
+                    mismatch = ls.vm.mergeFieldMismatch(mismatch, detail)
+                    fieldView = fieldView or view
                 end
             end
         end
@@ -80,7 +95,7 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
             for i = count + 1, #signatures do signatures[i] = nil end
             return true
         end
-        if mismatch and not ambiguous then return false, fieldView, mismatch end
+        if mismatch then return false, fieldView, mismatch end
         return false, expectedView
     end
 
@@ -91,26 +106,41 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
         return true
     end
 
+    local matched = false
+    ---@async
+    local function acceptsPart(part)
+        local ok, view = acceptsWhole(part)
+        if ok then
+            matched = true
+            return true
+        end
+        if getAlternatives and acceptsWhole(part, false, getAlternatives()) then
+            return true
+        end
+        return false, view
+    end
+
     ---@async
     ---@param member? VM.Value
     ---@return boolean accepted
     ---@return string? expectedView
     local function acceptsMember(member)
         if ls.vm.asType(member)?.type == 'boolean' then
-            local acceptsFalse, falseView = acceptsWhole(false)
+            local acceptsFalse, falseView = acceptsPart(false)
             if not acceptsFalse then
                 return false, falseView
             end
-            return acceptsWhole(true)
+            return acceptsPart(true)
         end
-        return acceptsWhole(member)
+        return acceptsPart(member)
     end
 
     local expanded, complete = ls.vm.expandAliases(actual)
     local members = complete and ls.vm.asUnion(expanded)
     if not members then
         if complete and ls.vm.asType(expanded)?.type == 'boolean' then
-            return acceptsMember(expanded)
+            local ok, view = acceptsMember(expanded)
+            return ok and matched, view or expectedView
         end
         return false, expectedView, detail
     end
@@ -120,7 +150,7 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
             return false, view or expectedView
         end
     end
-    return true
+    return matched, expectedView
 end
 
 --- 收集实参求值后的槽位；末位调用按返回值展开。
@@ -154,17 +184,32 @@ local function argumentSlots(vm, uri, ast, arguments, checkpoint)
     return slots
 end
 
+local function mayBeCorrelated(slots)
+    if #slots < 2 then return false end
+    local found
+    for _, slot in ipairs(slots) do
+        if slot.complete and (ls.vm.asUnion(slot.value) or ls.vm.asType(slot.value)?.type == 'boolean') then
+            if found then return true end
+            found = true
+        end
+    end
+    return false
+end
+
 ---@async
-local function groupedMismatch(vm, uri, ast, callee, slots, signatures, method, comparisons)
+local function groupedMismatch(vm, uri, ast, callee, slots, signatures, method, comparisons, grouped)
     local call = vm:withEvaluation(function (context) ---@async
         return ls.vm.evaluateCallArguments(context, uri, ast, callee)
     end)
-    if not call then return nil end
+    if not call or not grouped and not call.arguments.alternatives then return nil end
     local offset = method and 1 or 0
     for _, pack in ipairs(call.arguments.alternatives or { call.arguments }) do
         local candidates = signatures
         for index, slot in ipairs(slots) do
             local actual = ls.vm.selectPackValue(pack, index + offset)
+            if not grouped and (not slot.complete or ls.vm.asUnion(actual) or ls.vm.asType(actual)?.type == 'boolean') then
+                goto continue
+            end
             local matches = {}
             local expected
             for _, signature in ipairs(candidates) do
@@ -176,8 +221,9 @@ local function groupedMismatch(vm, uri, ast, callee, slots, signatures, method, 
                     expected = expected or view
                 end
             end
-            if #matches == 0 then return index, expected end
+            if #matches == 0 then return index, expected, actual end
             candidates = matches
+            ::continue::
         end
     end
     return nil
@@ -213,6 +259,21 @@ local function literalMismatch(vm, signatures, method, index, actual, checkpoint
 end
 
 ---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
+---@param value? VM.Value
+---@return VM.Signature[]
+local function checkedSignatures(vm, uri, ast, callee, value)
+    local signatures = {}
+    info.each(value, function (signature)
+        signatures[#signatures+1] = ls.vm.argumentCheckSignature(vm, uri, ast, callee, signature)
+    end)
+    return signatures
+end
+
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function paramTypeMismatchProvider(param, callback)
@@ -224,25 +285,31 @@ local function paramTypeMismatchProvider(param, callback)
     for _, node in ipairs(param.nodes.calls) do
         checkpoint()
         local arguments = info.arguments(ast, node)
-        if arguments[1] then
-            local callee = ast.first[node]
+        local callee = ast.first[node]
+        if callee and arguments[1] then
             local methodCall = info.isMethodCall(ast, node)
-            local value = callee and info.forArguments(param, callee)
-            local signatures = {}
-            info.each(value, function (signature)
-                signatures[#signatures+1] = signature
-            end)
+            local value, original = info.forArguments(param, callee)
+            local signatures = checkedSignatures(vm, uri, ast, callee, value)
             if #signatures > 0 then
                 local slots = argumentSlots(vm, uri, ast, arguments, checkpoint)
-                local mismatch, expected
-                if value?.groupedParameters then
-                    mismatch, expected = groupedMismatch(vm, uri, ast, callee, slots, signatures, methodCall, comparisons)
+                local mismatch, expected, actual
+                local getAlternatives
+                local grouped = value?.groupedParameters
+                if grouped or #signatures > 1 and mayBeCorrelated(slots) then
+                    mismatch, expected, actual = groupedMismatch(vm, uri, ast, callee, slots, signatures, methodCall, comparisons, grouped)
+                end
+                if original and not grouped then
+                    local alternatives
+                    getAlternatives = function () ---@async
+                        alternatives = alternatives or checkedSignatures(vm, uri, ast, callee, original)
+                        return alternatives
+                    end
                 end
                 for index, slot in ipairs(slots) do
                     checkpoint()
                     if slot.complete then
                         local accepted, expectedView, detail
-                        if value?.groupedParameters then
+                        if grouped or mismatch == index then
                             accepted, expectedView = index ~= mismatch, expected
                         else
                             accepted, expectedView, detail = acceptsAcrossSignatures(
@@ -255,13 +322,16 @@ local function paramTypeMismatchProvider(param, callback)
                                 comparisons,
                                 checkpoint,
                                 slot.node,
-                                index < #slots
+                                index < #slots,
+                                getAlternatives
                             )
                         end
                         if not accepted and expectedView then
-                            local message = literalMismatch(vm, signatures, methodCall, index, slot.value, checkpoint)
+                            local source = slot.value
+                            if mismatch == index then source = actual end
+                            local message = literalMismatch(vm, signatures, methodCall, index, source, checkpoint)
                                          or ~'Cannot assign `{}` to parameter `{}`.' % {
-                                             assignment.typeView(slot.value), expectedView,
+                                             assignment.sourceView(vm, uri, slot.node, source), expectedView,
                                          }
                             callback(assignment.mismatch(ast, 'param-type-mismatch', slot.node, message, detail))
                         end

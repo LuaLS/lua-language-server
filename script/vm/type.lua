@@ -2,8 +2,8 @@ local constructor = require 'vm.constructor-check'
 local fieldOverload = require 'vm.class-overload'
 
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, factoryArguments?: table<string, string>, classBindings?: table<string, VM.ValuePack> }
----@alias VM.RecordField { name: string|number, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
----@alias VM.IndexField { key: VM.Value?, value: VM.Value?, ambiguous?: true, sources?: VM.Declarations }
+---@alias VM.RecordField { name: string|number, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, sourceUri?: Uri, sourceNode?: integer, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
+---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, sourceUri?: Uri, sourceNode?: integer }
 
 ---@class VM.Type
 ---@field type string
@@ -11,16 +11,23 @@ local fieldOverload = require 'vm.class-overload'
 ---@field appended? VM.ValuePack # 合并前各追加点的元素，区分单次写入的联合与多次不同写入
 ---@field declaredContainer? true # 注解明确声明了数组元素或字典条目的类型
 ---@field tuple? VM.ValuePack
+---@field tupleOrigins? { source?: VM.TableSource, writes?: table<integer, VM.Declarations> }
 ---@field indexer? VM.ValuePack
 ---@field indexerSources? VM.Declarations
+---@field indexerOptional? true
 ---@field indexers? VM.IndexField[]
+---@field literalIndex? { fields: VM.IndexField[], byKey?: table<VM.FlowKey, VM.IndexField> }
 ---@field fields? VM.RecordField[]
 ---@field inferredFields? true|'append'|'open' # 按写入汇总的成员，不构成封闭的写入契约
 ---@field refinement? VM.Type # 类与记录求交后附加的具名字段
+---@field fieldInitializer? { uri: Uri, node: integer, literal?: table } # 宽泛表的直接构造式或调用实例
 ---@field exportRecord? VM.Type # 模块导出原表的额外成员，不参与类身份比较
+---@field exportClassFields? table<string, VM.Declarations> # 模块导出的静态类子表定义
+---@field indexedMethods? table<string, true> # 优先于宽泛索引的全局实例方法，位置沿用附加记录
 ---@field typeSources? VM.Declarations
 ---@field completionCode? string
 ---@field classes? VM.TypeDeclaration[]
+---@field classIntersection? true # 多个不同类的交集，区别于同一类的多处声明
 ---@field arguments? VM.ValuePack
 ---@field aliases? VM.TypeDeclaration[]
 ---@field callSignatures? VM.OverloadSet # 类与函数签名的交集，仅附着于该实例类型
@@ -112,6 +119,21 @@ function ls.vm.isMoreSpecific(left, right)
     return nil
 end
 
+---@param fields VM.IndexField[]
+---@return table<VM.FlowKey, VM.IndexField>?
+local function indexLiteralKeys(fields)
+    local byKey = {}
+    for _, field in ipairs(fields) do
+        local key = field.key
+        if type(key) ~= 'number' and type(key) ~= 'string' and type(key) ~= 'boolean'
+        or key ~= key or byKey[key] then
+            return nil
+        end
+        byKey[key] = field
+    end
+    return byKey
+end
+
 --- 按具体键查找索引声明，精确匹配优先于类型匹配。
 ---@async
 ---@param abstract VM.Type
@@ -125,10 +147,22 @@ end
 function ls.vm.findIndexField(abstract, key, prefer)
     local fields = abstract.indexers
     if abstract.indexer then
-        fields = { { key = abstract.indexer[1], value = abstract.indexer[2], sources = abstract.indexerSources } }
+        fields = { {
+            key = abstract.indexer[1], value = abstract.indexer[2],
+            sources = abstract.indexerSources, optional = abstract.indexerOptional,
+        } }
     end
     if not fields then
         return nil, true, false
+    end
+    if #fields >= 16 and (type(key) == 'number' or type(key) == 'string' or type(key) == 'boolean') then
+        local index = abstract.literalIndex
+        if not index or index.fields ~= fields then
+            index = { fields = fields, byKey = indexLiteralKeys(fields) }
+            abstract.literalIndex = index
+        end
+        local field = index.byKey?[key]
+        if field then return field.value, true, true, true, field end
     end
     local keys = {}
     local exact
@@ -193,6 +227,32 @@ function ls.vm.createRecord(fields)
     return result
 end
 
+--- 需要读取定义时再将单个字段的文件和节点展开为位置列表。
+---@param field? VM.RecordField|VM.IndexField
+---@return VM.Declarations?
+function ls.vm.fieldSources(field)
+    if not field or field.sources then return field?.sources end
+    if field.sourceUri and field.sourceNode then
+        return { [field.sourceUri] = { field.sourceNode } }
+    end
+    return nil
+end
+
+--- 取导出元组中单个位置的最终写入或构造来源。
+---@param record VM.Type
+---@param index number
+---@return VM.Declarations?
+local function tupleFieldSources(record, index)
+    local origins = record.tupleOrigins
+    if not origins then return nil end
+    local writes = origins.writes?[index]
+    if writes then return writes end
+    local initial = origins.source
+    local target = initial?.fields[index]
+    if initial and target then return { [initial.uri] = { target } } end
+    return nil
+end
+
 --- 合并定义位置，不修改输入。
 ---@param left? VM.Declarations
 ---@param right? VM.Declarations
@@ -228,11 +288,14 @@ function ls.vm.mergeFieldSources(left, right)
     return result
 end
 
+---@alias VM.TypePairs { [VM.Type]: table<VM.Type, true>, fieldCallbacks?: table<VM.Signature, table<VM.Signature, true>> }
+
 ---@param left? VM.Value
 ---@param right? VM.Value
----@param seen? table<VM.Type, table<VM.Type, true>>
+---@param seen? VM.TypePairs
 ---@return boolean
 local function sameSlot(left, right, seen)
+    if left == right then return true end
     local leftUnion, rightUnion = ls.vm.asUnion(left), ls.vm.asUnion(right)
     if not leftUnion and not rightUnion then
         return ls.vm.sameTypeMember(left, right, seen)
@@ -240,7 +303,12 @@ local function sameSlot(left, right, seen)
     if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
         return false
     end
-    for _, member in leftUnion:each() do
+    for index, member in leftUnion:each() do
+        if ls.vm.sameTypeMember(member, rightUnion[index], seen) then goto continue end
+        if rightUnion.literals and (type(member) == 'string' or type(member) == 'number') then
+            local slot = rightUnion.literals[member]
+            if slot and rightUnion[slot] == member then goto continue end
+        end
         local found = false
         for _, other in rightUnion:each() do
             if ls.vm.sameTypeMember(member, other, seen) then
@@ -248,7 +316,98 @@ local function sameSlot(left, right, seen)
                 break
             end
         end
-        if not found then
+        if not found then return false end
+        ::continue::
+    end
+    return true
+end
+
+---@param left VM.SignatureEntry[]
+---@param right VM.SignatureEntry[]
+---@param seen VM.TypePairs
+---@return boolean
+local function sameFieldEntries(left, right, seen)
+    if #left ~= #right then return false end
+    for index, a in ipairs(left) do
+        local b = right[index]
+        if  a.name ~= b.name or a.type ~= b.type or a.generic ~= b.generic
+        or  a.optional ~= b.optional or not a.variadic ~= not b.variadic or a.spread ~= b.spread
+        or  a.readonly ~= b.readonly or a.mutable ~= b.mutable or a.deferred ~= b.deferred
+        or  a.expression or b.expression or a.pack or b.pack or a.typeNameExpression or b.typeNameExpression
+        or  not sameSlot(a.value, b.value, seen) or not sameSlot(a.inputValue, b.inputValue, seen) then
+            return false
+        end
+    end
+    return true
+end
+
+---@param left VM.Signature
+---@param right VM.Signature
+---@param seen VM.TypePairs
+---@return boolean
+local function sameFieldCallback(left, right, seen)
+    local callbacks = assert(seen.fieldCallbacks)
+    if callbacks[left]?[right] then return true end
+    if  left.async ~= right.async or left.receiver or right.receiver or left.variadic or right.variadic
+    or  left.genericDefaults or right.genericDefaults or left.asyncParameters or right.asyncParameters
+    or  left.parameterAlternatives or right.parameterAlternatives or left.returnAlternatives or right.returnAlternatives then
+        return false
+    end
+    for name, constraint in pairs(left.generics) do
+        if  constraint ~= true or right.generics[name] ~= true
+        or  left.genericPacks?[name] ~= right.genericPacks?[name] then
+            return false
+        end
+    end
+    for name in pairs(right.generics) do
+        if not left.generics[name] then return false end
+    end
+    local rights = callbacks[left] or {}
+    callbacks[left] = rights
+    rights[right] = true
+    local same = sameFieldEntries(left.parameters, right.parameters, seen)
+             and sameFieldEntries(left.returns, right.returns, seen)
+    rights[right] = nil
+    return same
+end
+
+--- 合并候选的构造式错误，路径或类型有歧义时返回 false。
+---@param first VM.FieldMismatch|false|nil
+---@param other VM.FieldMismatch
+---@return VM.FieldMismatch|false
+function ls.vm.mergeFieldMismatch(first, other)
+    if first == nil or first == other then return other end
+    if not first then return false end
+    local a, b = first, other
+    local seen
+    while a ~= b do
+        if not a or not b or a.node ~= b.node or a.key ~= b.key or a.forbiddenKey ~= b.forbiddenKey then
+            return false
+        end
+        if a.expected ~= b.expected or a.actual ~= b.actual then
+            seen = seen or { fieldCallbacks = {} }
+            if not sameSlot(a.expected, b.expected, seen) or not sameSlot(a.actual, b.actual, seen) then
+                return false
+            end
+        end
+        a, b = a.cause, b.cause
+    end
+    return first
+end
+
+--- 比较回调提供的固定形参类型，忽略形参名和返回值。
+---@param left VM.Signature
+---@param right VM.Signature
+---@return boolean
+function ls.vm.sameCallbackInputs(left, right)
+    if left == right then return true end
+    if #left.parameters ~= #right.parameters then return false end
+    for index, a in ipairs(left.parameters) do
+        local b = right.parameters[index]
+        if  a.generic or b.generic or a.expression or b.expression or a.spread or b.spread
+        or  a.optional ~= b.optional or not a.variadic ~= not b.variadic
+        or  a.value == nil and b.value == nil and a.type ~= b.type
+        or  not sameSlot(a.value, b.value) or not sameSlot(a.inputValue, b.inputValue) then
             return false
         end
     end
@@ -307,6 +466,7 @@ local function mergeEqualFieldSources(left, right, seen)
             n = 2,
         }
         result.indexerSources = ls.vm.mergeFieldSources(a.indexerSources, b.indexerSources)
+        result.indexerOptional = a.indexerOptional and b.indexerOptional
     end
     if leftIndexes and rightIndexes then
         local indexes = {}
@@ -321,7 +481,8 @@ local function mergeEqualFieldSources(left, right, seen)
                     indexes[index] = {
                         key = mergeEqualFieldSources(field.key, other.key, seen),
                         value = mergeEqualFieldSources(field.value, other.value, seen),
-                        sources = ls.vm.mergeFieldSources(field.sources, other.sources),
+                        optional = field.optional and other.optional,
+                        sources = ls.vm.mergeFieldSources(ls.vm.fieldSources(field), ls.vm.fieldSources(other)),
                     }
                     break
                 end
@@ -339,7 +500,7 @@ local function mergeEqualFieldSources(left, right, seen)
                         name = field.name,
                         optional = field.optional,
                         value = mergeEqualFieldSources(field.value, other.value, seen),
-                        sources = ls.vm.mergeFieldSources(field.sources, other.sources),
+                        sources = ls.vm.mergeFieldSources(ls.vm.fieldSources(field), ls.vm.fieldSources(other)),
                     }
                     break
                 end
@@ -349,12 +510,42 @@ local function mergeEqualFieldSources(left, right, seen)
     end
     if leftTuple and rightTuple then
         local tuple = { n = leftTuple.n }
+        local sources = a.tupleOrigins ~= b.tupleOrigins and {} or nil
         for index = 1, tuple.n do
             tuple[index] = mergeEqualFieldSources(leftTuple[index], rightTuple[index], seen)
+            if sources then
+                sources[index] = ls.vm.mergeFieldSources(tupleFieldSources(a, index), tupleFieldSources(b, index))
+            end
         end
         result.tuple = tuple
+        if sources then result.tupleOrigins = { writes = sources } end
     end
     return result
+end
+
+--- 取记录中静态键的定义位置，后续索引写入优先于初始元组。
+---@async
+---@param abstract VM.Type
+---@param key VM.Value
+---@return VM.Declarations?
+function ls.vm.recordFieldSources(abstract, key)
+    local exported = abstract.exportRecord
+    local indexed = exported?.indexers and exported or abstract
+    local definitions
+    if indexed.indexer or indexed.indexers then
+        local _, complete, found, _, selected = ls.vm.findIndexField(indexed, key)
+        if complete and found then definitions = ls.vm.fieldSources(selected) end
+        if type(key) ~= 'string' and (found or not complete) then return definitions end
+    end
+    if type(key) == 'number' then return tupleFieldSources(exported or abstract, key) end
+    if type(key) == 'string' then
+        for _, field in ipairs(abstract.refinement?.fields or exported?.fields or abstract.fields or {}) do
+            if field.name == key then
+                return ls.vm.mergeFieldSources(definitions, ls.vm.fieldSources(field))
+            end
+        end
+    end
+    return definitions
 end
 
 --- 合并已判为同型的值所携带的字段来源。
@@ -386,7 +577,7 @@ end
 
 ---@param leftType VM.Type
 ---@param rightType VM.Type
----@param seen table<VM.Type, table<VM.Type, true>>
+---@param seen VM.TypePairs
 ---@return boolean
 local function sameAbstractType(leftType, rightType, seen)
     if ls.vm.isSpeculative(leftType) or ls.vm.isSpeculative(rightType) then
@@ -514,7 +705,7 @@ end
 --- 判断两个非联合成员是否同型，不比较字段来源。
 ---@param left? VM.Value
 ---@param right? VM.Value
----@param seen? table<VM.Type, table<VM.Type, true>>
+---@param seen? VM.TypePairs
 ---@return boolean
 function ls.vm.sameTypeMember(left, right, seen)
     if left == right then
@@ -522,6 +713,9 @@ function ls.vm.sameTypeMember(left, right, seen)
     end
     local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
     if not leftType or not rightType or leftType.type ~= rightType.type then
+        if seen?.fieldCallbacks and ls.vm.isSignature(left) and ls.vm.isSignature(right) then
+            return sameFieldCallback(left, right, seen)
+        end
         return false
     end
     seen = seen or {}
@@ -558,7 +752,7 @@ local function basicKind(value, abstract)
         if not abstract.classes and not abstract.aliases
         and not abstract.array and not abstract.tuple
         and not abstract.indexer and not abstract.indexers
-        and not abstract.fields and not abstract.arguments then
+        and not abstract.fields then
             return abstract.type
         end
         return nil
@@ -696,19 +890,21 @@ end
 ---@param seen table<any, any>
 ---@param asSource? boolean
 ---@param required? VM.RecordField[]
+---@param inherited? boolean
 ---@return VM.RecordField[]?
-local function comparisonFields(value, abstract, seen, asSource, required)
+local function comparisonFields(value, abstract, seen, asSource, required, inherited)
     local classes = abstract?.classes
     if required and classes and abstract then
         local fields = {}
         local cache
+        local query = inherited and ls.vm.getInheritedRecordField or ls.vm.getPublicRecordField
         if #classes > 0 and not abstract.fallback and not abstract.exportRecord and not abstract.refinement then
-            cache = childMap(comparisonKey(value, seen), 'publicFields')
+            cache = childMap(comparisonKey(value, seen), query)
         end
         for _, target in ipairs(required) do
             local field = cache?[target.name]
             if field == nil then
-                local member, complete = ls.vm.getPublicRecordField(abstract, target.name)
+                local member, complete = query(abstract, target.name)
                 if not complete then return nil end
                 field = member or false
                 if cache then cache[target.name] = field end
@@ -1038,7 +1234,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
     end
     if targetMembers then
         local complete = true
-        local failure, ambiguous
+        local failure
         for index = 1, targetMembers.n do
             seen.branchSteps = (seen.branchSteps or 0) + 1
             if seen.branchSteps > BRANCH_STEP_LIMIT then return nil end
@@ -1049,12 +1245,11 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             if compatible == nil then
                 complete = false
             elseif mismatch then
-                if failure then ambiguous = true end
-                failure = mismatch
+                failure = ls.vm.mergeFieldMismatch(failure, mismatch)
             end
         end
         if not complete then return nil end
-        if failure and not ambiguous then return false, failure end
+        if failure then return false, failure end
         return false
     end
 
@@ -1289,8 +1484,10 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         if not targetFields then
             return nil
         end
-        local sourceFields = comparisonFields(source, sourceType, seen, true, shape and targetFields or nil)
+        local required = (shape or base) and targetFields or nil
+        local sourceFields = comparisonFields(source, sourceType, seen, true, required, not not base)
         if not sourceFields then
+            if base then return nil end
             if from ~= 'table' then return false end
             if not strict and shape and seen.structuralClasses ~= nil then
                 if missesRequiredFieldDueToDynamicStringKey(source, targetFields)
@@ -1321,6 +1518,9 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         )
     end
     if targetType?.fields then
+        if (targetIndexer or targetType.indexers) and ls.vm.sameTypeMember(source, target) then
+            return true
+        end
         local targetFields = recordFields(target, targetType)
         if not targetFields then
             return nil
@@ -1346,6 +1546,9 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
     if targetType and targetArray then
         if from == 'any' or from == 'never' then
             return true
+        end
+        if from and basicTypes[from] and from ~= 'table' and from ~= 'unknown' then
+            return false
         end
         local values, count
         if sourceTuple then
@@ -1468,6 +1671,19 @@ compareTypes = function (source, target, strict, seen, depth)
     if not sourceComplete or not targetComplete then
         return nil
     end
+    if not depth and seen?.overloadCasts and ls.vm.asType(from)?.classes and ls.vm.asType(to)?.classes then
+        local results = childMap(childMap(seen.overloadCasts, strict), comparisonKey(from, seen))
+        local key = comparisonKey(to, seen)
+        local cached = results[key]
+        if cached and ls.vm.sameTypeMember(from, cached.source) and ls.vm.sameTypeMember(to, cached.target) then
+            return cached.compatible, cached.mismatch
+        end
+        local compatible, mismatch = canCast(from, to, strict, seen)
+        if compatible ~= nil then
+            results[key] = { source = from, target = to, compatible = compatible, mismatch = mismatch }
+        end
+        return compatible, mismatch
+    end
     if not depth or depth == 0 or rawequal(from, source) and rawequal(to, target) then
         return canCast(from, to, strict, seen, depth)
     end
@@ -1539,7 +1755,8 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
     local literal, written
     if ast.kind[node] == 'table' and type(value) == 'table' then
         literal = value
-    elseif comparisons and ast.kind[node] == 'read' and type(value) == 'table' then
+    elseif comparisons and type(value) == 'table'
+    and (ast.kind[node] == 'read' or ast.kind[node] == 'field' or ls.vm.isCall(ast.kind[node])) then
         local fields, writes, constructing = constructor.localTable(vm, uri, node, value, target, comparisons)
         if constructing then
             literal, written = fields, writes
@@ -1564,7 +1781,7 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
             weakNil = comparisons?.weakNil,
         })
     end
-    local origin = type(value) == 'table' and vm.tableSources[value]
+    local boundClass, origin = constructor.assignmentClass(vm, uri, node, value)
     if ast.kind[node] == 'read' and ls.vm.asType(target)?.classes and type(value) == 'table' then
         if ls.vm.sharedGlobalName(assert(vm:getBindings(uri)), ast, node) then
             local source, class = vm:getClassTypeDeclaration(uri, node)
@@ -1573,13 +1790,11 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
             end
         end
     end
-    if origin then
-        local graph = vm:getBindings(origin.uri)
-        local binding = graph?.tableClassBindings[origin.node]
-        local class = binding and graph?.classTypes[binding]
-        if class then
-            value = ls.vm.evaluateNamedType(vm, origin.uri, vm.files[origin.uri].data[class]) or value
-        end
+    if  origin and ast.kind[node] == 'read' and origin.uri == uri
+    and vm.fileDeclarations[uri]?['meta:file'] and not ast.first[origin.node]
+    and not vm.graphs[uri]?.implicitMethodReads[node]
+    and constructor.acceptsPlainTable(target) then
+        return true
     end
-    return compareTypes(value, target, false, comparisons)
+    return compareTypes(boundClass or value, target, false, comparisons)
 end

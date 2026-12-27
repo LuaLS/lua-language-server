@@ -4,18 +4,18 @@ local returnVisitor = require 'feature.diagnostic.return-visitor'
 ---@async
 ---@param ast LuaParser.Ast
 ---@param node integer
----@param body integer
+---@param first? integer
 ---@param text string
 ---@return integer
-local function reportPosition(ast, node, body, text)
-    local last = ast.first[body]
+local function reportPosition(ast, node, first, text)
+    local last = first
     if last then
         local checkpoint = ls.await.step(500)
         local child = ast.next[last]
         while child do
             checkpoint()
-            last = child
-            child = ast.next[last]
+            if not ast.annotationGroups[child] then last = child end
+            child = ast.next[child]
         end
         local _, finish = guide.getRange(ast, last)
         return finish
@@ -53,14 +53,18 @@ local function missingReturnProvider(param, callback)
         local parameters = ast.first[node]
         local body = parameters and ast.next[parameters]
         local flow = graph.returnFlows[node]
-        if body and flow and flow.fallsThrough
-        and not (isMeta and not ast.first[body]) then
+        local first = body and ast.first[body]
+        while first and ast.annotationGroups[first] do
+            checkpoint()
+            first = ast.next[first]
+        end
+        if body and flow and flow.fallsThrough and (first or not isMeta) then
             local code = returnVisitor.missingExitCode(vm, uri, ast, node, flow)
             if code then
                 beforeQuery()
             end
             if code and vm:canFallThrough(uri, node) then
-                local position = reportPosition(ast, node, body, text)
+                local position = reportPosition(ast, node, first, text)
                 callback {
                     code    = code,
                     level   = 0,

@@ -137,7 +137,10 @@ return function (ast, text, parents, add)
         elseif kind == 'cat-cast-item' and ast.data[node] then
             add(start, start + 1, 'keyword')
         elseif kind == 'cat-described' then
-            add(finish - #ast.data[node], finish, 'comment')
+            local _, childFinish = guide.getRange(ast, ast.first[node] or node)
+            if finish > childFinish then
+                add(math.max(childFinish, finish - #ast.data[node]), finish, 'comment')
+            end
         else
             local token, flags = classify(ast, node, owner, generic)
             if token then

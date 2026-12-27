@@ -1,7 +1,7 @@
 ---@async
 local function check(text, expected, settings)
     local config = settings or {}
-    config['Lua.diagnostics.neededFileStatus'] = {
+    config['Lua.diagnostics.neededFileStatus'] = config['Lua.diagnostics.neededFileStatus'] or {
         ['type-assign-mismatch'] = 'Any',
         ['type-param-mismatch'] = 'Any',
         ['type-return-mismatch'] = 'Any',
@@ -134,6 +134,82 @@ end
     "type-assign-mismatch/'keyed'", "type-assign-mismatch/'record'", 'type-assign-mismatch/true',
     "type-assign-mismatch/'array'", "type-assign-mismatch/'map'", "type-assign-mismatch/'config'",
 })
+
+check([[
+---@type { id?: integer }
+Record = {}
+Record.id = 1
+Record.id = 'record'
+Record = {}
+Record.id = 'free'
+---@type table<string, integer>
+Map = {}
+Map.key = 1
+Map.other = 'map'
+---@type integer[]
+List = {}
+List[1] = 1
+List[2] = 'list'
+---@type { id?: integer, [any]: never }
+Closed = {}
+Closed.id = 1
+Closed.extra = true
+]], {
+    "type-assign-mismatch/'record'", "type-assign-mismatch/'map'",
+    "type-assign-mismatch/'list'", 'type-assign-mismatch/extra',
+})
+
+local extensions = [[
+---@type table
+Direct = {}
+function Direct:first() end
+function Direct:second() end
+Direct.value = 1
+---@type table
+Fallback = Fallback or {}
+function Fallback:first() end
+function Fallback:second() end
+Fallback.value = 1
+]]
+for _, prefix in ipairs { '---@meta\n', '' } do
+    check(prefix .. extensions, {}, {
+        ['Lua.diagnostics.neededFileStatus'] = { ['type-inject-field'] = 'Any' },
+    })
+end
+
+check([[
+Catalog = {}
+---@type { id?: integer }
+Catalog.Tools = {}
+Catalog.Tools.id = function () end
+]], { 'type-assign-mismatch/function () end' })
+
+check([[
+Catalog = {}
+---@type { id?: integer }
+Catalog.Tools = {}
+Catalog.Tools.id = 1
+Catalog.Tools.id = 2
+Catalog.Tools.id = nil
+Catalog.Tools['id'] = 'bad'
+Catalog.Tools.extra = 1
+Catalog.Tools.extra = 'ok'
+Catalog.Tools = {}
+Catalog.Tools.id = 'ok'
+]], { "type-assign-mismatch/'bad'" })
+
+check([[
+Catalog = {}
+---@type integer[]
+Catalog.List = {}
+Catalog.List[1] = 1
+Catalog.List[1] = nil
+Catalog.List[2] = 'array'
+---@type table<string, integer>
+Catalog.Map = {}
+Catalog.Map.key = 1
+Catalog.Map.other = 'map'
+]], { "type-assign-mismatch/'array'", "type-assign-mismatch/'map'" })
 
 check([[
 ---@type integer[]
@@ -312,3 +388,16 @@ local function read(settings)
     local wrong = settings
 end
 ]], { "type-assign-mismatch/'slow'", 'type-assign-mismatch/settings' })
+
+check([[
+Weather = {}
+Weather.days = {}
+---@type { high?: integer }
+Weather.days[1] = {}
+Weather.days[1].high = 1
+Weather.days[1].high = 'hot'
+---@type integer[]
+Weather.days[2] = {}
+Weather.days[2][1] = 10
+Weather.days[2][2] = 'cold'
+]], { "type-assign-mismatch/'hot'", "type-assign-mismatch/'cold'" })

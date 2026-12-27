@@ -36,6 +36,59 @@ return function (TEST, expectRange)
 ---@field b 1
 ]], node('class', 'A'), field('a', name('string')), field('b', node('cat-integer', 1)))
 	check('---@alias A 1', node('cat-alias', nil, key('A'), node('cat-integer', 1)))
+	check('---@alias (exact) int integer', node('cat-alias', nil,
+		node('cat-attributes', nil, node('cat-attribute', 'exact')), key('int'), name('integer')))
+	check('--[[@@@alias (local) Count integer]]', node('cat-alias', nil,
+		node('cat-attributes', nil, node('cat-attribute', 'local')), key('Count'), name('integer')))
+	check('---@alias A (integer | string)', node('cat-alias', nil, key('A'), paren(union(name('integer'), name('string')))))
+	checkType('(integer | string)', paren(union(name('integer'), name('string'))))
+	do
+		local prefix = '---@alias Mode\r\n---|>'
+		local source = prefix .. '"one" # first\r\n---   |  > "two"\r\n---| ">"'
+		local ast = check(source, node('cat-alias', nil, key('Mode'), union(
+			union(node('cat-described', 'first', node('cat-string', 'one')), node('cat-string', 'two')),
+			node('cat-string', '>'))))
+		local choices = ast.next[ast.first[ast.first[ast.root]]]
+		local first = ast.first[ast.first[ast.first[choices]]]
+		lt.assertEquals(ast.candidateMarkers, { [first] = '>', [ast.next[ast.first[ast.first[choices]]]] = '>' })
+		expectRange(ast, first, #prefix, #prefix + #'"one"')
+		expectRange(ast, ast.next[ast.first[choices]], #source - 3, #source)
+	end
+	do
+		local ast = check('---@alias Flags\r\n---|+"n"\r\n--- | + "S"\r\n---| "+"',
+			node('cat-alias', nil, key('Flags'), union(union(node('cat-string', 'n'), node('cat-string', 'S')), node('cat-string', '+'))))
+		local pair = ast.first[ast.next[ast.first[ast.first[ast.root]]]]
+		lt.assertEquals(ast.candidateMarkers, { [ast.first[pair]] = '+', [ast.next[ast.first[pair]]] = '+' })
+	end
+	TEST('---@alias Mode string | + integer') {
+		tree = node('chunk', nil, node('cat-alias', nil, key('Mode'), union(name('string')), node('cat-tail', '+ integer'))),
+		errors = { { code = 'expected-cat-type', start = #'---@alias Mode string |' } },
+	}
+	TEST('---@alias Mode string | > integer') {
+		tree = node('chunk', nil, node('cat-alias', nil, key('Mode'), union(name('string')), node('cat-tail', '> integer'))),
+		errors = { { code = 'expected-cat-type', start = #'---@alias Mode string |' } },
+	}
+	check('---@name Example', node('cat-unknown', 'name', node('cat-payload', 'Example')))
+	check([[
+---@param n integer (default: 1)
+---@param flag boolean (Usually false)
+---@field url string [More info](https://example.com)
+---@param offset integer [opt=0] offset
+---@param value string - Input text
+---@param count integer - default `5`
+---@return ... Returns all items
+]], node('cat-param', nil, node('cat-param-entry', nil, key('n'), name('integer')), node('cat-tail', '(default: 1)')),
+		node('cat-param', nil, node('cat-param-entry', nil, key('flag'), name('boolean')), node('cat-tail', '(Usually false)')),
+		node('cat-field', nil, node('cat-field-entry', nil, key('url'), name('string')), node('cat-tail', '[More info](https://example.com)')),
+		node('cat-param', nil, node('cat-param-entry', nil, key('offset'), name('integer')), node('cat-tail', '[opt=0] offset')),
+		node('cat-param', nil, node('cat-param-entry', nil, key('value'), name('string')), node('cat-tail', '- Input text')),
+		node('cat-param', nil, node('cat-param-entry', nil, key('count'), name('integer')), node('cat-tail', '- default `5`')),
+		node('cat-return', nil, node('cat-return-entry', 'spread', key('...')), node('cat-tail', 'Returns all items')))
+	checkType('T (K, V)', node('cat-call', nil, name('T'), name('K'), name('V')))
+	checkType('T [K]', node('cat-index', nil, name('T'), name('K')))
+	check('---@param x A - B', node('cat-param', nil,
+		node('cat-param-entry', nil, key('x'), node('cat-subtract', nil, name('A'), name('B')))))
+	check('---@return ... Item', node('cat-return', nil, node('cat-return-entry', 'spread', key('...'), name('Item'))))
 	checkType('A, B, C', name('A'), name('B'), name('C'))
 	checkType('A?~ | B~?[]', union(node('cat-optional', '~', name('A')),
 		node('cat-array', nil, node('cat-optional', nil, node('cat-maybe', nil, name('B'))))))
@@ -48,6 +101,26 @@ return function (TEST, expectRange)
 		node('cat-table-field', nil, key('x'), name('number')),
 		node('cat-table-field', 'optional', key('y'), name('number')),
 		node('cat-table-field', 'index', name('number'), name('boolean'))))
+	do
+		local ast, record = checkType('{ id: integer, extra; note?, [integer], [false]? }', node('cat-table', nil,
+			node('cat-table-field', nil, key('id'), name('integer')),
+			node('cat-table-field', nil, key('extra'), node('cat-implicit-unknown')),
+			node('cat-table-field', 'optional', key('note'), node('cat-implicit-unknown')),
+			node('cat-table-field', 'index', name('integer'), node('cat-implicit-unknown')),
+			node('cat-table-field', 'index-optional', node('cat-boolean', false), node('cat-implicit-unknown'))))
+		local extra = ast.next[ast.first[record]]
+		local finish = #'---@type { id: integer, extra'
+		expectRange(ast, ast.next[ast.first[extra]], finish, finish)
+	end
+	for _, fieldName in ipairs { 'extra', 'note?', '[integer]', '[false]?' } do
+		local prefix = '---@type { ' .. fieldName .. ':'
+		local ast = require('parser').parse(prefix .. ' }')
+		lt.assertEquals(#ast.errors, 1)
+		lt.assertEquals(ast.errors[1].code, 'expected-cat-type')
+		lt.assertEquals(ast.errors[1].start, #prefix)
+		local fieldNode = ast.first[ast.first[ast.first[ast.root]]]
+		lt.assertEquals(ast.next[ast.first[fieldNode]], nil)
+	end
 	checkType('[1, 2, 3]', node('cat-tuple', nil,
 		node('cat-integer', 1), node('cat-integer', 2), node('cat-integer', 3)))
 	do
@@ -124,6 +197,55 @@ return function (TEST, expectRange)
 		node('cat-described', 'second option', node('cat-string', 'second'))
 	))))
 
+	do
+		local prefix = '---@param mode? string @mode help\r\n--- First\r\n---\r\n--- line\r\n---|> '
+		local code = prefix .. '"a"\r\n---| "b": second'
+		local ast = check(code, node('cat-param', nil,
+			node('cat-param-entry', 'optional', key('mode'), union(
+				union(name('string'), node('cat-described', 'First\n\nline', node('cat-string', 'a'))),
+				node('cat-described', 'second', node('cat-string', 'b')))),
+			node('cat-tail', 'mode help')))
+		local annotation = ast.first[ast.root]
+		local first = assert(next(ast.candidateMarkers))
+		expectRange(ast, first, #prefix, #prefix + 3)
+		expectRange(ast, annotation, 4, #code)
+		local tail = ast.next[ast.first[annotation]]
+		expectRange(ast, tail, #'---@param mode? string @', #'---@param mode? string @mode help')
+	end
+	check([[
+---@alias Action
+---| `function(data) end` # callback
+---| `a + b` -- sum
+]], node('cat-alias', nil, key('Action'), union(
+		node('cat-described', 'callback', node('cat-name', '`function(data) end`', node('cat-template', 'function(data) end'))),
+		node('cat-described', 'sum', node('cat-name', '`a + b`', node('cat-template', 'a + b'))))))
+	check([[
+---@alias Mode # flags
+--- First
+---| "a" # option
+---| "b" `Label` in prose
+---| "c" ordinary
+]], node('cat-alias', nil, key('Mode'), union(
+		union(node('cat-described', 'First\noption', node('cat-string', 'a')),
+			node('cat-described', '`Label` in prose', node('cat-string', 'b'))),
+		node('cat-described', 'ordinary', node('cat-string', 'c'))), node('cat-tail', 'flags')))
+
+	check([[
+---@param mode string Access mode
+---| "r"
+---| "w"
+]], node('cat-param', nil, node('cat-param-entry', nil, key('mode'),
+		union(union(name('string'), node('cat-string', 'r')), node('cat-string', 'w'))),
+		node('cat-tail', 'Access mode')))
+	check([[
+---@param mode number Options
+---
+--- | ID | Description |
+--- |||
+--- | 0 | Normal |
+]], node('cat-param', nil, node('cat-param-entry', nil, key('mode'), name('number')),
+		node('cat-tail', 'Options')))
+
 	check('---@return T & { n: integer }', node('cat-return', nil, node('cat-return-entry', nil,
 		node('cat-intersection', nil, name('T'), node('cat-table', nil,
 			node('cat-table-field', nil, key('n'), name('integer')))))))
@@ -147,6 +269,15 @@ return function (TEST, expectRange)
 		check('---@overload ' .. code, node('cat-overload', nil, signature))
 	end
 	local function vararg(...) return node('cat-param', 'variadic', key('...'), ...) end
+	do
+		local ast, fn = checkType('fun(...: integer[])', func(params(vararg(array('integer')))))
+		lt.assertEquals(ast.variadicElements, { [ast.first[ast.first[fn]]] = true })
+		local optional, call = checkType('fun(...?: Names)', func(params(
+			node('cat-param', 'variadic-optional', key('...'), name('Names')))))
+		lt.assertEquals(optional.variadicElements, { [optional.first[optional.first[call]]] = true })
+		local expanded = checkType('fun(...integer[])', func(params(vararg(array('integer')))))
+		lt.assertEquals(expanded.variadicElements, nil)
+	end
 	local variadicAny = vararg(name('any'))
 	overload('fun<R: any[]>(f: async fun(...):...R, ...any):true, ...R', func(
 		node('cat-generics', nil, generic('R', array('any'))),

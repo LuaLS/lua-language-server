@@ -27,22 +27,22 @@ function debug.getfenv(o) end
 function debug.gethook(co) end
 
 ---@alias Lua.InfoWhat string
----| "n"     # ---#DESTAIL 'infowhat.n'
----| "S"     # ---#DESTAIL 'infowhat.S'
----| "l"     # ---#DESTAIL 'infowhat.l'
+---|+"n"     # ---#DESTAIL 'infowhat.n'
+---|+"S"     # ---#DESTAIL 'infowhat.S'
+---|+"l"     # ---#DESTAIL 'infowhat.l'
 ---#if VERSION >= 5.2 then
----| "t"     # ---#DESTAIL 'infowhat.t'
+---|+"t"     # ---#DESTAIL 'infowhat.t'
 ---#end
 ---#if VERSION <= 5.1 and not JIT then
----| "u" # ---#DESTAIL 'infowhat.u<5.1'
+---|+"u" # ---#DESTAIL 'infowhat.u<5.1'
 ---#else
----| "u" # ---#DESTAIL 'infowhat.u>5.2'
+---|+"u" # ---#DESTAIL 'infowhat.u>5.2'
 ---#end
----| "f"     # ---#DESTAIL 'infowhat.f'
+---|+"f"     # ---#DESTAIL 'infowhat.f'
 ---#if VERSION >= 5.4 then
----| "r"     # ---#DESTAIL 'infowhat.r'
+---|+"r"     # ---#DESTAIL 'infowhat.r'
 ---#end
----| "L"     # ---#DESTAIL 'infowhat.L'
+---|+"L"     # ---#DESTAIL 'infowhat.L'
 
 ---#DES 'debug.getinfo'
 ---#if VERSION >= 5.4 then
@@ -130,9 +130,9 @@ function debug.setcstacklimit(limit) end
 function debug.setfenv(object, env) end
 
 ---@alias Lua.HookMask string
----| "c" # ---#DESTAIL 'hookmask.c'
----| "r" # ---#DESTAIL 'hookmask.r'
----| "l" # ---#DESTAIL 'hookmask.l'
+---|+"c" # ---#DESTAIL 'hookmask.c'
+---|+"r" # ---#DESTAIL 'hookmask.r'
+---|+"l" # ---#DESTAIL 'hookmask.l'
 
 ---#DES 'debug.sethook'
 ---@overload fun(hook: (async fun(...):...), mask: Lua.HookMask, count?: integer)

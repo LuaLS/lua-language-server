@@ -54,7 +54,7 @@ local function widen(value, sources, literal, seen)
         for i, field in ipairs(fields) do
             entries[i] = {
                 name = field.name, value = widen(field.value, sources, literal, seen),
-                sources = field.sources, optional = field.optional,
+                sources = ls.vm.fieldSources(field), optional = field.optional,
             }
         end
         local tuple = record.tuple

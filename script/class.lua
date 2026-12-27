@@ -701,6 +701,7 @@ end
 ---@return (fun(obj: any, ...))[]
 function Config:getInitCalls()
     self:buildInitPlan()
+    ---@cast self.initCalls -nil
     return self.initCalls
 end
 
@@ -709,6 +710,7 @@ end
 ---@return Class.Config[]
 function Config:getInitOrder()
     self:buildInitPlan()
+    ---@cast self.initOrder -nil
     return self.initOrder
 end
 

@@ -241,3 +241,325 @@ local _, _, typedStatus = ls.vm.evaluateTypeField(vm, typed, 'typo', 'use')
 local _, _, outerStatus = ls.vm.evaluateTypeField(vm, settings, 'typo', 'use')
 lt.assertEquals(typedStatus, 'missing')
 lt.assertEquals(outerStatus, 'missing')
+
+do
+    local api = [[
+---@class PublicAPI
+---@field version string
+Public = { build = 12 }
+]]
+    ---@async
+    ---@param text string
+    ---@param version integer
+    ---@param named boolean
+    local function checkModule(text, version, named)
+        vm:setParseState('api', version, 1)
+        assert(vm:parseSnapshot({
+            awaitRequest = function () return parser.parse(text) end,
+        }, 'api', { text = text, version = version, configRevision = 1 }))
+        local exported, complete = vm:getModuleReturn('api')
+        assert(complete)
+        local field, found, status = ls.vm.evaluateTypeField(vm, exported, 'version', 'use')
+        assert(found)
+        if named then
+            lt.assertEquals(ls.vm.viewValue(exported), 'PublicAPI')
+            lt.assertEquals(status, 'found')
+            lt.assertEquals(ls.vm.viewValue(field), 'string')
+            local build = ls.vm.evaluateTypeField(vm, exported, 'build', 'use')
+            lt.assertEquals(ls.vm.viewValue(build), '12')
+        else
+            lt.assertEquals(status, 'missing')
+        end
+    end
+    checkModule(api .. 'return Public', 1, true)
+    checkModule(api .. 'Public = { other = true }\nreturn Public', 2, false)
+    checkModule(api .. 'local Public = { other = true }\nreturn Public', 3, false)
+    checkModule(api .. 'local _ENV = { Public = { other = true } }\nreturn Public', 4, false)
+    checkModule('return { other = true }', 5, false)
+    publish('public', api)
+    checkModule('return Public', 6, true)
+    vm:publish('public', nil)
+    publish('ext', [[
+---@class Public.Vector
+Public.Vector = {}
+---@return Public.Vector
+function Public.Vector() end
+]])
+    checkModule(api .. 'return Public', 7, true)
+end
+
+-- 通过稳定的局部类表和它挂载的静态路径定义方法。
+do
+    local body = [[
+---@class Package
+local pkg = {}
+---@class Stream
+---@field id integer
+local Stream = {}
+pkg.Stream = Stream
+---@return boolean
+function Stream:ready() end
+---@param count integer
+---@return string
+function pkg.Stream:read(count) end
+---@return number
+function pkg.Stream.size() end
+]]
+    local user = publish('consumer', [[
+---@type Package
+local p
+---@type Stream
+local s
+return p.Stream:read(1), s:read(1), p.Stream.size(), s.size(), p.Stream:ready(), p.Stream.id, p.Stream
+]])
+    local first = returnRead(user)
+    local other = assert(user.next[first])
+    local function callResult(call) ---@async
+        local value, complete = vm:evaluate('consumer', call)
+        return complete and ls.vm.viewValue(value) or nil
+    end
+    local function verify(result) ---@async
+        local node = first
+        for _, expected in ipairs { result, result, 'number', 'number', 'boolean', 'integer', 'Stream' } do
+            lt.assertEquals(callResult(node), expected)
+            node = user.next[node]
+        end
+        for _, call in ipairs { first, other } do
+            local field = assert(user.first[call])
+            local receiver = assert(user.first[field])
+            local names = vm:getFieldCompletionNames('consumer', receiver)
+            assert(names.read and names.size and names.ready and names.id)
+            local defs = assert(vm:getFieldDefinitions('consumer', field))
+            lt.assertEquals(#assert(defs['module']), 1)
+        end
+    end
+    publish('module', body)
+    verify('string')
+    assert(vm:releaseValues())
+    verify('string')
+    publish('module', body:gsub('return string', 'return boolean'))
+    verify('boolean')
+    publish('module', body:gsub('pkg%.Stream = Stream', 'pkg["Stream"] = Stream\npkg.other = {}'))
+    verify('string')
+    local function replaced(replacement) ---@async
+        publish('module', body:gsub('pkg%.Stream = Stream', replacement))
+        assert(callResult(other) ~= 'string', replacement)
+    end
+    replaced('pkg.Stream = Stream\npkg.Stream = {}')
+    replaced('pkg.Stream = Stream\npkg = {}')
+    replaced('pkg.Stream = Stream\npkg[key] = {}')
+    replaced('pkg.Stream = Stream\nlocal other = pkg\nother.Stream = {}')
+    replaced('pkg.Stream = Stream\nlocal other = pkg\nother[key] = {}')
+    replaced('pkg.Stream = Stream\nif active then pkg.Stream = {} end')
+    replaced('if active then pkg.Stream = Stream end')
+    replaced('Stream = {}\npkg.Stream = Stream')
+    replaced('pkg.Stream = Stream\nlocal function reset() Stream = {} end')
+    replaced('---@type table\npkg.Stream = Stream')
+    replaced('local other = {}\npkg.Stream = other')
+    local initial = body:gsub('%-%-%-@class Package\nlocal pkg = {}\n', '')
+    publish('module', (initial:gsub('pkg%.Stream = Stream', '---@class Package\nlocal pkg = { Stream = Stream }')))
+    verify('string')
+    vm:publish('module', nil)
+    assert(callResult(other) ~= 'string')
+    publish('module', body)
+    verify('string')
+end
+
+-- 父类的普通子表在挂载后仍有写入，文件外应能看到原成员和新增方法。
+do
+    local user = publish('direct-use', [[
+---@type Direct
+local p
+return p.font:get(1), p.font.ok(), p.font.code, p.font.child.flag, p.font.missing
+]])
+    local function result(index) ---@async
+        local node = assert(returnRead(user))
+        for _ = 2, index do node = assert(user.next[node]) end
+        local value, complete = vm:evaluate('direct-use', node)
+        return complete and ls.vm.viewValue(value) or nil, node
+    end
+    local function verify() ---@async
+        for index, expected in ipairs { 'string', 'boolean', '4', 'false', 'any' } do
+            local actual, node = result(index)
+            lt.assertEquals(actual, expected, index)
+            if index <= 2 then
+                local field = assert(user.first[node])
+                local receiver = assert(user.first[field])
+                local names = vm:getFieldCompletionNames('direct-use', receiver)
+                assert(names.get and names.ok and names.code and names.child)
+                local defs = assert(vm:getFieldDefinitions('direct-use', field))
+                lt.assertEquals(#assert(defs['direct']), 1)
+            end
+        end
+    end
+    local function set(init, prefix, fields)
+        local code = [[
+---@class Direct
+local p = {}
+]] .. init .. [[
+
+local before = p.font.ok
+]] .. (prefix or '') .. [[
+
+---@param index integer
+---@return string
+function p.font:get(index) end
+---@return boolean
+function p.font.ok() end
+]] .. (fields or [[
+p.font.child = {}
+p.font.child.flag = false
+]])
+        return publish('direct', code)
+    end
+    local direct = 'p.font = { code = 4 }'
+    local ast = set(direct)
+    verify()
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' and ast.data[ast.next[ast.first[node]]] == 'ok' then
+            lt.assertEquals(vm:getFieldStatus('direct', node), 'missing')
+            break
+        end
+    end
+    assert(vm:releaseValues())
+    verify()
+    set('p["font"] = { code = 4 }', 'p.other = {}')
+    verify()
+    set('local f = {}\nf.code = 4\np.font = f')
+    verify()
+    set('local f = { code = 1 }\np.font = f', 'p.font.code = 2\nf.code = 4', 'f.child = {}\np.font.child.flag = false')
+    verify()
+    local filled = [[
+local f = { child = { flag = false } }
+f.code = 4
+---@return boolean
+function f.ok() end
+---@return string
+function f:get(index) end
+]]
+    publish('direct', '---@class Direct\nlocal p = {}\n' .. filled .. 'p.font = f')
+    verify()
+    publish('direct', filled .. '---@class Direct\nlocal p = { font = f }')
+    verify()
+    publish('direct', filled .. '---@class Direct\nlocal p = { ["font"] = f }')
+    verify()
+    publish('direct', [[
+---@class Direct
+local p = { font = { child = { flag = false }, code = 4 } }
+---@return boolean
+function p.font.ok() end
+---@return string
+function p.font:get(index) end
+]])
+    verify()
+    publish('direct', filled .. '---@class Direct\nlocal p = {\n---@type table\nfont = f }')
+    assert(result(1) ~= 'string')
+    publish('direct', filled .. '---@class Direct\nlocal p = { font = f }\nf = {}')
+    assert(result(1) ~= 'string')
+    set(direct, 'p.font = {}')
+    assert(result(3) ~= '4')
+    set(direct, 'p[dynamic] = {}')
+    assert(result(1) ~= 'string')
+    set(direct, 'if enabled then p.font = {} end')
+    assert(result(1) ~= 'string')
+    set(direct, 'local other = p\nother.font = {}')
+    assert(result(1) ~= 'string')
+    set('---@type table\n' .. direct)
+    assert(result(1) ~= 'string')
+    set(direct)
+    verify()
+end
+
+-- 跨文件取得同一个共享表时，保留调用方写入和声明文件里的方法。
+do
+    local body = [[
+local env = {}
+---@return string
+function env.read() end
+---@class Outlet
+---@field id integer
+local Outlet = {}
+---@return boolean
+function Outlet:write() end
+---@class State
+local state = { env = env, out = Outlet }
+function getState()
+    return state
+end
+function getOutlet()
+    return Outlet
+end
+function getEnv()
+    return env
+end
+return state
+]]
+    publish('state', body)
+    local before = publish('shared-first', 'return getEnv().read(), getOutlet():write()')
+    local function checkShared() ---@async
+        local node = returnRead(before)
+        for i, expected in ipairs { 'string', 'boolean' } do
+            local value, complete = vm:evaluate('shared-first', node)
+            lt.assertEquals(complete and ls.vm.viewValue(value) or nil, expected, i)
+            node = before.next[node]
+        end
+    end
+    checkShared()
+    local use = publish('read-state', [[
+local s = getState()
+local alias = s.env
+alias.extra = 42
+return s.env.extra, alias.extra, s.env.read(), s.out:write(), s.out.id
+]])
+    local function verify() ---@async
+        local node = returnRead(use)
+        for i, expected in ipairs { '42', '42', 'string', 'boolean', 'integer' } do
+            local value, complete = vm:evaluate('read-state', node)
+            lt.assertEquals(complete and ls.vm.viewValue(value) or nil, expected, i)
+            if i == 3 then
+                local field = assert(use.first[node])
+                local names = vm:getFieldCompletionNames('read-state', assert(use.first[field]))
+                assert(names.read)
+                local defs = assert(vm:getFieldDefinitions('read-state', field))
+                lt.assertEquals(#assert(defs['state']), 1)
+            end
+            node = use.next[node]
+        end
+    end
+    verify()
+    assert(vm:releaseValues())
+    verify()
+    checkShared()
+    publish('state', (body:gsub('env = env', '["env"] = env')))
+    verify()
+    local updated = publish('read-state', [[
+local first = getState()
+local other = getState()
+local alias = first.env
+alias.read = nil
+other.env.id = 1
+local out = first.out
+out.test = 10
+return other.env.read, first.env.id, getEnv().id, getOutlet().test, other.out.test
+]])
+    local read = returnRead(updated)
+    lt.assertEquals(vm:getFieldStatus('read-state', read), 'missing')
+    for _, expected in ipairs { 1, 1, 10, 10 } do
+        read = assert(updated.next[read])
+        local value, ready = vm:evaluate('read-state', read)
+        assert(ready)
+        lt.assertEquals(value, expected)
+    end
+    local peek = publish('read-state', 'return getState().env.read()')
+    for _, change in ipairs {
+        'state.env = {}',
+        'state[dynamic] = {}',
+        'if maybe then state.env = {} end',
+        'local alias = state\nalias.env = {}',
+        'local alias = state.env\nalias.read = nil',
+    } do
+        publish('state', (body:gsub('function getState', change .. '\nfunction getState')))
+        local actual, complete = vm:evaluate('read-state', returnRead(peek))
+        assert(not complete or ls.vm.viewValue(actual) ~= 'string', change)
+    end
+end

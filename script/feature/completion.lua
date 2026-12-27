@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local constructorFields = require 'vm.constructor-fields'
 local word = require 'feature.completion.word'
 local metadata = require 'feature.completion.metadata'
 local keywordSnippet = require 'feature.completion.keyword'
@@ -17,6 +18,7 @@ require 'feature.text-scanner'
 ---@field interrupted? boolean
 ---@field onIncomplete? fun()
 ---@field argumentLiteral? boolean
+---@field argumentDefaults? table<CompletionItem, integer>
 ---@field view? Completion.View
 ---@field context? LSP.CompletionContext
 ---@field snippetSupport boolean
@@ -240,7 +242,7 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
             end
         end
     end
-    local customOrder = customOrders[param]
+    local customOrder = customOrders[param] or param.argumentDefaults
     table.sort(items, function (left, right)
         if customOrder then
             local leftOrder = customOrder[left]
@@ -251,6 +253,9 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
         end
         return left.label < right.label
     end)
+    if items[1] and param.argumentDefaults?[items[1]] then
+        items[1].preselect = true
+    end
     return items
 end
 
@@ -440,13 +445,14 @@ stableProviders.queue:insert(function (param, action) ---@async
     end
 end)
 
---- 补全调用实参表的声明字段。
+--- 补全表构造式在当前位置可用的声明字段。
 ls.feature.provider.completion(function (param, action) ---@async
     if param.inComment or param.inString then
         return
     end
     local tableNode
-    for _, source in ipairs(param.sourcesAtCursor) do
+    local sources = param.sourcesAtCursor
+    for _, source in ipairs(sources) do
         if param.snapshot.kind[source] == 'table' then
             tableNode = source
             break
@@ -458,7 +464,9 @@ ls.feature.provider.completion(function (param, action) ---@async
         while beforeWord > 0 and isBlank(param.document.text:sub(beforeWord, beforeWord)) do
             beforeWord = beforeWord - 1
         end
-        for _, source in ipairs(ls.feature.helper.collectSources(param.snapshot, beforeWord)) do
+        sources = beforeWord == param.sourceTextOffset and param.sources
+               or ls.feature.helper.collectSources(param.snapshot, beforeWord)
+        for _, source in ipairs(sources) do
             if param.snapshot.kind[source] == 'table' then
                 local _, finish = guide.getRange(param.snapshot, source)
                 if param.document.text:sub(finish + 1, start - 1):match('^%s*$') then
@@ -497,13 +505,23 @@ ls.feature.provider.completion(function (param, action) ---@async
     while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
         finish = finish + 1
     end
-    local names, optional, recordOnly = param.vm:getTableArgumentCompletionFields(param.uri, tableNode, param.offset)
+    local ast = param.snapshot
+    local expected, complete = ls.feature.helper.getTableAssignmentType(param.vm, param.uri, ast, sources, tableNode)
+    local fields, recordOnly
+    if complete then fields, recordOnly = constructorFields(param.vm, expected, param.uri, tableNode) end
+    local names, optional
+    if fields then
+        names, optional, recordOnly = {}, {}, recordOnly and #fields > 0
+        for _, field in ipairs(fields) do
+            names[field.name] = true
+            optional[field.name] = field.optional == true
+        end
+    else
+        names, optional, recordOnly = param.vm:getTableArgumentCompletionFields(param.uri, tableNode, param.offset)
+    end
     if recordOnly then
         action.skip()
-    end
-    local ast = param.snapshot
-    local sources = param.sourcesAtCursor
-    if not recordOnly then
+    else
         for _, parent in ipairs(sources) do
             if ast.kind[parent] == 'table' and parent ~= tableNode then
                 local field = ast.first[parent]
@@ -522,13 +540,6 @@ ls.feature.provider.completion(function (param, action) ---@async
             end
         end
     end
-    local expected, complete = ls.feature.helper.getTableAssignmentType(param.vm, param.uri, ast, sources, tableNode)
-    if complete then
-        for _, field in ipairs(ls.vm.getNamedRecordFields(param.vm, expected) or {}) do
-            names[field.name] = true
-            optional[field.name] = field.optional == true and optional[field.name] ~= false
-        end
-    end
     local field = ast.first[tableNode]
     while field do
         local fieldStart, fieldFinish = guide.getRange(ast, field)
@@ -544,12 +555,15 @@ ls.feature.provider.completion(function (param, action) ---@async
         end
         field = ast.next[field]
     end
+    local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
     for name in pairs(names) do
         if name:sub(1, #word) == word then
+            local key = isBareFieldName(name, ast.version, unicodeName) and name
+                     or '[' .. quoteFieldName(name) .. ']'
             action.push {
                 label = optional[name] and name .. '?' or name,
                 kind = ls.spec.CompletionItemKind.Property,
-                textEdit = { start = start - 1, finish = finish, newText = name },
+                textEdit = { start = start - 1, finish = finish, newText = key },
             }
         end
     end

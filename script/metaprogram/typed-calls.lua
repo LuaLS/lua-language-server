@@ -10,15 +10,7 @@ local M = {}
 ---@param position integer
 ---@return boolean
 local function matches(vm, types, signature, position)
-    local owner, slot = ls.vm.parameterOrigin(signature, position)
-    if not slot then return false end
-    local value = slot.value
-    if slot.generic then
-        local constraint = owner.generics[slot.type]
-        if type(constraint) ~= 'number' or not owner.uri then return false end
-        value = ls.vm.evaluateType(vm, owner.uri, constraint)
-    end
-    local bound = ls.vm.asType(value)
+    local bound = ls.vm.argumentDeclarationType(vm, signature, position)
     for _, declaration in ipairs(bound?.aliases or bound?.classes or {}) do
         if types[declaration.uri]?[declaration.node] then return true end
     end
@@ -90,21 +82,27 @@ function M.each(vm, uri, ast, types, callback, getCallable, calls)
         end
         if not callable then goto CONTINUE end
         local method = info.isMethodCall(ast, node)
-        local selected
+        local selected, arguments
         ---@async
         ---@param signature VM.Signature
         local function inspect(signature)
-            for position = 1, #signature.parameters do
+            local count = #signature.parameters + (signature.variadic and 1 or 0)
+            for position = 1, count do
                 if matches(vm, types, signature, position) then
                     if ls.vm.isOverloadSet(callable) then
                         selected = selected or ls.util.arrayToHash(selectOverloads(vm, uri, ast, callee, callable) or {})
                         if not selected[signature] then return end
                     end
                     local offset = info.parameterOffset(vm, signature, method)
-                    local index = position - offset
-                    local argument = info.arguments(ast, node)[index]
-                    if method and index == 0 then argument = ast.first[callee] end
-                    callback(node, index + (method and 1 or 0), argument, signature)
+                    arguments = arguments or info.arguments(ast, node)
+                    local first = position - offset
+                    local tail = position == count and (signature.variadic or signature.parameters[position]?.variadic)
+                    for index = first, tail and #arguments or first do
+                        checkpoint()
+                        local argument = arguments[index]
+                        if method and index == 0 then argument = ast.first[callee] end
+                        callback(node, index + (method and 1 or 0), argument, signature)
+                    end
                 end
             end
         end

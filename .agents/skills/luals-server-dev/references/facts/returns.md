@@ -2,6 +2,30 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 可选调用在执行分支使用已知签名（2026-12-27）
+
+- 断言：可选调用的唯一非空函数用于提示、回调参数推断和实参检查，可能短路时的返回仍含空值。可选调用不把后续可达语句判为不可达。
+- 反例：普通未判空调用保持原诊断，括号中断可选链。仅有空值、同时含有非空非函数或有多个不同函数时不据其中一个生成签名。
+- 证据：`test/feature/optional-call.lua`、`test/vm/evaluation.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/vm/ast.lua`、`script/vm/signature-overload.lua`、`script/vm/signature-context.lua`、`script/feature/calls.lua`、`script/feature/diagnostic/init.lua`、`script/feature/hover/providers.lua`。
+- 状态：成立。
+
+## 只有注解的空声明桩（2026-12-27）
+
+- 断言：元文件里的空函数体增加诊断指令、类型、类、别名、转换或弃用标记后，仍不报告缺少返回。普通函数体只有注解时，报告位置为结束关键字的起点。有其他语句时，显式和隐式返回诊断都定位到最后一条语句末尾。
+- 反例：函数体内声明方法、局部函数或执行赋值，外层仍需检查返回契约。带有方法定义的 Luvit 包装函数保留原诊断。
+- 证据：`test/feature/diagnostic-vm.lua`。[对照](../../../../docs/v4-meta-audit.md#逻辑非和比较的确定结果)中 6 类仅有注解的元文件空声明不再误报，真实的函数体仍报告。
+- 代码：`script/feature/diagnostic/providers/missing-return.lua`。
+- 状态：成立。
+
+## 重载参数数量与末位调用（2026-12-26）
+
+- 断言：只有一个和三个形参的重载并存时，末位调用返回两项且没有前置实参，报告缺参。前面另有一个实参时调用合法。
+- 证据：`test/feature/diagnostic/signature-pack.lua` 的 `consume` 用例还覆盖末位调用返回零项。一个或三个实参后再传入该调用，均不报告多参。两个实参后传入该调用仍报告缺参。
+- 反例：包裹调用或变参的括号使表达式占一个槽位。裸变参可以提供余下的项，不能直接按一个实参检查。
+- 代码：`script/feature/diagnostic/signature-info.lua` 和 `script/feature/diagnostic/providers/redundant-parameter.lua`。
+- 状态：定向测试及全量测试通过。
+
 ## 返回局部对象时保留共同的非空字段（2026-12-25）
 
 - 断言：调用点保留声明的可空返回类型。经过对象判空后，只在所有返回该对象的路径都已排除空值的一级字段上去掉空值，不排除布尔假值。
@@ -638,6 +662,11 @@
 - 基线 `dbc20cdc8`。多段十进制捕获在检查首项后，第二项转换仍为可空数字。`test/feature/stdlib-text.lua` 覆盖六种运行时，变更后普通转换得到 `number`，未判断成功、允许空串、包含其他字符或指定二进制时仍可空。
 - `test/feature/stdlib.lua` 核对查找、迭代和替换。带字面起始符的迭代和嵌套的外层捕获仍保留普通字符串。`test/feature/hover/stdlib.lua` 对比同一捕获判空前后的悬浮及方法、拼接结果。`test/feature/meta-format.lua` 验证传入字符串参数、赋值和打包，未判空的参数仍报告。
 - 实现仅在 `meta/template/string.lua` 与 `meta/template/basic.lua`。DM44 固定副本撤回 `MallMgr.lua` 第 1917、2120 行两条参数警告，未新增诊断。
+
+## 表内回调与独立泛型实参（2026-12-27）
+
+- `test/vm/function-context.lua` 给工厂的独立实参传入 `true`，回调键形参随之为 `true`。删除唯一索引读取、替换键和追加第二处读取均不影响该结果。此时不使用返回字典反推键类型。没有独立输入时仍按原规则处理。
+- `test/vm/constructor-callback.lua` 核对多返回位置、声明约束、嵌套返回的函数及同一返回位置存在不同约束的重载。只采用一致的声明签名。
 
 ## 唯一索引与回调键类型（2026-12-20）
 

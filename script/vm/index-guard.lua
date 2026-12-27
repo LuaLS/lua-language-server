@@ -206,7 +206,7 @@ local function truthConstraint(vm, uri, ast, graph, node, param, argument, budge
     if not ready then return nil, false, budget end
     local constraint, matched
     if ls.vm.isOverloadSet(callee) then
-        constraint, matched = ls.vm.comparedCallParameter(callee, argument, true, true, true)
+        constraint, matched = ls.vm.comparedCallParameter(callee, argument, true, true, true, ast.jit)
     elseif ls.vm.isSignature(callee) then
         constraint, matched = M.constraint(vm, uri, callee, argument, nil, true)
     else

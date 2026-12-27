@@ -50,26 +50,6 @@ function M.parameterOffset(vm, signature, method)
     return method and hasDeclaredReceiverParameter(vm, signature) and 1 or 0
 end
 
---- 为同一调用的数量和类型检查复用本轮选出的参数签名。
----@async
----@param param Feature.Diagnostic.Param
----@param callee integer
----@return VM.Value?
-function M.forArguments(param, callee)
-    local cached = param.parameterOverloads?[callee]
-    if cached then
-        return cached
-    end
-    local value = param.getCallable(callee)
-    if not ls.vm.isOverloadSet(value) then
-        return value
-    end
-    local selected = ls.vm.literalCallParameters(param.scope.vm, param.uri, param.ast, callee, value)
-    param.parameterOverloads = param.parameterOverloads or {}
-    param.parameterOverloads[callee] = selected
-    return selected
-end
-
 --- 遍历值中的全部函数签名。
 ---@async
 ---@param value? VM.Value
@@ -262,6 +242,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param argument integer
 ---@return integer?
+---@return boolean? varying
 function M.expandedReturns(vm, uri, ast, argument)
     local kind = ast.kind[argument]
     if not ls.vm.isCall(kind) then
@@ -271,7 +252,7 @@ function M.expandedReturns(vm, uri, ast, argument)
     if not pack or pack.variadic then
         return nil
     end
-    local count
+    local count, varying
     local checkpoint = ls.await.step(500)
     for _, alternative in ipairs(pack.alternatives or { pack }) do
         checkpoint()
@@ -291,11 +272,86 @@ function M.expandedReturns(vm, uri, ast, argument)
         else
             returns = alternative.n
         end
+        if count and count ~= returns then varying = true end
         if not count or returns < count then
             count = returns
         end
     end
-    return count
+    return count, varying
+end
+
+---@async
+---@param param Feature.Diagnostic.Param
+---@param callee integer
+---@param overloads VM.OverloadSet
+---@return VM.OverloadSet
+local function selectByCount(param, callee, overloads)
+    if #overloads.signatures < 2 then return overloads end
+    local ast, vm = param.ast, param.scope.vm
+    local last = ast.next[callee]
+    if not last then return overloads end
+    local count = 1
+    while ast.next[last] do
+        count = count + 1
+        last = ast.next[last]
+    end
+    local open = ast.kind[last] == 'varargs'
+    if open then
+        count = count - 1
+    elseif ls.vm.isCall(ast.kind[last]) then
+        local expanded, varying = M.expandedReturns(vm, param.uri, ast, last)
+        if not expanded or varying then return overloads end
+        count = count - 1 + expanded
+    end
+    local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
+    local matches, longer = {}, {}
+    local omittedGeneric = false
+    local checkpoint = ls.await.step(500)
+    for _, signature in ipairs(overloads.signatures) do
+        checkpoint()
+        local lastSlot = count + M.parameterOffset(vm, signature, method)
+        if lastSlot <= 0 or ls.vm.signatureParameterAt(signature, lastSlot) then
+            if open or M.minParameters(signature) <= lastSlot then
+                matches[#matches+1] = signature
+                if not open and ls.vm.omitsGenericArgument(signature, lastSlot) then omittedGeneric = true end
+            else
+                longer[#longer+1] = signature
+            end
+        end
+    end
+    if omittedGeneric and #matches > 1 then
+        matches = ls.vm.suppliedCallbackOverloads(vm, param.uri, ast, callee, matches)
+    end
+    local selected = #matches > 0 and matches or longer
+    if #selected == 0 or #selected == #overloads.signatures then
+        return overloads
+    end
+    local result = ls.vm.createOverloadSet(selected)
+    result.groupedParameters = overloads.groupedParameters
+    return result
+end
+
+--- 为同一调用的数量和类型检查复用本轮选出的参数签名。
+---@async
+---@param param Feature.Diagnostic.Param
+---@param callee integer
+---@return VM.Value?
+---@return VM.OverloadSet? original
+function M.forArguments(param, callee)
+    local cached = param.parameterOverloads?[callee]
+    if cached then
+        return cached.selected, cached.original
+    end
+    local value = param.getCallable(callee)
+    if not ls.vm.isOverloadSet(value) then
+        return value, nil
+    end
+    local literals = ls.vm.literalCallParameters(param.scope.vm, param.uri, param.ast, callee, value)
+    local selected = selectByCount(param, callee, literals)
+    local original = selected ~= literals and literals or nil
+    param.parameterOverloads = param.parameterOverloads or {}
+    param.parameterOverloads[callee] = { selected = selected, original = original }
+    return selected, original
 end
 
 --- 取得值包在指定槽位的值；该槽并非所有返回路径都有时为 `nil, false`。
@@ -373,15 +429,17 @@ function M.expectedSlot(vm, uri, signature, entry)
         if type(constraint) ~= 'number' then
             return nil, nil, false
         end
-        local expect, complete = ls.vm.evaluateType(
-            vm,
-            signature.uri or uri,
-            constraint,
-            nil,
-            signature.outerBindings
+        local source = ls.vm.genericConstraintSource(signature, entry.type) or uri
+        local expect, complete = ls.vm.evaluateGenericConstraint(
+            vm, signature, entry.type, constraint, signature.outerBindings
         )
         if not complete then
             return nil, nil, false
+        end
+        if entry.genericPack and not signature.genericPacks?[entry.type]
+        and vm.files[source].kind[constraint] == 'cat-array' then
+            local array = ls.vm.asType(expect)?.array
+            if array then expect = array[1] end
         end
         local view
         if expect ~= nil then

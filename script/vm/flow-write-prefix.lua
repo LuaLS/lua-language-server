@@ -76,9 +76,9 @@ end
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
 ---@param all VM.FieldWrite[]
----@return (fun(index: integer, written: integer): VM.FlowReadWrite[]?)?
-function M.branches(build, entry, reached, predecessors, pointWrites, all)
-    if not commonPrefixes or reached[1] ~= entry or #all < 16 then return nil end
+---@return (fun(point: VM.FlowPoint, written: integer): VM.FlowReadWrite[]?)?
+local function commonHistory(build, entry, reached, predecessors, pointWrites, all)
+    if not commonPrefixes then return nil end
     local history = {}
     local finish
     for i, write in ipairs(all) do
@@ -89,12 +89,89 @@ function M.branches(build, entry, reached, predecessors, pointWrites, all)
     if #history < 16 then return nil end
     local limits = commonPrefixes(reached, predecessors, pointWrites)
     if not limits then return nil end
-    return function (index, written)
-        local before = limits[index]
+    local byPoint = {}
+    for i, point in ipairs(reached) do
+        byPoint[point] = limits[i]
+    end
+    return function (point, written)
+        local before = byPoint[point]
         if not before then return nil end
         local limit = before + written
         if limit > #history then return nil end
         return view(history, limit)
+    end
+end
+
+---@param build { ast: LuaParser.Ast, graph: VM.Graph }
+---@param entry VM.FlowPoint
+---@param reached VM.FlowPoint[]
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
+---@param budget integer
+---@return table<VM.FlowPoint, VM.FieldWritePrefix>
+local function separateHistories(build, entry, reached, predecessors, pointWrites, budget)
+    ---@type table<VM.FlowPoint, VM.FieldWritePrefix>
+    local histories = {}
+    for _, point in ipairs(reached) do
+        local parents = predecessors[point]
+        ---@type VM.FieldWritePrefix
+        local prefix
+        if point == entry then
+            if parents and next(parents) then break end
+            prefix = { history = {}, limit = 0 }
+        elseif parents and parents[1] then
+            prefix = histories[parents[1]]
+            if not prefix then goto continue end
+            for i = 2, #parents do
+                if histories[parents[i]] ~= prefix then goto continue end
+            end
+        else
+            goto continue
+        end
+        local writes = pointWrites[point]
+        if writes then
+            local history = prefix.history
+            local finish = history[prefix.limit]?.write.finish
+            for _, write in ipairs(writes) do
+                if not canAppend(build, write, finish) then goto continue end
+                finish = write.finish
+            end
+            if #history > prefix.limit then
+                if budget < prefix.limit then goto continue end
+                budget = budget - prefix.limit
+                history = table.move(history, 1, prefix.limit, 1, {})
+            end
+            for _, write in ipairs(writes) do
+                history[#history+1] = { write = write }
+            end
+            prefix = { history = history, limit = #history }
+        end
+        histories[point] = prefix
+        ::continue::
+    end
+    return histories
+end
+
+--- 分支内按实际写入顺序共享前缀，合流时只复用来自同一条历史的读点。
+---@param build { ast: LuaParser.Ast, graph: VM.Graph }
+---@param entry VM.FlowPoint
+---@param reached VM.FlowPoint[]
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
+---@param all VM.FieldWrite[]
+---@return (fun(point: VM.FlowPoint, written: integer): VM.FlowReadWrite[]?)?
+function M.branches(build, entry, reached, predecessors, pointWrites, all)
+    if reached[1] ~= entry or #all < 16 then return nil end
+    local common = commonHistory(build, entry, reached, predecessors, pointWrites, all)
+    local histories
+    return function (point, written)
+        local visible = common?(point, written)
+        if visible then return visible end
+        histories = histories or separateHistories(build, entry, reached, predecessors, pointWrites, #all)
+        local prefix = histories[point]
+        if not prefix then return nil end
+        local writes = pointWrites[point]
+        return view(prefix.history, prefix.limit - (writes and #writes or 0) + written)
     end
 end
 
@@ -163,7 +240,7 @@ function M.collect(build, entry, reached, predecessors, returnedTables, exits)
                 local node = assert(event.node)
                 local kind = ast.kind[node]
                 if kind == 'field' or kind == 'safe-field'
-                or kind == 'read' and (returnedTables[node] or not onlyEffects and not graph.definitions[node]) then
+                or returnedTables[node] or kind == 'read' and not onlyEffects and not graph.definitions[node] then
                     visible = visible or view(writes, #writes)
                     graph.fieldReadWrites[node] = visible
                     local receiver = ast.first[node]

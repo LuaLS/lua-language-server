@@ -3247,6 +3247,45 @@ local values
 return first(values)
 ]], 'string')
 
+expectReturn([[
+---@type fun<T>(values: T[][]): T
+local function first(values) end
+return first({ { 'a' } })
+]], 'a')
+
+expectReturnType([[
+---@type fun<T>(values: T[][]): T
+local function first(values) end
+return first({ { 1, 2 }, { 2, 3 } })
+]], '1 | 2 | 3')
+
+expectReturnType([[
+---@type fun<T>(values: T[][]): T
+local function first(values) end
+---@type [integer, integer]
+local row
+return first({ row })
+]], 'integer')
+
+expectReturnType([[
+---@type fun<T>(values: T[][]): T
+local function first(values) end
+---@alias Row string[]
+---@type Row
+local text
+---@type table<integer, boolean>
+local flags
+return first({ text, flags, {}, { 1, [3] = 2 } })
+]], 'string | boolean | 1 | 2 | nil')
+
+expectReturnType([[
+---@type fun<T>(values: T[][]): T
+local function first(values) end
+local row = { 1 }
+row[1] = 'changed'
+return first({ row })
+]], 'any')
+
 expectReturnType([[
 ---@type fun<T>(values: T[], value: T): T
 local function choose(values, value) end
@@ -4990,7 +5029,7 @@ local function infer(values) end
 local values = {42}
 values[2] = 21
 return infer(values)
-]], 'any')
+]], '42 | 21')
 
 expectReturnType([[
 ---@type fun<T>(value: T, other: T?): T
@@ -7485,3 +7524,66 @@ end
     lt.assertEquals(complete, true)
     lt.assertEquals(ls.vm.viewValue(value), case[2])
 end
+
+do
+    local generic = [[
+---@generic T: unknown
+---@param left T[]
+---@param right T[]
+---@return T[]
+local function join(left, right) end
+---@type integer[]
+local numbers
+]]
+    expectReturnType(generic .. 'return join(numbers, {1})[1]', 'integer')
+    expectReturnType(generic .. 'return join({1, 2}, numbers)[1]', 'integer')
+    expectReturnType(generic .. 'return join({1}, {2})[1]', '1 | 2')
+    expectReturnType(generic .. 'return join(numbers, {"a"})[1]', 'unknown')
+    expectReturnType(generic:gsub('integer', 'string') .. 'return join(numbers, {"a"})[1]', 'string')
+    expectReturnType(generic:gsub('integer', 'boolean') .. 'return join({false}, numbers)[1]', 'boolean')
+    expectReturnType(generic:gsub('integer', 'number') .. 'return join({1}, numbers)[1]', 'number')
+    expectReturnType(generic:gsub('integer', 'number') .. 'return join(numbers, {1, 0.5})[1]', 'number')
+    expectReturnType(generic:gsub('integer', '(string | integer)') .. 'return join({"a"}, numbers)[1]', 'string | integer')
+    expectReturnType(generic .. '---@type number[]\nlocal other\nreturn join(other, numbers)[1]', 'number')
+end
+
+expectReturnType([[
+---@alias All "*"
+---@alias Mode All
+---@overload fun(mode: "*", options?: integer): integer
+---@overload fun(mode: string): string
+local function query(...) end
+---@type Mode
+local mode
+return query(mode)
+]], 'integer')
+
+expectReturnType([[
+---@alias Off false
+---@type Off
+local off
+---@overload fun(enable: false, key?: string): integer
+---@overload fun(enable: boolean): string
+local function toggle(...) end
+return toggle(off)
+]], 'integer')
+
+expectReturnType([[
+---@alias Mode "first" | "second"
+---@type Mode
+local mode
+---@overload fun(mode: "first", key?: integer): integer
+---@overload fun(mode: string): string
+local function query(...) end
+return query(mode)
+]], 'string')
+
+expectReturnType([[
+---@alias One "n"
+---@type One
+local mode
+---@overload fun(mode: "n"): integer
+---@overload fun(mode: "n" | "a"): string
+local function selectMode(...) end
+return selectMode(mode)
+]], 'integer')

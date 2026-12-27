@@ -1,15 +1,20 @@
 local assignment = require 'feature.diagnostic.assignment'
 local meta = require 'feature.diagnostic.meta'
 local readonly = require 'feature.diagnostic.readonly-parameter'
+local namespaceField = require 'vm.namespace-field'
 
 ---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
 ---@param actual? VM.Value
 ---@param expected? VM.Value
 ---@return string
-local function assignmentMessage(actual, expected)
+local function assignmentMessage(vm, uri, node, actual, expected)
     actual = ls.vm.displayValue(actual)
     expected = ls.vm.displayValue(expected)
-    local source, destination = assignment.typeView(actual), assignment.typeView(expected)
+    local source = assignment.sourceView(vm, uri, node, actual)
+    local destination = assignment.typeView(expected)
     return ~'Cannot assign `{}` to `{}`.' % { source, destination }
 end
 
@@ -55,7 +60,7 @@ local function checkAssignment(param, callback, valueNode, declared, comparisons
     if ok ~= false then
         return
     end
-    local message = assignmentMessage(actual, expect)
+    local message = assignmentMessage(vm, uri, valueNode, actual, expect)
     callback(assignment.mismatch(ast, 'assign-type-mismatch', expression, message, mismatch))
 end
 
@@ -72,10 +77,18 @@ local function assignTypeMismatchProvider(param, callback)
     local beforeQuery = ls.await.step(1)
     local blockedWrites = readonly.check(param, graph, callback)
     local comparisons = ls.util.tableMerge({ classAssignments = {} }, param.comparisons or {})
+    for field in pairs(ast.tableFieldAnnotations) do
+        checkpoint()
+        local declared, value = ls.vm.tableFieldDeclaration(ast, field)
+        if declared and value then
+            beforeQuery()
+            checkAssignment(param, callback, value, declared, comparisons)
+        end
+    end
     for _, node in ipairs(param.nodes.assignments) do
         checkpoint()
         local kind = ast.kind[node]
-        if kind == 'local' then
+        if kind == 'local' or kind == 'global' then
             local targets, values = assignment.split(ast, node)
             for index, target in ipairs(targets) do
                 checkpoint()
@@ -115,7 +128,8 @@ local function assignTypeMismatchProvider(param, callback)
                     beforeQuery()
                     checkAssignment(param, callback, value, declared, comparisons)
                 end
-                if not declared and value and ast.first[current] and graph.fieldWritesByNode[current] then
+                if not declared and value and ast.first[current] and graph.fieldWritesByNode[current]
+                and not namespaceField(param.scope.vm, param.uri, current) then
                     beforeQuery()
                     local vm = param.scope.vm
                     local expected, known, direction = ls.vm.getFieldExpectedValue(vm, param.uri, current)
@@ -133,7 +147,7 @@ local function assignTypeMismatchProvider(param, callback)
                         end
                         if blocked or ok == false then
                             local message = blocked and ~'Cannot assign to a read-only field.'
-                                or assignmentMessage(actual, expected)
+                                or assignmentMessage(vm, param.uri, value, actual, expected)
                             local forbidden = direction == 'element'
                                           and ls.vm.asType(ls.vm.expandAliases(expected))?.type == 'never'
                             local location = (blocked or forbidden) and ast.next[ast.first[current]] or value

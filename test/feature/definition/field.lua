@@ -305,12 +305,27 @@ return value.<?key?>
     lt.assertEquals(results[1].uri, source)
     lt.assertEquals(results[1].range, sourceMarks['!'][1])
 
+    ---@async
+    local function fields()
+        local names = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            if item.kind == ls.spec.CompletionItemKind.Field then
+                names[item.filterText or item.label] = true
+            end
+        end
+        return names
+    end
+    lt.assertEquals(fields(), { key = true })
     file:setServerText([[
 ---@class Parent
 ---@field ['other']? {}
 ]])
     assert(scope:awaitSnapshot(source))
     lt.assertEquals(#ls.feature.definition(uri, marks['?'][1][1]), 0)
+    lt.assertEquals(fields(), { other = true })
+    scope.vm:publish(source, nil)
+    scope.vm:flushPublications()
+    lt.assertEquals(fields(), {})
 end)
 
 TEST_DEF [[

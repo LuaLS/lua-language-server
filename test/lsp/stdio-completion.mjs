@@ -309,13 +309,23 @@ async function run() {
     const tuple = '---@param pair [table<any>, string]'
     open(1, ['', tuple, 'local function f(pair) end', 'f()'].join('\n'))
     const signature = async () => (await query('signatureHelp', 3, 2)).signatures[0].label
-    const legacy = 'function f(pair: [table<any>, string]) -- unresolved'
-    assert.equal(await signature(), legacy)
+    const recovered = 'function f(pair: any)'
+    assert.equal(await signature(), recovered)
     const keyOffset = tuple.indexOf('any')
     child.stdin.write(changeFrame(2, keyOffset, keyOffset, 'integer, '))
     assert.equal(await signature(), 'function f(pair: [{ [integer]: any }, string])')
     child.stdin.write(changeFrame(3, keyOffset, keyOffset + 'integer, '.length, ''))
-    assert.equal(await signature(), legacy)
+    assert.equal(await signature(), recovered)
+    notify('textDocument/didClose', { textDocument })
+    const constrained = '---@param pair [IntOnly<string>, string]'
+    open(1, ['---@alias IntOnly<T: integer> T', constrained, 'local function f(pair) end', 'f()'].join('\n'))
+    const unresolved = 'function f(pair: [IntOnly<string>, string]) -- unresolved'
+    assert.equal(await signature(), unresolved)
+    const typeOffset = constrained.indexOf('string')
+    child.stdin.write(changeFrame(2, typeOffset, typeOffset + 'string'.length, 'integer'))
+    assert.equal(await signature(), 'function f(pair: [IntOnly<integer>, string])')
+    child.stdin.write(changeFrame(3, typeOffset, typeOffset + 'integer'.length, 'string'))
+    assert.equal(await signature(), unresolved)
     notify('textDocument/didClose', { textDocument })
     open(100, "return string.match('abc', '(%a+)()')")
     const [definition] = await request('textDocument/definition', { textDocument, position: { line: 0, character: 16 } })

@@ -1,66 +1,6 @@
 local guide = require 'parser.guide'
-local blockScope = require 'feature.diagnostic.block-scope'
+local genericScope = require 'feature.diagnostic.generic-scope'
 local docType = require 'feature.diagnostic.doc-type'
-
---- 收集块内声明的泛型名。
----@async
----@param ast LuaParser.Ast
----@param blocks Feature.Diagnostic.BlockScope
----@param nodes Feature.Diagnostic.Nodes
----@return table<integer, { name: string, start: integer }[]>
-local function collectGenerics(ast, blocks, nodes)
-    local generics = {}
-    local checkpoint = ls.await.step(500)
-    for _, node in ipairs(nodes.annotations) do
-        local kind = ast.kind[node]
-        checkpoint()
-        if kind == 'cat-generics' or kind == 'cat-generic' then
-            local entry = ast.first[node]
-            while entry do
-                checkpoint()
-                if ast.kind[entry] == 'cat-type-parameter' then
-                    local nameNode = ast.first[entry]
-                    if nameNode and ast.kind[nameNode] == 'cat-entry-name' then
-                        local start, finish = guide.getRange(ast, nameNode)
-                        local block = blockScope.ownerOf(blocks, start, finish)
-                        if block then
-                            local list = generics[block]
-                            if not list then
-                                list = {}
-                                generics[block] = list
-                            end
-                            list[#list+1] = {
-                                name  = ast.data[nameNode],
-                                start = start,
-                            }
-                        end
-                    end
-                end
-                entry = ast.next[entry]
-            end
-        end
-    end
-    return generics
-end
-
---- 判断泛型名在指定位置是否可见。
----@param blocks Feature.Diagnostic.BlockScope
----@param generics table<integer, { name: string, start: integer }[]>
----@param block? integer
----@param name string
----@param offset integer
----@return boolean
-local function isGenericVisible(blocks, generics, block, name, offset)
-    while block do
-        for _, declaration in ipairs(generics[block] or {}) do
-            if declaration.name == name and declaration.start < offset then
-                return true
-            end
-        end
-        block = blocks.parent[block]
-    end
-    return false
-end
 
 ---@param ranges { [1]: integer, [2]: integer }[]
 ---@param start integer
@@ -107,21 +47,12 @@ local function undefinedDocNameProvider(param, callback)
     local ast = param.ast
     local vm, uri = param.scope.vm, param.uri
     local types = docType.fileTypes(ast)
-    local blocks = blockScope.get(param)
-    local generics = collectGenerics(ast, blocks, param.nodes)
+    local isGeneric = genericScope(param)
     local compactParts = {}
     local counts = {}
     local shorthand = {}
     ---@type table<string, VM.TypeArgumentRange[]|false>
     local byName = {}
-
-    ---@param name string
-    ---@param node integer
-    ---@return boolean
-    local function isGeneric(name, node)
-        local start, finish = guide.getRange(ast, node)
-        return isGenericVisible(blocks, generics, blockScope.ownerOf(blocks, start, finish), name, start)
-    end
 
     ---@async
     local function reportMismatch(argument, name, mismatch)
@@ -137,7 +68,7 @@ local function undefinedDocNameProvider(param, callback)
         }
     end
 
-    local skipRanges = {}
+    local baseNames = {}
     local checkpoint = ls.await.step(500)
     for _, node in ipairs(param.nodes.annotations) do
         local kind = ast.kind[node]
@@ -146,12 +77,9 @@ local function undefinedDocNameProvider(param, callback)
             ls.vm.checkAliasDefaults(vm, uri, node, reportMismatch)
         elseif kind == 'class' then
             for _, base in ipairs(docType.classBases(ast, node)) do
-                local start, finish = guide.getRange(ast, base)
-                skipRanges[#skipRanges+1] = { start, finish }
+                local target = docType.baseName(ast, base)
+                if target then baseNames[target] = true end
             end
-        elseif kind == 'cat-field' then
-            local start, finish = guide.getRange(ast, node)
-            skipRanges[#skipRanges+1] = { start, finish }
         elseif kind == 'cat-subtract' then
             local _, parts = ls.vm.resolveCompactTypeName(vm, uri, node, isGeneric)
             for _, part in ipairs(parts or {}) do
@@ -161,7 +89,8 @@ local function undefinedDocNameProvider(param, callback)
             local head = ast.first[node]
             if ast.kind[head] == 'cat-name' then
                 local _, finish = guide.getRange(ast, node)
-                if #param.errors == 0 or param.text:byte(finish) == closeAngle then
+                if  not ast.incompleteTypeArguments?[node]
+                and (#param.errors == 0 or param.text:byte(finish) == closeAngle) then
                     local count = 0
                     local arg = ast.next[head]
                     while arg do
@@ -202,8 +131,8 @@ local function undefinedDocNameProvider(param, callback)
         end
         if not ranges then
             if types[name] then goto continue end
+            if baseNames[node] or isGeneric(name, node) then goto continue end
             local start, finish = guide.getRange(ast, node)
-            if insideRanges(skipRanges, start, finish) or isGeneric(name, node) then goto continue end
             callback {
                 code    = 'cats-undefined-name',
                 level   = 0,

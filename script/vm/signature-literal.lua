@@ -1,3 +1,31 @@
+---@async
+---@param value? VM.Value
+---@return VM.Value?
+local function literalArgument(value)
+    if ls.vm.asType(value)?.aliases then
+        local expanded, complete = ls.vm.expandAliases(value)
+        if complete and type(expanded) ~= 'table' then return expanded end
+    end
+    return value
+end
+
+--- 只为重载比较展开单值别名，保留调用原值供泛型绑定。
+---@async
+---@param arguments VM.ValuePack
+---@return VM.ValuePack
+function ls.vm.literalArguments(arguments)
+    local normalized
+    for index = 1, arguments.n do
+        local actual = arguments[index]
+        local value = literalArgument(actual)
+        if not rawequal(value, actual) then
+            normalized = normalized or ls.util.tableMerge({}, arguments)
+            normalized[index] = value
+        end
+    end
+    return normalized or arguments
+end
+
 ---@param parameter VM.SignatureEntry
 ---@return boolean
 local function canSpecifyLiteral(parameter)
@@ -159,7 +187,7 @@ function ls.vm.literalCallParameters(vm, uri, ast, callee, overloads)
         for _, signature in ipairs(selected) do
             local full = ls.vm.signatureForCall(vm, signature, false)
             for index = 1, count do
-                local actual = arguments[index]
+                local actual = literalArgument(arguments[index])
                 if type(actual) ~= 'table' and matchesLiteral(ls.vm.signatureParameterAt(full, index), actual) then
                     local result = ls.vm.createOverloadSet(selected)
                     result.groupedParameters = overloads.groupedParameters

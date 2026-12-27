@@ -27,6 +27,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@class LuaParser.Ast
 ---@field root integer
 ---@field version string
+---@field jit? boolean
 ---@field kind string[]
 ---@field first table<integer, integer?>
 ---@field next table<integer, integer?>
@@ -34,11 +35,15 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field errors { code: string, start: integer, finish: integer, annotation?: true, related?: { start: integer, finish: integer } }[]
 ---@field positions integer[]
 ---@field numberSuffixes table<integer, string?>
+---@field incompleteTypeArguments? table<integer, true> # 缺少右尖括号的类型实参列表
+---@field incompleteOperations? table<integer, true> # 操作数存在语法缺口的布尔运算
 ---@field comments integer[]
 ---@field metaBlocks? LuaParser.MetaBlock[]
 ---@field customHeaders? table<integer, string>
 ---@field customOffsets? table<integer, table<string, integer>>
 ---@field customLines? table<integer, integer>
+---@field candidateMarkers? table<integer, '>'|'+'>
+---@field variadicElements? table<integer, true> # 内联函数通过冒号指定的单项变参类型
 ---@field annotationComments table<integer, integer?>
 ---@field annotationGroups table<integer, integer?>
 ---@field detachedStatements? table<integer, true> # 与前置注解之间有空行的语句
@@ -87,6 +92,7 @@ local function parse(text, options, termOnly, destination)
     local ast = destination or {
         root = 1,
         version = version,
+        jit = options?.jit,
         kind = { 'chunk' },
         first = {},
         next = {},
@@ -261,7 +267,7 @@ local function parse(text, options, termOnly, destination)
             local start, header, bodyStart = payload:match('^[ \t]*()(alias[ \t]+[%a_\128-\255][^\r\n]*)()')
             if not header then
                 local attributes
-                start, header, attributes, bodyStart = payload:match('^[ \t]*()(alias%(([%a_, \t]+)%)[ \t]+[^\r\n]*)()')
+                start, header, attributes, bodyStart = payload:match('^[ \t]*()(alias[ \t]*%(([%a_, \t]+)%)[ \t]+[^\r\n]*)()')
                 if attributes then
                     -- 未支持的 Custom 声明仍按普通注释块保留。
                     for attribute in attributes:gmatch('[%a_]+') do

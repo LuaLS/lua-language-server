@@ -78,7 +78,7 @@ function ls.vm.createFallback(vm, uri, original, fallback)
                 if nullable or prior.optional then
                     prior.value = ls.vm.readFallback(vm, uri, result, field.name)
                     prior.optional = field.optional
-                    prior.sources = ls.vm.mergeFieldSources(prior.sources, field.sources)
+                    prior.sources = ls.vm.mergeFieldSources(ls.vm.fieldSources(prior), ls.vm.fieldSources(field))
                 end
             else
                 local copy = ls.util.tableMerge({}, field)

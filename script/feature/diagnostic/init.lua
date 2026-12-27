@@ -34,7 +34,7 @@ local reachability = require 'feature.diagnostic.reachability'
 ---@field positionConverter PositionConverter
 ---@field annotations? Feature.Diagnostic.AnnotationScope
 ---@field getCallable async fun(node: integer): VM.Value?
----@field parameterOverloads? table<integer, VM.OverloadSet>
+---@field parameterOverloads? table<integer, { selected: VM.OverloadSet, original?: VM.OverloadSet }>
 ---@field blocks? Feature.Diagnostic.BlockScope
 ---@field unreachable? table<integer, boolean>
 ---@field globals? Feature.Diagnostic.GlobalScope
@@ -254,7 +254,7 @@ local function checkBlocks(param, accept, opened)
         getCallable = function (node) ---@async
             local value = inner:evaluate(uri, node)
             if ls.vm.isSpeculative(value) then return nil end
-            return ls.vm.resolveCallable(inner, value)
+            return ls.vm.resolveCallSite(inner, uri, node, value)
         end,
     }
     local report, flush = reachability.reporter(checks, function (diag)
@@ -325,7 +325,7 @@ local function diagnose(uri, partialPush, moduleFiles)
             callees[node] = false
             return nil
         end
-        local callable = ls.vm.resolveCallable(scope.vm, value)
+        local callable = ls.vm.resolveCallSite(scope.vm, uri, node, value)
         callable = ls.vm.callSiteParameters(scope.vm, uri, snapshot, node, callable)
         callees[node] = callable or false
         return callable

@@ -181,23 +181,61 @@ local function indexUses(ast, graph)
             end
         end
     end
+    ls.vm.indexCallbackContexts(ast, graph, uses)
     graph.directCalls = direct
     graph.uniqueCalls = sites
     return sites
 end
 
+--- 按需取得函数的外层声明，供嵌套的返回值查询使用。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param fn integer
+---@return VM.CallbackContext?
+function ls.vm.functionExpectedContext(ast, graph, fn)
+    if not graph.uniqueCalls then indexUses(ast, graph) end
+    return graph.callbackContexts[fn]
+end
+
 ---@param ast LuaParser.Ast
 ---@param callee integer
 ---@param index integer
----@return integer?
+---@return integer? node
+---@return integer? slot
 local function directArgument(ast, callee, index)
-    local node = callee
-    for _ = 1, index do
-        node = ast.next[node]
-        if not node then return nil end
+    local node = ast.next[callee]
+    while node and index > 1 and ast.next[node] do
+        node, index = ast.next[node], index - 1
     end
+    if not node then return nil end
+    if index > 1 and not ls.vm.isCall(ast.kind[node]) and ast.kind[node] ~= 'varargs' then return nil end
     while ast.kind[node] == 'paren' do node = ast.first[node] end
-    return node
+    return node, index
+end
+
+---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
+---@param index integer
+---@return VM.Value?
+---@return boolean complete
+---@return integer? node
+local function argumentAt(vm, uri, ast, callee, index)
+    local node, slot = directArgument(ast, callee, index)
+    if not node or not slot then return nil, false end
+    if ast.kind[node] == 'varargs' then
+        local value, complete = vm:withEvaluation(ls.vm.evaluateVarargs, uri, ast, node, slot)
+        return value, complete, node
+    end
+    if slot > 1 then
+        local pack, complete = vm:evaluateReturns(uri, node)
+        if not complete or not pack or not pack.variadic and slot > pack.n then return nil, false end
+        return ls.vm.selectPackValue(pack, slot), true, node
+    end
+    local value, complete = vm:evaluate(uri, node)
+    return value, complete, node
 end
 
 --- 取局部函数唯一直接调用的实参及调用位置。
@@ -211,7 +249,8 @@ function ls.vm.uniqueCallArgument(ast, graph, fn, index)
     local sites = graph.uniqueCalls or indexUses(ast, graph)
     local site = sites[fn]
     if not site or site.position ~= 0 then return nil end
-    return directArgument(ast, site.callee, index), site.callee
+    local node, slot = directArgument(ast, site.callee, index)
+    return slot == 1 and node or nil, site.callee
 end
 
 ---@param ast LuaParser.Ast
@@ -359,11 +398,12 @@ end
 
 ---@param entry? VM.SignatureEntry
 ---@return VM.Value?
+---@return boolean? knownNil
 local function parameterValue(entry)
     if not entry or entry.generic or entry.expression or entry.spread then return nil end
     if entry.inputValue ~= nil then return entry.inputValue end
     if entry.value ~= nil then return entry.value end
-    return ls.vm.typeValue(entry.type)
+    return ls.vm.typeValue(entry.type), entry.type == 'nil'
 end
 
 ---@async
@@ -384,6 +424,7 @@ end
 ---@param colon boolean
 ---@param index integer
 ---@return VM.Value?
+---@return boolean? knownNil
 local function signatureInput(vm, signature, colon, index)
     if not signature then return nil end
     local declaration = signature.uri and vm.files[signature.uri]
@@ -392,7 +433,7 @@ local function signatureInput(vm, signature, colon, index)
     elseif index == 0 then
         return nil
     end
-    return parameterValue(signature.parameters[index])
+    return parameterValue(ls.vm.signatureParameterAt(signature, index))
 end
 
 ---@async
@@ -402,6 +443,7 @@ end
 ---@param fn integer
 ---@param index integer
 ---@return VM.Value?
+---@return boolean? knownNil
 local function assignedInput(vm, uri, graph, fn, index)
     local target = graph.assignedCallbacks?[fn]
     if not target then return nil end
@@ -418,6 +460,7 @@ end
 ---@param fn integer
 ---@param index integer
 ---@return VM.Value?
+---@return boolean? knownNil
 local function methodInput(vm, uri, ast, graph, fn, index)
     local receiver = graph.methodOwners[fn]
     local source, class = vm:getClassTypeDeclaration(uri, receiver)
@@ -433,31 +476,36 @@ local function methodInput(vm, uri, ast, graph, fn, index)
     return signatureInput(vm, fixedSignature(field), graph.methodSignatures[fn] ~= nil, index)
 end
 
+--- 将所选重载共同转发的实参位置映射到内层调用。
 ---@async
 ---@param vm VM
 ---@param signatures VM.Signature[]
----@param arguments VM.ValuePack
+---@param call VM.CallArguments
 ---@param position integer
----@return VM.Signature?
-local function forwardedCallback(vm, signatures, arguments, position)
-    local target, index
+---@return VM.Signature|VM.OverloadSet|nil
+---@return VM.CallArguments? inputs
+---@return integer? index
+function ls.vm.forwardedTarget(vm, signatures, call, position)
+    local target, first
     for _, signature in ipairs(signatures) do
         local forwarding = signature.forwarding
         if forwarding then
             local offset = ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0
             local source = forwarding.callback + offset
-            local slot = position - forwarding.first - offset + 1
-            if slot < 1 or target and (target ~= source or index ~= slot) then return nil end
-            target, index = source, slot
+            local start = forwarding.first + offset
+            if start > position or target and (target ~= source or first ~= start) then return nil end
+            target, first = source, start
         else
             local entry = ls.vm.signatureParameterAt(ls.vm.signatureForCall(vm, signature, false), position)
             if entry and (entry.type ~= 'any' or entry.expression or entry.generic) then return nil end
         end
     end
-    if not target then return nil end
-    local signature = fixedSignature(arguments[target])
-    if not signature then return nil end
-    return fixedSignature(ls.vm.signatureForCall(vm, signature, false).parameters[index]?.value)
+    if not target or not first or first <= 1 then return nil end
+    local source = call.arguments[target]
+    local inner = ls.vm.resolveCallable(vm, source) or fixedSignature(source)
+    if not inner then return nil end
+    local inputs = ls.vm.forwardedCall(call, first)
+    return inner, inputs, position - first + 1
 end
 
 ---@param vm VM
@@ -639,7 +687,8 @@ end
 ---@param receiver? integer
 ---@param test async fun(vm: VM, signature: VM.Signature, position: integer): boolean
 ---@return boolean
-local function mayWriteArgument(context, uri, ast, receiver, test)
+---@param depth? integer
+local function mayWriteArgument(context, uri, ast, receiver, test, depth)
     if not receiver or ast.kind[receiver] ~= 'read' then return false end
     local graph = context.vm:getGraph(uri)
     if not graph then return false end
@@ -647,6 +696,7 @@ local function mayWriteArgument(context, uri, ast, receiver, test)
     while plan do
         for index, step in ipairs(plan.steps) do
             if plan.mask & (1 << (index - 1)) ~= 0
+            and (not step.depth or depth and step.depth < depth)
             and callMayWrite(context, uri, ast, step.callee, step.position, test) then
                 return true
             end
@@ -684,6 +734,24 @@ end
 ---@return boolean
 function ls.vm.mayChangeList(context, uri, ast, receiver)
     return mayWriteArgument(context, uri, ast, receiver, changesList)
+end
+
+local function invalidatesElements(vm, signature, position)
+    if changesList(vm, signature, position) then return true end
+    local offset = ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0
+    return position > offset and not ls.vm.signatureParameterAt(signature, position - offset)
+end
+
+--- 检查局部数组传参前是否存在未知调用或声明的元素改写。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver integer
+---@param depth integer
+---@return boolean
+function ls.vm.mayInvalidateElements(context, uri, ast, receiver, depth)
+    return mayWriteArgument(context, uri, ast, receiver, invalidatesElements, depth)
 end
 
 --- 仅在未注解局部表缺少字段时检查可达调用是否可能补充未知字段。
@@ -731,13 +799,43 @@ function ls.vm.isDeferredCallback(vm, uri, site)
 end
 
 ---@async
----@param value? VM.Value
----@return VM.Signature?
-local function callbackBranch(value)
-    if value == nil then return nil end
-    if ls.vm.isSignature(value) then
-        return value
+---@param vm VM
+---@param signature VM.Signature
+---@param expression integer
+---@return boolean
+local function hasGenericFallback(vm, signature, expression)
+    local bindings = ls.util.tableMerge({}, signature.outerBindings or {})
+    local placeholders = {}
+    for name in pairs(signature.generics) do
+        local placeholder = ls.vm.createType(name)
+        bindings[name] = { placeholder, n = 1 }
+        placeholders[placeholder] = true
     end
+    local value, complete = ls.vm.evaluateType(vm, assert(signature.uri), expression, nil, bindings)
+    if not complete then return false end
+    value, complete = ls.vm.expandAliases(value)
+    if not complete then return false end
+    local union = ls.vm.asUnion(value)
+    if not union then return false end
+    local found = false
+    for _, member in union:each() do
+        if placeholders[member] then found = true end
+        if ls.vm.valueType(member) == 'any' then return false end
+    end
+    return found
+end
+
+--- 从联合形参中选择唯一明确的回调，区分裸泛型回退和显式 any。
+---@async
+---@param value? VM.Value
+---@param vm? VM
+---@param owner? VM.Signature
+---@param expression? integer
+---@return VM.Signature?
+function ls.vm.callbackBranch(value, vm, owner, expression)
+    if value == nil then return nil end
+    if ls.vm.isSignature(value) then return value end
+    if not ls.vm.asUnion(value) and not ls.vm.asType(value)?.aliases then return nil end
     local expanded, complete = ls.vm.expandAliases(value)
     if not complete then return nil end
     local union = ls.vm.asUnion(expanded)
@@ -749,8 +847,11 @@ local function callbackBranch(value)
             signature = member
         elseif member ~= nil then
             local kind = ls.vm.valueType(member)
-            if  kind ~= 'table' and kind ~= 'string' and kind ~= 'number'
-            and kind ~= 'integer' and kind ~= 'boolean' then
+            if kind == 'any' then
+                if not vm or not owner or not expression or not hasGenericFallback(vm, owner, expression) then
+                    return nil
+                end
+            elseif ls.vm.isSubtype(ls.vm.typeValue('function'), member) ~= false then
                 return nil
             end
         end
@@ -765,45 +866,112 @@ end
 ---@param callee integer
 ---@param callable VM.Signature|VM.OverloadSet
 ---@param position integer
+---@param call VM.CallArguments
 ---@return VM.Signature?
-local function callbackSignature(context, uri, ast, callee, callable, position)
+local function inferCallbackSignature(context, uri, ast, callee, callable, position, call)
     local vm = context.vm
-    if not callable.signatures and not callable.forwarding then
-        local entry = ls.vm.signatureForCall(vm, callable, false).parameters[position]
-        if not entry?.expression then return callbackBranch(entry?.value) end
-    end
-    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, position)
-    if not complete or not call or call.arguments.alternatives then return nil end
-    if ls.vm.isOverloadSet(callable) then
-        local signatures = callable.signatures
-        local forwarded = forwardedCallback(vm, signatures, call.arguments, position)
-        if forwarded then return forwarded end
-        call.contextArgument = position
-        local matches = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
-        if not matches or #matches == 0 then return nil end
-        if #matches > 1 then
-            if not matches[#matches].fieldDepth then return nil end
-            local shared
-            for _, match in ipairs(matches) do
-                local entry = ls.vm.signatureForCall(vm, match, false).parameters[position]
-                if not entry or entry.expression or not entry.value then return nil end
-                if shared and not ls.vm.sameTypeMember(shared, entry.value) then return nil end
-                shared = entry.value
-            end
-            return callbackBranch(shared)
+    local alternatives = call.arguments.alternatives
+    if alternatives then
+        local shared
+        for _, alternative in ipairs(alternatives) do
+            local branch = ls.util.tableMerge({}, call)
+            branch.arguments = alternative
+            local callback = inferCallbackSignature(context, uri, ast, callee, callable, position, branch)
+            if not callback or shared and not ls.vm.sameCallbackInputs(shared, callback) then return nil end
+            shared = callback
         end
-        callable = matches[1]
+        return shared
     end
-    if callable.forwarding and position >= callable.forwarding.first + (ls.vm.hasImplicitReceiver(vm, callable) and 1 or 0) then
-        return forwardedCallback(vm, { callable }, call.arguments, position)
+    ---@type VM.Signature[]?
+    local matches
+    if ls.vm.isOverloadSet(callable) then
+        matches = ls.vm.selectCallbackOverloads(context, uri, ast, callee, callable.signatures, call, position)
+        if not matches or #matches == 0 then return nil end
+        local inputs = ls.vm.forwardedInputs(vm, matches, position, call.arguments)
+        if inputs then return inputs end
+    else
+        matches = { callable }
     end
-    local entry = ls.vm.signatureForCall(vm, callable, false).parameters[position]
+    local signature = matches[1]
+    if #matches > 1 or signature.forwarding then
+        local inner, inputs, index = ls.vm.forwardedTarget(vm, matches, call, position)
+        if inner and inputs and index then
+            return inferCallbackSignature(context, uri, ast, callee, inner, index, inputs)
+        end
+    end
+    if #matches > 1 then
+        local shared
+        for _, match in ipairs(matches) do
+            local entry = ls.vm.signatureParameterAt(ls.vm.signatureForCall(vm, match, false), position)
+            if not entry or entry.expression then return nil end
+            local callback = ls.vm.callbackBranch(entry.value)
+            if not callback or shared and not ls.vm.sameCallbackInputs(shared, callback) then return nil end
+            shared = callback
+        end
+        return shared
+    end
+    local entry = ls.vm.signatureParameterAt(ls.vm.signatureForCall(vm, signature, false), position)
     if entry?.expression then
-        local value, resolved = ls.vm.inferExpectedParameter(context, uri, ast, callable, entry, call, position)
+        local value, resolved = ls.vm.inferExpectedParameter(context, uri, ast, signature, entry, call, position)
         if not resolved then return nil end
-        return callbackBranch(value)
+        local item = ls.vm.signatureInputElement(entry, value)
+        return ls.vm.callbackBranch(item, vm, signature, entry.expression)
     end
-    return callbackBranch(entry?.value)
+    return ls.vm.callbackBranch(entry?.value)
+end
+
+--- 找出各组实参未能共同确定输入的原样返回回调。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee? integer
+---@param callable VM.Signature|VM.OverloadSet
+---@param call VM.CallArguments
+---@return table<integer, true>?
+function ls.vm.ambiguousCallbacks(context, uri, ast, callee, callable, call)
+    local arguments = call.arguments
+    if not arguments.alternatives or #arguments.alternatives < 2 then return call.ambiguousCallbacks end
+    local ambiguous
+    for position = 1, arguments.n do
+        local callback = arguments[position]
+        if ls.vm.isSignature(callback) and callback.inferredParams
+        and (not callee or not inferCallbackSignature(context, uri, ast, callee, callable, position, call)) then
+            ambiguous = ambiguous or {}
+            ambiguous[position] = true
+        end
+    end
+    return ambiguous
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param site VM.UniqueCall
+---@param callable VM.Signature|VM.OverloadSet
+---@param position integer
+---@return VM.Signature?
+local function callbackSignature(context, uri, ast, site, callable, position)
+    if not callable.signatures and not callable.forwarding then
+        local entry = ls.vm.signatureParameterAt(ls.vm.signatureForCall(context.vm, callable, false), position)
+        if not entry?.expression then return ls.vm.callbackBranch(entry?.value) end
+    end
+    local outer = context.callbacks
+    local cached = outer?[site]
+    if cached ~= nil then return cached or nil end
+    local callbacks = outer or {}
+    context.callbacks = callbacks
+    callbacks[site] = false
+    local call = ls.vm.evaluateCallArguments(context, uri, ast, site.callee, position, nil, true)
+    local result = call and inferCallbackSignature(context, uri, ast, site.callee, callable, position, call)
+    if not result and call?.deferredCallbacks then
+        call = ls.vm.evaluateCallArguments(context, uri, ast, site.callee, position)
+        result = call and inferCallbackSignature(context, uri, ast, site.callee, callable, position, call)
+    end
+    callbacks[site] = result
+    context.callbacks = outer
+    return result
 end
 
 --- 从已声明的方法签名或调用上下文中查询未标注形参的入口值。
@@ -815,6 +983,7 @@ end
 ---@param fn integer
 ---@param index integer # 0 表示冒号定义的隐式接收者
 ---@return VM.Value?
+---@return boolean? knownNil
 function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
     if index == 0 then
         if not graph.uniqueCalls then indexUses(ast, graph) end
@@ -822,23 +991,29 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
     end
     local annotation = graph.signatures[fn]
     if annotation and ls.vm.hasOverloads(ast, annotation) then
-        local value = ls.vm.overloadInput(vm, uri, graph, fn, index)
-        return value
-    end
-    if graph.methodOwners[fn] then
-        local value = methodInput(vm, uri, ast, graph, fn, index)
-        if value ~= nil then return value end
+        local value, complete = ls.vm.overloadInput(vm, uri, graph, fn, index)
+        return value, complete and value == nil
     end
     local sites = graph.uniqueCalls or indexUses(ast, graph)
+    local lookup = graph.lookupCallbacks?[fn]
+    if lookup then
+        local value = vm:withEvaluation(ls.vm.lookupCallbackInput, uri, ast, lookup, index)
+        if value ~= nil then return value end
+    end
+    local expected = graph.callbackContexts[fn]
+    if expected and (expected.path or expected.source == 'type' or expected.source == 'return') then
+        local signature = vm:withEvaluation(ls.vm.expectedCallback, uri, ast, graph, expected)
+        return signatureInput(vm, signature, graph.methodSignatures[fn] ~= nil, index)
+    end
+    if graph.methodOwners[fn] then
+        local value, knownNil = methodInput(vm, uri, ast, graph, fn, index)
+        if value ~= nil or knownNil then return value, knownNil end
+    end
     local site = sites[fn]
     local method = graph.parameterMethods?[fn]?[index]
     if not site then
-        local value = assignedInput(vm, uri, graph, fn, index)
-        if value ~= nil then return value end
-        local lookup = graph.lookupCallbacks?[fn]
-        if lookup then
-            return vm:withEvaluation(ls.vm.lookupCallbackInput, uri, ast, lookup, index)
-        end
+        local value, knownNil = assignedInput(vm, uri, graph, fn, index)
+        if value ~= nil or knownNil then return value, knownNil end
         local calls = graph.directCalls?[fn]
         if calls then
             local common = commonArgument(vm, uri, ast, graph, calls, index)
@@ -850,44 +1025,41 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
             if forwarded ~= nil then return forwarded end
         end
     elseif site.position == 0 then
-        local node = directArgument(ast, site.callee, index)
-        if node then
-            local value, complete = vm:evaluate(uri, node)
-            if complete and not (method and ls.vm.asType(value)?.type == 'any') then
-                local declaration = graph.definitions[node]
-                if declaration and type(value) == 'table' and not getmetatable(value) then
-                    if graph.capturedTableWrites?[declaration] then
-                        return ls.vm.createIndexTable(ls.vm.typeValue('any'), ls.vm.typeValue('any'))
-                    end
-                    if (graph.fieldReadWrites[node] or graph.fieldWrites[1]) and vm.tableSources[value]?.uri == uri then
-                        local fields = vm:withEvaluation(ls.vm.constructionAtRead, uri, node, value)
-                        return fields or value
-                    end
+        local value, complete, node = argumentAt(vm, uri, ast, site.callee, index)
+        if complete and node and not (method and ls.vm.asType(value)?.type == 'any') then
+            local declaration = graph.definitions[node]
+            if declaration and type(value) == 'table' and not getmetatable(value) then
+                if graph.capturedTableWrites?[declaration] then
+                    return ls.vm.createIndexTable(ls.vm.typeValue('any'), ls.vm.typeValue('any'))
                 end
-                return value
+                if (graph.fieldReadWrites[node] or graph.fieldWrites[1]) and vm.tableSources[value]?.uri == uri then
+                    local fields = vm:withEvaluation(ls.vm.constructionAtRead, uri, node, value)
+                    return fields or value
+                end
             end
+            return value, value == nil
         end
     else
         local callee, complete = vm:evaluate(uri, site.callee)
         if complete and callee then
             local kind = ast.kind[site.callee]
             local offset = (kind == 'method' or kind == 'safe-method') and 1 or 0
-            local position = ls.vm.forwardedPosition(callee, site.position + offset, index)
-            if position then
-                local node = site.callee
-                for _ = 1, position - offset do node = ast.next[node] end
-                if node then
-                    local value, resolved = vm:evaluate(uri, node)
-                    if resolved then return value end
-                end
-            end
-            local callable = ls.vm.resolveCallable(vm, callee)
+            local callable = ls.vm.resolveCallSite(vm, uri, site.callee, callee)
             if not callable then return nil end
-            local callback = vm:withEvaluation(callbackSignature, uri, ast, site.callee, callable, site.position + offset)
+            local position = ls.vm.forwardedPosition(callable, site.position + offset, index, vm)
+            if position then
+                local value, ready = argumentAt(vm, uri, ast, site.callee, position - offset)
+                if ready then return value, value == nil end
+                return nil
+            end
+            local callback = vm:withEvaluation(callbackSignature, uri, ast, site, callable, site.position + offset)
             if callback then
-                local value = parameterValue(ls.vm.signatureParameterAt(callback, index))
-                if value ~= nil and ls.vm.isSpeculative(callee) then return ls.vm.speculate(value) end
-                return value
+                local value, knownNil = parameterValue(ls.vm.signatureParameterAt(callback, index))
+                if ls.vm.isSpeculative(callee) then
+                    if value ~= nil then return ls.vm.speculate(value) end
+                    return nil
+                end
+                return value, knownNil
             end
         end
     end
@@ -913,8 +1085,8 @@ function ls.vm.contextSignature(vm, signature)
     local copy
     for index, entry in ipairs(signature.parameters) do
         if signature.inferredParams?[index] or entry.type == 'any' and not entry.sourceType then
-            local value = ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
-            if value ~= nil and not (signature.inferredParams?[index] and graph.directCalls?[fn]) then
+            local value, knownNil = ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
+            if (value ~= nil or knownNil) and not (signature.inferredParams?[index] and graph.directCalls?[fn]) then
                 if not copy then
                     copy = ls.util.tableMerge({}, signature)
                     copy.parameters = ls.util.tableMerge({}, signature.parameters)

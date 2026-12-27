@@ -82,6 +82,8 @@ local function propagateMethodObservations(root)
         local method = pending[index]
         index = index + 1
         local first = assert(method.firstObservation)
+        if root.firstObservation and first >= root.firstObservation then goto continue end
+        if method.readsAll then root.firstObservation = first end
         for node in pairs(method.readsAll and root.methods or method.reads) do
             local read = root.methods[node]
             if not read.firstObservation or first < read.firstObservation then
@@ -89,6 +91,7 @@ local function propagateMethodObservations(root)
                 pending[#pending+1] = read
             end
         end
+        ::continue::
     end
 end
 
@@ -101,18 +104,23 @@ function ls.vm.applyDeferredRootFieldWrites(ast, graph)
     end
     ---@type table<integer, VM.FlowRootTableMethods>
     local tables = {}
+    local selfReferences = {}
     for target, write in pairs(graph.fieldWritesByNode) do
         local binding, key = fixedTableField(ast, graph, target)
         if binding and ast.data[binding] ~= '_ENV' and isRootTable(ast, graph, binding) then
             local root = tables[binding] or { methods = {}, fields = {} }
             tables[binding] = root
-            if key == nil or ast.kind[target] == 'method' then
+            if key == nil then
                 root.escaped = true
             else
                 root.fields[key] = root.fields[key] == nil and write or false
                 local initializer = write.initializer
-                if write.scope == ast.root and type(initializer) == 'number' and ast.kind[initializer] == 'function' then
-                    root.methods[initializer] = { reads = {} }
+                if write.scope == ast.root and type(initializer) == 'number' then
+                    if ast.kind[initializer] == 'function' then
+                        root.methods[initializer] = { reads = {} }
+                    elseif ast.kind[initializer] == 'read' and graph.definitions[initializer] == binding then
+                        selfReferences[initializer] = true
+                    end
                 end
             end
         end
@@ -125,7 +133,28 @@ function ls.vm.applyDeferredRootFieldWrites(ast, graph)
     if not next(tables) then
         return
     end
+    ---@type table<integer, integer>
+    local aliases = {}
+    for binding, root in pairs(tables) do
+        for _, write in pairs(root.fields) do
+            local field = write and write.initializer
+            if not write or write.scope ~= ast.root or write.conditional or write.loop
+            or type(field) ~= 'number' or ast.kind[field] ~= 'field' then goto continue end
+            local source, key = fixedTableField(ast, graph, field)
+            local original = source == binding and key ~= nil and root.fields[key]
+            if original and type(original.initializer) == 'number'
+            and root.methods[original.initializer] and original.finish <= guide.getRange(ast, field)
+            and not original.conditional and not original.loop then
+                aliases[field] = original.initializer
+            end
+            ::continue::
+        end
+    end
     local fields, returns = {}, {}
+    for node in guide.eachKind(ast, 'method', 'safe-method') do
+        local child = ast.first[node]
+        if child then fields[child] = node end
+    end
     for node, kind in guide.eachKind(ast, 'field', 'safe-field', 'return') do
         local child = ast.first[node]
         if child and (kind == 'field' or kind == 'safe-field') then
@@ -150,37 +179,40 @@ function ls.vm.applyDeferredRootFieldWrites(ast, graph)
         local root = tables[binding]
         if root and not root.escaped and ast.kind[receiver] == 'read' then
             local field = fields[receiver]
-            if field and graph.fieldWritesByNode[field] then
+            if field and (graph.fieldWritesByNode[field] or aliases[field]) then
                 goto continue
             end
             local key = field and ls.vm.getFixedFieldKey(ast, receiver)
             local declared = field and key ~= nil and root.fields[key]
             local initializer = declared and declared.initializer
+            initializer = aliases[initializer] or initializer
             local readMethod = type(initializer) == 'number' and root.methods[initializer]
             local owner = graph.readOwners[receiver]
             local method = root.methods[owner]
-            while field and not method and owner and owner ~= ast.root do
+            while not method and owner and owner ~= ast.root do
                 owner = graph.functionParents[owner]
                 method = root.methods[owner]
             end
             local offset = guide.getRange(ast, receiver)
-            if field and method then
-                if key == nil or declared == false then
+            if method and not field then
+                method.readsAll = true
+            elseif field and method then
+                if key == nil or declared == false or selfReferences[initializer] then
                     method.readsAll = true
                 elseif readMethod and type(initializer) == 'number' then
                     method.reads[initializer] = true
                 end
                 local callWrite = declared and transferred[declared.target]
-                local write = callWrite or readMethod and declared
+                local write = callWrite or (readMethod or graph.implicitMethodReads[receiver]) and declared
                 if type(write) == 'table' and write.scope == ast.root and write.finish > offset
                 and not write.conditional and not write.loop and not write.castActions then
                     reads[field] = { root = root, method = method, write = write }
                 end
             elseif readMethod then
                 readMethod.firstObservation = math.min(readMethod.firstObservation or offset, offset)
-            elseif returns[receiver] or field and (key == nil or declared == false) then
+            elseif returns[receiver] or field and (key == nil or declared == false or selfReferences[initializer]) then
                 root.firstObservation = math.min(root.firstObservation or offset, offset)
-            elseif not field then
+            elseif not field and not selfReferences[receiver] then
                 root.escaped = true
             end
         end
@@ -193,7 +225,8 @@ function ls.vm.applyDeferredRootFieldWrites(ast, graph)
     end
     for read, entry in pairs(reads) do
         local first = entry.method.firstObservation
-        if first and not entry.root.escaped and first >= entry.write.finish then
+        if  not entry.root.escaped
+        and (first and first >= entry.write.finish or not first and graph.implicitMethodReads[ast.first[read]]) then
             graph.deferredRootFieldWrites = graph.deferredRootFieldWrites or {}
             graph.deferredRootFieldWrites[read] = entry.write
         end

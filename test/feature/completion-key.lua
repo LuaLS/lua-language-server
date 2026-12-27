@@ -1,0 +1,200 @@
+local declarations = [[
+---@class LiteralKeys<T>
+---@field ['port'] T
+---@field ['content-type']? string
+---@field ['end'] boolean
+---@field ["O'Reilly"] string
+---@field normal boolean
+---@class Request: LiteralKeys<integer>
+---@field user string
+local Request = {}
+---@type Request
+local request
+---@alias RequestAlias Request
+---@type RequestAlias
+local alias
+---@return Request
+local function make() end
+---@param data Request
+local function send(data) end
+]]
+
+---@async
+local function complete(code, check)
+    TEST_FRAME(code, function (marks, uri)
+        local items = {}
+        local offset = marks['?'][1][1]
+        for _, item in ipairs(ls.feature.completion(uri, offset)) do
+            items[item.label] = item
+        end
+        check(items, offset)
+    end)
+end
+
+for _, receiver in ipairs { 'Request', 'request', 'alias', 'make()' } do
+    complete(declarations .. receiver .. '.<??>', function (items, offset)
+        assert(items.normal and items.user)
+        lt.assertEquals(items.port.detail, 'integer')
+        local key = items["'content-type'"]
+        lt.assertEquals(key.detail, 'string')
+        lt.assertEquals(key.filterText, 'content-type')
+        lt.assertEquals(key.textEdit, { start = offset, finish = offset, newText = "['content-type']" })
+        lt.assertEquals(key.additionalTextEdits, { { start = offset - 1, finish = offset, newText = '' } })
+        lt.assertEquals(items["'end'"].textEdit.newText, "['end']")
+        lt.assertEquals(items["'O\\'Reilly'"].textEdit.newText, "['O\\'Reilly']")
+    end)
+end
+
+complete([[
+---@class MixedKeys
+---@field [string] table
+---@field ['mode'] boolean
+---@field [2] number
+---@field ['2'] string
+---@field ['id'] string
+---@field id integer
+---@type MixedKeys
+local mixed
+mixed.<??>
+]], function (items)
+    assert(not items.string and not items.table)
+    lt.assertEquals(items.mode.detail, 'boolean')
+    lt.assertEquals(items.id.detail, 'integer')
+    lt.assertEquals(items['2'].textEdit.newText, '[2]')
+    lt.assertEquals(items["'2'"].textEdit.newText, "['2']")
+    lt.assertEquals(items["'2'"].detail, 'string')
+end)
+
+complete([[
+---@type { ['content-type']: number, [string]: string, count: integer }
+local value
+value.<??>
+]], function (items)
+    lt.assertEquals(items["'content-type'"].detail, 'number')
+    lt.assertEquals(items.count.detail, 'integer')
+    assert(not items.string)
+end)
+
+for _, code in ipairs {
+    'send { <??> }',
+    '---@type Request\nlocal value = { <??> }',
+    'request = { <??> }',
+} do
+    complete(declarations .. code, function (items)
+        lt.assertEquals(items.port.textEdit.newText, 'port')
+        lt.assertEquals(items['content-type?'].textEdit.newText, "['content-type']")
+        lt.assertEquals(items['end'].textEdit.newText, "['end']")
+        lt.assertEquals(items["O'Reilly"].textEdit.newText, "['O\\'Reilly']")
+    end)
+end
+
+complete(declarations .. 'send { ["content-type"] = "abc", <??> }', function (items)
+    assert(items.port and not items['content-type?'])
+end)
+
+complete([[
+---@class OptionsWithIndex
+---@field [integer] string
+---@field ['directory-name'] string
+---@field count? integer
+---@param value OptionsWithIndex
+local function use(value) end
+use { "a", <??> }
+]], function (items)
+    lt.assertEquals(items['directory-name'].textEdit.newText, "['directory-name']")
+    lt.assertEquals(items['count?'].textEdit.newText, 'count')
+    assert(not items.integer)
+end)
+
+complete([[
+---@type { ["cache-key"]?: integer, ["other"]: string? }
+local config = { <??> }
+]], function (items)
+    lt.assertEquals(items['cache-key?'].textEdit.newText, "['cache-key']")
+    lt.assertEquals(items.other.textEdit.newText, 'other')
+    assert(not items['other?'])
+end)
+
+complete([[
+---@param options { ["cache-key"]?: integer }
+local function use(options) end
+use { <??> }
+]], function (items)
+    lt.assertEquals(items['cache-key?'].textEdit.newText, "['cache-key']")
+end)
+
+local access = [[
+---@class RestrictedKeys
+---@field private ['secret'] string
+---@field protected ['inherited'] string
+---@field private internal integer
+---@field public ['visible'] integer
+local Base = {}
+---@class ChildKeys: RestrictedKeys
+local Child = {}
+]]
+
+for _, code in ipairs {
+    '---@type RestrictedKeys\nlocal obj\nobj.<??>',
+    '---@type ChildKeys\nlocal obj = { <??> }',
+    '---@param value RestrictedKeys\nlocal function send(value) end\nsend { <??> }',
+} do
+    complete(access .. code, function (items)
+        assert(items.visible and not items.secret and not items.internal and not items.inherited)
+    end)
+end
+complete(access .. [[
+function Base:init()
+    ---@type RestrictedKeys
+    local options = { <??> }
+end
+]], function (items)
+    assert(items.secret and items.internal and items.inherited and items.visible)
+end)
+complete(access .. [[
+function Child:init()
+    ---@type ChildKeys
+    local options = { <??> }
+end
+]], function (items)
+    assert(not items.secret and not items.internal and items.inherited and items.visible)
+end)
+
+local mixed = [[
+---@class MixedOptions
+---@field [integer] string
+---@field ["content-type"]? string
+---@field mode string
+---@class Container
+---@field options MixedOptions
+---@param options MixedOptions
+local function send(options) end
+---@type MixedOptions
+local value
+]]
+
+for _, code in ipairs {
+    'send { ["<?content-type?>"] = "ok" }',
+    'value = { "arg", ["<?content-type?>"] = "ok" }',
+    '---@type MixedOptions\nlocal options = { ["<?content-type?>"] = "ok" }',
+    '---@type Container\nlocal wrapper = { options = { ["<?content-type?>"] = "ok" } }',
+    '---@return MixedOptions\nlocal function make() return { ["<?content-type?>"] = "ok" } end',
+} do
+    TEST_FRAME(mixed .. code, function (marks, uri)
+        local definitions = ls.feature.definition(uri, marks['?'][1][1] + 1)
+        lt.assertEquals(#definitions, 1, code)
+        lt.assertEquals(definitions[1].range[1], mixed:find('"content-type"', 1, true) - 1, code)
+    end)
+end
+
+TEST_FRAME(mixed .. [[
+send { ["<?mode?>"] = "<?content-type?>" }
+local plain = { ["<?content-type?>"] = "ok" }
+]], function (marks, uri)
+    local function definitions(i)
+        return ls.feature.definition(uri, marks['?'][i][1] + 1)
+    end
+    lt.assertEquals(definitions(1)[1].range[1], mixed:find('mode string', 1, true) - 1)
+    lt.assertEquals(#definitions(2), 0)
+    lt.assertEquals(#definitions(3), 0)
+end)

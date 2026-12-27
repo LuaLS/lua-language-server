@@ -260,6 +260,138 @@ return <?echo?>
     lt.assertEquals(assert(params).value, '参数说明')
 end)
 
+---@async
+local function expectOverload(code, active, parameter)
+    TEST_FRAME(code, function (marks, uri, scope)
+        local doc = assert(scope:getDocument(uri))
+        local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][1][1]), code)
+        lt.assertEquals(#help.signatures, 2, code)
+        lt.assertEquals(help.activeSignature, active, code)
+        lt.assertEquals(help.activeParameter, parameter, code)
+        lt.assertEquals(help.signatures[active + 1].activeParameter, parameter, code)
+    end)
+end
+
+local duplicateCalls = [[
+---@class Builder
+---@overload fun(): Builder
+---@operator call(): Builder
+---@overload fun(name: string, index: integer): Builder
+---@type Builder
+local builder
+]]
+expectOverload(duplicateCalls .. 'builder(<??>)', 0, 0)
+expectOverload(duplicateCalls .. "builder('key', 2<??>)", 1, 1)
+
+TEST_FRAME([[
+---@meta
+---Build
+---@param x integer original
+---@return number
+function make(x) end
+---Build
+---@param x integer alternative
+---@return number
+function make(x) end
+---Build
+---@param x integer original
+---@return number
+function make(x) end
+make(1<??>)
+]], function (marks, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][1][1]))
+    lt.assertEquals(#help.signatures, 2)
+    lt.assertEquals(help.signatures[1].parameters[1].documentation, 'original')
+    lt.assertEquals(help.signatures[2].parameters[1].documentation, 'alternative')
+end)
+
+local font = [[
+---@alias Hinting 'normal' | 'mono'
+---@overload fun(size: number, mode?: Hinting, scale?: number): integer
+---@param file string
+---@return string
+local function font(file) end
+]]
+expectOverload(font .. "font(14, '<??>')", 1, 1)
+expectOverload(font .. "font(14, 'mo<??>')", 1, 1)
+expectOverload(font .. "font(14, 'mo<??>", 1, 1)
+expectOverload(font .. "font(14, 'mono<??>')", 1, 1)
+expectOverload(font .. "font(14, '<??>', 2)", 1, 1)
+expectOverload(font .. "font('face<??>')", 0, 0)
+
+local byType = [[
+---@overload fun(path: string, mode: 'save', extra?: boolean)
+---@overload fun(id: integer, mode: 'load', extra?: number)
+local function open(...) end
+]]
+expectOverload(byType .. "open(1, '<??>')", 1, 1)
+expectOverload(byType .. "open(1, 'lo<??>')", 1, 1)
+expectOverload(byType .. "open(1, '<??>', 5)", 1, 1)
+expectOverload(byType .. "open('file', '<??>')", 0, 1)
+expectOverload(byType .. "open(1<??>)", 1, 0)
+
+expectOverload([[
+local api = {}
+---@param path string
+---@overload fun(self, id: integer, mode: 'normal' | 'mono')
+function api:font(path) end
+api:font(14, 'mo<??>')
+]], 1, 1)
+
+local byVerb = [[
+---@overload fun(mode: 'small', count: number)
+---@overload fun(mode: 'large', enabled: boolean)
+local function launch(...) end
+]]
+expectOverload(byVerb .. "launch('<??>', true)", 1, 0)
+expectOverload(byVerb .. "launch('small<??>', true)", 0, 0)
+expectOverload(byVerb .. "launch('large<??>', 2)", 1, 0)
+expectOverload(byVerb .. "launch('small', true<??>)", 0, 1)
+expectOverload(byVerb .. "launch('large', 2<??>)", 1, 1)
+
+local emptyOverload = [[
+---@overload fun(x: integer, y: integer, z: integer)
+local function f() end
+]]
+expectOverload(emptyOverload .. 'f(<??>)', 0, 0)
+expectOverload(emptyOverload .. 'f(1<??>)', 1, 0)
+
+local overload = [[
+---@param x integer
+---@overload fun(x: integer, y: integer, z: integer)
+local function f(x) end
+]]
+expectOverload(overload .. 'f(1<??>)', 0, 0)
+expectOverload(overload .. 'f(1,<??>', 1, 1)
+expectOverload(overload .. 'f(1, 2<??>', 1, 1)
+expectOverload(overload .. 'f(1, unknown.<??>)', 1, 1)
+expectOverload(overload .. 'f(1, missing(), <??>)', 1, 2)
+expectOverload(overload .. 'f(1, 2,<??>', 1, 2)
+expectOverload(overload .. 'f(1, 2, 3<??>)', 1, 2)
+
+expectOverload([[
+---@overload fun(x: any, kind: 'gain', n: integer)
+---@overload fun(x: any, kind: 'start', n: integer)
+local function f(...) end
+f(missing(), 'start', <??>)
+]], 1, 2)
+
+expectOverload([[
+local obj = {}
+---@overload fun(self, x: integer, y: integer)
+function obj:f() end
+obj:f(1,<??>
+]], 1, 1)
+
+expectOverload([[
+---@param x integer
+---@param ... integer
+---@overload fun(x: integer, y: integer, z: integer, w: integer)
+local function f(x, ...) end
+f(1, 2,<??>
+]], 0, 1)
+
 -- 未闭合的调用不能让下一行语句覆盖光标之前已经确定的字面量。
 for _, call in ipairs { "game:event('gain',", "game.event(game, 'gain'," } do
     TEST_FRAME([[
@@ -422,7 +554,14 @@ expectTupleHelp([[
 ---@param a [table<any>, {[1]:any,[2]:any}]
 function X(a) end
 X({ { 1 }, { 2, 3 } }<??>)
-]], 'function X(a: [table<any>, {[1]:any,[2]:any}]) -- unresolved', 0)
+]], 'function X(a: any)', 0)
+
+expectTupleHelp([[
+---@alias IntOnly<T: integer> T
+---@param a [IntOnly<string>, {[1]:any,[2]:any}]
+function X(a) end
+X({ { 1 }, { 2, 3 } }<??>)
+]], 'function X(a: [IntOnly<string>, {[1]:any,[2]:any}]) -- unresolved', 0)
 
 expectTupleHelp([=[
 ---@param pair [string, [integer, nil]]
@@ -431,7 +570,8 @@ nested(<??>)
 ]=], 'function nested(pair: [string, [integer, nil]])', 0)
 
 TEST_FRAME([[
----@param pair [table<any>, string]
+---@alias IntOnly<T: integer> T
+---@param pair [IntOnly<string>, string]
 ---@return integer
 local function legacy(pair) end
 return legacy(<??>)
@@ -440,13 +580,14 @@ return legacy(<??>)
     local _, before = scope.vm:getMainReturn(uri)
     assert(not before)
     local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][1][1]))
-    lt.assertEquals(help.signatures[1].label, 'function legacy(pair: [table<any>, string]) -- unresolved\n  -> integer')
+    lt.assertEquals(help.signatures[1].label, 'function legacy(pair: [IntOnly<string>, string]) -- unresolved\n  -> integer')
     local _, after = scope.vm:getMainReturn(uri)
     assert(not after)
 end)
 
 TEST_FRAME([[
----@param pair [table<any>, string]
+---@alias IntOnly<T: integer> T
+---@param pair [IntOnly<string>, string]
 local function legacy(pair) end
 legacy = missing
 legacy(<??>)
@@ -456,9 +597,10 @@ legacy(<??>)
 end)
 
 TEST_FRAME([[
----@param pair [table<any>, integer]
+---@alias IntOnly<T: integer> T
+---@param pair [IntOnly<string>, integer]
 function legacy(pair) end
----@param pair [table<any>, string]
+---@param pair [IntOnly<string>, string]
 function legacy(pair) end
 legacy(<??>)
 ]], function (marks, uri, scope)
@@ -568,4 +710,296 @@ return first(1121, options)
     local value, complete = scope.vm:getMainReturn(uri)
     lt.assertEquals(complete, true)
     lt.assertEquals(value, 1121)
+end)
+
+---@async
+local function sharedInstance(left, right, expected, target)
+    local code = [=[
+---@overload fun(): {}
+---@overload fun(): {}
+local function read() end
+---@generic T
+---@param value {}
+---@return T
+local function choose(value) end
+return choose(read())
+]=] % { left, right, target or 'T' }
+    TEST_FRAME(code, function (_, uri, scope)
+        local doc = assert(scope:getDocument(uri))
+        local offset = assert(doc.text:find('choose(read', 1, true))
+        local hover = assert(ls.feature.hover(uri, offset))
+        local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, offset + 7))
+        lt.assertEquals(#help.signatures, 1)
+        lt.assertEquals(help.activeSignature, 0)
+        lt.assertEquals(help.activeParameter, 0)
+        lt.assertEquals(help.signatures[1].label, expected)
+        assert(hover.value:find(expected, 1, true), hover.value)
+    end)
+end
+
+sharedInstance('integer', 'integer', 'function choose(value: integer)\n  -> integer')
+sharedInstance('integer, string', 'integer, boolean', 'function choose(value: integer)\n  -> integer')
+sharedInstance('integer[]', 'integer[]', 'function choose(value: integer[])\n  -> integer[]')
+sharedInstance('nil', 'nil', 'function choose(value: nil)\n  -> nil')
+sharedInstance('false', 'false', 'function choose(value: false)\n  -> false')
+sharedInstance('fun(): string', 'fun(): string', 'function choose(value: function)\n  -> string', 'fun(): T')
+sharedInstance('integer', 'string', 'function choose<T>(value: T)\n  -> T')
+sharedInstance('string', 'integer', 'function choose<T>(value: T)\n  -> T')
+sharedInstance('fun(): integer', 'fun(): string', 'function choose<T>(value: fun(): T)\n  -> T', 'fun(): T')
+
+TEST_FRAME([[
+---@overload fun(): 7
+---@overload fun(): 7
+local function same() end
+---@overload fun(): integer
+---@overload fun(): string
+local function mixed() end
+---@class Container
+local box = {}
+---@generic T
+---@param item (T) # the item
+---@return T # the result
+function box:store(item) return item end
+box:store(same())
+box.store(box, same())
+box:store(mixed())
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    local function checkArgument(call, active, label) ---@async
+        local offset = assert(doc.text:find(call, 1, true))
+        local help = assert(ls.feature.calls.help(scope, uri, ast, doc.text, offset + (active == 1 and 15 or 10)))
+        local signature = help.signatures[1]
+        lt.assertEquals(signature.label, label)
+        lt.assertEquals(help.activeParameter, active)
+        lt.assertEquals(signature.parameters[active+1].documentation, 'the item')
+    end
+    checkArgument('box:store(same())', 0, 'function box:store(item: 7)\n  -> 7')
+    checkArgument('box.store(box, same())', 1, 'function box:store(self: any, item: 7)\n  -> 7')
+    checkArgument('box:store(mixed())', 0, 'function box:store<T>(item: T)\n  -> T')
+end)
+
+TEST_FRAME([=[
+---@generic T: number
+---@param input T
+---|> "#id" # special
+---| false # disabled
+---@param data {
+--- first: T,
+--- second: integer
+---} # fields
+---@param convert fun(x: T): T # callback
+---@return T[] # values
+local function collect(input, data, convert) end
+]=], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local offset = assert(doc.text:find('collect(', 1, true))
+    local hover = assert(ls.feature.hover(uri, offset))
+    local label = 'function collect<T: number>(input: T | "#id" | false, data: { first: T, second: integer }, convert: fun(x: T): T)\n  -> T[]'
+    assert(hover.value:find(label, 1, true), hover.value)
+end)
+
+TEST_FRAME([[
+---@class Target
+local object = {}
+---@class Child: Target
+local child = {}
+---@class Host
+local host = {}
+---@param self Target
+---@param id integer
+function host:send(id) end
+---@generic T
+---@param self Target
+---@param item T
+---@return T
+function host:echo(item) end
+---@generic T: Target
+---@param self T
+---@return T
+function host:identity() end
+---@param self any
+---@param id integer
+function host:use(id) end
+---@type fun<...P, ...R>(fn: fun(...P): (...R)): fun(...P): (...R)
+local wrap
+local saved = host.send
+local wrapped = wrap(host.send)
+local loose = wrap(host.use)
+---@class Vector<T>
+local Vector = {}
+---@generic T
+---@param self Vector<T>
+---@param value T
+function Vector:push(value) end
+---@type Vector<string>
+local vector
+vector.push(vector, 'ok')
+host.send(object, 1)
+saved(object, 2)
+wrapped(object, 3)
+host:send(4)
+host.echo(child, 5)
+host.identity(child)
+loose(false, 6)
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    local function check(call, parameters, active) ---@async
+        local offset = assert(doc.text:find(call, 1, true)) + #call - 2
+        local help = assert(ls.feature.calls.help(scope, uri, ast, doc.text, offset))
+        local signature = help.signatures[help.activeSignature+1]
+        assert(signature.label:find(parameters, 1, true), signature.label)
+        lt.assertEquals(help.activeParameter, active, call)
+    end
+    check('host.send(object, 1)', '(self: Target, id: integer)', 1)
+    check('saved(object, 2)', '(self: Target, id: integer)', 1)
+    check('wrapped(object, 3)', '(self: Target, id: integer)', 1)
+    check('host:send(4)', '(id: integer)', 0)
+    check('host.echo(child, 5)', '(self: Target, item: 5)', 1)
+    check('host.identity(child)', '(self: Child)', 0)
+    check('loose(false, 6)', '(self: any, id: integer)', 1)
+    check("vector.push(vector, 'ok')", '(self: Vector<string>, value: string)', 1)
+end)
+
+TEST_FRAME([[
+---@class Session
+---@field [string] string
+local Session = {}
+local before = Session.keys
+---@param sorted boolean
+---@return string[]
+function Session:keys(sorted) end
+---@type Session
+local current
+local after = Session:keys(true)
+local result = current:keys(false)
+local unknown = current.unknown
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    for name, expected in pairs { before = 'string', after = 'string[]', result = 'string[]', unknown = 'string' } do
+        local offset = assert(doc.text:find('local ' .. name, 1, true)) + 6
+        local hover = assert(ls.feature.hover(uri, offset))
+        assert(hover.value:find(name .. ': ' .. expected, 1, true), hover.value)
+    end
+    local offset = assert(doc.text:find('current:keys(', 1, true)) + 13
+    local help = assert(ls.feature.calls.help(scope, uri, ast, doc.text, offset))
+    local label = help.signatures[help.activeSignature+1].label
+    assert(label:find('keys(sorted: boolean)', 1, true), label)
+end)
+
+TEST_FRAME([[
+---@class Bag<T>
+local Bag = {}
+---@alias Groups<T> Bag<T[]>
+local lib = {}
+---@param names Bag<string>
+---@param nested Groups<Bag<integer>>
+---@param values? string[]
+---@param options { scale: number, id?: string }
+---@param tags { [string]: boolean }
+---@param ... Bag<integer[]>
+function lib.send(names, nested, values, options, tags, ...) end
+---@vararg string[]
+function lib.sendMore(...) end
+---@type fun(input: Bag<integer>, labels: string[], ...: Bag<integer>): Bag<boolean>
+local run
+---@overload fun(data: Bag<string>): string
+---@overload fun(data: Bag<integer>): string
+local function pick(data) end
+---@type Bag<integer>
+local ints
+---@type Bag<string>
+local strings
+lib.send(strings, nil, {}, {}, {})
+lib.sendMore()
+run()
+pick(ints)
+pick(strings)
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    local function check(call, prefix, expected, index, count) ---@async
+        local offset = assert(doc.text:find(call, 1, true))
+        local help = assert(ls.feature.calls.help(scope, uri, ast, doc.text, offset + #prefix - 1))
+        lt.assertEquals(#help.signatures, count, call)
+        lt.assertEquals(help.activeParameter, index, call)
+        local label = help.signatures[help.activeSignature+1].label
+        assert(label:find(expected, 1, true), label)
+        local hover = assert(ls.feature.hover(uri, offset + (call:sub(1, 4) == 'lib.' and 4 or 0)))
+        assert(hover.value:find(expected, 1, true), hover.value)
+    end
+    check('pick(ints)', 'pick(', '(data: Bag<integer>)', 0, 2)
+    check('pick(strings)', 'pick(', '(data: Bag<string>)', 0, 2)
+    check('lib.send(strings', 'lib.send(strings, nil, ',
+        '(names: Bag<string>, nested: Groups<Bag<integer>>, values?: string[], options: { scale: number, id?: string }, tags: { [string]: boolean }, ...: Bag<integer[]>)', 2, 1)
+    check('lib.sendMore()', 'lib.sendMore(', '(...: string[])', 0, 1)
+    check('run()', 'run(', '(input: Bag<integer>, labels: string[], ...: Bag<integer>)', 0, 1)
+end)
+
+TEST_FRAME([[
+---@generic T, U
+---@param a T
+---@param b U
+---@return T, U
+local function pair(a, b) end
+---@generic T
+---@param a T
+---@param b T
+---@return T
+local function twice(a, b) end
+---@class Holder<T>
+local holder = {}
+---@class Match<K, V>
+local Match = {}
+---@generic K
+---@param key K
+---@param cb Match<K, T>
+---@return K
+function holder:find(key, cb) end
+---@type Holder<string>
+local obj
+---@generic T, U
+---@param arg T
+---@param f fun<T>(x: T): U
+---@param cb fun(T: T[], u: U): { T: T, V: "T" }
+---@return T[], U
+local function apply(arg, f, cb) end
+---@type integer | string
+local key
+---@generic T, U = T
+---@param a T
+---@param b U
+---@return U
+local function fallback(a, b) end
+apply(key, )
+fallback(false, )
+pair()
+pair(1, )
+pair(false, nil)
+twice(1, )
+obj:find()
+obj:find(nil)
+return pair()
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    local function check(call, expected, active) ---@async
+        local _, last = doc.text:find(call, 1, true)
+        local help = assert(ls.feature.calls.help(scope, uri, ast, doc.text, assert(last) - 1))
+        lt.assertEquals(help.activeParameter, active, call)
+        lt.assertEquals(help.signatures[1].label, 'function ' .. expected, call)
+    end
+    check('apply(key, )', 'apply<U>(arg: integer | string, f: fun<T>(x: T): U, cb: fun(T: (integer | string)[], u: U): { T: (integer | string), V: "T" })\n  -> (integer | string)[]\n  2. U', 1)
+    check('fallback(false, )', 'fallback(a: false, b: false)\n  -> false', 1)
+    check('pair()', 'pair<T, U>(a: T, b: U)\n  -> T\n  2. U', 0)
+    check('pair(1, )', 'pair<U>(a: 1, b: U)\n  -> 1\n  2. U', 1)
+    check('pair(false, nil)', 'pair(a: false, b: nil)\n  -> false\n  2. nil', 1)
+    check('twice(1, )', 'twice(a: 1, b: 1)\n  -> 1', 1)
+    check('obj:find()', 'holder:find<K>(key: K, cb: Match<K, string>)\n  -> K', 0)
+    check('obj:find(nil)', 'holder:find(key: nil, cb: Match<nil, string>)\n  -> nil', 0)
+    local value, complete = scope.vm:getMainReturn(uri)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, nil)
 end)

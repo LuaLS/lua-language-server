@@ -74,9 +74,10 @@ local function labelDescription(info)
 end
 
 ---@async
+---@param scope Scope
 ---@param values VM.Value[]
 ---@return string?
-local function formatDetail(values)
+local function formatDetail(scope, values)
     local detailSet = {}
     for _, value in ipairs(values) do
         local union = #values > 1 and ls.vm.asUnion(value)
@@ -86,10 +87,10 @@ local function formatDetail(values)
             end
         elseif ls.vm.isOverloadSet(value) then
             for _, signature in ipairs(value.signatures) do
-                detailSet[ls.vm.viewSignatureHead(signature)] = true
+                detailSet[ls.vm.viewSignatureHead(signature, nil, docs.signatureTypeView(scope, signature))] = true
             end
         elseif ls.vm.isSignature(value) then
-            detailSet[ls.vm.viewSignatureHead(value)] = true
+            detailSet[ls.vm.viewSignatureHead(value, nil, docs.signatureTypeView(scope, value))] = true
         else
             detailSet[ls.vm.viewValue(value)] = true
         end
@@ -177,7 +178,7 @@ local function resolve(scope, info, detail, documentation, markdown, uri)
         if not info.definition then info.contextLines = nil end
     end
     if detail and #info.values > 0 then
-        info.detail = formatDetail(info.values)
+        info.detail = formatDetail(scope, info.values)
         info.values = {}
     end
     if documentation and (info.preview ~= nil or next(info.sources)) then
@@ -276,7 +277,7 @@ end
 ---@param sources VM.Declarations
 ---@param field VM.RecordField
 local function addFieldSources(sources, field)
-    for uri, nodes in pairs(field.sources or {}) do
+    for uri, nodes in pairs(ls.vm.fieldSources(field) or {}) do
         for _, node in ipairs(nodes) do
             addCompletionSource(sources, uri, node)
         end
@@ -491,6 +492,7 @@ local function localInfo(vm, uri, name, declaration, statement)
     end
     local signatures = ls.vm.isOverloadSet(value) and value?.signatures
                     or ls.vm.isSignature(value) and { value }
+                    or nil
     local values = {}
     if complete and value ~= nil then
         values[1] = ls.vm.displayValue(value)

@@ -181,6 +181,94 @@ local function get() return items[1] end
     edit(4, 'local function reset() items = { "x" } end', 'nil | "x"')
 end
 
+do
+    local vm = newVM()
+    local prefix = [[
+local function make(flag)
+    local result = { value = 0 }
+    if flag then result.value = 1 else result.value = 2 end
+    return result
+end
+]]
+    for version, change in ipairs { '', 'local unused = true\n', 'local unused = false\n', '' } do
+        local ast = snapshot.parse(prefix .. change .. 'return make(...).value')
+        finishParse(startParse(vm, version, 1, #prefix), ast, true)
+        local value, ready = vm:evaluate('a.lua', returnRead(ast))
+        lt.assertEquals(ready, true)
+        lt.assertEquals(ls.vm.viewValue(value), '1 | 2')
+        local graph = assert(vm:getGraph('a.lua'))
+        local ret = assert(guide.eachKind(ast, 'return')())
+        local writes = assert(graph.fieldReadWrites[ast.first[ret]])
+        lt.assertEquals(#writes, 2)
+        for _, candidate in ipairs(writes) do
+            lt.assertEquals(candidate.branch, 'last')
+            assert(candidate.write == graph.fieldWritesByNode[candidate.write.target])
+        end
+    end
+end
+
+do
+    local vm = newVM()
+    local prefix = [[
+local function tree(flag)
+    local leaf = {}
+    if flag then leaf.n = 1 else leaf.n = 2 end
+    return { leaf = leaf }
+end
+local function wrap(flag)
+    local result = tree(flag)
+    result.label = 3
+    return result
+end
+local first = wrap(...)
+local second = wrap(...)
+]]
+    for version, pair in ipairs {
+        { '', '1 | 2' },
+        { 'first.leaf.n = false', 'false' },
+        { 'first.leaf.n = nil', 'nil' },
+        { '', '1 | 2' },
+    } do
+        local ast = snapshot.parse(prefix .. pair[1] .. '\nreturn first.leaf.n, second.leaf.n, first.label')
+        finishParse(startParse(vm, version, 1, #prefix), ast, true)
+        local read = returnRead(ast)
+        for _, expected in ipairs { pair[2], '1 | 2', '3' } do
+            local value, ready = vm:evaluate('a.lua', read)
+            lt.assertEquals(ready, true)
+            lt.assertEquals(ls.vm.viewValue(value), expected, pair[1])
+            read = ast.next[read]
+        end
+    end
+end
+
+do
+    local vm = newVM()
+    local prefix = [[
+local function make(flag)
+    local t = { child = { n = 0 } }
+    if flag then t.child.n = 1 else t.child.n = 2 end
+    return t.child,t
+end
+local first,parent = make(...)
+]]
+    for version, change in ipairs {
+        { '', '1 | 2' },
+        { 'first.n = false', 'false' },
+        { 'parent.child.n = nil', 'nil' },
+        { '', '1 | 2' },
+    } do
+        local ast = snapshot.parse(prefix .. change[1] .. '\nreturn first.n, parent.child.n, make(...).n')
+        finishParse(startParse(vm, version, 1, #prefix), ast, true)
+        local read = returnRead(ast)
+        for _, expected in ipairs { change[2], change[2], '1 | 2' } do
+            local value, ready = vm:evaluate('a.lua', read)
+            lt.assertEquals(ready, true)
+            lt.assertEquals(ls.vm.viewValue(value), expected, change[1])
+            read = ast.next[read]
+        end
+    end
+end
+
 -- 旧文档、旧配置和已删除文件的解析结果都不能覆盖当前状态。
 do
     local vm = newVM()

@@ -121,7 +121,7 @@ local function returnTypeMismatchProvider(param, callback)
                         checkpoint()
                         if slot.complete then
                             local rejected = true
-                            local expectedView, detail, fieldView, ambiguous
+                            local expectedView, detail, fieldView
                             for _, signature in ipairs(signatures) do
                                 checkpoint()
                                 local accepted, view, mismatch = accepts(signature, index, slot.value, vm, uri, slot.node, comparisons)
@@ -131,16 +131,15 @@ local function returnTypeMismatchProvider(param, callback)
                                 end
                                 expectedView = expectedView or view
                                 if mismatch then
-                                    if detail then ambiguous = true end
-                                    detail, fieldView = mismatch, view
+                                    detail = ls.vm.mergeFieldMismatch(detail, mismatch)
+                                    fieldView = fieldView or view
                                 end
                             end
-                            if ambiguous then detail = nil end
                             if detail then expectedView = fieldView end
                             if rejected and expectedView then
                                 local message = ~'Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead.'
-                                    % { index, expectedView, assignment.typeView(slot.value) }
-                                callback(assignment.mismatch(ast, 'return-type-mismatch', slot.node, message, detail))
+                                    % { index, expectedView, assignment.sourceView(vm, uri, slot.node, slot.value) }
+                                callback(assignment.mismatch(ast, 'return-type-mismatch', slot.node, message, detail or nil))
                             end
                         end
                     end

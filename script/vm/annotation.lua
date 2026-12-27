@@ -6,7 +6,7 @@ local generic = require 'vm.generic'
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
----@param isGeneric? fun(name: string, node: integer): boolean
+---@param isGeneric? async fun(name: string, node: integer): boolean
 ---@return string? name
 ---@return integer[]? parts
 ---@return string[]? suffixes
@@ -120,7 +120,7 @@ local function intersectRecords(left, right, seen, active)
                 readonly = previous.readonly or field.readonly,
                 accessor = previous.accessor or field.accessor,
                 write = previous.write or field.write,
-                sources = ls.vm.mergeFieldSources(previous.sources, field.sources),
+                sources = ls.vm.mergeFieldSources(ls.vm.fieldSources(previous), ls.vm.fieldSources(field)),
             }
         end
     end
@@ -228,6 +228,7 @@ local function intersectTypeMember(left, right, never, seen, active)
         local leftName = left.type
         local rightName = right.type
         local result = ls.vm.createType(leftName .. ' & ' .. rightName, classes)
+        result.classIntersection = true
         local owner = left.owner
         if owner and owner == right.owner
         and left.generation == right.generation
@@ -275,6 +276,7 @@ local function intersectTypeMember(left, right, never, seen, active)
         end
         result.indexer = leftType?.indexer or rightType?.indexer
         result.indexerSources = leftType?.indexerSources or rightType?.indexerSources
+        result.indexerOptional = leftType?.indexerOptional or rightType?.indexerOptional
         result.indexers = leftType?.indexers or rightType?.indexers
         return result, true
     end
@@ -793,6 +795,21 @@ local function annotationIndex(vm, uri, base, key)
     return value, complete
 end
 
+---@param vm VM
+---@param uri Uri
+---@param aliases VM.TypeDeclaration[]
+---@param callUri? Uri
+---@return Uri?
+local function aliasContextUri(vm, uri, aliases, callUri)
+    if callUri then return callUri end
+    for _, declaration in ipairs(aliases) do
+        local ast = assert(vm.files[declaration.uri])
+        if type(ast.data[declaration.node]) == 'string' then
+            return uri
+        end
+    end
+end
+
 --- 在声明文件中解析注解类型，按需代入泛型绑定。
 ---@async
 ---@param vm VM
@@ -807,6 +824,9 @@ end
 function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
     local ast = assert(vm.files[uri])
     local kind = ast.kind[nodeId]
+    if kind == 'cat-implicit-unknown' then
+        return ls.vm.typeValue('unknown'), true
+    end
     if kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
         local value = ast.data[nodeId]
         return value, value ~= nil
@@ -814,7 +834,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
     if kind == 'cat-enum-values' or kind == 'cat-enum-keys' then
         local tableNode = ast.data[nodeId]
         if type(tableNode) == 'number' then
-            return vm:withEvaluation(ls.vm.evaluateEnumUnion, uri, tableNode, kind == 'cat-enum-keys')
+            return vm:withEvaluation(ls.vm.evaluateEnumUnion, uri, tableNode, kind == 'cat-enum-keys', seen)
         end
         return nil, false
     end
@@ -859,6 +879,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
                 seen = seen or {}
                 local visited = seen[declaration.uri] or {}
                 if visited[body] then
+                    ls.vm.markRecursion(vm.evaluations[coroutine.running()])
                     return nil, false
                 end
                 seen[declaration.uri] = visited
@@ -896,7 +917,11 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
         end
         local declarations, isClass, pending = vm:getTypeDeclarations(uri, name, true)
         if pending then return nil, false end
-        if isClass then
+        local missing = #declarations == 0
+        if missing and (not ast.next[nameNode] or ls.vm.isBasicType(name) or bindings?[name] or generics?[name]) then
+            return nil, false
+        end
+        if isClass or missing then
             local arguments = { n = 0 }
             local argument = ast.next[nameNode]
             while argument do
@@ -907,6 +932,11 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
                 arguments.n = arguments.n + 1
                 arguments[arguments.n] = value
                 argument = ast.next[argument]
+            end
+            if missing then
+                local result = ls.vm.createType(name)
+                result.arguments = arguments
+                return result, true
             end
             return generic.instantiateClass(vm, name, declarations, arguments, seen, callUri)
         end
@@ -936,7 +966,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
         result.arguments = arguments
         result.owner = vm
         result.generation = vm.valueGeneration
-        result.callUri = callUri
+        result.callUri = aliasContextUri(vm, uri, aliases, callUri)
         return result, true
     end
 
@@ -979,11 +1009,12 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
                 values:add(nil)
                 value = values:result()
             end
-            fields[index] = { key = key, value = value, sources = { [uri] = { field.key } } }
+            fields[index] = { key = key, value = value, sources = { [uri] = { field.key } }, optional = field.optional or nil }
         end
         local result
         if #fields == 1 then
             result = ls.vm.createIndexTable(fields[1].key, fields[1].value, fields[1].sources)
+            result.indexerOptional = fields[1].optional
         else
             result = ls.vm.createMultiIndexTable(fields)
         end
@@ -1180,7 +1211,7 @@ function ls.vm.evaluateNamedType(vm, uri, name, callUri, seen)
     alias.aliases = aliases
     alias.owner = vm
     alias.generation = vm.valueGeneration
-    alias.callUri = callUri
+    alias.callUri = aliasContextUri(vm, uri, aliases, callUri)
     return alias, true
 end
 
@@ -1292,7 +1323,7 @@ local function hasAliasAttribute(vm, declarations, name)
     return true
 end
 
----@param mode? 'display'|'navigation'
+---@param mode? 'display'|'navigation'|'sequence'
 ---@return VM.Value?
 ---@return boolean
 local function unresolvedAlias(mode)
@@ -1305,15 +1336,16 @@ end
 ---@async
 ---@param value? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
----@param mode? 'display'|'navigation'
+---@param mode? 'display'|'navigation'|'sequence'
+---@param onSource? fun(ast: LuaParser.Ast, node: integer)
 ---@return VM.Value? value
 ---@return boolean complete
-local function expandAliases(value, seen, mode)
+local function expandAliases(value, seen, mode, onSource)
     local union = ls.vm.asUnion(value)
     if union then
         local result
         for index, member in union:each() do
-            local expanded, complete = expandAliases(member, seen, mode)
+            local expanded, complete = expandAliases(member, seen, mode, onSource)
             if not complete then
                 return nil, false
             end
@@ -1338,7 +1370,7 @@ local function expandAliases(value, seen, mode)
     end
     if ls.vm.isSpeculative(alias) then
         local base = ls.vm.speculativeBase(alias)
-        local expanded, complete = expandAliases(base, seen, mode)
+        local expanded, complete = expandAliases(base, seen, mode, onSource)
         if not complete then return nil, false end
         if expanded == base then return alias, true end
         return ls.vm.speculate(expanded), true
@@ -1348,7 +1380,7 @@ local function expandAliases(value, seen, mode)
     if alias.generation ~= vm.valueGeneration then
         return nil, false
     end
-    if mode and not hasAliasAttribute(vm, declarations, 'transparent') then
+    if mode and mode ~= 'sequence' and not hasAliasAttribute(vm, declarations, 'transparent') then
         return value, true
     end
     seen = seen or {}
@@ -1371,9 +1403,17 @@ local function expandAliases(value, seen, mode)
             if following and targetAst.kind[following] ~= 'cat-tail' then
                 return unresolvedAlias(mode)
             end
+            if mode == 'sequence' and #declarations == 1 then
+                local head = aliasedType
+                while targetAst.kind[head] == 'cat-paren' or targetAst.kind[head] == 'cat-described' do
+                    head = targetAst.first[head]
+                end
+                if targetAst.kind[head] == 'cat-function' then return alias, true end
+            end
         end
         local visited = seen[targetUri] or {}
         if visited[target] then
+            if not mode then ls.vm.markRecursion(vm.evaluations[coroutine.running()]) end
             return unresolvedAlias(mode)
         end
         seen[targetUri] = visited
@@ -1394,10 +1434,11 @@ local function expandAliases(value, seen, mode)
         if type(body) == 'string' then
             value, complete = evaluateCustomAlias(vm, targetUri, alias.callUri, body, arguments, parameters, seen, target)
         else
+            if onSource and aliasedType then onSource(targetAst, aliasedType) end
             value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings, alias.callUri)
         end
         if complete then
-            value, complete = expandAliases(value, seen, mode)
+            value, complete = expandAliases(value, seen, mode, onSource)
         end
         visited[target] = nil
         if not complete then
@@ -1429,6 +1470,26 @@ function ls.vm.aliasBase(vm, declaration, alias)
     end
     local base, complete = ls.vm.evaluateType(vm, uri, value, {}, bindings, alias.callUri)
     if complete then return base end
+end
+
+--- 展开实参的期望类型，并在普通别名展开时提供候选注解的来源。
+---@async
+---@param value? VM.Value
+---@param onSource fun(ast: LuaParser.Ast, node: integer)
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.expandArgumentAliases(value, onSource)
+    return expandAliases(value, nil, nil, onSource)
+end
+
+--- 仅为序列展开解析别名，遇到函数类型时无需进入其参数和返回值。
+---@async
+---@param value? VM.Value
+---@param seen? table<Uri, table<integer, true?>>
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.expandSequenceAliases(value, seen)
+    return expandAliases(value, seen, 'sequence')
 end
 
 --- 展开当前查询需要的别名，保留完整的 nil 或 false。

@@ -1,0 +1,238 @@
+local snapshot = require 'parser'
+local returnRead = require 'test.vm.return-read'
+
+local function publish(vm, uri, code)
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish(uri, ast)
+    return ast
+end
+
+local builtin = [[
+---@meta
+---@class ExampleLib
+Example = {}
+---@param value integer
+---@return integer
+function Example.convert(value) end
+---@return boolean
+function Example.original() end
+Example.nested = {}
+---@return integer
+function Example.nested.run() end
+]]
+
+local addon = [[
+---@meta
+Example = {}
+---@param value string
+---@return string
+function Example.convert(value) end
+---@return string
+function Example.nested.run() end
+---@return string
+function Example.extra() end
+]]
+
+local function roots(uri)
+    if uri == 'builtin' or uri == 'internal' then return { priority = -100, kind = 'builtin' } end
+    return { priority = 0, kind = uri == 'caller' and 'workspace' or 'library' }
+end
+
+local function create()
+    local vm = ls.vm.create()
+    vm:setTypeRootResolver(roots)
+    publish(vm, 'builtin', builtin)
+    return vm
+end
+
+---@async
+local function check(vm, uri, ast, expected, source)
+    local call = returnRead(ast)
+    for i, want in ipairs(expected) do
+        local field = assert(ast.first[call])
+        local value, complete = vm:evaluate(uri, call)
+        lt.assertEquals(complete and ls.vm.viewValue(value) or 'unknown', want, i)
+        if source and source[i] then
+            local function only(locations)
+                assert(locations and locations[source[i]], i)
+                lt.assertEquals(#locations[source[i]], 1, i)
+                lt.assertEquals(next(locations), source[i], i)
+                assert(not next(locations, source[i]), i)
+            end
+            only(vm:getDefinitions(uri, field))
+            only(vm:getFieldDefinitions(uri, field, true))
+            local _, implementations = vm:getClassFieldNavigation(uri, field)
+            only(implementations)
+            local receiver = assert(ast.first[field])
+            local key = ast.data[ast.next[receiver]]
+            local names, records = vm:getFieldCompletionList(uri, receiver, nil, key)
+            assert(names[key], i)
+            local entries = assert(records[key], i)
+            lt.assertEquals(#entries, 1, i)
+            only(ls.vm.fieldSources(entries[1]))
+        end
+        call = ast.next[call]
+    end
+end
+
+do
+    local vm = create()
+    local ast = publish(vm, 'caller', [[
+local a = Example
+local b = a
+---@type ExampleLib
+local typed
+return Example.convert('1'), a.convert('1'), b['convert']('1'), typed.convert(1), a.original(), Example.extra(), a.extra()
+]])
+    local internal = publish(vm, 'internal', 'return Example.convert(1)')
+    for _, start in ipairs { 'Example = {}', 'Example = Example or {}', '---@type table\nExample = Example or {}', '' } do
+        publish(vm, 'addon', (addon:gsub('Example = {}', start)))
+        check(vm, 'caller', ast, { 'string', 'string', 'string', 'integer', 'boolean', 'string', 'string' },
+            { 'addon', 'addon', 'addon', 'builtin', 'builtin', 'addon', 'addon' })
+        check(vm, 'internal', internal, { 'integer' }, { 'builtin' })
+        vm:publish('addon', nil)
+        check(vm, 'caller', ast, { 'integer', 'integer', 'integer', 'integer', 'boolean' })
+    end
+end
+
+do
+    local vm = create()
+    publish(vm, 'addon', addon)
+    local ast = publish(vm, 'caller', [[
+local lib = Example
+local nested = lib.nested
+return Example.nested.run(), lib.nested.run(), nested.run()
+]])
+    check(vm, 'caller', ast, { 'string', 'string', 'string' }, { 'addon', 'addon', 'addon' })
+end
+
+do
+    local vm = create()
+    publish(vm, 'addon', addon)
+    local ast = publish(vm, 'caller', [[
+local alias = Example
+local other = { convert = function() return true end }
+alias = other
+local Example = other
+return alias.convert(), Example.convert()
+]])
+    check(vm, 'caller', ast, { 'true', 'true' })
+end
+
+do
+    local vm = create()
+    publish(vm, 'addon', addon)
+    local ast = publish(vm, 'caller', [[
+local alias = Example
+---@type ExampleLib
+local typed
+return Example.convert('1'), alias.convert('1'), typed.convert(1)
+]])
+    publish(vm, 'other', (addon:gsub('return string', 'return boolean')))
+    check(vm, 'caller', ast, { 'unknown', 'unknown', 'integer' })
+    vm:publish('other', nil)
+    check(vm, 'caller', ast, { 'string', 'string', 'integer' })
+    vm:setTypeRootResolver(function () return { priority = 0, kind = 'library' } end)
+    check(vm, 'caller', ast, { 'unknown' })
+    vm:setTypeRootResolver(roots)
+    check(vm, 'caller', ast, { 'string', 'string', 'integer' })
+end
+
+do
+    local vm = create()
+    publish(vm, 'addon', addon)
+    local ast = publish(vm, 'caller', [[
+local a = Example
+local before = a.convert('x')
+a.convert = function () return false end
+return before, _ENV.Example.extra()
+]])
+    local field
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'call' and ast.data[ast.next[ast.first[ast.first[node]]]] == 'convert' then
+            field = ast.first[node]
+        end
+    end
+    assert(field and vm:getDefinitions('caller', field)?.addon)
+    local value = returnRead(ast)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('caller', value)), 'string')
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('caller', ast.next[value])), 'string')
+end
+
+do
+    local vm = create()
+    publish(vm, 'project', [[
+---@meta
+---@class ExampleLib
+---@field flag integer
+---@field ["fixed"] boolean
+Example = {}
+function Example.flag() end
+function Example.fixed() end
+---@return string
+function Example.convert(word) end
+]])
+    local ast = publish(vm, 'caller', [[
+local alias = Example
+---@type ExampleLib
+local typed
+return Example.flag, alias.flag, Example.fixed, alias.fixed, typed.convert('x')
+]])
+    local field = returnRead(ast)
+    for i, expected in ipairs { 'integer', 'integer', 'boolean', 'boolean', 'string' } do
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('caller', field)), expected, i)
+        field = ast.next[field]
+    end
+end
+
+for _, entry in ipairs {
+    'convert = function() return true end',
+    '["convert"] = function() return true end',
+} do
+    local vm = create()
+    publish(vm, 'addon', '---@meta\nExample = { ' .. entry .. ', nested = { run = function() return true end } }')
+    local ast = publish(vm, 'caller', [[
+local alias = Example
+local nested = alias.nested
+---@type ExampleLib
+local typed
+return Example.convert(), alias.convert(), nested.run(), typed.convert(1)
+]])
+    check(vm, 'caller', ast, { 'true', 'true', 'true', 'integer' }, { 'addon', 'addon', 'addon', 'builtin' })
+    publish(vm, 'addon', '---@meta\nExample = { ' .. entry .. ', ' .. entry .. ' }')
+    check(vm, 'caller', ast, { 'unknown', 'unknown' })
+end
+
+for _, code in ipairs {
+    'Example = {}\nfunction Example.convert() return true end',
+    '---@meta\nlocal Example = {}\nfunction Example.convert() return true end',
+    '---@meta\nExample = {}\nif cond then function Example.convert() return true end end',
+    '---@meta\nExample = {}\nExample[key] = 1\nfunction Example.convert() return true end',
+    '---@meta\nExample = {}\nfunction Example.convert() return true end\nExample = {}',
+} do
+    local vm = create()
+    publish(vm, 'addon', code)
+    local ast = publish(vm, 'caller', [[
+local alias = Example
+return Example.convert(1), alias.convert(1)
+]])
+    local first = returnRead(ast)
+    for _, call in ipairs { first, ast.next[first] } do
+        local value, ready = vm:evaluate('caller', call)
+        assert(not ready or ls.vm.viewValue(value) ~= 'true', code)
+    end
+end
+
+do
+    local vm = create()
+    publish(vm, 'addon', addon)
+    local ast = publish(vm, 'caller', [[
+local m = Example
+---@type ExampleLib
+local typed = m
+local _ENV = { Example = { convert = function() return true end } }
+return m.convert('x'), typed.convert(1), Example.convert(), _ENV.Example.convert()
+]])
+    check(vm, 'caller', ast, { 'string', 'integer', 'true', 'true' })
+end

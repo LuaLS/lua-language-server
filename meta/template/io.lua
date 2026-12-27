@@ -11,7 +11,7 @@
 io = {}
 
 ---@alias Lua.OpenMode
----| "r"   # ---#DESTAIL 'openmode.r'
+---|>"r"   # ---#DESTAIL 'openmode.r'
 ---| "w"   # ---#DESTAIL 'openmode.w'
 ---| "a"   # ---#DESTAIL 'openmode.a'
 ---| "r+"  # ---#DESTAIL 'openmode.r+'
@@ -86,7 +86,7 @@ function io.open(filename, mode) end
 function io.output(file) end
 
 ---@alias Lua.PopenMode
----| "r" # ---#DESTAIL 'popenmode.r'
+---|>"r" # ---#DESTAIL 'popenmode.r'
 ---| "w" # ---#DESTAIL 'popenmode.w'
 
 ---#DES 'io.popen'
@@ -139,14 +139,18 @@ local file = {}
 ---@alias Lua.ReadMode integer
 ---| "*n" # ---#DESTAIL 'readmode.n'
 ---| "*a" # ---#DESTAIL 'readmode.a'
+---#if VERSION >= 5.3 or JIT then
 ---| "*l" # ---#DESTAIL 'readmode.l'
+---#else
+---|>"*l" # ---#DESTAIL 'readmode.l'
+---#end
 ---#if VERSION >= 5.2 or JIT then
 ---| "*L" # ---#DESTAIL 'readmode.L'
 ---#end
 ---#if VERSION >= 5.3 or JIT then
 ---| "n"  # ---#DESTAIL 'readmode.n'
 ---| "a"  # ---#DESTAIL 'readmode.a'
----| "l"  # ---#DESTAIL 'readmode.l'
+---|>"l"  # ---#DESTAIL 'readmode.l'
 ---| "L"  # ---#DESTAIL 'readmode.L'
 ---#end
 
@@ -180,7 +184,7 @@ function file:read(...) end
 
 ---@alias Lua.SeekWhence
 ---| "set" # ---#DESTAIL 'seekwhence.set'
----| "cur" # ---#DESTAIL 'seekwhence.cur'
+---|>"cur" # ---#DESTAIL 'seekwhence.cur'
 ---| "end" # ---#DESTAIL 'seekwhence.end'
 
 ---#DES 'file:seek'

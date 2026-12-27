@@ -16,6 +16,7 @@ local function declarationKeys(scope, uri, offset)
         end
     else
         local node = target.node
+        local methods
         if target.field then
             for _, id in ipairs(ls.feature.helper.collectSources(ast, offset)) do
                 local receiver = ast.first[id]
@@ -24,8 +25,9 @@ local function declarationKeys(scope, uri, offset)
                     break
                 end
             end
+            methods = ls.feature.helper.methodImplementations(vm, uri, node)
         end
-        for source, declarations in pairs(vm:getDefinitions(uri, node) or {}) do
+        for source, declarations in pairs(methods or vm:getDefinitions(uri, node) or {}) do
             for _, id in ipairs(declarations) do
                 keys[source .. '#' .. id] = true
             end

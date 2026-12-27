@@ -175,6 +175,39 @@ local function expectInput(code, expected)
     lt.assertEquals(checks, type(expected) == 'table' and #expected or 2, code)
 end
 
+local identityMethod = [[
+---@class Parent
+local Parent = {}
+---@generic T: Parent
+---@param self T
+---@return T
+function Parent:identity()
+    return self
+end
+]]
+do
+    local tree = publish(identityMethod)
+    local graph = assert(vm:getBindings(uri))
+    local checked = false
+    for node, kind in ipairs(tree.kind) do
+        if kind == 'read' and tree.data[node] == 'self' then
+            local value, complete = vm:evaluate(uri, node)
+            assert(complete)
+            lt.assertEquals(ls.vm.viewValue(value), 'Parent')
+            local declared, ready = vm:evaluateDeclaration(uri, graph.definitions[node])
+            assert(ready)
+            lt.assertEquals(ls.vm.viewValue(declared), 'Parent')
+            checked = true
+        end
+    end
+    assert(checked)
+end
+expect(identityMethod .. [[
+---@class Child: Parent
+local Child
+return Child:identity()
+]], 'Child')
+
 local receiverMethod = [[
 ---@class Parent
 local Parent
@@ -343,6 +376,25 @@ local function each(list, callback) end
 local names
 each(names, (function(input) return input end))
 ]], 'string')
+
+do
+    local map = [[
+---@generic T, R
+---@param fn fun(x: T): R
+---@param data T[]
+---@return R[]
+local function map(fn, data) end
+---@type integer[]
+local values
+]]
+    local identity = map .. 'return map(function(input) return input end, values)[1]'
+    expectInput(identity, 'integer')
+    expect(identity, 'integer')
+    local second = map:gsub('x: T', 'x: T, label: string')
+        .. 'return map(function(x, input) return input end, values)[1]'
+    expectInput(second, 'string')
+    expect(second, 'string')
+end
 
 expectInput([[
 ---@param cb fun(value: integer)
@@ -573,6 +625,16 @@ local function on(...) end
 on(function(input) return input end, 1)
 ]], 'integer')
 expectInput([[
+---@overload fun(fn: '+' | '-', data: integer[]): string
+---@param fn fun(x: integer): integer
+---@param data integer[]
+local function apply(fn, data) end
+---@type integer[]
+local values
+apply(function(input) return input end, values)
+]], 'integer')
+
+expectInput([[
 ---@overload fun(cb: fun(data: integer))
 ---@overload fun(cb: fun(data: string))
 local function on(...) end
@@ -711,6 +773,29 @@ replace(handle)
 ]], case[2])
 end
 
+for _, case in ipairs {
+    { 'T | (fun(i: integer): T)', 'integer' },
+    { '(fun(i: integer): T) | T?', 'integer' },
+    { 'Creator<T>', 'integer' },
+    { 'any | (fun(i: integer): T)', 'any' },
+    { 'Fallback | T | (fun(i: integer): T)', 'any' },
+    { 'T | (fun(i: integer): T) | (fun(i: string): T)', 'any' },
+} do
+    local declaration = [=[
+---@alias Creator<A> A | (fun(i: integer): A)
+---@alias Fallback any
+---@generic T
+---@param value {}
+---@return T
+local function make(value) end
+]=] % { case[1] }
+    expectInput(declaration .. 'make(function(input) return input end)', case[2])
+    expectInput(declaration .. [[
+local function build(input) return input end
+make(build)
+]], case[2])
+end
+
 local indexed = [=[
 ---@generic K, V
 ---@param options { load: fun(input: K): V }
@@ -769,9 +854,13 @@ expectInput(indexed:gsub('%[K%]: V', 'label: number, [K]: V') .. 'return cache.l
 expectInput(indexed:gsub('fun%(input: K%)', 'fun<K>(input: K)') .. read, 'any')
 
 expectInput(indexed:gsub('{ %[K%]: V }', 'table<K, V>') .. read, 'number | string')
-expectInput(indexed:gsub('options {', 'seed K\n---@param options {')
+local seeded = indexed:gsub('options {', 'seed K\n---@param options {')
     : gsub('build%(options%)', 'build(seed, options)')
-    : gsub('build%({', 'build(true, {') .. read, 'any')
+    : gsub('build%({', 'build(true, {')
+expectInput(seeded .. read, 'true')
+expectInput(seeded, 'true')
+expectInput(seeded .. 'return cache.label', 'true')
+expectInput(seeded .. read .. 'print(cache[2])', 'true')
 
 do
     local library = 'lookup-factory.lua'
@@ -804,4 +893,128 @@ return cache[42]
     local value, ready = vm:getMainReturn(uri)
     assert(ready)
     lt.assertEquals(ls.vm.viewValue(value), 'integer')
+end
+
+do
+    local combine = [[
+---@generic T
+---@param first fun(a: T, b: T): T
+---@param second fun(a: T, b: T): T
+---@param rows T[][]
+---@return T
+local function combine(first, second, rows) end
+---@type integer[][]
+local rows
+]]
+    local first = 'function(input, b) return input end'
+    local second = 'function(a, input) return input end'
+    local call = combine .. 'return combine(' .. first .. ', ' .. second .. ', rows)'
+    expectInput(call, { 'integer', 'integer', 'integer', 'integer' })
+    expect(call, 'integer')
+    local named = combine .. [[
+local function keep(input, b) return input end
+local function last(a, input) return input end
+return combine(keep, last, rows)
+]]
+    expectInput(named, { 'integer', 'integer', 'integer', 'integer' })
+    expect(named, 'integer')
+    local sum = 'function(input, b) return input + b end'
+    expectInput(combine .. 'return combine(' .. sum .. ', ' .. sum .. ', rows)',
+        { 'integer', 'integer', 'integer', 'integer' })
+    expect(combine .. 'return combine(' .. second .. ', ' .. first .. ', {{1, 2}})', '1 | 2')
+end
+
+do
+    local chain = [[
+---@generic T, U, R
+---@param f fun(x: T): U
+---@param g fun(y: U): R
+---@param x T
+---@return R
+local function chain(f, g, x) end
+---@type string
+local text
+return chain(function(x) return x end, function(input) return input end, text)
+]]
+    expectInput(chain, 'string')
+    expect(chain, 'string')
+    local numeric = chain:gsub('string', 'integer'):gsub('return input end', 'return input + 1 end')
+    expect(numeric, 'integer')
+    expect(numeric:gsub('return x end', 'return x + 1 end'), 'integer')
+end
+
+expectInput([[
+---@overload fun<T, U>(fn: fun(a: U, b: T): U, values: T[], init: U): U
+---@generic T
+---@param fn fun(a: T, b: T): T
+---@param values T[]
+---@return T
+local function fold(fn, values) end
+---@type integer[]
+local numbers
+fold(function(input, b) return input end, numbers)
+]], 'integer')
+
+expectInput([[
+---@overload fun<U>(fn: fun(a: string), key: string, other: U)
+---@param fn fun(a: integer)
+---@param key integer
+local function run(fn, key) end
+run(function(input) return input end, 'name')
+]], 'string')
+
+do
+    local reduce = [[
+---@generic T, U
+---@param fn fun(a: U, b: T): U
+---@param values T[]
+---@param init U
+---@return U
+local function reduce(fn, values, init) end
+---@type integer[]
+local numbers
+]]
+    expectInput(reduce .. 'reduce(function(input, b) return input + b end, numbers, 0)', 'integer')
+    expect(reduce .. 'return reduce(function(a, b) return a + b end, numbers, 0)', 'integer')
+    expect(reduce .. 'return reduce(function(a, b) return a end, numbers, 0)', '0')
+    expect(reduce .. 'return reduce(function(a, b) return 0 end, numbers, 0)', '0')
+    expect(reduce .. 'return reduce(function(a, b) return a .. b end, numbers, "")', 'string')
+    expect(reduce .. 'return reduce(function(a, b) return not a end, numbers, false)', 'boolean')
+    local fixed = reduce:gsub('T, U', 'T, U: 0')
+    expectInput(fixed .. 'reduce(function(input, b) return input end, numbers, 0)', '0')
+    expect(fixed .. 'return reduce(function(a, b) return a + b end, numbers, 0)', '0')
+    expect([[
+---@generic T
+---@param fn fun(a: T, b: T): T
+---@param values T[]
+---@return T
+local function reduce(fn, values) end
+return reduce(function(a, b) return a + b end, { 1, 2 })
+]], 'integer')
+end
+
+expectInput([[
+---@alias Ready "ready"
+---@type Ready
+local event
+---@overload fun(event: "ready", cb: fun(x: integer))
+---@overload fun(event: string, cb: fun(x: string))
+local function on(...) end
+on(event, function(input) return input end)
+]], 'integer')
+
+do
+    local reduce = [[
+---@generic T, U
+---@param fn fun(a: U, b: T): U
+---@param values T[]
+---@param init U
+---@return U
+local function reduce(fn, values, init) end
+---@type number[]
+local numbers
+]]
+    expect(reduce .. 'return reduce(function(a, b) return a + b end, numbers, 0)', 'number')
+    expect(reduce:gsub('number%[%]', 'float[]') .. 'return reduce(function(a, b) return a + b end, numbers, 0)', 'number')
+    expect(reduce:gsub('number%[%]', 'integer[]') .. 'return reduce(function(a, b) return b end, numbers, 0)', 'integer')
 end

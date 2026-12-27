@@ -1,6 +1,9 @@
+local guide = require 'parser.guide'
 local indexGuard = require 'vm.index-guard'
 local returnFields = require 'vm.return-fields'
 local classInitializer = require 'vm.class-initializer'
+local classCall = require 'vm.generic-class-call'
+local classExport = require 'vm.class-export'
 
 ---@alias VM.Value number|boolean|string|table
 ---@alias VM.ValuePack {
@@ -9,6 +12,7 @@ local classInitializer = require 'vm.class-initializer'
 ---    signature?: VM.Signature,
 ---    genericPack?: VM.ValuePack,
 ---    parameters?: VM.SignatureEntry[],
+---    parameterUri?: Uri,
 ---    [integer]: VM.Value?,
 ---    alternatives?: VM.ValuePack[],
 ---}
@@ -54,9 +58,10 @@ function M:getMainReturn(uri)
     return self:evaluate(uri, result)
 end
 
----@param context VM.Evaluation
-local function markRecursion(context)
-    context.recursionCount = (context.recursionCount or 0) + 1
+--- 记录当前求值链遇到的递归占位，供外层求值判断是否能补全结果。
+---@param context? VM.Evaluation
+function ls.vm.markRecursion(context)
+    if context then context.recursionCount = (context.recursionCount or 0) + 1 end
 end
 
 local moduleReturnGuard = {
@@ -74,8 +79,30 @@ local moduleReturnGuard = {
 ---@return VM.Value?
 ---@return boolean
 local function returnValue(context, uri, ast, node, asModule)
+    if asModule and ast.kind[node] == 'read' then
+        local vm = context.vm
+        local graph = assert(vm:getBindings(uri))
+        local name = ls.vm.sharedGlobalName(graph, ast, node)
+        local target = name and vm:getSoleGlobalWrite(uri, name)
+        if target and graph.classTypes[target] and not graph.declaredTypes[target]
+        and graph.globalWrites[target].finish <= guide.getRange(ast, node) then
+            local class = classInitializer.globalTableClass(ast, graph, target)
+            if class then
+                local value, ready = classCall.tableType(vm, uri, class)
+                local named = ready and ls.vm.asType(value)
+                if named then
+                    named = classExport.global(context, uri, node, name, target, named)
+                    return classExport.apply(vm, uri, node, target, named), true
+                end
+                return value, ready
+            end
+        end
+    end
     local value, complete = ls.vm.evaluateNode(context, uri, node)
     if complete then value, complete = ls.vm.expandAliases(value) end
+    if not complete and asModule then
+        value, complete = ls.vm.partialTable(context, uri, ast, node, true)
+    end
     if not complete then return nil, false end
     if asModule then
         return ls.vm.evaluateModuleValue(context, uri, ast, value, node)
@@ -125,7 +152,7 @@ function M:getFileReturns(uri)
     return self:withEvaluation(function (context) ---@async
         local active = context.activeModules
         if active[uri] then
-            markRecursion(context)
+            ls.vm.markRecursion(context)
             return nil
         end
         active[uri] = true
@@ -167,7 +194,7 @@ function M:getModuleReturn(uri)
     return self:withEvaluation(function (context) ---@async
         local active = context.activeModules
         if active[uri] then
-            markRecursion(context)
+            ls.vm.markRecursion(context)
             return nil, false
         end
         active[uri] = true
@@ -364,7 +391,7 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
                 possible:add(false)
                 argument = possible:result()
             end
-            local constraint, matched
+            local constraint, matched, filtered
             if ls.vm.isSignature(callee) then
                 local label = selector and ast.data[selector]
                 constraint, matched = indexGuard.constraint(vm, uri, callee, argument, label, fact.value == fact.equal)
@@ -372,7 +399,9 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
                     constraint, matched = indexGuard.wrappedConstraint(vm, uri, graph, fact.call, callee, argument)
                 end
             else
-                constraint, matched = ls.vm.comparedCallParameter(callee, argument, fact.value, fact.equal, fact.booleanTest)
+                constraint, matched, filtered = ls.vm.comparedCallParameter(
+                    callee, argument, fact.value, fact.equal, fact.booleanTest, ast.jit
+                )
             end
             if matched and fact.shortCircuit then
                 local _, skipped = ls.vm.filterTruth(constraint, false)
@@ -381,6 +410,8 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
             if matched and fact.shortCircuit == 'receiver' then
                 local present, hasValue = ls.vm.filterTruth(value, true)
                 if hasValue then value = present end
+            elseif filtered and not fact.shortCircuit and not fact.nonNilOnly then
+                value = constraint
             elseif matched then
                 local expanded, resolved = ls.vm.expandAliases(input)
                 if resolved then
@@ -915,18 +946,28 @@ end
 ---@param sources integer[]
 ---@param declaration integer
 ---@param declared? VM.Value
+---@param facts? table<integer, integer>
 ---@return VM.Value?
-local function narrowReassignment(context, uri, graph, sources, declaration, declared)
-    if sources[1] == declaration or graph.castTargets[declaration] or graph.capturedWrites[declaration] then
+local function narrowReassignment(context, uri, graph, sources, declaration, declared, facts)
+    if graph.castTargets[declaration] or graph.capturedWrites[declaration] then
         return declared
     end
     local kind = ls.vm.asType(declared)?.type
-    if not ls.vm.asUnion(declared) and kind ~= 'any' and kind ~= 'unknown' and kind ~= 'number' then
+    local retained = sources[1] == declaration
+    local initial
+    if retained then
+        local fact = facts?[declaration]
+        if not fact then return declared end
+        local value, matches = ls.vm.filterSourceValue(declared, fact)
+        if not matches or rawequal(value, declared) then return declared end
+        initial = value
+    elseif not ls.vm.asUnion(declared) and kind ~= 'any' and kind ~= 'unknown' and kind ~= 'number' then
         return declared
     end
     local merged = #sources > 1 and ls.vm.createUnion() or nil
-    for _, source in ipairs(sources) do
-        if source == declaration then return declared end
+    if retained and merged then merged:add(initial) end
+    for index = retained and 2 or 1, #sources do
+        local source = sources[index]
         local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
         if not complete or value == nil and kind == 'any' then return declared end
         local union = ls.vm.asUnion(value)
@@ -938,10 +979,26 @@ local function narrowReassignment(context, uri, graph, sources, declaration, dec
             return declared
         end
         if not ls.vm.isSubtype(value, declared) then return declared end
+        local fact = facts?[source]
+        if fact then
+            local narrowed, matches = ls.vm.filterSourceValue(value, fact)
+            if matches == nil then return declared end
+            if not matches then goto continue end
+            value = narrowed
+        end
         if not merged then return value end
-        merged:add(value)
+        local members = retained and ls.vm.asUnion(value)
+        if members then
+            for _, member in members:each() do
+                if not ls.vm.isSubtype(member, initial) then merged:add(member) end
+            end
+        elseif not retained or not ls.vm.isSubtype(value, initial) then
+            merged:add(value)
+        end
+        ::continue::
     end
-    return merged?:result()
+    if not merged or merged.n == 0 then return declared end
+    return merged:result()
 end
 
 ---@async
@@ -962,7 +1019,7 @@ local function narrowDeclaredLocalAtRead(context, uri, graph, read, declaration,
     if not comparisons then
         local default = narrowDefaultAssignment(context, uri, graph, sources, declaration, declared)
         if graph.localWriteTargets[read] or not rawequal(default, declared) then return default end
-        return narrowReassignment(context, uri, graph, sources, declaration, declared)
+        return narrowReassignment(context, uri, graph, sources, declaration, declared, graph.flowReads[read]?.sourceFacts)
     end
     local initial = narrowCallComparisons(context.vm, uri, graph, read, declared, comparisons)
     if rawequal(initial, declared) then
@@ -1005,6 +1062,22 @@ local function evaluateMetaOverloads(vm, uri, ast, graph, group, bindings)
         end
     end
     return ls.vm.createOverloadSet(signatures), true
+end
+
+---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@param declared? integer
+---@return VM.Value?
+---@return boolean
+local function bindingType(vm, uri, ast, graph, node, declared)
+    if declared and ast.kind[node] ~= 'cat-entry-name' then
+        return ls.vm.evaluateType(vm, uri, declared)
+    end
+    return ls.vm.evaluateParameter(vm, uri, ast, graph, node)
 end
 
 ---@async
@@ -1073,12 +1146,7 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
         end
     end
     if declaration and (annotation or slot and not assigned) then
-        local declared, complete
-        if annotation then
-            declared, complete = ls.vm.evaluateType(vm, uri, annotation)
-        else
-            declared, complete = ls.vm.evaluateParameter(vm, uri, ast, graph, declaration)
-        end
+        local declared, complete = bindingType(vm, uri, ast, graph, declaration, annotation)
         if not complete then
             return declared, complete
         end
@@ -1109,7 +1177,7 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     end
     if sources then
         local members = ls.vm.createUnion()
-        local nonNilSources = graph.flowReads[nodeId]?.nonNilSources
+        local sourceFacts = graph.flowReads[nodeId]?.sourceFacts
         for _, source in ipairs(sources) do
             local value, complete
             if slot and source == declaration then
@@ -1120,17 +1188,12 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
             if not complete then
                 return nil, false
             end
-            if nonNilSources?[source] then
-                local nonNil, hasValue, hasNil, resolved = ls.vm.splitNil(value)
-                if not resolved then
-                    return nil, false
-                end
-                if not hasValue then
-                    goto continue
-                end
-                if hasNil then
-                    value = nonNil
-                end
+            local fact = sourceFacts?[source]
+            if fact then
+                local narrowed, matches = ls.vm.filterSourceValue(value, fact)
+                if matches == nil then return nil, false end
+                if not matches then goto continue end
+                value = narrowed
             end
             members:add(value)
             ::continue::
@@ -1391,11 +1454,7 @@ local function evaluateRead(context, uri, nodeId, fieldKey)
     if not skip and graph?.classTypes[graph.definitions[nodeId]] then
         local class, initializer = classInitializer.stableLocalClass(assert(vm.files[uri]), graph, nodeId)
         if class and ls.vm.isCall(initializer) then
-            local expanded, known = ls.vm.expandAliases(value)
-            local kind = ls.vm.asType(expanded)?.type
-            if not complete or not known or kind == 'any' or kind == 'unknown' then
-                value, complete = ls.vm.evaluateType(vm, uri, class)
-            end
+            value, complete = classInitializer.factoryValue(vm, uri, class, value, complete)
         end
     end
     if not complete then return value, false end
@@ -1437,6 +1496,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
         return nil, false
     end
     local kind = ast.kind[nodeId]
+    local cache = context.fieldQuery?.values or self.values
     if ls.vm.isCall(kind) and returnIndex ~= 0 then
         local results, complete = ls.vm.evaluateNode(context, uri, nodeId, 0)
         if not complete or type(results) ~= 'table' then
@@ -1462,13 +1522,13 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
         return ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     end
     if kind == 'field' or kind == 'method' or kind == 'safe-field' or kind == 'safe-method' then
-        local cached = self.values[uri]?[nodeId]
+        local cached = cache[uri]?[nodeId]
         if cached ~= nil then
             return cached, true
         end
         local active = context.active[uri] or {}
         if active[nodeId] then
-            markRecursion(context)
+            ls.vm.markRecursion(context)
             return nil, false
         end
         context.active[uri] = active
@@ -1479,9 +1539,9 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
             error(value, 0)
         end
         if complete and value ~= nil then
-            local values = self.values[uri] or {}
+            local values = cache[uri] or {}
             values[nodeId] = value
-            self.values[uri] = values
+            cache[uri] = values
         end
         return value, complete
     end
@@ -1500,14 +1560,14 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     if kind ~= 'read' and not ls.vm.isCall(kind) and kind ~= 'table' and kind ~= 'function' then
         return nil, false
     end
-    local values = self.values[uri]
+    local values = cache[uri]
     local cached = values?[nodeId]
     if cached ~= nil and not (fieldKey and ls.vm.asType(cached)?.classes) then
         return cached, true
     end
     local active = context.active[uri] or {}
     if active[nodeId] then
-        markRecursion(context)
+        ls.vm.markRecursion(context)
         return nil, false
     end
     context.active[uri] = active
@@ -1519,9 +1579,9 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
         error(value, 0)
     end
     if complete and value ~= nil and not fieldKey then
-        values = self.values[uri] or {}
+        values = cache[uri] or {}
         values[nodeId] = value
-        self.values[uri] = values
+        cache[uri] = values
     end
     return value, complete
 end
@@ -1585,11 +1645,8 @@ function ls.vm.evaluateDeclaration(context, uri, nodeId)
     local ast = assert(vm.files[uri])
     local graph = assert(vm:getBindings(uri))
     local declared = graph.declaredTypes[nodeId]
-    if declared then
-        return ls.vm.evaluateType(vm, uri, declared)
-    end
-    if graph.parameters[nodeId] then
-        return ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
+    if declared or graph.parameters[nodeId] then
+        return bindingType(vm, uri, ast, graph, nodeId, declared)
     end
     if graph.loopVariables[nodeId] then
         return ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
@@ -1659,7 +1716,7 @@ function M:evaluateFieldWrite(uri, nodeId, bindings)
     return self:withEvaluation(function (context) ---@async
         local active = context.active[uri] or {}
         if active[nodeId] then
-            markRecursion(context)
+            ls.vm.markRecursion(context)
             return nil, false
         end
         context.active[uri] = active

@@ -218,8 +218,7 @@ local function genericClassDeclaration(vm, uri, name)
         return nil, nil
     end
     local declaration = declarations[1]
-    local ast = assert(vm.files[declaration.uri])
-    return declaration, genericParameterNames(ast, declarationBody(ast, declaration.node))
+    return declaration, genericParameters(vm, declaration)
 end
 
 ---@alias VM.GenericAliasDeclaration { declaration: VM.TypeDeclaration, parameters: string[], defaults?: table<integer, integer>, constraints?: table<integer, integer> }
@@ -530,6 +529,19 @@ local function genericClassIndexField(vm, declaration)
     return keyName, valueName
 end
 
+---@param vm VM
+---@param name string
+---@param classes VM.TypeDeclaration[]
+---@param arguments VM.ValuePack
+---@return VM.Type
+local function classInstance(vm, name, classes, arguments)
+    local result = ls.vm.createType(name, classes)
+    result.arguments = arguments
+    result.owner = vm
+    result.generation = vm.valueGeneration
+    return result
+end
+
 ---@async
 ---@param vm VM
 ---@param name string
@@ -561,6 +573,10 @@ local function instantiateClass(vm, name, declarations, arguments, seen, callUri
             if not classBindings then
                 visited[declaration.node] = nil
                 return nil, false
+            end
+            if #declarations == 1 and values then
+                visited[declaration.node] = nil
+                return classInstance(vm, name, declarations, values), true
             end
             for index = 1, arguments.n do
                 local _, constraint = ls.vm.genericParameter(targetAst, entry)
@@ -611,11 +627,7 @@ local function instantiateClass(vm, name, declarations, arguments, seen, callUri
     if #classes == 0 then
         return nil, false
     end
-    local result = ls.vm.createType(name, classes)
-    result.arguments = #selected == 1 and candidates[selected[1]].arguments or arguments
-    result.owner = vm
-    result.generation = vm.valueGeneration
-    return result, true
+    return classInstance(vm, name, classes, #selected == 1 and candidates[selected[1]].arguments or arguments), true
 end
 
 ---@param vm VM

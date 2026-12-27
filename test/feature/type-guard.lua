@@ -217,3 +217,28 @@ end
 end, {
     ['Lua.diagnostics.neededFileStatus'] = { ['type-need-check-nil'] = 'Any' },
 })
+
+TEST_FRAME([[
+--!include type
+---@alias Key string | number | boolean
+---@param s string
+local function accept(s) end
+---@return Key?
+local function fallback() end
+---@param data table<integer, any>
+---@param owner integer?
+local function inspect(data, owner)
+    local key = owner and data[1] or fallback()
+    if type(key) ~= 'string' then return end
+    accept(<?key?>)
+    return function () accept(<?key?>) end
+end
+]], function (marks, uri)
+    for _, mark in ipairs(marks['?']) do
+        local hover = assert(ls.feature.hover(uri, mark[1]))
+        lt.assertEquals(hover.items[1].label, 'local key: string')
+    end
+    for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
+        assert(diagnostic.code ~= 'type-param-mismatch', diagnostic.message)
+    end
+end)

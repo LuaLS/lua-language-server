@@ -58,9 +58,13 @@ end
 ---@param key string
 ---@return boolean
 ---@param writing? boolean
-local function visible(context, uri, receiver, key, writing)
+---@param expected? VM.Value
+local function visible(context, uri, receiver, key, writing, expected)
     local vm = context.vm
-    local value, classTable = resolve(context, uri, receiver)
+    local value, classTable = expected, false
+    if not value then
+        value, classTable = resolve(context, uri, receiver)
+    end
     local members = ls.vm.asUnion(value) or { value, n = 1 }
     local hidden = false
     for i = 1, members.n do
@@ -117,4 +121,19 @@ function VM:canAccessMember(uri, receiver, key, writing)
         return true
     end
     return self:withEvaluation(visible, uri, receiver, key, writing)
+end
+
+--- 按构造式的预期类型和所在方法检查字段写入权限。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param expected? VM.Value
+---@param key string
+---@return boolean
+return function (vm, uri, node, expected, key)
+    if not vm.declarations['restricted:' .. key] then return true end
+    local value, complete = ls.vm.expandAliases(expected)
+    if not complete or not value then return false end
+    return vm:withEvaluation(visible, uri, node, key, true, value)
 end

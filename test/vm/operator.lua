@@ -19,6 +19,73 @@ local function check(code, expected)
     end
 end
 
+local callable = [[
+---@class Swatch
+---@field red integer
+---@overload fun(r: integer): Swatch
+local Palette = {}
+Palette.first = Palette(1)
+function Palette:show() end
+Palette.second = Palette(2)
+return Palette.second.red
+]]
+check(callable, 'integer')
+local globalPalette = callable:gsub('local Palette', 'Palette')
+check(globalPalette, 'integer')
+check('Registry = {}\n' .. globalPalette:gsub('Palette', 'Registry.Palette'), 'integer')
+check([[
+---@class Parent
+---@overload fun(key: string): boolean
+local parent = {}
+---@class Child: Parent
+local child = {}
+local alias = child
+return alias('ok')
+]], 'boolean')
+check([[
+local create
+---@class Creator
+---@overload fun(): string
+create = {}
+return create()
+]], 'string')
+check([[
+---@class GlobalCallable
+---@operator call(number): string
+GlobalCallable = {}
+return GlobalCallable(1)
+]], 'string')
+check(callable, 'integer')
+check([[
+---@class Replaced
+---@overload fun(): integer
+local current = {}
+local original = current
+current = {}
+return original()
+]], 'integer')
+check([[
+---@class Replaced
+---@overload fun(): integer
+local current = {}
+current = {}
+return current()
+]])
+check([[
+---@class Replaced
+---@overload fun(): integer
+Current = {}
+Current = {}
+return Current()
+]])
+check([[
+---@class Shadow
+---@overload fun(): integer
+---@type fun(): boolean
+local create = {}
+return create()
+]], 'boolean')
+
 local vector = [[
 ---@class Vector
 ---@operator unm: Vector
@@ -262,3 +329,105 @@ check(numeric .. 'n // 2', 'number')
 check(numeric .. 'n / 2', 'float')
 check(numeric .. 'n & 2', 'integer')
 check(numeric .. 'n + 2.5', 'float')
+
+local abort = [[
+---@return never
+local function stop() end
+return ]]
+check('return not missing()', 'boolean')
+check('return not not missing()', 'boolean')
+check('return not false', 'true')
+check('return not 0', 'false')
+check(abort .. 'not stop()', 'never')
+check('return true and missing()')
+check('return false or missing()')
+check('return -missing()')
+check('return 1 + missing()')
+for _, operator in ipairs { '==', '~=', '<', '<=', '>', '>=' } do
+    check('return missing() ' .. operator .. ' 1', 'boolean')
+    check('return 1 ' .. operator .. ' missing()', 'boolean')
+    check('return missing() ' .. operator .. ' other()', 'boolean')
+    check(abort .. 'stop() ' .. operator .. ' 1', 'never')
+    check(abort .. '1 ' .. operator .. ' stop()', 'never')
+    check(abort .. 'missing() ' .. operator .. ' stop()', 'never')
+end
+
+do
+    local options = { nonstandardSymbols = { '!', '!=' } }
+    for _, expression in ipairs { '!missing()', 'missing() != 0', '0 != missing()' } do
+        local ast = parse('return ' .. expression, options)
+        lt.assertEquals(ast.errors, {})
+        vm:publish('use.lua', ast)
+        local value, ready = vm:evaluate('use.lua', returnRead(ast))
+        assert(ready, expression)
+        lt.assertEquals(ls.vm.viewValue(value), 'boolean', expression)
+    end
+end
+
+for _, expression in ipairs {
+    'not', 'not (', 'not missing(  ', 'not (missing()', 'not missing().',
+    'missing() ==', 'missing() == (', '1 < missing(1, ', 'not (missing() ~= )',
+    'not missing(1 == 2', 'not (true', 'not (1 + )', '1 == (missing()  ',
+} do
+    local ast = parse('return ' .. expression)
+    assert(ast.errors[1], expression)
+    vm:publish('use.lua', ast)
+    local _, ready = vm:evaluate('use.lua', returnRead(ast))
+    lt.assertEquals(ready, false, expression)
+end
+
+do
+    local ast = parse('local broken = ; return not missing()')
+    assert(ast.errors[1])
+    vm:publish('use.lua', ast)
+    local value, ready = vm:evaluate('use.lua', returnRead(ast))
+    assert(ready)
+    lt.assertEquals(ls.vm.viewValue(value), 'boolean')
+end
+
+do
+    local ast = publish('use.lua', 'local ok = not present()\nreturn ok')
+    local node = returnRead(ast)
+    local function expect(expected) ---@async
+        local value, ready = vm:evaluate('use.lua', node)
+        assert(ready)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
+    end
+    expect('boolean')
+    publish('provider.lua', 'function present() return true end')
+    expect('false')
+    publish('provider.lua', 'function present() return nil end')
+    expect('true')
+    vm:publish('provider.lua', nil)
+    expect('boolean')
+end
+
+do
+    local recursive = [[
+---@alias A B
+---@alias B A
+---@type A
+local x
+return ]]
+    for _, expression in ipairs { 'not x', '1 == x', 'x ~= 1', 'not not x', 'not (x == 1)', '(x == 1) ~= false', 'not (x + 1)' } do
+        check(recursive .. expression)
+    end
+    local terminated = [[
+---@alias Exit never
+---@type Exit
+local x
+return ]]
+    for _, expression in ipairs { 'not x', 'x == 1', '1 > x', 'missing() == x' } do
+        check(terminated .. expression, 'never')
+    end
+end
+
+for _, expression in ipairs { 'not recur()', 'recur() ~= 0', '1 == recur()' } do
+    local code = 'local function recur() return ' .. expression .. ' end\nreturn recur()'
+    local ast = publish('use.lua', code)
+    local call = returnRead(ast)
+    for _ = 1, 2 do
+        local value, ready = vm:evaluate('use.lua', call)
+        assert(not ready or ls.vm.viewValue(value) == 'any', expression)
+    end
+end

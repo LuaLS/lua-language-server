@@ -420,6 +420,43 @@ Catalog.fetch = fetch
     expectType(vm, 'reader.lua', call, 'boolean')
 end
 
+-- 同一来源的静态数据表按键复用，整表、同文件读点和其他来源独立求值。
+do
+    local vm = newVM()
+    local source = [[
+---@class LibraryData
+Dataset = {}
+Dataset.rows = {}
+Dataset.rows[1] = {}
+Dataset.rows[1].value = 11
+Dataset.title = "ready"
+]]
+    local _, own = publishCode(vm, 'data.lua', source .. 'return Dataset.rows[1].value')
+    local _, a = publishCode(vm, 'a.lua', 'local ref = Dataset\nreturn ref.rows[1].value')
+    local _, b = publishCode(vm, 'b.lua', 'return Dataset.rows[1].value')
+    local _, c = publishCode(vm, 'c.lua', 'return Dataset.title')
+    expectType(vm, 'a.lua', a, '11')
+    local projected = assert(vm.sharedFieldValues.Dataset.fields.rows)
+    expectType(vm, 'b.lua', b, '11')
+    expectType(vm, 'c.lua', c, '"ready"')
+    expectType(vm, 'data.lua', own, '11')
+    assert(rawequal(vm.sharedFieldValues.Dataset.fields.rows, projected))
+    vm:resetValues()
+    assert(not vm.sharedFieldValues.Dataset)
+    expectType(vm, 'b.lua', b, '11')
+    vm:publish('data.lua', snapshot.parse((source:gsub('11', '13'))))
+    assert(not vm.sharedFieldValues.Dataset)
+    expectType(vm, 'a.lua', a, '13')
+    vm:publish('update.lua', snapshot.parse('Dataset.rows[1].value = 14'))
+    assert(not vm.sharedFieldValues.Dataset)
+    vm:evaluate('b.lua', b)
+    assert(not vm.sharedFieldValues.Dataset)
+    vm:publish('update.lua', nil)
+    expectType(vm, 'b.lua', b, '13')
+    vm:publish('data.lua', nil)
+    assert(not vm.sharedFieldValues.Dataset)
+end
+
 -- 同名普通字段禁止复用求值结果。外部读点仍能复用不含值的写入计划。
 do
     local vm = newVM()
@@ -451,6 +488,195 @@ local function secondInitializer(vm, uri, ast)
     local statement = ast.next[ast.first[ast.root]]
     local name = ast.first[statement]
     return assert(vm:getBindings(uri)).declaredInitializers[name]
+end
+
+-- 不同声明文件为同一全局名补充子表，固定路径的存在性检查不展开兄弟表。
+do
+    local vm = newVM()
+    local uri = 'owner.lua'
+    vm:publish('other.lua', snapshot.parse([[
+---@meta
+Catalog.Tools.Writer = {}
+function Catalog.Tools.Writer.save() end
+]]))
+    local ast, result = publishCode(vm, uri, [[
+---@meta
+Catalog.Tools.Reader = {}
+function Catalog.Tools.Reader.load() end
+return Catalog.Tools.Writer.save
+]])
+    local writes = assert(vm:getGraph(uri)).fieldWrites
+    local first = assert(ast.first[writes[1].target])
+    local reader = assert(ast.first[writes[2].target])
+    local tools = assert(ast.first[reader])
+    lt.assertEquals(vm:getFieldStatus(uri, first), 'found')
+    lt.assertEquals(vm:getFieldStatus(uri, tools), 'found')
+    lt.assertEquals(vm:getFieldStatus(uri, reader), 'found')
+    lt.assertEquals(vm:getFieldWriteStatus(uri, writes[1].target, 'Reader'), 'unknown')
+    local expected, ready = ls.vm.getFieldExpectedValue(vm, uri, writes[1].target)
+    lt.assertEquals(expected, nil)
+    lt.assertEquals(ready, true)
+    lt.assertEquals(vm.values[uri]?[tools], nil)
+    local index = assert(vm.namespaceFields.Catalog)
+    vm:resetValues()
+    lt.assertEquals(vm.namespaceFields.Catalog, nil)
+    lt.assertEquals(vm:getFieldStatus(uri, reader), 'found')
+    assert(vm.namespaceFields.Catalog ~= index)
+    checkSignature(vm:evaluate(uri, result))
+    vm:publish('base.lua', snapshot.parse('---@meta\n---@class Catalog\nCatalog = {}'))
+    lt.assertEquals(vm:getFieldStatus(uri, reader), 'found')
+    lt.assertEquals(vm.values[uri]?[tools], nil)
+    vm:publish('merge.lua', snapshot.parse('---@meta\n---@class Catalog\n---@field Tools integer'))
+    lt.assertEquals(vm:getFieldStatus(uri, reader), 'unknown')
+    vm:publish('merge.lua', nil)
+    lt.assertEquals(vm:getFieldStatus(uri, reader), 'found')
+    vm:publish('base.lua', snapshot.parse('---@meta\n---@class Catalog\n---@field Tools integer\nCatalog = {}'))
+    lt.assertEquals(vm:getFieldStatus(uri, reader), 'unknown')
+    vm:publish('base.lua', nil)
+    vm:publish('other.lua', nil)
+    lt.assertEquals(vm:getFieldStatus(uri, first), 'unknown')
+    lt.assertEquals(vm:getFieldStatus(uri, reader), 'found')
+    vm:publish('other.lua', snapshot.parse('---@meta\nCatalog.Other = {}'))
+    lt.assertEquals(vm:getFieldStatus(uri, first), 'missing')
+    vm:publish('other.lua', snapshot.parse('Catalog = { Tools = { Reader = 42 } }'))
+    lt.assertEquals(vm:getFieldStatus(uri, first), 'found')
+    local previous = assert(vm:evaluate(uri, first))
+    lt.assertEquals(previous.Reader, 42)
+end
+
+-- 重新赋值的父表遮蔽此前写入，不能把历史路径继续当成可见成员。
+do
+    local vm = newVM()
+    local uri = 'owner.lua'
+    local _, node = publishCode(vm, uri, [[
+---@meta
+Catalog.Tools.Reader = {}
+Catalog.Tools = {}
+return Catalog.Tools.Reader
+]])
+    lt.assertEquals(vm:getFieldStatus(uri, node), 'missing')
+    local _, restored = publishCode(vm, uri, [[
+---@meta
+Catalog.Tools.Reader = {}
+return Catalog.Tools.Reader
+]])
+    lt.assertEquals(vm:getFieldStatus(uri, restored), 'found')
+end
+
+-- 两个来源的同名表不能按普通的隐式父路径合并。
+do
+    local vm = newVM()
+    vm:publish('left.lua', snapshot.parse('---@meta\nCatalog.Tools = {}'))
+    vm:publish('right.lua', snapshot.parse('---@meta\nCatalog.Tools = {}'))
+    local _, node = publishCode(vm, 'read.lua', '---@meta\nreturn Catalog.Tools')
+    lt.assertEquals(vm:getFieldStatus('read.lua', node), 'unknown')
+    vm:publish('right.lua', nil)
+    lt.assertEquals(vm:getFieldStatus('read.lua', node), 'found')
+end
+
+-- 带类型的占位字段和同名导出不需要为每次写入缓存整张全局表。
+do
+    local vm = newVM()
+    local uri = 'keys.lua'
+    local ast, node = publishCode(vm, uri, [[
+---@meta
+Keys = {}
+---@type integer
+Keys.first = nil
+---@type string
+Keys.second = nil
+Library.Keys = Keys
+return Keys.first
+]])
+    local graph = assert(vm:getGraph(uri))
+    local target = graph.globalFieldWrites[2].target
+    lt.assertEquals(vm:getFieldWriteStatus(uri, target, 'second'), 'unknown')
+    assert(vm.namespaceFields.Keys)
+    lt.assertEquals(vm.values[uri]?[ast.first[target]], nil)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate(uri, node)), 'integer')
+    local _, replaced = publishCode(vm, uri, [[
+Keys = {}
+---@type integer
+Keys.first = nil
+local env = _ENV
+env.Keys = { first = 'new' }
+return Keys.first
+]])
+    lt.assertEquals(vm:getFieldStatus(uri, replaced), 'found')
+    assert(not vm.namespaceFields.Keys)
+    lt.assertEquals(vm:evaluate(uri, replaced), 'new')
+end
+
+-- 普通脚本和声明文件共享路径，查询方法声明不需要先构造整张表。
+do
+    local vm = newVM()
+    local uri = 'project.lua'
+    vm:publish('entry.lua', snapshot.parse('Catalog = {}'))
+    vm:publish('library.lua', snapshot.parse('---@meta\nCatalog.Tools.Writer = {}'))
+    local ast, node = publishCode(vm, uri, [[
+Catalog.Tools.Reader = {}
+function Catalog.Tools.Reader.load() end
+return Catalog.Tools.Writer
+]])
+    local writes = assert(vm:getGraph(uri)).fieldWrites
+    local target = writes[2].target
+    local reader = assert(ast.first[target])
+    lt.assertEquals(vm:getFieldStatus(uri, node), 'found')
+    lt.assertEquals(vm:getFieldStatus(uri, reader), 'found')
+    lt.assertEquals(vm:getFieldWriteStatus(uri, target, 'load'), 'unknown')
+    lt.assertEquals(vm.values[uri]?[reader], nil)
+    lt.assertEquals(vm.values[uri]?[ast.first[reader]], nil)
+    assert(vm.namespaceFields.Catalog)
+    vm:publish('library.lua', nil)
+    lt.assertEquals(vm:getFieldStatus(uri, node), 'missing')
+    vm:publish('library.lua', snapshot.parse('Catalog.Tools.Writer = {}'))
+    lt.assertEquals(vm:getFieldStatus(uri, node), 'found')
+end
+
+-- 普通项目的父表重绑、函数子路径和字段类型转换仍以实际求值为准。
+do
+    local vm = newVM()
+    local uri = 'project.lua'
+    local _, replaced = publishCode(vm, uri, [[
+Catalog.Tools.Reader = {}
+Catalog.Tools = {}
+return Catalog.Tools.Reader
+]])
+    lt.assertEquals(vm:getFieldStatus(uri, replaced), 'missing')
+    local _, invalid = publishCode(vm, uri, [[
+Catalog.Tools.run = function () end
+Catalog.Tools.run.extra = {}
+return Catalog.Tools.missing
+]])
+    lt.assertEquals(vm:getFieldStatus(uri, invalid), 'unknown')
+    local _, cast = publishCode(vm, uri, [[
+Catalog.Tools.Reader = {}
+---@cast Catalog.Tools { Writer: integer }
+return Catalog.Tools.Writer
+]])
+    lt.assertEquals(vm:getFieldStatus(uri, cast), 'found')
+end
+
+-- 固定键的写入检查只求对应成员，不把该结果当作整表或其他键的值。
+do
+    local vm = newVM()
+    local uri = 'fields.lua'
+    local ast, result = publishCode(vm, uri, [[
+Catalog = {}
+Catalog.id = 42
+Catalog.title = 'book'
+Catalog['id'] = Catalog.id or 0
+return Catalog.title
+]])
+    local writes = assert(vm:getGraph(uri)).fieldWrites
+    local target = writes[#writes].target
+    ls.vm.getFieldExpectedValue(vm, uri, target)
+    lt.assertEquals(vm:getFieldWriteStatus(uri, target, 'id'), 'unknown')
+    local receiver = ast.first[target]
+    lt.assertEquals(vm.values[uri]?[receiver], nil)
+    expectType(vm, uri, result, '"book"')
+    local record = assert(vm:evaluate(uri, receiver))
+    assert(vm.values[uri][receiver] == record)
 end
 
 -- 交替读取多个写入文件，计划按读点复用，值不跨文件共享。

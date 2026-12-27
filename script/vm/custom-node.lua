@@ -160,6 +160,7 @@ local function sliceTuple(value, first, last)
     })
     if tuple.parameters then
         slots.parameters = table.move(tuple.parameters, first, last, 1, {})
+        slots.parameterUri = tuple.parameterUri
     end
     return ls.vm.createTuple(slots)
 end
@@ -299,50 +300,7 @@ end
 ---@param signature VM.Signature
 ---@return VM.Type
 local function parameterTuple(vm, signature)
-    local uri = signature.uri
-    if vm and uri then
-        local full = ls.vm.signatureForCall(vm, signature, false)
-        if full ~= signature and not signature.receiver then
-            local graph = vm:getBindings(uri)
-            if graph then
-                local key = graph.methodSignatures[signature.node] and signature.node or signature.name
-                if key then full = ls.vm.bindMethodReceiver(vm, uri, graph, key, full) end
-            end
-        end
-        signature = full
-    end
-    local parameters = signature.parameters
-    local count = #parameters
-    if signature.variadic then
-        parameters = table.move(parameters, 1, count, 1, {})
-        count = count + 1
-        parameters[count] = {
-            name = signature.variadicName and '...' .. signature.variadicName or '...',
-            type = signature.variadicType or 'any',
-            value = signature.variadicValue,
-            variadic = true,
-            readonly = signature.variadicReadonly,
-            mutable = signature.variadicMutable,
-            deferred = signature.variadicDeferred,
-        }
-    end
-    local slots = { n = count, parameters = parameters, variadic = parameters[count]?.variadic or nil }
-    for i, entry in ipairs(parameters) do
-        local value = entry.value
-        if entry.generic or entry.expression or entry.spread then
-            value = ls.vm.typeValue('any')
-        elseif value == nil then
-            value = ls.vm.typeValue(entry.type)
-        end
-        if entry.optional then
-            local union = ls.vm.createUnion()
-            union:add(value)
-            union:add(nil)
-            value = union:result()
-        end
-        slots[i] = value
-    end
-    return ls.vm.createTuple(slots)
+    return ls.vm.createTuple(ls.vm.signatureParameterPack(vm, signature))
 end
 
 --- 提取包含隐式接收者的形参元组，展开时保留形参名、可选性和变参。

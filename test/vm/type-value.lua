@@ -59,6 +59,16 @@ do
     lt.assertEquals(items.n, 130)
     lt.assertEquals(copy.n, 131)
     for index = 1, items.n do lt.assertEquals(copy[index], items[index]) end
+    local values = ls.vm.createArray(items)
+    for _, change in ipairs { false, true } do
+        local reversed = ls.vm.createUnion()
+        for index = items.n, 1, -1 do
+            local member = items[index]
+            if change and member == '17' then member = 'different' end
+            reversed:add(member)
+        end
+        lt.assertEquals(ls.vm.sameTypeMember(values, ls.vm.createArray(reversed)), not change)
+    end
 end
 
 do
@@ -346,6 +356,17 @@ local values = { x = 1, y = 2, z = 3 }
 local value
 return value
 ]], '1 | 2 | 3')
+
+expectReturnView([[
+---@alias Limit number
+---@type Limit
+local limit = 200
+---@enum Depth
+local depth = { high = limit, low = -200, other = limit }
+---@type Depth
+local value
+return value
+]], 'number | -200')
 
 expectReturnView([[
 local values
@@ -2007,4 +2028,28 @@ local function on(event) end
     end
     lt.assertEquals(result('event27'), 'integer')
     lt.assertEquals(result('unknown'), 'boolean')
+end
+
+do
+    local record = [[
+---@type { id: integer, extra, note?, [integer], [false]? }
+local obj
+]]
+    expectReturnView(record .. 'return obj.id', 'integer')
+    expectReturnView(record .. 'return obj.extra', 'unknown')
+    expectReturnView(record .. 'return obj.note', 'unknown | nil')
+    expectReturnView(record .. 'return obj[1]', 'unknown')
+    expectReturnView(record .. 'return obj[false]', 'unknown | nil')
+    expectReturnView(record .. 'return obj.absent', 'nil')
+    expectReturnView([[
+---@alias Info<T> { data: T, more }
+---@type Info<string>
+local t
+return t.data
+]], 'string')
+    expectReturnView([[
+---@type {number}
+local t
+return t.number
+]], 'unknown')
 end

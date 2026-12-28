@@ -68,6 +68,37 @@
 - **THEN** 工作区内没有更近设置的文件 SHALL 使用 `false`
 - **AND** 删除根目录中的该项后，这些文件 SHALL 恢复使用启动配置的 `true`
 
+### Requirement: 按路径指定文件的初始环境
+
+语言服务 SHALL 支持文件级字符串设置 `runtime.environment`。缺省或空字符串使用共享全局环境。非空值按当前文件可见的类型名解析为初始 `_ENV`，不得改动源码、占用局部变量名额或生成可跳转的虚构声明。裸名和显式环境访问 SHALL 使用相同的初始环境，保留局部遮蔽、闭包捕获和环境重绑。
+
+#### Scenario: 一部分文件使用独立环境
+- **GIVEN** 根目录在 `[**/manifest.lua]` 下指定 `runtime.environment` 为可见的类 `Sandbox`，该类声明 `publish` 接受一个字符串
+- **WHEN** 在根目录或任意子目录的清单文件中以裸名访问该字段
+- **THEN** 补全、悬浮、定义和调用签名 SHALL 来自该字段，传入整数 SHALL 报告 `type-param-mismatch`
+- **AND** 未声明的裸名不得回退到共享全局环境，普通脚本不得从该环境获得全局声明
+- **AND** 查找引用 SHALL 排除合成的环境声明，无法覆盖宿主环境的完整绑定时 SHALL 拒绝对该绑定及其直接字段的部分改名
+
+#### Scenario: 词法作用域和来源改变
+- **WHEN** 嵌套函数捕获有明确类型的初始环境，或捕获源码中有明确类型和初始化来源的局部环境
+- **THEN** 稳定的环境字段 SHALL 保留签名
+- **AND** 显式局部环境遮蔽之前的绑定，初始环境被重新赋值后的读点 SHALL 按可达写入查询
+
+#### Scenario: 目标文件看不到配置的环境类型
+- **WHEN** 配置的类型名无法解析且依赖已就绪
+- **THEN** 该文件开头 SHALL 产生一条包含配置项和类型名的 `cats-undefined-name`
+
+### Requirement: 路径规则支持通配
+
+方括号内的路径 SHALL 相对于配置所在目录匹配。`*`、`?` 在路径段内匹配，`**/` 匹配零至多层目录，普通方括号目录名按字面匹配。同一配置文件内 SHALL 先应用通配规则，再按已有顺序应用目录和精确文件规则。通配规则按规范化目标长度从短到长、同长按原路径字典序应用，且 SHALL NOT 扩大配置项的适用范围。
+
+#### Scenario: 通配与单文件例外同时命中
+- **GIVEN** 配置包含 `[**/manifest.lua]` 和 `[tools/manifest.lua]`，后者清空环境设置
+- **WHEN** 查询 `manifest.lua`、`resources/[cars]/a/manifest.lua`、`tools/manifest.lua` 和 `client.lua`
+- **THEN** 只有前两个文件 SHALL 使用通配规则指定的环境
+- **AND** 通配路径 SHALL 匹配完整路径，名为 `manifest.lua` 的目录不得使其子文件自动命中
+- **AND** 将通配规则改为 `[*.lua]` 时 SHALL 只匹配同层 Lua 文件
+
 ### Requirement: 配置项按作用范围参与合并
 
 语言服务 SHALL 在合并每一层配置前，按配置项允许的来源与目标范围逐项判断。超出范围的设置 SHALL NOT 覆盖或清除已继承的值，也 SHALL NOT 影响同一配置块中其他有效项。有效项 SHALL 继续按该层的优先级和结构规则合并。
@@ -202,6 +233,43 @@
 - **THEN** `client/` SHALL 使用 `Lua 5.5`，`server/` SHALL 继续使用 `LuaJIT`
 - **AND** 移除 `server/` 的版本设置后，`server/` SHALL 继承根目录最新的 `Lua 5.5`
 
+### Requirement: 挂载方配置库的类型可见性
+
+挂载库的项目 SHALL 能通过配置控制跨 Root 的类型可见性，无需库作者为此逐项标记类型声明。
+
+#### Scenario: 库列表兼容数组和表
+- **WHEN** 项目在 `workspace.library` 中使用原有路径数组
+- **THEN** 挂载、继承、移除和路径解析 SHALL 保持原有行为
+- **AND** 项目 SHALL 也能在同一配置项中改用表的形式声明库及其跨库类型可见性，无需修改库源码
+
+#### Scenario: 编辑器设置保留字符串数组
+- **WHEN** 生成 VS Code 设置与目录配置的 Schema
+- **THEN** VS Code 的 `Lua.workspace.library` 和 `Lua.workspace.imports` SHALL 都是字符串数组，后者默认值 SHALL 为 `["*"]`
+- **AND** 目录配置 SHALL 额外支持命名库表。显式空导入列表 SHALL 不受编辑器缺省星号影响
+
+#### Scenario: 同一目录从路径数组切换到命名库
+- **WHEN** 修改项目配置，为已有库命名、更换直接来源或撤销库名
+- **THEN** 已打开文件的类型查询和定义跳转 SHALL 使用新的名称和范围，无需编辑 Lua 文件或重启服务
+
+#### Scenario: 分别指定项目和命名库的导入来源
+- **GIVEN** 项目使用表形式的 `workspace.library`，以库名为键，用路径字符串或含 `path` 的对象指定目录
+- **WHEN** 项目通过 `workspace.imports` 指定自己的导入来源，并通过库条目的 `imports` 指定该库的导入来源
+- **THEN** 两处列表中的名称 SHALL 指向提供公开类型的库。项目本身 SHALL 无需作为库条目登记
+- **AND** 没有指定类型导入范围时 SHALL 保留既有的跨 Root 可见性。显式空列表 SHALL 只保留自身与当前启用的内置类型，显式文件导入仍然生效
+
+#### Scenario: 项目逐库指定直接导入的类型来源
+- **GIVEN** 项目只导入 Game，并在挂载 Game 的条目中指定 Game 导入 Base
+- **WHEN** 解析项目与各库中未显式导入的类型名
+- **THEN** Game SHALL 能直接引用 Base 的公开类型。项目 SHALL NOT 经由 Game 自动获得 Base 的公开名称
+- **AND** 各库 SHALL 依照挂载项目为其指定的来源独立解析，不继承项目自身的导入列表。库内配置 SHALL NOT 为项目或库增删类型依赖
+- **AND** 仅限制名称的自动可见范围，已绑定的签名 SHALL 保留其参数与返回值的原始类型身份
+
+#### Scenario: 两个项目使用相同声明和不同依赖范围
+- **GIVEN** 两个独立项目挂载相同的库 A 和库 B，A 声明了一个独有的公开类型
+- **WHEN** 一个项目配置 B 可直接引用 A 的类型，另一个项目配置 B 不可直接引用 A 的类型
+- **THEN** B 中未显式导入的该类型名 SHALL 仅在前一个项目的分析上下文中绑定到 A 的声明
+- **AND** 两个项目 SHALL 无需修改 A 或 B 的源码
+
 ### Requirement: 子工作区继承库列表并按声明目录解析路径
 
 拆分后，各子工作区 SHALL 继承客户端工作区根目录的 `Lua.workspace.library`。子工作区根目录 SHALL 能按数组继承规则调整自己的挂载列表。普通子目录、路径规则和外部库的配置 SHALL NOT 改变挂载列表。
@@ -235,6 +303,21 @@
 - **THEN** 各自的工作区 SHALL 挂载本机根目录下的 `love2d/library`，项目配置无须存储任一机器的绝对路径
 - **AND** 已配置的第三方库版本 SHALL 继续只影响声明的版本检查
 
+### Requirement: Addon 声明包的维护分工
+
+LuaLS 团队 SHALL 在 V4 迁移阶段统一维护目录内的全部 Addon 声明包，负责适配、修复与验收。后续 SHALL 按包逐步将维护工作交还社区。
+
+#### Scenario: 不同来源的声明包迁移到 V4
+- **WHEN** 声明由上游随库提供、由生成器产出，或由社区单独提供
+- **THEN** LuaLS 团队 SHALL 负责目录所提供版本的 V4 兼容性，保留各包的来源信息
+- **AND** 某个包交由社区接手后，其他尚未交接的包 SHALL 继续由 LuaLS 团队维护
+
+#### Scenario: 修复宿主类型和历史接口
+- **WHEN** Addon 缺少宿主类型、沿用原生语言的类型写法或包含历史接口
+- **THEN** LuaLS 团队 SHALL 依据目标版本的 API 核对并维护相应声明，按 Lua 调用方实际接收和传入的值修正类型
+- **AND** 可以限定在单文件内使用的内部类 SHOULD 标记为 `local`。仍需从其他文件按名引用的类 SHALL 保留其可见性
+- **AND** 对需要保留的已废弃接口 SHOULD 标记 `@deprecated`，保留可核实的原因或替代方式
+
 ### Requirement: LuaLS 统一管理 Addon
 
 LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举、更新和移除命令。VS Code 扩展 SHALL 复用 LuaLS 的管理能力提供界面。项目通过 `Lua.workspace.addons` 声明启用的 Addon。语言服务 SHALL 在打开项目或刷新配置时提示缺失的包，SHALL NOT 因读取项目配置而自动下载安装或更新包。
@@ -263,6 +346,23 @@ Addon 管理器 SHALL 仅向 LuaLS 提供 API 声明及其配套文档和分析�
 - **GIVEN** Addon 提供的部分库路径或数组项也由用户或另一个已启用的 Addon 提供
 - **WHEN** 项目停用该 Addon
 - **THEN** 语言服务 SHALL 只撤回该 Addon 的配置贡献，保留其他来源提供的值
+
+### Requirement: Addon 按项目选择可选功能
+
+Addon SHALL 能在包清单中声明具名的可选功能。每项功能有默认开关，可以贡献附加声明目录和分析设置。LuaLS SHALL 提供不依赖编辑器的 CLI，允许用户列出可选功能、查看默认值和当前项目的生效状态，并对当前项目启用、停用或恢复默认值。编辑器界面 SHALL 复用相同的选择和解析规则。
+
+#### Scenario: 同一安装在两个项目选用不同声明
+- **GIVEN** 两个项目启用了同一份 Penlight 声明包，全局声明是默认关闭的可选功能
+- **WHEN** 用户通过 CLI 只为第一个项目启用全局声明
+- **THEN** 只有第一个项目 SHALL 获得包提供的 36 个全局模块名
+- **AND** 两个项目 SHALL 都能通过局部导入子模块或独立环境获得补全、签名和定义
+- **AND** 恢复默认后，第一个项目 SHALL 撤回这组全局声明，保留基础声明
+
+#### Scenario: 功能默认值和项目设置
+- **GIVEN** 一个已启用的 Addon 有默认开启的功能，项目显式配置了该功能也提供的设置
+- **WHEN** 用户通过 CLI 查看、停用再恢复该功能
+- **THEN** CLI SHALL 区分项目显式关闭和沿用包的默认值
+- **AND** 项目显式设置 SHALL 始终优先，其他来源提供的相同目录和设置 SHALL 保留
 
 ### Requirement: 外部库继承挂载它的工作区根配置
 

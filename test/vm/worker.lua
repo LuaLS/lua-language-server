@@ -184,6 +184,23 @@ end
 do
     local vm = newVM()
     local prefix = [[
+local items = { 1 }
+local function add() items[#items+1] = 'a' end
+local function get() return items[1] end
+]]
+    for version, change in ipairs { '', 'local function mix() items.name = true end', '' } do
+        local ast = snapshot.parse(prefix .. change)
+        finishParse(startParse(vm, version, 1, #prefix), ast, true)
+        local ret = assert(guide.eachKind(ast, 'return')())
+        local value, ready = vm:evaluate('a.lua', ast.first[ret])
+        lt.assertEquals(ready, true)
+        lt.assertEquals(ls.vm.viewValue(value), change == '' and 'integer | string' or '1')
+    end
+end
+
+do
+    local vm = newVM()
+    local prefix = [[
 local function make(flag)
     local result = { value = 0 }
     if flag then result.value = 1 else result.value = 2 end

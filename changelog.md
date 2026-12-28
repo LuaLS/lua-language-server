@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## 4.0.6 (Preview)
+`2026-12-29`
+
+* `BREAKING` Migrate `@writes t key value` to `@writes t: { [K]: V }` and `@writes list [] value` to `@writes list[]: T`. Bind type parameters explicitly with `@generic` and `@param`, or specify concrete types.
+* `BREAKING` Change `@reads t key` to `@reads t[key]` for a parameter or `@reads t['key']` for a fixed field. Omit `@return` to infer the field type, or keep it to specify the result explicitly.
+* `NEW` A parameter such as `A & Input<A>` can infer `A` from the argument and check it against `Input<A>`. Bindings from other arguments take priority.
+* `NEW` Use `@import` to bring types into one file. Name libraries in `.luarc.json` and set `workspace.imports` to choose which types a project sees automatically.
+* `NEW` `type-not-indexable` warns when a field, method or subscript access can index a non-indexable value. Optional access skips only `nil` by default.
+* `NEW` Set `runtime.optionalChainMode` to `falsy` for runtimes where optional chains also stop on `false` and preserve it.
+* `NEW` Add `"in"` to `runtime.nonstandardSymbol` to unpack table fields by name in local declarations and assignments, with completion, navigation and type checking.
+* `NEW` Use path patterns such as `[**/manifest.lua]` and set `runtime.environment` to a type name for completion and type checking in sandboxed files.
+* `NEW` Automatically skip Lua and LuaJIT bytecode and other binary contents in files associated with Lua.
+* `CHG` Standard library queries such as `io.input()` and `collectgarbage('count')` now warn when their results are discarded.
+* `FIX` Tables with sparse numeric keys or boolean keys could lose their type in generic calls or keep an unrelated overload that hid argument errors.
+* `FIX` Incompatible dictionary value types could go unnoticed in arguments, assignments and returns, including arrays of dictionaries.
+* `FIX` Passing an overloaded call as the last argument could add `any` to the inferred result when a return type was an alias of `never`.
+* `FIX` Generic functions could infer `any` from arrays of dictionaries and dictionaries of arrays.
+* `FIX` Generic functions could lose key and value types when a class declared its index with `@field` or inherited a dictionary alongside another base class.
+* `FIX` Nested functions could lose call signatures from a typed local `_ENV`.
+* `FIX` `discard-returns` could warn on writes when only the read overload had `@nodiscard`.
+* `FIX` Global aliases of callable tables could lose their call signatures in other files after a member was added.
+* `FIX` Inlay hints and diagnostics could fail after a closure reassigned a local table alias.
+* `FIX` Field completions were missing inside quoted keys, and numeric keys lacked field hovers and Go to Declaration.
+* `FIX` Classes derived from arrays could lose field completions, element types and assignment checks.
+* `FIX` Arrays initialized with values could show stale elements or `nil` after an append or a call such as `table.insert`.
+* `FIX` Array writes that resolve to `never` could erase known element types and trigger read-only parameter warnings.
+
 ## 4.0.5 (Preview)
 `2026-12-28`
 

@@ -3,6 +3,7 @@ local cats              = require 'parser.cats'
 local metaprogram       = require 'parser.metaprogram'
 local lexer             = require 'parser.lexer'.new()
 local createExpressions = require 'parser.expression'
+local unpackFields      = require 'parser.unpack'
 
 local reserved = {
     ['and'] = true, ['break'] = true, ['do'] = true, ['else'] = true, ['elseif'] = true,
@@ -28,6 +29,10 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field root integer
 ---@field version string
 ---@field jit? boolean
+---@field optionalChainFalsy? boolean
+---@field binary? boolean
+---@field environment? integer
+---@field unpackings? table<integer, LuaParser.Unpacking>
 ---@field kind string[]
 ---@field first table<integer, integer?>
 ---@field next table<integer, integer?>
@@ -57,6 +62,9 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@class (shape) LuaParser.CompileOptions
 ---@field version? string
 ---@field jit? boolean
+---@field optionalChainFalsy? boolean
+---@field binary? boolean
+---@field environment? string
 ---@field enableLuaJITExtensions? boolean
 ---@field unicodeName? boolean
 ---@field nonestandardSymbols? string[]
@@ -93,6 +101,8 @@ local function parse(text, options, termOnly, destination)
         root = 1,
         version = version,
         jit = options?.jit,
+        binary = options?.binary,
+        optionalChainFalsy = options?.optionalChainFalsy,
         kind = { 'chunk' },
         first = {},
         next = {},
@@ -358,6 +368,30 @@ local function parse(text, options, termOnly, destination)
         return nil
     end
 
+    ---@param first? integer
+    ---@param last? integer
+    ---@param position integer
+    ---@return integer
+    ---@return LuaParser.Unpacking?
+    local function unpackValues(first, last, position)
+        if not nonstandard['in'] then
+            report('nonstandard-symbol', 'in', position)
+        end
+        tokens:next()
+        local token, kind, at = expressionPeek()
+        if token ~= '(' and (kind ~= 'Word' or isReserved(token)) then
+            report('expected-expression', token, at)
+            return position + 2
+        end
+        local source = expressions.term()
+        if not source then return position + 2 end
+        local _, finish = guide.getRange(ast, source)
+        return finish, unpackFields(ast, add, first, last, source, position, function (node)
+            local left, right = guide.getRange(ast, node)
+            report('invalid-assignment-target', text:sub(left + 1, right), left)
+        end)
+    end
+
     ---@param first integer
     ---@return integer
     local function assignment(first)
@@ -388,7 +422,10 @@ local function parse(text, options, termOnly, destination)
         end
         local equal, _, equalStart = peek()
         local operator, tokenCount = assignmentOperator(equal, equalStart, true)
-        if operator then
+        local unpacking
+        if equal == 'in' and equalStart then
+            finish, unpacking = unpackValues(first, target, equalStart)
+        elseif operator then
             if operator ~= '=' and not nonstandard[operator] then
                 report('nonstandard-symbol', operator, equalStart)
             end
@@ -401,6 +438,10 @@ local function parse(text, options, termOnly, destination)
         local kind = operator and operator ~= '=' and 'compound-assign' or 'assign'
         local statement = add(kind, start, finish, count)
         ast.first[statement] = first
+        if unpacking then
+            ast.unpackings = ast.unpackings or {}
+            ast.unpackings[statement] = unpacking
+        end
         if kind == 'compound-assign' then
             ---@cast equalStart -nil
             local marker = add('assignment-operator', equalStart, equalStart + #operator, operator)
@@ -977,7 +1018,7 @@ local function parse(text, options, termOnly, destination)
             prefix, finish = attribute('prefix-attribute', position, keyword)
             opening, _, position = peek()
         end
-        local first, last
+        local first, last, unpacking
         if keyword == 'global' and opening == '*' then
             ---@cast position -nil
             tokens:next()
@@ -985,11 +1026,13 @@ local function parse(text, options, termOnly, destination)
             first = add('global-wildcard', position, finish)
         else
             first, last, finish = nameList(finish, 'expected-' .. keyword .. '-name', keyword)
-            if not first then
-                return nil
-            end
             local equals, _, equalsStart = peek()
-            if equals == '=' then
+            if keyword == 'local' and equals == 'in' and equalsStart then
+                finish, unpacking = unpackValues(first, last, equalsStart)
+                first = first or unpacking?.source
+            elseif not first then
+                return nil
+            elseif equals == '=' then
                 tokens:next()
                 local child, valuesFinish = expressions.list(last, finish)
                 if child then
@@ -1001,6 +1044,10 @@ local function parse(text, options, termOnly, destination)
         end
         local statement = add(keyword, start, finish, isConst and 'const' or nil)
         ast.first[statement] = prefix or first
+        if unpacking then
+            ast.unpackings = ast.unpackings or {}
+            ast.unpackings[statement] = unpacking
+        end
         if prefix then
             ast.next[prefix] = first
         end
@@ -1158,7 +1205,7 @@ local function parse(text, options, termOnly, destination)
             elseif token == '(' or (kind == 'Word' and not isReserved(token)) then
                 statement = expressions.parse(nil, false, true)
                 local following, _, position = peek()
-                if statement and (following == ',' or assignmentOperator(following, position, true)) then
+                if statement and (following == ',' or following == 'in' or assignmentOperator(following, position, true)) then
                     statement = assignment(statement)
                 elseif not statement
                 or     (ast.kind[statement] ~= 'call' and ast.kind[statement] ~= 'safe-call') then
@@ -1283,6 +1330,11 @@ local function parse(text, options, termOnly, destination)
             local finish = (text:find('[\r\n]') or #text + 1) - 1
             ast.comments[#ast.comments+1] = add('comment', 0, finish, 'shebang')
             tokens:fastForward(finish)
+        end
+        if options?.environment and options.environment ~= '' then
+            local binding = add('environment', 0, 0, '_ENV')
+            ast.environment = binding
+            ast.first[binding] = add('environment-type', 0, 0, options.environment)
         end
         block(ast.root)
     end

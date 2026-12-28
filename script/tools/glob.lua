@@ -11,6 +11,7 @@ M.__index = M
 ---@class Glob.Options
 ---@field ignoreCase? boolean
 ---@field asGitIgnore? boolean
+---@field fullPath? boolean
 ---@field root? string
 
 ---@class Glob.Interface
@@ -412,6 +413,9 @@ function M.checkPatternSlice(self, paths, pathIndex, pattern, patIndex)
     local path = paths[pathIndex]
     local pat  = pattern.symbols[patIndex]
     if pat == nil then
+        if self.options.fullPath and pathIndex < #paths then
+            return false
+        end
         if pattern.onlyDirectory then
             if pathIndex < #paths then
                 return true

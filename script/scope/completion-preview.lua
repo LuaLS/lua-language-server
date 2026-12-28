@@ -55,6 +55,7 @@ function M.create(original, text)
     scope.documents[uri] = document
     vm.metaScope = scope
     vm.resolveTypeRoot = base.vm.resolveTypeRoot
+    vm.typeLibraries = base.vm.typeLibraries
     vm:setParseState(uri, original.version, base.configRevision, nil, original.file.clientSession)
     vm:publish(uri, ast)
     vm.fileStates[uri] = vm.parseStates[uri]

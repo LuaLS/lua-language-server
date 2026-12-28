@@ -1,8 +1,10 @@
 require 'filesystem'
 local native = require 'luals.native'
 local tmerger = require 'tools.text-merger'
+local isBinary = require 'file.binary'
 
 ---@class File: Class.Base, GCHost
+---@field binary? boolean
 ---@field serverText string
 ---@field package serverContent? string|userdata
 ---@field clientText? string
@@ -37,13 +39,14 @@ end
 --- 后台分派优先用编辑器文本，未打开的文件可以直接借用压缩正文。
 ---@return string|userdata
 function M:getTransferContent()
+    if self.binary then return '' end
     return self.clientText or self.serverContent or self.serverText or ''
 end
 
 --- 切换同一版本正文的存储，客户端接管后保持原状。
 ---@param content string|userdata
 function M:useSharedText(content)
-    if self:isOpenedByClient() then return end
+    if self.binary or self:isOpenedByClient() then return end
     if type(content) == 'string' then
         self.serverText = content
     else
@@ -94,6 +97,21 @@ function M:getText()
     return self.clientText or self.serverText
 end
 
+---@param file File
+---@param text string
+---@param oldText? string
+---@param change? LSP.TextDocumentContentChangeEvent
+---@param encoding? Encoder.Encoding
+local function changed(file, text, oldText, change, encoding)
+    local wasBinary = file.binary
+    file.binary = isBinary(text)
+    if wasBinary or file.binary or not oldText then
+        file.onDidChange:fire()
+    else
+        file.onDidChange:fire(oldText, change, encoding)
+    end
+end
+
 ---@param text string
 function M:setServerText(text)
     if self.serverText == text then
@@ -104,7 +122,7 @@ function M:setServerText(text)
     if self:getText() == oldText then
         return
     end
-    self.onDidChange:fire()
+    changed(self, text)
     ls.file.onDidChange:fire(self.uri)
 end
 
@@ -123,7 +141,7 @@ function M:setClientText(text, version)
     self.clientText = text
     -- 同内容打开只通知依赖打开状态的订阅者，文档快照仍可复用。
     if self:getText() ~= oldText then
-        self.onDidChange:fire()
+        changed(self, text)
     end
     ls.file.onDidChange:fire(self.uri)
 end
@@ -147,7 +165,7 @@ function M:applyClientChanges(changes, version, encoding)
     if self:getText() == oldText then
         return
     end
-    self.onDidChange:fire(oldText, #changes == 1 and changes[1] or nil, encoding)
+    changed(self, self.clientText, oldText, #changes == 1 and changes[1] or nil, encoding)
     ls.file.onDidChange:fire(self.uri)
 end
 
@@ -165,7 +183,7 @@ function M:removeByClient()
         return
     end
     if self.serverText ~= text then
-        self.onDidChange:fire()
+        changed(self, self.serverText)
     end
     ls.file.onDidChange:fire(self.uri)
 end

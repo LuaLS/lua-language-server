@@ -48,7 +48,7 @@ for _, version in ipairs(runtimes) do
     local legacy = version == 'Lua 5.1' or version == 'LuaJIT'
     for _, call in ipairs {
         "io.open('file')", "io.popen('cmd')", 'io.tmpfile()', 'io.flush()', 'io.stdout:flush()',
-        "io.write('text')", "io.stdout:write('text')", 'io.stdin:seek()', "io.stdout:setvbuf('no')",
+        "io.write('text')", "io.stdout:write('text')", 'io.stdin:seek()', "io.stdin:seek('set', 1)", "io.stdout:setvbuf('no')",
     } do
         check('local v,msg,code = ' .. call .. ' if v then return msg,code end', 'nil', 'nil')
         check('local v,msg,code = ' .. call .. ' if not v then return msg,code end', 'string', 'integer')

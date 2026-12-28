@@ -90,9 +90,12 @@ function ffi.offsetof(ct, field) end
 ---@nodiscard
 function ffi.istype(ct, obj) end
 
----@param newerr? integer
 ---@return integer err
 ---@nodiscard
+function ffi.errno() end
+
+---@param newerr integer
+---@return integer err
 function ffi.errno(newerr) end
 
 ---@param (readonly) ptr  any

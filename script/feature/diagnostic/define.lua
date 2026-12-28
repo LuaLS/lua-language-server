@@ -227,6 +227,7 @@ M.register {
 M.register {
     'undefined-field',
     'need-check-nil',
+    'type-not-indexable',
     'assign-type-mismatch',
     'param-type-mismatch',
     'return-type-mismatch',

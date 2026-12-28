@@ -472,6 +472,37 @@ end
 
 Asserting that the field is truthy rules out both `nil` and `false`. Checking only for a non-nil value still allows `false`. Writing to the field or reassigning `root` invalidates the assertion.
 
+### Require a result only for reads
+
+`@nodiscard` applies to all overloads on a function declaration. If a function reads a setting with no arguments and updates it with a string, declare the two forms separately in the same `@meta` file. Mark only the read.
+
+```lua
+---@meta
+
+---@nodiscard
+---@return string
+function setting() end
+
+---@param value string
+---@return boolean
+function setting(value) end
+```
+
+To use `@overload`, reference a local function marked with `@nodiscard` through its witness type. This also works for callable classes.
+
+```lua
+---@nodiscard
+---@return string
+local function readSetting() end
+
+---@overload $readSetting
+---@param value string
+---@return boolean
+function setting(value) end
+```
+
+Both forms report `discard-returns` when a caller ignores the setting but allow callers to ignore the status of an update. If several overloads match equally well, LuaLS warns only when all of them require callers to use the result.
+
 ### Type guards with overloads
 
 If a method returning `true` proves that its receiver belongs to a subclass, use literal overloads on the base method.
@@ -851,6 +882,29 @@ V3 also used `runtime.special` for assertions, table access, metatables and prot
 | Read a raw field or use fallback fields | `rawget`, `setmetatable` and the [utility types](../meta/template/tools-lua.lua) |
 | Forward arguments and preserve several results | Type packs and results in `pcall` and `xpcall` |
 
+### Describing fields written by a function
+
+Use `@writes` to describe fields that a function writes when it returns normally. The name before the colon selects a parameter. The record after it describes the writes. Existing fields outside that record keep their types.
+
+```lua
+---@writes t: { x: number, y: number }
+local function reset(t)
+    t.x, t.y = 0, 0
+end
+
+---@generic K, V
+---@param key K
+---@param value V
+---@writes t: { [K]: V }
+local function put(t, key, value)
+    t[key] = value
+end
+```
+
+The first helper writes both fields. The second writes one key. If the key can be either `x` or `y`, each field can keep its old value. A previously missing field can still be `nil`. An optional field in the write record also allows the old value. Type aliases and metaprogramming can compute the record.
+
+**Migrating from earlier previews** Replace `@writes t key value` with the explicit generic form above. For a constant field, name it directly in the record.
+
 ### Inferring an array from inserts
 
 Start with an empty local table. LuaLS can infer its element type from both direct appends and `table.insert`.
@@ -864,10 +918,12 @@ local id = rows[1].id  -- integer
 
 Hover over the declaration to preview the finished array. At each read, LuaLS only uses writes that can reach it. If you also write named fields or arbitrary keys, or reassign the variable, LuaLS keeps the usual table inference. Use `@type` to specify the element type yourself.
 
-Use `@writes` on your own helper to describe the same operation. The `[]` means an element is inserted. The names `list` and `value` refer to parameters of the selected overload. This annotation specifies neither a position nor a non-empty guarantee.
+Use `@writes list[]: T` to describe the element type. The selected overload supplies the type arguments. For the old `@writes list [] value` form, declare the type parameter explicitly. The annotation does not specify a position or guarantee a non-empty array.
 
 ```lua
----@writes list [] value
+---@generic T
+---@param value T
+---@writes list[]: T
 local function push(list, value)
     list[#list + 1] = value
 end
@@ -876,27 +932,95 @@ local names = {}
 push(names, 'Lua')  -- names: string[]
 ```
 
-### Checking a field through a function
-
-`@reads t key` says the first result comes from the field selected by `key` on `t`. Use `@return` for its type.
+A helper that generates its own elements can declare their type directly.
 
 ```lua
----@reads t key
----@param t table
----@param key string
----@return any
+---@writes list[]: number
+local function fillRandomNumbers(list)
+    list[1] = math.random()
+end
+```
+
+When the element type resolves to `never` for a call, LuaLS skips that write and preserves the existing array types. This example excludes missing elements from the source. Keep `nil` if an empty source can clear elements in the destination.
+
+```lua
+---@generic Src: any[]
+---@param (readonly) src Src
+---@writes dest[]: Src[integer] - nil
+local function append(dest, src)
+    for i = 1, #src do
+        dest[#dest + 1] = src[i]
+    end
+end
+
+local items = { 1 }
+append(items, {})
+local first = items[1] -- 1
+```
+
+### Checking a field through a function
+
+`@reads` identifies the field that supplies the first result. An identifier in brackets refers to a parameter. A quoted string names a fixed field. Without `@return`, LuaLS infers one result using ordinary field lookup. An explicit `@return` determines all result types.
+
+```lua
+---@reads t[key]
 local function lookup(t, key)
-    return rawget(t, key)
+    return t[key]
+end
+
+---@reads t['name']
+local function getName(t)
+    return t.name
 end
 
 ---@param t { name?: string }
 local function show(t)
+    local name = getName(t)  -- string | nil
     if not lookup(t, 'name') then return end
     print(t.name:upper())
 end
 ```
 
-If no parameter has the name of the key, LuaLS treats it as a fixed field name. A non-nil result rules out `nil` for the same field. When a raw read returns `nil`, an ordinary field access can still find a value through `__index`.
+To migrate from `@reads t key`, use `@reads t[key]` for a parameter or `@reads t['key']` for a fixed field. An unbound identifier no longer denotes a fixed field.
+
+The standard library declares `rawget` with `@reads table[index]` and an explicit `@return Lua.RawMember<T, K>` to skip fallback fields. A non-nil result rules out `nil` for the same field. When a raw read returns `nil`, an ordinary field access can still find a value through `__index`.
+
+## Importing types
+
+`@import` introduces type names in annotations in the current file. It never runs a module or creates a Lua variable. Enter the source first to get completion for the types it provides.
+
+Suppose `ui/geometry.lua` in the [named library](configuration.en.md#named-libraries-and-type-visibility) Base declares a file-local type.
+
+```lua
+---@class(local) State
+---@field active boolean
+```
+
+In another file, specify the library and a path relative to its root, then import the type by name. This path selects one file, even if another directory contains a file with the same name.
+
+```lua
+---@import Base 'ui/geometry.lua' { State as UIState }
+---@type UIState
+local state
+```
+
+A quoted module name can also select a file. With a library name alone, you can select public types or give the library a namespace and complete names after the dot.
+
+```lua
+---@import 'base.geometry' { State }
+---@import Base { Point, Rect as Box }
+---@import Base as geometry
+---@type geometry.Point
+local origin
+```
+
+Use a wildcard to bring all public type names from a source into the current file.
+
+```lua
+---@import Base as *
+```
+
+To import a class or alias marked `(local)`, select a module or file and list the type explicitly. No export marker is needed. Library-wide lookup, namespaces and wildcards exclude file-local names.
 
 ## Module declarations
 

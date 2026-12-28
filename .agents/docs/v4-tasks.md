@@ -18,6 +18,19 @@
 - [x] 保留模块导出时的显式类身份及条件写入表的已知字段。已验证方法与嵌套字段跳转、仅修改被导入文件后的更新，以及 [ZL1 原工作区对照](diagnostic-history.md#模块导入对照2026-12-23)。
 - [x] 复查云端基类方法接收者。[统一类型身份后](./diagnostic-history.md#原型与实例共用类型身份)遗留的 `game.lua` 第 48 行已通过，同名事件重载保留基类接收者约定。
 - [x] 同一显式 `@meta` 文件的全局函数和字段函数按重载匹配。云端 `RegisterEvent` 的 10 个定义保留，`_roomloaded` 回调在声明和读取处均为宿主实测的 `userdata`。
+- [x] [识别二进制内容](v4-design.md#识别二进制内容)。覆盖两类字节码、带控制字节的资源、字符串和注释、工作区符号隔离、编辑器切换及诊断清除。
+- [x] [按路径指定文件的初始环境](v4-design.md#按路径指定文件的初始环境)。覆盖通配路径、显式环境优先、闭包、重绑、补全、签名、诊断、跳转与 FiveM 两种清单的使用方回放。
+- [x] [按字段名解包表](v4-design.md#按字段名解包表)。覆盖局部声明、已有目标、单次求值、补全、跳转、诊断、着色、改名保护与 FiveM 使用方回放。
+- [x] [可选链的运行时语义](v4-design.md#可选链的运行时语义)。覆盖两种短路模式、连续后缀与括号、普通索引、方法签名、多返回值和 FiveM 配置回放。
+- [x] [不可索引的接收者与不确定的类表别名](v4-design.md#不可索引的接收者与不确定的类表别名)。核对普通和可选访问、受保护的读点、基础类型扩展、共享环境按需查询、类方法提示及本仓自举。
+- [x] [方括号内的字符串键补全与数字键导航](v4-meta-audit.md#方括号内的字符串键补全与数字键导航)。核对引号、前缀与转义、嵌套构造式、固定数字键的悬浮与声明及动态下标反例。
+- [x] [泛型实参和重载保留静态索引](../../openspec/specs/luacats-function-signatures/spec.md#scenario-泛型实参和重载保留静态索引)。复验稀疏数字键、布尔键、嵌套子表、捕获写入和不匹配的重载。
+- [x] [同键字典递归检查值类型](../../openspec/specs/array-index-cast/spec.md#requirement-同键字典递归检查值类型)。覆盖字典数组、键别名、联合键、混合字段和三种类型不匹配诊断。
+- [x] [交集中的唯一裸泛型先接收实参](../../openspec/specs/luacats-function-signatures/spec.md#scenario-交集中的唯一裸泛型先接收实参)。核对左右顺序、独立绑定、显式约束、静态索引、调用点错误和不确定输入。
+- [x] [合并返回包前解析固定槽中的空类型别名](../../openspec/specs/ast-snapshot/spec.md#scenario-固定返回槽中的别名确定为-never)。核对嵌套调用、递归别名、变参尾槽和所有候选均不返回的情况。
+- [x] [嵌套字典与数组的泛型实参](../../openspec/specs/luacats-function-signatures/spec.md#scenario-泛型字典与数组互相嵌套)。覆盖两个方向、直接传表、局部表、读点写入、显式类型和不确定来源。
+- [x] [从实参类的唯一公开索引推断字典泛型](../../openspec/specs/luacats-function-signatures/spec.md#requirement-从实参类的唯一公开索引推断字典泛型)。核对表父类型、显式字段索引、跨层绑定、冲突回退和父类重发。
+- [x] [继承数组的类保留成员和数组元素类型](v4-meta-audit.md#继承数组的类保留成员和数组元素类型)。验证直接、别名与泛型继承，核对 bee.lua 的启动选项、显式索引优先级、动态读写和删除元素。
 - [x] [固定字符串键的补全和定义跳转](v4-meta-audit.md#固定字符串键的补全和定义跳转)。核对点号与表构造式补全、键名转义、嵌套声明定位、可选字段、混合索引和可见性。
 - [x] [同路径构造函数改用类上的调用重载](v4-meta-audit.md#同路径构造函数改用类上的调用重载)。保留显式 `@meta` 文件的重绑规则，在三包临时副本中核对 64 个构造路径和 553 个实例成员，记录可调用类表和独立工厂两种写法。
 - [x] [类前的弃用标记不传给首个字段](../../openspec/specs/diagnostic-configuration/spec.md#scenario-类前的弃用标记不传给首个字段)。复核类与字段同时标记、空行分隔、跨文件使用和撤回字段标记。
@@ -492,7 +505,15 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 确认保留[自动预加载限制](./v4-design.md#自动预加载限制)。文件数量与单文件大小的默认值分别为 5000 和 500 KB，客户端主动打开文件不受这两项限制。
 - [x] [项目扫描](../../script/scope/preload.lua)接入两个上限。[目录回归](../../test/project/preload.lua)核对枚举与读取顺序、临界值、库目录和显式全量检查。[stdio 回归](../../test/lsp/stdio-restoration.mjs)验证超限文件主动打开和关闭、大小变化、模块路径与配置重载。
 - [x] 预览版按[现有分工](./v4-design.md#当前预览版)由扩展管理安装，客户端提供 Addon 根目录，服务端按普通依赖库加载。
+- [x] 在[八包迁移副本](v4-addon-maintenance.md#同名构造函数和模块成员的首批迁移)复查不可索引的构造入口，补全[全局别名的跨文件调用](v4-meta-audit.md#跨文件的别名)并验证静态方法与实例方法。声明补丁尚未合入来源仓或发布。
+- [ ] 按[声明包维护分工](v4-design.md#addon-声明包的维护分工)，LuaLS 团队先统一维护全部 Addon。按[统一维护清单](v4-addon-maintenance.md)逐包适配、验收并保留[上游来源](v4-addon-audit.md)和[复测结果](v4-meta-audit.md)，后续逐步交还社区。
+- [x] 支持[挂载方配置库的类型可见性](../../openspec/specs/configuration-inheritance/spec.md#requirement-挂载方配置库的类型可见性)。核对同一库在独立项目中的绑定、补全和跳转，复查跨库类扩展和同名别名。`workspace.library` 同时支持路径数组和表，回归数组继承与移除。表以库名为键，验证路径简写、项目的 `workspace.imports`、库条目的 `imports` 和省略与空列表的区别。由项目逐库指定直接依赖，不继承项目自身的导入列表，不读取库内配置来增删依赖。验证依赖名称不传递、互相引用和返回类型身份。
+- [x] 支持[显式导入文件局部类型](../../openspec/specs/luacats-named-type-merging/spec.md#requirement-文件局部类型允许显式导入)，无需单独的 `export` 标记。先写来源，支持逐项和命名空间导入。验证来源确定后的类型名补全、点号补全、原声明绑定和其他文件的隔离。区分库名、模块名、库名加库内相对路径，验证同名文件的补全和跳转。局部类型只允许从选定文件按名导入，支持改名，星号和命名空间排除局部名称。星号只对导入文件生效。回归见 `test/project/type-import.lua`、`test/feature/type-import.lua` 和 `test/lsp/stdio-restoration.mjs`。
+- [x] [首批八包](v4-addon-maintenance.md#八包的宿主类型与旧注解迁移)的迁移副本独立诊断归零。验收局部宿主类型的跨文件导入、同名隔离、废弃接口和枚举的[正反例](v4-meta-audit.md#八包宿主类型的使用方回放)。补丁尚未合入来源仓或发布。
+- [x] 完成[91 包的 V4 迁移副本](v4-addon-maintenance.md#91-包的-v4-迁移副本)。按包核对来源、应用、独立诊断和[使用方回放](v4-meta-audit.md#91-包的使用方回放)，保留 LuaPlayerYT 的换源记录。
+- [ ] 对照实际宿主核对[缺失成员和历史接口](v4-addon-maintenance.md#宿主类型和历史接口)，复核许可并将生成文件的修改同步到对应生成源。旧插件增强能力另议。
 - [ ] [LuaLS 统一管理 Addon](./v4-design.md#addon-与库路径)已确认，暂缓实施。 管理范围限于声明包。验收未安装实际库时的补全与跳转，并确认运行时依赖和模块搜索路径保持不变。提供独立 CLI，扩展只提供界面。接入 `workspace.addons` 和按包区分来源的配置层。验收无编辑器按项目补装、缺包提示、刷新与重启、虚拟工作区隔离、停用后保留用户及其他包的同名设置。
+- [ ] [Addon 可选功能](v4-design.md#addon-可选功能已确认cli-优先)先接入独立 CLI，再接编辑器。验收具名开关、默认值、附加声明目录和分析设置。用同一份 Penlight 在两个项目分别验证全局声明的启停、恢复默认、局部导入和独立环境，复查项目配置优先级及其他来源的保留。
 - [x] 接入 [Addon 路径](../../openspec/specs/configuration-inheritance/spec.md#requirement-addon-通过库路径挂载)。[路径测试](../../test/project/addons.lua)覆盖不同客户端的根目录、旧版路径和特殊字符，stdio 会话验证库声明跳转。
 - [ ] 第三方库识别备忘。关键词匹配暂维持未启用，避免仅因同名标识符提示应用配置。后续单独评估文件名识别、旧配置的兼容范围及[工作区信任](#第三方库配置的工作区信任)。
 
@@ -594,6 +615,8 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] [整数字面量构造派生类](../../openspec/specs/class-fields/spec.md#scenario-整数字面量直接构造整数派生类)与[表构造式的错误定位](../../openspec/specs/diagnostic-configuration/spec.md#requirement-表构造式的类型不匹配定位到字段值)已覆盖重载筛选、赋值、传参和返回值。另行验证[显式局部常量](../../openspec/specs/class-fields/spec.md#scenario-显式局部常量保留整数字面量的构造能力)的直接初值和闭包读取，对照普通整数变量、计算结果、同级类和多个候选指向不同字段的情况。已验证[短路表达式中的整数兜底](../../openspec/specs/class-fields/spec.md#scenario-整数派生类接受短路表达式中的整数兜底)，包括左侧恒真且两侧值相同的反例。
 - [x] [跨文件终止调用](../../test/vm/narrowing.lua)可排除同组失败返回。[悬浮与签名帮助](../../test/feature/hover.lua)保留每组候选，单值分支省略展开标记；[函数体检查](../../test/feature/diagnostic-vm.lua)按位置处理。
 - [x] [标准库定义悬浮](../../test/lsp/stdio-completion.mjs)已覆盖从调用点跳转到工作区外生成的声明文件，沿用工作区的悬浮配置。
+- [x] [元素类型为 never 时没有数组写入](../../openspec/specs/luacats-function-signatures/spec.md#scenario-元素类型为-never-时没有数组写入)。核对空来源、真实写入、同一调用的其他字段、后续泛型和迭代器，以及只读诊断。
+- [x] [初始非空的局部数组](../../openspec/specs/luacats-function-signatures/spec.md#requirement-初始非空的局部数组合并可达写入)支持直接追加和签名写入。核对写入前后下标、分支、清空、闭包、迭代、返回类型检查和增量撤回。
 - [x] [追加数组删除元素](../../openspec/specs/luacats-function-signatures/spec.md#scenario-删除元素保留追加推断)保留元素类型，核对循环下标、固定下标、签名追加、参数错误定位和删除后的非空性。
 - [x] [普通表与类的赋值相容性](../../openspec/specs/class-fields/spec.md#requirement-类与普通表按目标类型检查相容性)默认按字段检查。验证 `Lua.type.strictClassCheck`、分步填充、协议目标、无关类、原生对象和严格子类型。
 - [x] [工厂返回与数字下标](../../test/feature/diagnostic/class-return.lua)验证普通表和 `shape` 来源的返回宽限、嵌套字段与无关类的限制、泛型继承、联合、多返回值、局部表和元表回退。固定数字下标检查必填、可选、类型冲突和错误位置。
@@ -722,6 +745,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 ## 签名声明的字段写入
 
+- [x] 改用显式类型描述字段和元素写入。迁移标准库的 `rawset`、`table.insert` 和测试夹具。[语法回归](../../test/parser/cats.lua)覆盖旧写法与缺失类型，[签名回归](../../test/vm/signature-writes.lua)覆盖联合键、可选字段、计算方法名、单参数填充和复合元素。
 - [x] [跨闭包追加](../../test/feature/hover/flow.lua)覆盖直接追加、签名插入、多个写入者、空表重置和混合写入。[增量回归](../../test/vm/worker.lua)覆盖编辑后撤回与恢复。
 - [x] [局部空表的元素推断](../../test/feature/hover/flow.lua)覆盖循环、分支、声明预览、混合写入与显式类型。[签名写入](../../test/vm/signature-writes.lua)覆盖插入值、重载换位、遮蔽与跨文件撤回。[非空性](../../test/vm/nonempty-array.lua)单独验证。
 - [x] [对象身份与写入](../../test/vm/signature-writes.lua#L37)已覆盖忽略返回值、调用前建立的别名、固定字段、写入前的读点、另一个对象、调用后重绑、覆盖及单分支合流。
@@ -1087,6 +1111,8 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 支持[延迟回调形参](../../openspec/specs/luacats-function-signatures/spec.md#requirement-延迟执行属性绑定到形参)和默认内联回调的字段判空，保留异步传播约定。核对块注解、函数类型、两种方法调用、可选调用、重载与悬浮签名。复扫 DM44 固定副本的 9 处回调。
 - [x] 将[一级固定字段收窄](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-全局表的一级固定字段)扩展到默认环境的全局表。内联回调也可沿用调用前的非空赋值。核对整表替换、环境重绑、延迟形参和 DM44 拖拽回调的两个独立字段。
 - [x] 支持[读取来源声明](../../openspec/specs/luacats-function-signatures/spec.md#requirement-签名声明首个返回值的字段来源)。为 `rawget` 声明 `@reads`，验证同名遮蔽、别名、补值、连续判断、撤回声明和 DM44 自定义事件。
+- [x] 将 `@reads` 迁移到[方括号写法](../../openspec/specs/luacats-function-signatures/spec.md#scenario-区分形参键和同名固定键)。同步解析器、签名绑定、标准库 `rawget`、文档和测试。验证形参键、同名固定字符串键和找不到形参的情况。
+- [x] 未写 `@return` 时，从 `@reads` 推断一个返回值。[签名测试](../../test/vm/signature-writes.lua)覆盖调用读点、后备字段和显式返回优先，[悬浮与签名帮助](../../test/feature/partial-signature.lua)验证连续调用独立。
 - [x] 核对 DM44 计时器与排行榜回调。闭包补值跨调用时核实所有重赋值来源，表构造器的非空性独立于成员求值。覆盖清空、可空工厂、未知值和第二返回槽。
 - [x] 核对[子类对可选方法的实现](../skills/luals-server-dev/references/facts/type-check.md#子类实现基类可选方法2026-12-19)。区分方法本身与其返回值的可空性，验证条件定义、主动清空、跨文件撤回及基类读点。
 - [x] [类字段直接清空只影响当前读点](../../openspec/specs/ast-snapshot/spec.md#scenario-类字段直接清空只影响当前读点)。替代早先限定同方法无条件覆盖的规则。检查实例隔离、跨文件读取、条件清空、重新赋值、可空返回值和显式可空声明。

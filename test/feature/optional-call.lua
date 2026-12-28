@@ -170,3 +170,29 @@ local result = service?.<?run?>(1)
     assert(not read.value:find('id: integer', 1, true), read.value)
     assert(call.value:find('id: integer', 1, true), call.value)
 end, options)
+
+options['Lua.runtime.optionalChainMode'] = 'falsy'
+
+check([[
+---@alias Handler fun(id: integer): string
+---@type Handler|false|nil
+local f
+local result = <!f!>?(<??>false)
+]], 'id: integer', { 'type-param-mismatch' }, 'id:')
+
+check(optionsType .. [[
+---@type Input|false|nil
+local opts
+local result = opts?.<!read!>(<??>false)
+]], 'key: string', { 'type-param-mismatch' }, 'key:')
+
+check(optionsType .. [[
+---@type Input|false
+local opts
+opts?:<!stop!>(<??>true)
+]], 'reason: string', { 'type-param-mismatch' }, 'reason:')
+
+check([[
+local f = false
+local result = f?(<??>false)
+]], nil, {})

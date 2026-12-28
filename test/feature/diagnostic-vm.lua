@@ -160,9 +160,15 @@ end
     expectDiagnostics([[
 ---@class Store
 local Store = {}
----@writes self k v
+---@generic K, V
+---@param k K
+---@param v V
+---@writes self: { [K]: V }
 function Store.put(self, k, v) end
----@writes t k v
+---@generic K, V
+---@param k K
+---@param v V
+---@writes t: { [K]: V }
 function Store:save(t, k, v) end
 
 ---@param (readonly) t Store
@@ -174,8 +180,34 @@ end
 ]], { code, code }, nil, code, true)
 
     expectDiagnostics([[
+---@generic Src: any[]
+---@overload fun(dest: table, (readonly) src: Src)
+---@param dest table
+---@param pos integer
+---@param (readonly) src Src
+---@writes dest[]: Src[integer] - nil
+local function copy(dest, pos, src) end
+---@writes dest[]: never
+---@writes dest: { changed: boolean }
+local function mark(dest) end
+---@param (readonly) t integer[]
+---@param source integer[]
+local function edit(t, source)
+    copy(t, {})
+    copy(t, 1, {})
+    copy(<?t?>, { 1 })
+    copy(<?t?>, 1, { 1 })
+    copy(<?t?>, source)
+    mark(<?t?>)
+end
+]], { code, code, code, code }, nil, code, true)
+
+    expectDiagnostics([[
 --!include tableinsert
----@writes t k v
+---@generic K, V
+---@param k K
+---@param v V
+---@writes t: { [K]: V }
 local function store(t, k, v) end
 ---@param (readonly) t table
 local function edit(t)
@@ -189,6 +221,28 @@ local function edit(t)
 end
 ]], { code, code, code }, nil, code, true)
 end
+
+expectDiagnostics([[
+--!include tableinsert
+---@return integer[]
+local function original()
+    local items = { 'x' }
+    table.insert(items, 1)
+    return <?items?>
+end
+---@return integer[]
+local function appended()
+    local items = { 1 }
+    table.insert(items, 'x')
+    return <?items?>
+end
+---@return integer[]
+local function valid()
+    local items = { 1 }
+    table.insert(items, 2)
+    return items
+end
+]], { 'type-return-mismatch', 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
 
 expectDiagnostics([[
 ---@param (readonly) source any[]
@@ -6741,7 +6795,7 @@ expectDiagnostics([[
 ---@type number?
 local x
 Consume(x.y)
-]], { 'type-need-check-nil' })
+]], { 'type-need-check-nil', 'type-not-indexable' })
 
 expectDiagnostics([[
 local x = nil
@@ -6751,7 +6805,7 @@ Consume(x.y)
 expectDiagnostics([[
 local x = 1
 Consume(x.y)
-]], {})
+]], { 'type-not-indexable' })
 
 expectDiagnostics([[
 local value

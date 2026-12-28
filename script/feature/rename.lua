@@ -6,7 +6,7 @@ local navigation = require 'feature.navigation'
 local M = {}
 ls.feature.rename = M
 
-local symbols = ls.util.arrayToHash { 'name', 'read', 'param', 'field-name', 'table-name', 'class', 'cat-name', 'cat-see-name' }
+local symbols = ls.util.arrayToHash { 'name', 'read', 'param', 'field-name', 'table-name', 'class', 'cat-name', 'cat-see-name', 'cat-import-name', 'cat-import-as', 'cat-import-namespace' }
 
 ---@param ast LuaParser.Ast
 ---@param node integer
@@ -50,6 +50,7 @@ end
 ---@param offset integer
 ---@return Feature.Rename.Target?
 function M.target(scope, ast, text, offset)
+    if guide.unpackFieldAt(ast, offset) then return nil end
     local sources = ls.feature.helper.collectSources(ast, offset)
     for _, node in ipairs(sources) do
         local kind = ast.kind[node]
@@ -86,8 +87,24 @@ function M.target(scope, ast, text, offset)
             if first <= offset and offset <= last and first < last then
                 local name = text:sub(first + 1, last)
                 local annotation = kind == 'class' or kind:sub(1, 4) == 'cat-'
-                if annotation and not scope.vm:getClassDeclarations(name) and not scope.vm:getAliasDeclarations(name) then
+                if annotation and not scope.vm:getClassDeclarations(name) and not scope.vm:getAliasDeclarations(name)
+                and not scope.vm:getDeclarations('local-type:' .. name) and not scope.vm:getDeclarations('type-import') then
                     return nil
+                end
+                if kind == 'cat-name' or kind == 'cat-see-name' then
+                    local prefix = name:match('^([^.]+)%.')
+                    if prefix and scope.vm:getDeclarations('type-import') then
+                        for id, tag in ipairs(ast.kind) do
+                            if tag == 'cat-import-namespace' and ast.data[id] == prefix then
+                                if offset <= first + #prefix then
+                                    last, name = first + #prefix, prefix
+                                else
+                                    first, name = first + #prefix + 1, name:sub(#prefix + 2)
+                                end
+                                break
+                            end
+                        end
+                    end
                 end
                 return {
                     node = node, name = name, first = first, last = last, annotation = annotation,
@@ -300,6 +317,69 @@ local function parameterDocs(ast, document, name, locations)
     end
 end
 
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param target Feature.Rename.Target
+---@param replacement string
+---@param task Task
+---@return Location[]?
+local function importedAnnotations(scope, uri, target, replacement, task)
+    local vm = scope.vm
+    local ast = assert(vm.files[uri])
+    local imports = vm.fileDeclarations[uri]?['type-import']
+    local kind = ast.kind[target.node]
+    local name = target.name
+    if imports and kind ~= 'cat-import-name' and kind ~= 'class' and kind ~= 'cat-entry-name' then
+        local declaration, namespace
+        for _, node in ipairs(imports) do
+            local item = ast.first[node]
+            while item do
+                local alias = ast.first[item]
+                if ast.kind[item] == 'cat-import-namespace' and ast.data[item] == name then
+                    declaration, namespace = item, true
+                elseif alias and ast.data[alias] == name then
+                    declaration = alias
+                end
+                if ast.data[item] == replacement or ast.data[alias] == replacement then return nil end
+                item = ast.next[item]
+            end
+        end
+        if declaration then
+            if replacement:find('.', 1, true) or #vm:getTypeDeclarations(uri, replacement) > 0 then return nil end
+            local results = { { uri = uri, range = { guide.getRange(ast, declaration) } } }
+            local hidden = genericUses(ast, name)
+            for node, tag in ipairs(ast.kind) do
+                if not hidden[node] and (tag == 'cat-name' or tag == 'cat-see-name') then
+                    local spelling = ast.data[node]
+                    if namespace and spelling:sub(1, #name + 1) == name .. '.'
+                    or not namespace and spelling == name then
+                        local start = guide.getRange(ast, node)
+                        results[#results+1] = { uri = uri, range = { start, start + #name } }
+                    end
+                end
+            end
+            return results
+        end
+    end
+    if kind ~= 'cat-import-name' and #vm:getTypeDeclarations(uri, ast.data[target.node]) == 0 then return nil end
+    local results = {}
+    local references = require 'vm.type-references'
+    local complete = references(vm, uri, target.node, true, function (file, view, node, prefix, alias)
+        if alias then return end
+        local start = guide.getRange(view, node)
+        results[#results+1] = { uri = file, range = { start + (prefix or 0), start + #view.data[node] } }
+    end, function ()
+        task:delay()
+        return true
+    end)
+    if not complete then return nil end
+    for _, loc in ipairs(results) do
+        if #vm:getTypeDeclarations(loc.uri, replacement) > 0 then return nil end
+    end
+    return results
+end
+
 --- 收集相同绑定的编辑，遇到遮蔽、重名或过期快照时整体放弃。
 ---@async
 ---@param scope Scope
@@ -312,6 +392,23 @@ function M.locations(scope, uri, target, name, task)
     local version = scope.config:get(uri, 'Lua.runtime.version')
     local unicodeName = scope.config:get(uri, 'Lua.runtime.unicodeName')
     local locations
+    local ast = scope.vm:getCurrentSnapshot(uri)
+    if ast?.environment and not target.annotation then
+        local graph = scope.vm:getBindings(uri)
+        if graph?.definitions[target.node] == ast.environment
+        or graph?.environmentBindings[target.node] == ast.environment then
+            return nil
+        end
+        if target.field then
+            for _, node in ipairs(ls.feature.helper.collectSources(ast, target.first)) do
+                local receiver = ast.first[node]
+                if receiver and ast.next[receiver] == target.node
+                and graph?.definitions[receiver] == ast.environment then
+                    return nil
+                end
+            end
+        end
+    end
     if target.annotation then
         for part in (name .. '.'):gmatch('(.-)%.') do
             if not identifier.valid(part, version, unicodeName) then
@@ -321,7 +418,12 @@ function M.locations(scope, uri, target, name, task)
         if scope.vm:getAliasDeclarations(name) or scope.vm:getClassDeclarations(name) then
             return nil
         end
-        locations = annotations(scope, uri, target.name, task)
+        if scope.vm:getDeclarations('type-import') or scope.vm:getDeclarations('local-type:' .. target.name) then
+            locations = importedAnnotations(scope, uri, target, name, task)
+            if not locations then return nil end
+        else
+            locations = annotations(scope, uri, target.name, task)
+        end
     else
         if not identifier.valid(name, version, unicodeName) then
             return nil
@@ -350,6 +452,7 @@ function M.locations(scope, uri, target, name, task)
             return nil
         end
         local first, last = loc.range[1], loc.range[2]
+        if ast.unpackings and guide.unpackFieldAt(ast, first) then return nil end
         if other.text:sub(first + 1, last) ~= target.name then
             if not target.field then return nil end
             local node = other:findSnapshotNode(first, 'string', ast)

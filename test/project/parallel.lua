@@ -176,7 +176,7 @@ do
     parse(batch, a, text)
     parse(batch, b, 'return 2')
     parse(batch, c, 'return 3')
-    vm:publish('lib', parser.parse('---@writes target key value\nfunction put(target, key, value) end'))
+    vm:publish('lib', parser.parse('---@generic K, V\n---@param key K\n---@param value V\n---@writes target: { [K]: V }\nfunction put(target, key, value) end'))
     batch:start { a, b, c }
     local foreground = assert(vm:getGraph(b))
     assert(vm:tryWhitespaceEdit(c, 2, 0, 'return 3', 0, 0, ' '))

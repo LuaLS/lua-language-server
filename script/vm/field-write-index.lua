@@ -106,16 +106,19 @@ local function selectWrites(ast, writes, key, values, base)
         indexes[history] = index
     end
     local limit = #writes
-    local fixed = index.fixed[key]
+    local positions = index.fixed[key]
     local other = index.other
-    if type(fixed) == 'number' then
+    local fixed
+    if type(positions) == 'number' then
         if not other[1] then
-            if fixed > limit then return {} end
-            return { history[fixed] }
+            if positions > limit then return {} end
+            return { history[positions] }
         end
-        fixed = { fixed }
-    elseif fixed and #fixed >= 32 and values then
-        fixed = sameReceiver(ast, history, fixed, limit, values, base) or fixed
+        fixed = { positions }
+    elseif positions and #positions >= 32 and values then
+        fixed = sameReceiver(ast, history, positions, limit, values, base) or positions
+    else
+        fixed = positions
     end
     if #other + (fixed and #fixed or 0) >= limit then return writes end
     local selected = {}

@@ -27,6 +27,9 @@ async function session(encoding, mode, scenario) {
     if (mode === 'startup') {
         writeFileSync(join(root, 'globals.lua'), 'ExternalAnswer = 42\n')
     }
+    if (mode === 'pull') {
+        writeFileSync(join(root, 'protected.lua'), Buffer.from('FXAP\x01\x00\xff\nBinaryPayloadWord = 42', 'latin1'))
+    }
     writeFileSync(join(root, 'disk.lua'), disk)
     if (mode === 'links') {
         writeFileSync(join(root, 'player.lua'), [
@@ -56,7 +59,7 @@ async function session(encoding, mode, scenario) {
     }
     if (mode === 'preload') {
         mkdirSync(join(library, 'sample'), { recursive: true })
-        writeFileSync(join(library, 'sample', 'addon.lua'), 'FromAddon = 7')
+        writeFileSync(join(library, 'sample', 'addon.lua'), 'FromAddon = 7\n---@class AddonPoint\n---@class(local) AddonState')
         writeFileSync(join(root, '.luarc.json'), JSON.stringify({
             'workspace.maxPreload': 1,
             'workspace.preloadFileSize': 1,
@@ -412,6 +415,29 @@ await session('utf-16', 'preload', async ({ request, notify, change, folder, roo
     await expectSettings(true, true)
     writeFileSync(configPath, JSON.stringify(config))
     await expectSettings(false, false)
+    change("---@import Base 'addon.lua' { AddonState as S }\n---@type S\nlocal state\n---@type AddonPoint\nlocal point", 4)
+    async function expectImports(localType, publicType) {
+        const addon = uriOf(join(library, 'sample', 'addon.lua'))
+        for (let i = 0; i < 60; ++i) {
+            const targets = []
+            for (const line of [1, 3]) {
+                const links = await request('textDocument/definition', { textDocument, position: pos(line, 9) })
+                targets.push(links?.[0]?.targetUri)
+            }
+            if (targets[0] === (localType ? addon : undefined)
+                && targets[1] === (publicType ? addon : undefined)) return
+            await delay(30)
+        }
+        assert.fail('stale type imports after configuration reload')
+    }
+    await expectImports(false, true)
+    const named = { ...config, 'workspace.library': { Base: config['workspace.library'][0] } }
+    writeFileSync(configPath, JSON.stringify({ ...named, 'workspace.imports': [] }))
+    await expectImports(true, false)
+    writeFileSync(configPath, JSON.stringify({ ...named, 'workspace.imports': ['Base'] }))
+    await expectImports(true, true)
+    writeFileSync(configPath, JSON.stringify(config))
+    await expectImports(false, true)
     console.log('preload, addon definitions and visibility reload passed')
 })
 
@@ -432,8 +458,15 @@ await session('utf-8', 'single', async ({ change, waitFor, uri }) => {
     assert.deepEqual(fn.range, { start: pos(0, 0), end: pos(2, 3) })
     assert.deepEqual(vararg.tags, [1])
     assert.deepEqual(vararg.range, { start: pos(0, 17), end: pos(0, 20) })
+    change('FXAP\x01\x00\nBinaryPayloadWord = 1', 4)
+    await waitFor('textDocument/publishDiagnostics', p => p.uri === uri && p.version === 4 && !p.diagnostics.length)
+    change('local bad = )', 5)
+    await waitFor('textDocument/publishDiagnostics', p => p.uri === uri && p.version === 5 && p.diagnostics.length)
 })
-await session('utf-16', 'pull', async ({ request, change, textDocument }) => {
+await session('utf-16', 'pull', async ({ request, change, textDocument, folder }) => {
+    const protectedFile = { uri: folder + '/protected.lua' }
+    const report = await request('textDocument/diagnostic', { textDocument: protectedFile })
+    assert.deepEqual(report.items, [])
     const code = 'type-assumed-initialized'
     const lines = [
         '#!/usr/bin/env lua',
@@ -509,7 +542,11 @@ await session('utf-16', 'pull', async ({ request, change, textDocument }) => {
     const multiline = 'local text = [[first\nsecond]]; Missing(text)'
     const inside = (await check(multiline, 12)).find(d => d.code === 'undefined-global')
     assert.deepEqual((await actions(inside)).map(edit), [top])
-    console.log('forward locals and diagnostic quick fixes passed')
+    assert.deepEqual((await check('return BinaryPayloadWord', 13)).map(d => d.code), ['undefined-global'])
+    assert.deepEqual(await check('\x1bLua\x54\x00BinaryPayloadWord = 42', 14), [])
+    assert.deepEqual(await check('local s = "a\x00b"\nreturn s', 15), [])
+    assert.ok((await check('local broken = )', 16)).some(d => d.code.startsWith('syntax-')))
+    console.log('binary resources, forward locals and diagnostic quick fixes passed')
 })
 
 await session('utf-16', 'pull', async ({ request, notify, events, textDocument, folder }) => {
@@ -1120,6 +1157,17 @@ await session('utf-16', 'luajit-extensions', async ({ request, notify, change, t
     assert.ok((await diagnostics()).length)
     await configure({ version: 'Lua 5.4', nonstandardSymbol: ['number_underscore'] })
     assert.deepEqual(await diagnostics(), [])
+
+    change('local obj = false\nlocal a = obj?.id\nlocal b = obj.id', 5)
+    await configure({ optionalChainMode: 'falsy' })
+    assert.ok((await diagnostics()).some(item => item.code === 'syntax-nonstandard-symbol'))
+    for (const [optionalChainMode, expected] of [[undefined, [1, 2]], ['falsy', [2]], ['nil', [1, 2]]]) {
+        await configure({ nonstandardSymbol: ['?.'], optionalChainMode })
+        const { items } = await request('textDocument/diagnostic', { textDocument })
+        assert.ok(!items.some(item => item.code.startsWith('syntax-')))
+        assert.deepEqual(items.filter(item => item.code === 'type-not-indexable')
+            .map(item => item.range.start.line), expected)
+    }
 })
 
 await session('utf-16', 'function-docs', async ({ request, change, textDocument }) => {

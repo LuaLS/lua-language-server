@@ -145,6 +145,7 @@ local runtimeChecks = {
     ['type-undefined-field'] = true,
     ['type-inject-field'] = true,
     ['type-need-check-nil'] = true,
+    ['type-not-indexable'] = true,
     ['type-invalid-format'] = true,
     ['missing-parameter'] = true,
     ['redundant-parameter'] = true,

@@ -472,6 +472,37 @@ end
 
 断言字段为真会排除 `nil` 和 `false`。只断言字段不等于 `nil` 时，仍允许 `false`。改写字段或重新赋值给 `root` 后，原断言失效。
 
+### 只要求使用读取结果
+
+函数上的 `@nodiscard` 对该声明的所有重载生效。如果不传参数时读取设置，传入字符串时修改设置，可以在同一个 `@meta` 文件中分开声明，只标记读取。
+
+```lua
+---@meta
+
+---@nodiscard
+---@return string
+function setting() end
+
+---@param value string
+---@return boolean
+function setting(value) end
+```
+
+如果需要用 `@overload`，可以用见证类型引用带标记的局部函数。可调用类表也可以这样声明重载。
+
+```lua
+---@nodiscard
+---@return string
+local function readSetting() end
+
+---@overload $readSetting
+---@param value string
+---@return boolean
+function setting(value) end
+```
+
+这两种写法都会在丢弃读取结果时报告 `discard-returns`，允许忽略写入返回的成功状态。若多个重载同样匹配，只有它们都要求使用返回值时才会报告。
+
 ### 用重载写类型守卫
 
 如果一个方法返回 `true` 就能证明接收者属于某个子类，可以在基类方法上用字面量重载描述这个条件。
@@ -853,6 +884,29 @@ V3 的 `runtime.special` 还能指定断言、读写表字段、设置元表和�
 | 读取原始字段或提供后备字段 | `rawget`、`setmetatable` 以及[工具类型](../meta/template/tools-lua.lua) |
 | 把参数传入回调并保留多个结果 | `pcall`、`xpcall` 的泛型参数包和返回签名 |
 
+### 声明函数向实参写入的字段
+
+用 `@writes` 声明函数正常返回时向实参写入的字段。冒号前是目标形参名，后面是写入的记录类型。未涉及的字段保留原类型。
+
+```lua
+---@writes t: { x: number, y: number }
+local function reset(t)
+    t.x, t.y = 0, 0
+end
+
+---@generic K, V
+---@param key K
+---@param value V
+---@writes t: { [K]: V }
+local function put(t, key, value)
+    t[key] = value
+end
+```
+
+第一个函数写入两个字段，第二个函数只写一个键。如果键可能是 `x` 或 `y`，分别读取这两个字段时要保留各自的旧值。原本不存在的字段仍可能为 `nil`。记录里的可选字段也保留未写入时的值。写入记录可以由类型别名或元编程计算。
+
+**从早期预览版迁移**　将 `@writes t key value` 改为上面的显式泛型写法。固定字段直接写在记录里。
+
 ### 从追加的元素推断数组
 
 从未注解的局部空表开始，直接追加元素或调用 `table.insert`，LuaLS 都能推断数组的元素类型。
@@ -866,10 +920,12 @@ local id = rows[1].id  -- integer
 
 在声明处悬浮可以预览构造完成的数组。其他位置只考虑运行到这里之前可能发生的写入。混用具名字段、任意下标或给变量重新赋值时，LuaLS 保留普通表的推断。需要指定元素类型时，直接给变量写 `@type`。
 
-自己的函数也可以声明这个行为。`[]` 表示插入一个元素，`list` 和 `value` 对应所选重载中的形参名。这个注解不指定插入位置，也不保证数组非空。
+用 `@writes list[]: T` 指定元素类型，泛型按选中的重载绑定。从 `@writes list [] value` 迁移时，需要显式声明值的类型参数。该注解不指定插入位置，也不保证数组非空。
 
 ```lua
----@writes list [] value
+---@generic T
+---@param value T
+---@writes list[]: T
 local function push(list, value)
     list[#list + 1] = value
 end
@@ -878,27 +934,95 @@ local names = {}
 push(names, 'Lua')  -- names: string[]
 ```
 
-### 用函数检查字段
-
-`@reads t key` 表示首个返回值来自参数 `t` 上由参数 `key` 指定的字段。`@return` 仍然描述返回类型。
+函数自己生成元素时，可以直接写元素类型。
 
 ```lua
----@reads t key
----@param t table
----@param key string
----@return any
+---@writes list[]: number
+local function fillRandomNumbers(list)
+    list[1] = math.random()
+end
+```
+
+如果元素类型在本次调用中求值为 `never`，LuaLS 会忽略这次元素写入，保留目标数组已有的类型。下面的声明排除了来源中不存在的元素。若函数在来源为空时仍会清除目标元素，应保留 `nil`。
+
+```lua
+---@generic Src: any[]
+---@param (readonly) src Src
+---@writes dest[]: Src[integer] - nil
+local function append(dest, src)
+    for i = 1, #src do
+        dest[#dest + 1] = src[i]
+    end
+end
+
+local items = { 1 }
+append(items, {})
+local first = items[1] -- 1
+```
+
+### 用函数检查字段
+
+用 `@reads` 说明函数的首个返回值来自哪个字段。方括号里的标识符引用形参，带引号的字符串指定固定键。省略 `@return` 时，LuaLS 按普通字段读取推断一个返回值。显式声明 `@return` 时，所有返回值都以声明为准。
+
+```lua
+---@reads t[key]
 local function lookup(t, key)
-    return rawget(t, key)
+    return t[key]
+end
+
+---@reads t['name']
+local function getName(t)
+    return t.name
 end
 
 ---@param t { name?: string }
 local function show(t)
+    local name = getName(t)  -- string | nil
     if not lookup(t, 'name') then return end
     print(t.name:upper())
 end
 ```
 
-键没有对应形参时，LuaLS 把它当作固定字段名。检查结果非空后，LuaLS 可以排除同一字段的 `nil`。原始读取返回 `nil` 时，普通字段仍可能从 `__index` 取到值。
+从旧版迁移时，把 `@reads t key` 改成 `@reads t[key]`。如果原来指固定字段，则写成 `@reads t['key']`。找不到同名形参时，LuaLS 不会自动改按固定字段处理。
+
+标准库的 `rawget` 用 `@reads table[index]` 标明读取来源，并用 `@return Lua.RawMember<T, K>` 跳过元表的后备字段。检查结果非空后，LuaLS 可以排除同一字段的 `nil`。原始读取返回 `nil` 时，普通字段仍可能从 `__index` 取到值。
+
+## 导入类型
+
+`@import` 只在当前文件的注解中引入类型名，不执行模块，也不创建 Lua 变量。先写来源，编辑器就能补全该来源中的类型。
+
+假设[命名库](configuration.md#命名库和类型来源) Base 的 `ui/geometry.lua` 声明了文件局部类型。
+
+```lua
+---@class(local) State
+---@field active boolean
+```
+
+在另一个文件中指定库名和相对于库根的路径，再按名导入。路径指向确切文件，不会改找其他目录下的同名文件。
+
+```lua
+---@import Base 'ui/geometry.lua' { State as UIState }
+---@type UIState
+local state
+```
+
+也可以用带引号的模块名选定文件。只写库名时，可以按名选取公开类型，或给整个库取一个命名空间别名，在点号后补全。
+
+```lua
+---@import 'base.geometry' { State }
+---@import Base { Point, Rect as Box }
+---@import Base as geometry
+---@type geometry.Point
+local origin
+```
+
+要在当前文件中直接使用来源中的所有公开类型名，可以使用星号。
+
+```lua
+---@import Base as *
+```
+
+带 `(local)` 的类或别名只允许从指定的模块或文件按名导入，无需额外的导出标记。按整库查找、命名空间和星号都不会引入局部名称。
 
 ## 模块声明
 

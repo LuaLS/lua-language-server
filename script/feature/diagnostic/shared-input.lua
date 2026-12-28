@@ -6,6 +6,7 @@ local snapshots = require 'parser.shared-snapshot'
 
 ---@class Feature.Diagnostic.Input
 ---@field checkAllFiles? boolean
+---@field typeLibraries? table<string, VM.TypeLibrary>
 ---@field collectModules? boolean
 ---@field moduleScan? 'preview' | 'only'
 ---@field previewBatch? integer
@@ -60,6 +61,7 @@ function M.prepare(scope, batch, id)
         overrides = config.overrides,
         configMap = {},
         roots = {},
+        typeLibraries = scope.typeLibraries,
         uris = ls.util.getTableKeys(vm.files, true),
         files = {},
         declarations = {},

@@ -571,6 +571,8 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                                 if not enqueue(baseClasses, abstract?.arguments, true) then
                                     return false
                                 end
+                            elseif abstract?.array then
+                                if plan then plan.hasIndex = true end
                             elseif baseFields then
                                 for _, field in ipairs(baseFields) do
                                     if field.name and not seen[field.name] then
@@ -590,6 +592,9 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                                     end
                                 end
                             end
+                        elseif kind == 'cat-array' then
+                            if recordsOnly then return false end
+                            if plan then plan.hasIndex = true end
                         elseif kind == 'cat-table' then
                             if recordsOnly or plan then
                                 if not enqueue({ { uri = source, node = base, filename = declaration.filename } }) then
@@ -768,6 +773,8 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
     local pendingIndexes = {}
     local visited = {}
     local unresolvedBase = false
+    ---@type VM.ValuePack|false?
+    local array
     ---@param declarations VM.TypeDeclaration[]
     ---@param args? VM.ValuePack
     ---@param parent? VM.ClassFieldTarget
@@ -960,7 +967,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             ::bases::
             while base do
                 local kind = baseAst.kind[base]
-                if kind == 'cat-name' or kind == 'cat-generic' then
+                if kind == 'cat-name' or kind == 'cat-generic' or kind == 'cat-array' then
                     local value, complete = ls.vm.evaluateClassBase(vm, declaration, baseSource, base, aliasVisits, target.bindings)
                     if complete then
                         value, complete = ls.vm.expandAliases(value, aliasVisits)
@@ -972,6 +979,12 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                         local bases = inheritedClasses(vm, declaration, value)
                         if bases then
                             enqueue(bases, abstract?.arguments, target, abstract)
+                        elseif abstract?.array then
+                            if array == nil then
+                                array = abstract.array
+                            elseif array and not ls.vm.sameTypeMember(array[1], abstract.array[1]) then
+                                array = false
+                            end
                         elseif abstract and (abstract.fields or abstract.indexer or abstract.indexers) then
                             queue[#queue+1] = {
                                 declaration = { uri = baseSource, node = base, filename = declaration.filename },
@@ -1243,8 +1256,9 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         return findWrites()
     end
     if not dynamicKey and not unresolvedBase then
-        local hasIndex = false
+        local hasIndex = array ~= nil and type(key) == 'number'
         for _, target in ipairs(pendingIndexes) do
+            if not target then return findWrites() end
             local declaration = target.declaration
             if target.shape or fieldIndex(assert(vm.files[declaration.uri]), declaration.node).hasIndex then
                 hasIndex = true
@@ -1365,6 +1379,25 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             end
         end
     end
+    if dynamicKey and array ~= nil and fieldKey.arrayIndex(key) then
+        local integer = ls.vm.typeValue('integer')
+        local indexed = false
+        for i = 1, dynamicKeys.n do
+            if ls.vm.isSubtype(integer, dynamicKeys[i]) then
+                indexed = true
+                break
+            end
+        end
+        if not indexed then
+            if not array then return nil, false, 'unknown' end
+            if options?.writing then
+                if dynamicFound or not fieldKey.arrayIndex(key, true) then return nil, false, 'unknown' end
+                options.onDirection?('element')
+            end
+            dynamicFound, covered = true, true
+            if not queryStatus then dynamicValues:add(array[1]) end
+        end
+    end
     if dynamicFound and covered then
         return dynamicValues:result(), not queryStatus, 'found'
     end
@@ -1379,6 +1412,17 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         )
         if not complete then
             return nil, false, 'unknown'
+        end
+        if not found and array ~= nil and type(key) == 'number' then
+            local value, ready, status = findWrites()
+            if status ~= 'missing' then return value, ready, status end
+            if not fieldKey.arrayIndex(key) then
+                if options?.writing then return nil, false, 'unknown' end
+                return nil, not queryStatus, 'missing'
+            end
+            if not array then return nil, false, 'unknown' end
+            if options?.writing then options.onDirection?('element') end
+            return array[1], not queryStatus, 'found'
         end
         if not found then return findWrites() end
         if type(key) == 'string' and not options?.writing
@@ -1701,6 +1745,7 @@ return {
     record             = record,
     methodSources      = methodSources,
     fieldEntries       = fieldEntries,
+    fieldIndex         = fieldIndex,
     basicTypeClasses   = basicTypeClasses,
     classFieldNames    = classFieldNames,
     evaluateClassField = evaluateClassField,

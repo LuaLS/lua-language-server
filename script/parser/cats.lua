@@ -956,6 +956,40 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
     elseif tag == 'diagnostic' then
         parseDiagnostic()
+    elseif tag == 'import' then
+        addChild(identifier('cat-import-library', true))
+        local quote, _, position = peek()
+        if position and (quote == '"' or quote == "'") then
+            local value, ending = lexer:scanShortString(text, position, quote, minor, function (code, symbol, at)
+                report(code == 'unfinished-string' and 'unfinished-cat-string' or code, symbol, offset + at)
+            end)
+            tokens:fastForward(ending)
+            addChild(add('cat-import-source', offset + position, offset + ending, value))
+        end
+        if consume('as') then
+            local star = consume('*')
+            if star then
+                addChild(add('cat-import-star', star - 1, star))
+            else
+                addChild(identifier('cat-import-namespace'))
+            end
+        elseif consume('{') then
+            while true do
+                local item = identifier('cat-import-name', true)
+                if not item then break end
+                addChild(item)
+                if consume('as') then
+                    local alias = identifier('cat-import-as')
+                    if alias then
+                        ast.first[item] = alias
+                        local _, ending = guide.getRange(ast, alias)
+                        finish = ending
+                    end
+                end
+                if not consume(',') then break end
+            end
+            finish = expect('}', 'expected-cat-type-delimiter', finish)
+        end
     elseif tag == 'see' then
         local _, _, position = tokens:peek()
         local name = position and text:match('^[%a\128-\255_][%w\128-\255_%.%*%-]*', position + 1)
@@ -964,16 +998,51 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
     elseif tag == 'cast' then
         parseCast()
-    elseif tag == 'reads' or tag == 'writes' then
+    elseif tag == 'reads' then
+        local function parameter()
+            local name, kind, position = peek()
+            if kind ~= 'Word' or not position then return nil end
+            tokens:next()
+            return add('cat-entry-name', offset + position, offset + position + #name, name)
+        end
+        local target = parameter()
+        addChild(target)
+        local opening = target and consume('[')
+        local token = peek()
+        local key
+        if opening then
+            if token == '"' or token == "'" then
+                key = term()
+            else
+                key = parameter()
+            end
+        end
+        if not key then
+            report('expected-cat-read-source', token, opening or finish)
+        else
+            local closing = consume(']')
+            if closing then
+                addChild(key)
+                finish = closing
+            else
+                local _, ending = guide.getRange(ast, key)
+                finish = expect(']', 'expected-cat-close-bracket', ending)
+            end
+        end
+    elseif tag == 'writes' then
         addChild(identifier('cat-entry-name'))
-        local opening = tag == 'writes' and consume('[')
+        local opening = consume('[')
         if opening then
             local closing = expect(']', 'expected-cat-close-bracket', opening)
             addChild(add('cat-write-element', opening - 1, closing, '[]'))
-        else
-            addChild(identifier('cat-entry-name'))
         end
-        if tag == 'writes' then addChild(expression(1)) end
+        local colon = consume(':')
+        local value = colon and expression(1)
+        if value then
+            addChild(value)
+        else
+            report('expected-cat-type', nil, colon or finish)
+        end
     elseif tag == 'declareclass' then
         addChild(identifier('cat-entry-name'))
         local colon = consume(':')

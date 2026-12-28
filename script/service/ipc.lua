@@ -47,7 +47,7 @@ function M.request(root, id, request, emit, timeout)
             else
                 local block = fd:recv(65536)
                 if block == nil or block == '' then return nil, 'Session disconnected.' end
-                if block then
+                if type(block) == 'string' then
                     deadline = time.monotonic() + limit
                     local pos = 1
                     while pos <= #block do

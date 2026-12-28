@@ -154,6 +154,8 @@ local function collect(request, vm, ast, text, base)
     }
     for page = beginPage, endPage do
         for _, node in ipairs(data.variables[page] or {}) do
+            if ast.unpackings and ast.kind[node] == 'field-name'
+            and ast.kind[ast.first[data.parents[node]]] == 'unpack-source' then goto continue end
             local start, finish = guide.getRange(ast, node)
             if ast.kind[node] == 'table-name' then
                 finish = start + #ast.data[node]
@@ -166,6 +168,7 @@ local function collect(request, vm, ast, text, base)
                     start = base + start, finish = base + finish, token = types[kind], mods = mods,
                 }
             end
+            ::continue::
         end
     end
 end

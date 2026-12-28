@@ -26,14 +26,16 @@ local native = require 'luals.native'
 ---    instance?: VM.ReturnedInstance,
 ---    iterationIndex?: VM.Type,
 ---    iterationArray?: VM.Type,
+---    arrayScalars?: VM.Value[],
 ---}
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
----@alias VM.FieldQuery { uri: Uri, globalRoot?: integer, values: table<Uri, table<integer, VM.Value>>, literals: table<integer, table> }
+---@alias VM.FieldQuery { uri: Uri, optionalSteps?: VM.OptionalSteps, globalRoot?: integer, values: table<Uri, table<integer, VM.Value>>, literals: table<integer, table> }
 ---@alias VM.Evaluation { vm: VM, thread: thread, fieldQuery?: VM.FieldQuery, callReceivers?: table<VM.FieldWrite, { value?: VM.Value }>, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, recursionCount?: integer, forwarding?: table<VM.Signature, true>, genericCallbacks?: table<VM.Signature|VM.OverloadSet, true>, callbacks?: table<VM.UniqueCall|VM.CallbackContext, VM.Signature|false>, inferring: table<Uri, table<integer, true>> }
 
 ---@class VM
 ---@field parseStates table<Uri, VM.ParseState?>
 ---@field previousFlows table<Uri, VM.PreviousFlow?>
+---@field optionalSteps? VM.OptionalSteps
 ---@field fileStates table<Uri, VM.ParseState?>
 ---@field files table<Uri, LuaParser.Ast?>
 ---@field indexAliases? table<string, table<Uri, boolean>>
@@ -171,6 +173,7 @@ local function clearValues(vm)
     vm.externalFieldPlans = {}
     vm.namespaceFields = {}
     vm.values = {}
+    vm.optionalSteps = nil
 end
 
 --- 仅释放可重算的值，保留当前代仍存活的表来源和已观察的模块。
@@ -274,7 +277,9 @@ function M:flushPublications()
             local graph = self.graphs[uri]
             self.previousFlows[uri] = nil
             local keep
-            if change.request and state?.prefix and old and change.ast and old.version == change.ast.version then
+            if change.request and state?.prefix and old and change.ast
+            and not old.environment and not change.ast.environment
+            and old.version == change.ast.version and old.optionalChainFalsy == change.ast.optionalChainFalsy then
                 local limit, before, after = ls.vm.unchangedStatements(old, change.ast, state.prefix)
                 if limit > 0 and graph?.flowReady and next(graph.functionParents) then
                     self.previousFlows[uri] = { graph = graph, limit = limit }

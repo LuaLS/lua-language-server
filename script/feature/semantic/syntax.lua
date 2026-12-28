@@ -51,6 +51,12 @@ return function (ast, text, parents, add)
     local step = ls.await.step(500)
     for node, kind in ipairs(ast.kind) do
         step()
+        if ast.unpackings then
+            if (kind == 'integer' or kind == 'string')
+            and ast.kind[ast.first[parents[node]]] == 'unpack-source' then goto continue end
+            local unpacking = ast.unpackings[node]
+            if unpacking then add(unpacking.keyword, unpacking.keyword + 2, 'keyword') end
+        end
         local hits = ranges.keywords(ast, text, node)
         if hits then
             for _, hit in ipairs(hits) do

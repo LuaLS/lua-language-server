@@ -55,4 +55,21 @@ function guide.eachKind(ast, a, b, c)
     end
 end
 
+--- 查找解包目标在来源表上对应的字段读取。
+---@param ast LuaParser.Ast
+---@param offset integer
+---@return integer?
+function guide.unpackFieldAt(ast, offset)
+    if not ast.unpackings then return nil end
+    for statement, unpacking in pairs(ast.unpackings) do
+        if offset < unpacking.keyword and offset >= guide.getRange(ast, statement) then
+            for key, field in pairs(unpacking.fields) do
+                local start, finish = guide.getRange(ast, key)
+                if start <= offset and offset <= finish then return field end
+            end
+        end
+    end
+    return nil
+end
+
 return guide

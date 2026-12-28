@@ -290,6 +290,7 @@ function M.editor(vm)
     if not state.editor then
         local inner = ls.vm.create(false)
         inner.resolveTypeRoot = vm.resolveTypeRoot
+        inner.typeLibraries = vm.typeLibraries
         state.editor = { vm = inner }
         local host = require('metaprogram.host').resolver(inner, state)
         local guide = require 'parser.guide'

@@ -119,12 +119,60 @@ local getLimit = obj -> obj?.limit ?? limit
 
 不带点号的 `?[`、`?(` 和 `?:` 需要单独配置。总开关也不会启用额外的注释语法或反引号字符串。
 
+### 可选链的短路条件
+
+`runtime.optionalChainMode` 默认是 `"nil"`。在 FiveM 等遇到 `false` 也会停止的环境中，可以这样配置：
+
+```json
+{
+  "runtime.nonstandardSymbol": ["?.", "?[", "?:", "?("],
+  "runtime.optionalChainMode": "falsy"
+}
+```
+
+模式只决定短路条件。需要的语法仍须单独启用。如果已有扩展符号列表，请把需要的符号追加进去。短路时跳过同一链的剩余操作，保留触发短路的原值。括号会结束这条链。`??` 仍然只在左值为 `nil` 时取右值。
+
 **语法冲突**　同时启用相互冲突的语法时，行为未定义。这也包括总开关与 `runtime.nonstandardSymbol` 分别启用了冲突语法的情况。遇到冲突时，关闭总开关，按需单独启用。
+
+### 按字段名解包表
+
+在 `runtime.nonstandardSymbol` 中加入 `"in"` 可以启用 FiveM 风格的表解包。默认关闭，LuaJIT 扩展总开关不包含此项。普通 `for` 循环无需额外配置。
+
+```lua
+local name, score in player
+name, score in getPlayer()
+```
+
+第一行声明两个局部变量，分别读取 `player` 的 `name` 和 `score` 字段。第二行更新已有变量，调用一次 `getPlayer`，只从它的第一个返回值读取字段。右侧可以是名字、字段、调用或括号表达式。表构造式需要加括号。
+
+右侧写好后，在左侧输入名字即可补全还未取用的字段。在解包处跳转可查看来源字段，在后续读取处跳转可查看局部声明。若要使用不同的变量名，请改为显式字段赋值。仅重命名解包变量会改变读取的键，编辑器会拒绝这种改名。
+
+## 文件的初始环境
+
+有些宿主会给特定脚本传入独立的环境表。把环境类型声明放在项目或已加载的库中，确保目标文件可以看到这个类型。
+
+```lua
+---@class Sandbox
+---@field publish fun(name: string)
+```
+
+在项目的 `.luarc.json` 中按路径指定环境。下例匹配项目根目录和任意子目录中的 `manifest.lua`，并让一个例外文件使用共享全局环境。
+
+```json
+{
+  "[**/manifest.lua]": { "runtime.environment": "Sandbox" },
+  "[tools/manifest.lua]": { "runtime.environment": "" }
+}
+```
+
+匹配的文件可以直接补全和调用 `publish`。裸名按初始 `_ENV` 的字段解析，未声明的名字不会自动从共享全局环境补入。源码里的局部声明和环境重绑仍按词法作用域生效。配置只影响分析，运行时环境由宿主提供。
+
+路径规则从配置所在目录匹配。`*` 和 `?` 在同一层内分别匹配任意长度和单个字符，`**/` 可以跨零层或多层目录。
 
 ## 配置顺序
 
 1. 从外到内合并普通目录配置。标量取后值，映射逐键合并，数组按下节合并。映射中的 `null` 可撤销继承项。
-2. 应用命中目标的路径规则。**外层文件中的规则优先于内层文件中的规则**。同一份配置内依次应用宽目录、窄目录、精确文件。JSON 键的书写顺序无关。
+2. 应用命中目标的路径规则。**外层文件中的规则优先于内层文件中的规则**。同一份配置内依次应用通配规则、宽目录、窄目录、精确文件。JSON 键的书写顺序无关。
 3. 如果目录配置和路径规则都没设置某一项，LuaLS 依次查找 `--config-path` 指定的 JSON 或 JSONC 文件、客户端设置和内置默认值。找到该项就使用整个值。
 
 例如，编辑器设置了 `runtime.path` 和 `runtime.version`，项目只设置了 `"runtime.path": ["script/?.lua"]`。此时只搜索 `script/?.lua`，Lua 版本仍取自编辑器。项目设置了 `diagnostics.severity` 时，编辑器里同一映射中的其他诊断等级也不会自动补进来。
@@ -200,6 +248,26 @@ local getLimit = obj -> obj?.limit ?? limit
 local placeholder = 1
 ```
 
+## 命名库和类型来源
+
+已有的 `workspace.library` 路径数组可以继续使用。需要按库选择类型来源时，在项目的 `.luarc.json` 或 `.luarc.jsonc` 中给目录取名。VS Code 设置页上的 `Lua.workspace.library` 和 `Lua.workspace.imports` 都使用字符串数组。
+
+```json
+{
+  "workspace.library": {
+    "Base": "./libs/base",
+    "Game": { "path": "./libs/game", "imports": ["Base"] }
+  },
+  "workspace.imports": ["Game"]
+}
+```
+
+- 项目通过 `workspace.imports` 自动获得 Game 的公开类型名。Game 通过自己条目里的 `imports` 获得 Base 的公开类型名。
+- 项目调用 Game 的函数时，返回的 Base 对象仍有成员补全。要在项目注解中直接写 Base 的类型名，可以把 Base 加入项目列表，或在需要的文件里[显式导入](type-system.md#导入类型)。
+- 每个列表独立生效。省略列表或使用 `["*"]` 时沿用原有的跨目录可见性。使用 `[]` 时只自动保留自身和已启用的内置类型。Base 使用路径简写，等同于省略自己的列表。
+
+项目统一配置各库的直接来源。库之间可以互相引用，依赖不会逐层传递。库内的配置不会为项目增删依赖。上述设置只影响类型名的查找，加载文件的范围仍由挂载配置决定。
+
 ## Addon
 
 **已经有声明文件时**，把含有声明的实际目录加入项目配置即可。下面的做法也适用于没有 Addon 管理器的编辑器和 CI。
@@ -253,6 +321,8 @@ local placeholder = 1
 | `runtime.enableLuaJITExtensions` | 布尔值 | `false` | 当 `runtime.version` 为 `LuaJIT` 时启用扩展语法。也可用 `runtime.nonstandardSymbol` 逐项开启，避免组合相互冲突的语法。 |
 | `runtime.fileEncoding` | `utf8`、`ansi`、`utf16le`、`utf16be` | `utf8` | 读取磁盘上 Lua 文件时使用的编码。 |
 | `runtime.libraryVersions` | 对象 | `{}` | 当前工作区使用的库版本。将库名映射到以点分隔的版本字符串，例如 `11.4`。未配置的库不进行版本检查。 |
+| `runtime.environment` | 字符串 | `""` | 初始 `_ENV` 的类型名。留空使用共享全局环境。 |
+| `runtime.optionalChainMode` | 字符串 | `"nil"` | `"nil"` 仅在遇到 `nil` 时短路，`"falsy"` 还会在遇到 `false` 时短路。 |
 | `runtime.nonstandardSymbol` | 数组 | `[]` | 启用指定的扩展语法。不要组合互相冲突的语法。 |
 | `runtime.path` | 数组 | `["?.lua", "?/init.lua"]` | 按顺序查找模块。`?` 代表模块路径。 |
 | `runtime.pathStrict` | 布尔值 | `false` | 只在 `runtime.path` 指定的位置查找模块。关闭后还会搜索子目录。 |
@@ -269,7 +339,8 @@ local placeholder = 1
 | `workspace.folders` | 数组 | `[]` | 仅最外层根配置可用。非空时只为列出的相对目录创建工作区。 |
 | `workspace.ignoreDir` | 数组 | `[".vscode"]` | 扫描时忽略的文件和目录，使用 `.gitignore` 语法。 |
 | `workspace.ignoreSubmodules` | 布尔值 | `true` | 扫描时跳过 Git 子模块。 |
-| `workspace.library` | 数组 | `[]` | 外部依赖库目录。相对路径以声明该项的配置文件所在目录为基准。 |
+| `workspace.imports` | 字符串数组 | `["*"]` | 项目自动导入的公开类型来自哪些[命名库](#命名库和类型来源)。 |
+| `workspace.library` | 数组或对象 | `[]` | 外部依赖库目录。相对路径以声明该项的配置文件所在目录为基准。对象形式可以给库命名并指定来源。 |
 | `workspace.maxPreload` | 整数 | `5000` | 预加载文件数上限。 |
 | `workspace.preloadFileSize` | 整数 | `500` | 预加载单个文件的大小上限，单位为 KB。 |
 | `workspace.shared` | 数组 | `[]` | 多个项目共享的源码目录。各项目在自己的上下文中分析这些文件。 |

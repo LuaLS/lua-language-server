@@ -299,6 +299,10 @@ local function diagnose(uri, partialPush, moduleFiles)
         file?:finish('no-snapshot')
         return {}
     end
+    if snapshot.binary then
+        file?:finish('binary')
+        return {}
+    end
     local opened = scope.checkAllFiles or document.file:isOpenedByClient()
     if not enabled(scope, uri, opened) then
         file?:finish('disabled')
@@ -563,6 +567,7 @@ require 'feature.diagnostic.providers.undefined-field'
 require 'feature.diagnostic.providers.invisible'
 require 'feature.diagnostic.providers.inject-field'
 require 'feature.diagnostic.providers.need-check-nil'
+require 'feature.diagnostic.providers.not-indexable'
 require 'feature.diagnostic.providers.assign-type-mismatch'
 require 'feature.diagnostic.providers.param-type-mismatch'
 require 'feature.diagnostic.providers.return-type-mismatch'

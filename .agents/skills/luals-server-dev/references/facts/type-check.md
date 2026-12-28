@@ -2,6 +2,45 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 同键字典的值类型不匹配
+
+- 断言：显式声明的字符串值字典数组传给同键的整数值字典数组时，报告 `type-param-mismatch`。赋值和返回同样报告不匹配。两种字典注解、键别名、换序的联合键和外层字典不影响比较。
+- 反例：整数值可传给数字值目标，动态值沿用原有宽松规则。两边另有具名字段时，相容的索引值不能掩盖具名字段类型错误，反之亦然。
+- 证据：`test/feature/diagnostic/closed-table.lua`。
+- 代码：`script/vm/type.lua`。
+- 状态：成立。
+
+## 交集形参的裸泛型与依赖侧
+
+- 断言：形参是 `A & Input<A>` 或交换两侧时，可从实参得到 `A` 并检查依赖侧。独立绑定优先且与参数顺序无关，显式上界继续检查。接收者已绑定的值类型可检查普通表里的稀疏键。
+- 反例：`A & B`、`A & A`、未知类型或递归别名不提供这种推断证据。局部表的前后改写只影响各自可达的调用点。
+- 证据：`test/vm/intersection-input.lua`、`test/feature/diagnostic/intersection-input.lua`。
+- 代码：`script/vm/signature.lua`、`script/vm/signature-inference.lua`、`script/vm/field.lua`。
+- 状态：成立。
+
+## 解包字段的类型检查
+
+- 断言：按名称从声明表取值，既有目标不接受该类型时报告 `type-assign-mismatch`，类上缺少对应字段时报告 `type-undefined-field`。
+- 反例：两个字段共用一个可空或不可索引的来源时，只在右侧报告一次 `type-need-check-nil` 或 `type-not-indexable`。
+- 证据：`test/feature/unpack.lua`、`test/vm/evaluation.lua`。
+- 代码：`script/parser/unpack.lua`、`script/vm/semantic.lua`、`script/feature/diagnostic/providers/need-check-nil.lua`、`script/feature/diagnostic/providers/not-indexable.lua`。
+- 状态：成立。
+
+## 可选链按配置排除短路分支
+
+- 断言：`falsy` 模式的可选字段、下标和方法访问排除 `false`。下标表达式中的接收者已经判真。连续普通访问不检查前一步已短路的分支。
+- 反例：普通索引、括号后的普通索引和对字段实际返回的假值继续普通索引仍报告错误。`boolean` 的真值分支也不能忽略。
+- 证据：`test/feature/diagnostic/not-indexable.lua`、`test/feature/optional-call.lua`。
+- 代码：`script/vm/optional-chain.lua`、`script/vm/flow.lua`、`script/feature/diagnostic/providers/not-indexable.lua`。
+- 状态：成立。
+
+## 不可索引的接收者与不确定的类表别名（2026-12-28）
+
+- 断言：在默认短路模式下，接收者为数组、布尔假值和空值的联合时，直接下标和可选下标都报告 `type-not-indexable`。普通下标另有判空提示。别名、方法、赋值目标以及数字、线程、函数接收者均参与检查。
+- 反例：排除布尔假值和空值后可正常访问。基础类型扩展、普通字符串、用户数据、未知来源和不可达位置不因本规则报告。读取已写入的共享字段无需分析相邻字段所在文件的流图。
+- 证据：`test/feature/diagnostic/not-indexable.lua`、`test/feature/diagnostic-vm.lua`、`test/config/compatibility.lua`。
+- 代码：`script/feature/diagnostic/providers/not-indexable.lua`、`script/vm/field-key.lua`。
+
 ## 类表的固定数字键与布尔键（2026-12-27）
 
 - 断言：非精确类直接绑定的表初始化项和固定下标写入可提供数字或布尔键的值及来源。构造式字段的类型声明在实例读取和写入检查中生效，显式同键类字段或索引声明优先。

@@ -51,7 +51,8 @@ local function guaranteed(vm, uri, graph, node)
     if not call then return false end
     while ast.kind[call] == 'paren' do call = ast.first[call] end
     local pack, ready = vm:evaluateReturns(uri, call)
-    local signature = ready and pack?.signature
+    if not ready then return false end
+    local signature = pack?.signature
     local source = signature?.uri
     local fn = signature?.node
     if not source or not fn or vm.files[source]?.kind[fn] ~= 'function' then return false end

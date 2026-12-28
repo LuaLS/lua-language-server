@@ -133,6 +133,8 @@ local function collect(ast, matchName)
             if name then
                 add((fileLocal and 'local-type:' or 'class:') .. name, nodeId)
             end
+        elseif kind == 'cat-import' then
+            add('type-import', nodeId)
         elseif kind == 'cat-name' or kind == 'cat-see-name' then
             local name = ast.data[nodeId]
             if type(name) == 'string' then add('type-use:' .. name, nodeId) end

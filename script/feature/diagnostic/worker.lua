@@ -26,6 +26,7 @@ local function prepare(options, report)
         unavailable[item.uri] = item.unavailable
         scope.roots[#scope.roots+1] = New 'Scope.Root' (scope, item.kind, item.uri, ls.fs, scope.config)
     end
+    scope.typeLibraries = options.typeLibraries
     scope:bindTypeRoots()
     scope.uris = options.uris
     local vm = scope.vm

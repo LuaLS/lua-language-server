@@ -2,6 +2,10 @@ local snapshot = require 'parser'
 local returnRead = require 'test.vm.return-read'
 
 local functions = [[
+---@reads t['label']
+local function readLabel(t) end
+---@reads t[key]
+local function readKey(t, key) end
 ---@generic T
 ---@param t T
 ---@return T['label']
@@ -81,6 +85,8 @@ for _, setup in ipairs {
     'item[i] = 10\nitem[b] = 20',
 } do
     check(setup, 'field(item)', 'kept')
+    check(setup, 'readLabel(item)', 'kept')
+    check(setup, "readKey(item, 'label')", 'kept')
     check(setup, "read(item, 'label')", 'kept')
     check(setup, 'nested(item)', 1)
     check(setup .. '\nlocal a, z = pair(item)', 'z', false)
@@ -90,6 +96,9 @@ check('item[i] = 2\nitem.label = 4', 'field(item)', 4)
 check('item[i] = 2\nitem.label = nil', 'field(item)', nil)
 check('item[i] = 2\nitem.child.n = 4', 'nested(item)', 4)
 check('item[false] = 10', 'read(item, false)', 10)
+check('item[false] = 10', 'readKey(item, false)', 10)
+check('item[-1] = 10', 'readKey(item, -1)', 10)
+check('item[50000000] = 10', 'readKey(item, 50000000)', 10)
 check('item[-1] = 10', 'read(item, -1)', 10)
 check('item[50000000] = 10', 'read(item, 50000000)', 10)
 check('item[i] = 2', "read(item, 'absent')", nil)

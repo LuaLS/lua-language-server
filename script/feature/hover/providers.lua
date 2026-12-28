@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local docs = require 'feature.documentation'
+local navigation = require 'feature.navigation'
 local generic = require 'vm.generic'
 local linkedDescription = require 'feature.hover.linked'
 
@@ -78,8 +79,8 @@ end
 local function callSignatures(param, callee, signatures, overload)
     local ast = param.snapshot
     return param.vm:withEvaluation(function (context) ---@async
-        local singleGeneric = #signatures == 1 and next(signatures[1].generics) ~= nil
-        local call, complete = ls.vm.evaluateCallArguments(context, param.uri, ast, callee, nil, singleGeneric)
+        local allowUnknown = #signatures == 1 and (next(signatures[1].generics) ~= nil or signatures[1].reader?.infer)
+        local call, complete = ls.vm.evaluateCallArguments(context, param.uri, ast, callee, nil, allowUnknown)
         if not complete or not call then
             return nil
         end
@@ -104,7 +105,7 @@ local function callSignatures(param, callee, signatures, overload)
         for _, signature in ipairs(signatures) do
             if not overload or matches[signature] then
                 local instance
-                if next(signature.generics) then
+                if next(signature.generics) or signature.reader?.infer then
                     local pack, ok = ls.vm.evaluateSignatureCall(context, param.uri, ast, callee, signature, call)
                     if ok then
                         instance = ls.feature.helper.callInstance(pack)
@@ -156,8 +157,9 @@ local function pushSignatures(items, value, param, target, candidate)
         value = ls.vm.resolveCallable(param.vm, value)
     end
     local signatures
-    local overload = ls.vm.isOverloadSet(value)
-    if overload then
+    local overload = false
+    if ls.vm.isOverloadSet(value) then
+        overload = true
         signatures = value.signatures
     elseif ls.vm.isSignature(value) then
         signatures = { value }
@@ -165,7 +167,7 @@ local function pushSignatures(items, value, param, target, candidate)
         return
     end
     local showLiteral = false
-    if callee and (overload or next(signatures[1].generics)) then
+    if callee and (overload or next(signatures[1].generics) or signatures[1].reader?.infer) then
         ---@cast param Feature.Hover.Param
         local matched = callSignatures(param, callee, signatures, overload)
         if matched then
@@ -282,6 +284,10 @@ end
 ---@return string
 local function fieldName(ast, document, nodeId, fieldNode, value)
     local kind = ast.kind[fieldNode]
+    if ast.kind[nodeId] ~= 'field-name' then
+        local start, finish = guide.getRange(ast, fieldNode)
+        return document.text:sub(start + 1, finish)
+    end
     if kind == 'method' or kind == 'safe-method' then
         local receiver = assert(ast.first[fieldNode])
         if ast.kind[receiver] == 'read' and ast.data[receiver] == 'self' then
@@ -658,9 +664,17 @@ local function annotationItems(param, nodeId)
     local nameNode = kind == 'cat-alias' and generic.declarationBody(ast, nodeId) or nodeId
     local name = ast.data[nameNode]
     local expression = ls.feature.helper.typeExpression(ast, param.sources, nameNode)
-    local declarations, isClass = vm:getTypeDeclarations(uri, name, kind == 'cat-alias' or expression ~= nameNode)
+    local declarations, isClass
+    local imported = kind == 'cat-import-name' or kind == 'cat-import-as'
+    if imported then
+        local origin, item = vm:findTypeImportNode(uri, nodeId)
+        if not origin or not item then return items end
+        declarations, isClass = vm:getImportedDeclarations(uri, origin, ast.data[item], true)
+    else
+        declarations, isClass = vm:getTypeDeclarations(uri, name, kind == 'cat-alias' or expression ~= nameNode)
+    end
     local source, declaration
-    if kind == 'cat-name' then
+    if kind == 'cat-name' or imported then
         source, declaration = declarations[1]?.uri, declarations[1]?.node
     else
         source, declaration = uri, nodeId
@@ -689,7 +703,7 @@ local function annotationItems(param, nodeId)
                     pushAliasView(items, value, param.preview, true, title)
                 end
             end
-        elseif not isClass and not group then
+        elseif not isClass and not group and not imported then
             local value, complete = ls.vm.evaluateNamedType(vm, uri, name)
             if complete then pushAliasView(items, value, param.preview, true) end
         end
@@ -740,7 +754,21 @@ local function fieldItems(param, nodeId)
     local graph = assert(vm:getGraph(uri))
     ---@type Feature.Hover.Item[]
     local items = {}
-    local fieldNode = findEnclosing(ast, nodeId, fieldKinds)
+    local fieldNode
+    if ast.kind[nodeId] == 'field-name' then
+        fieldNode = findEnclosing(ast, nodeId, fieldKinds)
+    else
+        for _, node in ipairs(param.sources) do
+            if fieldKinds[ast.kind[node]] then
+                local key = navigation.numericKey(ast, node)
+                if key then
+                    local start, finish = guide.getRange(ast, key)
+                    if start <= param.offset and param.offset <= finish then fieldNode = node end
+                end
+                break
+            end
+        end
+    end
     if not fieldNode then
         return items
     end
@@ -776,6 +804,7 @@ local function fieldItems(param, nodeId)
         if not complete then
             value, complete, candidate = vm:evaluateForNavigation(uri, fieldNode, true)
         end
+        if not complete and ast.kind[nodeId] ~= 'field-name' then return items end
         value = ls.vm.displayValue(value)
         local name = fieldName(ast, document, nodeId, fieldNode, value)
         local typeText = param.preview:viewRead(vm, uri, fieldNode, value, complete)
@@ -848,6 +877,9 @@ local function nameItems(param, nodeId)
         prefix = graph.environments[nodeId] ~= nil and 'global' or 'local'
     elseif kind == 'table-name' then
         prefix = '(field)'
+    elseif ast.environment and graph.environmentBindings[nodeId] == ast.environment then
+        prefix = '(field)'
+        name = '_ENV.' .. name
     else
         local declaration = graph.definitions[nodeId]
         if not declaration then
@@ -932,9 +964,9 @@ local function registerHover(kinds, collect)
 end
 
 registerHover({ string = true, integer = true, float = true }, literalItems)
-registerHover({ class = true, ['cat-name'] = true, ['cat-alias'] = true, ['cat-see-name'] = true }, annotationItems)
+registerHover({ class = true, ['cat-name'] = true, ['cat-alias'] = true, ['cat-see-name'] = true, ['cat-import-name'] = true, ['cat-import-as'] = true }, annotationItems)
 registerHover({ ['function'] = true }, functionItems)
-registerHover({ ['field-name'] = true }, fieldItems)
+registerHover({ ['field-name'] = true, integer = true, float = true }, fieldItems)
 registerHover({
     read = true,
     name = true,

@@ -207,6 +207,7 @@ local function classPath(ast, graph, roots, node, aliases)
         local localId = aliases and graph.definitions[node]
         if localId and not branch then
             local read = graph.valueReads[node]
+            if read == false then return nil end
             local source = graph.declaredInitializers[read?[1] or localId]
             if type(source) == 'number' and guide.getRange(ast, source) < guide.getRange(ast, node) then
                 return classPath(ast, graph, roots, source, true)

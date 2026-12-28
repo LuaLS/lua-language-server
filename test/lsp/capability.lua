@@ -1,4 +1,5 @@
 local harness = require 'test.lsp.harness'
+local clientOptions = require 'language-server.initialization-options'
 
 require 'language-server.capability.workspace.did-change-configuration'
 require 'language-server.capability.document-synchronization.did-open-text-document'
@@ -10,6 +11,17 @@ require 'language-server.capability.language-features.go-to-implementation'
 
 -- LSP 协议回归：能力注册与服务器入口与功能语义无关，独立于 feature 测试保留
 assert(harness.invoke ~= nil)
+
+do
+    assert(clientOptions(nil) == nil)
+    for _, value in ipairs { false, 42, 'text' } do
+        ---@type LSP.InitializeParams
+        local params = { processId = nil, rootUri = nil, initializationOptions = value, capabilities = {} }
+        assert(clientOptions(params) == nil and params.initializationOptions == value)
+    end
+    local options = { statusBar = true }
+    assert(clientOptions { processId = nil, rootUri = nil, initializationOptions = options, capabilities = {} } == options)
+end
 assert(ls.capability.registered['workspace/didChangeConfiguration'] ~= nil)
 
 do

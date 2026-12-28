@@ -356,6 +356,8 @@ end
 ---@param offset integer
 ---@param anchor? integer
 ---@return table<string, integer>?
+---@return table<string, integer>? shadowed
+---@return VM.Value? environment
 local function globalLocals(document, snapshot, start, offset, anchor)
     local vm = assert(document.scope).vm
     local uri = document.file.uri
@@ -375,12 +377,20 @@ local function globalLocals(document, snapshot, start, offset, anchor)
     if read then
         environment, environmentComplete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, uri, read)
     elseif not locals._ENV then
-        if not next(graph?.implicitEnvironmentWrites or {}) then
+        local binding = snapshot.environment
+        if binding then
+            if not graph?.reassignedLocals[binding] and not graph?.capturedWrites[binding] then
+                environment, environmentComplete = vm:evaluate(uri, assert(snapshot.first[binding]))
+            end
+        elseif not next(graph?.implicitEnvironmentWrites or {}) then
             environment, environmentComplete = vm.environment, true
         end
     end
     if environmentComplete and environment == vm.environment then
         return locals
+    end
+    if environmentComplete and snapshot.environment and not locals._ENV then
+        return nil, locals, environment
     end
     return nil
 end

@@ -1,3 +1,4 @@
+local clientOptions = require 'language-server.initialization-options'
 local beefw       = require 'bee.filewatch'
 local bfs         = require 'bee.filesystem'
 local metaBuilder = require 'scope.meta-builder'
@@ -31,10 +32,12 @@ end
 
 ---@class Scope
 ---@field openMatcher? Scope.Root
+---@field typeLibraries? table<string, VM.TypeLibrary>
 local Scope = Class 'Scope'
 
 ---@class Scope.Root
 ---@field pendingWatchEvents? integer
+---@field typeSources? table<Uri, true>
 ---@field uriSet table<Uri, true>
 ---@field private _watcher bee.filewatch.watch?
 local Root = Class 'Scope.Root'
@@ -580,7 +583,7 @@ local function libraryPath(scope, path)
     end
     local suffix = path:sub(10):gsub('\\', '/')
     if suffix ~= '' and suffix:sub(1, 1) ~= '/' then return nil end
-    local options = ls.server?.client?.params?.initializationOptions
+    local options = clientOptions(ls.server?.client?.params)
     local base = options?.addonsPath
     if type(base) ~= 'string' or base == '' then
         base = scope.config.overrides['Lua.addonRepositoryPath']
@@ -681,6 +684,13 @@ function Scope:buildRoots(options)
             end
         end
     end
+    self.typeLibraries = {}
+    for name, entry in pairs(self.config:getLibraryBindings()) do
+        local uri = libraryPath(self, entry.path)
+        if uri and self:findRoot(uri)?.uri == uri then
+            self.typeLibraries[name] = { uri = uri, imports = entry.imports }
+        end
+    end
     self.config:setRoots(self.configProject?.clientRoot or self.clientRoot, self.includeUris)
     if self.watchClientRoot and self.clientRoot ~= self.uri then
         local client = New 'Scope.Root' (self, 'client', self.clientRoot, self.fs, self.config)
@@ -691,6 +701,31 @@ end
 
 --- 根目录就绪后、装入快照前绑定类型可见性。诊断线程也使用相同的根身份和优先级。
 function Scope:bindTypeRoots()
+    local libraries = self.typeLibraries or {}
+    self.vm.typeLibraries = libraries
+    local lists = {}
+    for _, name in ipairs(ls.util.getTableKeys(libraries, true)) do
+        local item = libraries[name]
+        if item?.imports then lists[item.uri] = item.imports end
+    end
+    if self.uri then lists[self.uri] = self.config:get(self.uri, 'Lua.workspace.imports') end
+    for _, root in ipairs(self.roots) do
+        local imports = lists[root.uri]
+        if imports and root.kind ~= 'builtin' then
+            local sources = { [root.uri] = true }
+            for _, name in ipairs(imports) do
+                if name == '*' then
+                    sources = nil
+                    break
+                end
+                local item = libraries[name]
+                if item then sources[item.uri] = true end
+            end
+            root.typeSources = sources
+        else
+            root.typeSources = nil
+        end
+    end
     local owners = {} ---@type table<Uri, VM.TypeRoot>
     self.vm:setTypeRootResolver(function (uri)
         if not owners[uri] then

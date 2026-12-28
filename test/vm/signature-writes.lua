@@ -2,7 +2,10 @@ local parse = require 'parser'.parse
 local vm = ls.vm.create()
 local declarations = [[
 _G = _ENV
----@writes target key value
+---@generic K, V
+---@param key K
+---@param value V
+---@writes target: { [K]: V }
 function put(target, key, value) end
 ]]
 local function publish(uri, code)
@@ -39,20 +42,360 @@ local function expect(code, expected, checkEffects)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 publish('lib', declarations)
+do
+    local getters = [[
+---@reads t[name]
+local function get(t, name) end
+---@reads t['name']
+local function fixed(t, name) end
+local item = { name = 'Lua', id = 42, enabled = false }
+]]
+    expect(getters .. "return get(item, 'id')", '42')
+    expect(getters .. "return fixed(item, 'id')", '"Lua"')
+    expect(getters .. "return get(item, 'enabled')", 'false')
+    expect(getters .. "return get(item, 'missing')", 'nil')
+    expect(getters .. "item.id = 11\nreturn get(item, 'id')", '11')
+    expect(getters .. "local read = get\nreturn read({ id = 8 }, 'id')", '8')
+    expect(getters .. [[
+---@type { name?: string }
+local user
+return fixed(user, 'id')
+]], 'string | nil')
+    expect(getters .. [[
+---@reads t[missing]
+local function invalid(t) end
+return invalid({ missing = 9 })
+]], 'any')
+    expect(getters .. [[
+---@reads t['name']
+---@return boolean, integer
+local function custom(t) end
+local first, second = custom(item)
+return second
+]], 'integer')
+    expect(getters .. [[
+---@return boolean
+---@reads t['name']
+local function custom(t) end
+return custom(item)
+]], 'boolean')
+    expect(getters .. [[
+---@generic T, K
+---@param target T
+---@param k K
+---@reads target[k]
+local function reverse(k, target) end
+return reverse('name', item)
+]], '"Lua"')
+    expect([[
+local obj = { count = 7 }
+---@reads self[key]
+function obj:get(key) end
+return obj:get('count')
+]], '7')
+end
+expect([[
+---@alias value string
+---@writes target: { key: value }
+local function put(target, key, value) end
+local t = {}
+put(t, 'other', 42)
+return t.key
+]], 'value')
+do
+    local value, complete = ls.vm.expandAliases((vm:getMainReturn('main')))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string')
+end
+expect([[
+---@writes list[]: number
+local function fillRandomNumbers(list) end
+local t = {}
+local before = t[1]
+fillRandomNumbers(t)
+return before
+]], 'nil')
+expect([[
+---@writes list[]: number
+local function fillRandomNumbers(list) end
+local t = {}
+local function fillRandomNumbers(list) end
+fillRandomNumbers(t)
+return t[1]
+]], 'nil')
+expect([[
+---@type 'x' | 'y'
+local key
+local t = { x = true, y = 'before' }
+put(t, key, 42)
+return t.x
+]], '42 | true')
+expect([[
+---@writes list[]: number
+local function fillRandomNumbers(list) end
+local t = {}
+fillRandomNumbers(t)
+return t[1]
+]], 'number')
+expect([[
+---@generic T
+---@param value T
+---@writes list[]: { item: T }
+local function box(list, value) end
+local t = {}
+box(t, 42)
+return t[1].item
+]], '42')
+expect([[
+---@type 'x' | 'y'
+local key
+local t = {}
+put(t, key, 42)
+return t.x
+]], '42 | nil')
+expect([[
+---@type 'x' | 'y'
+local key
+local t = { y = 'old' }
+put(t, key, 42)
+return t.y
+]], '42 | "old"')
+expect([[
+---@writes t: { id?: integer, name: string }
+local function update(t) end
+local t = { id = false }
+update(t)
+return t.id
+]], 'integer | false')
+do
+    local previous = vm
+    vm = ls.vm.create(true)
+    publish('tools', assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools.lua')))
+    expect([[
+---@alias Fields { id: number, active: boolean }
+---@writes target: Partial<Fields>
+local function update(target) end
+local t = {}
+update(t)
+return t.id
+]], 'number | nil')
+    local accessors = [=[
+--[[@@@ alias(transparent) Join<P: string, N: string>
+local p, n = P:literal(), N:literal()
+if type(p) == 'string' and type(n) == 'string' then
+    return lua.value(p .. n)
+end
+return lua.type 'never'
+]]
+---@alias Accessors<N: string, T> { [Join<'Get', N>]: fun(self: table): T, [Join<'Set', N>]: fun(self: table, value: T) }
+---@generic N: string
+---@param name N
+---@writes obj: Accessors<N, number>
+local function install(obj, name) end
+local obj = { id = 7 }
+local alias = obj
+install(alias, 'Score')
+]=]
+    expect(accessors .. 'return obj.id', '7')
+    expect(accessors .. 'return obj.GetScore', 'function')
+    expect(accessors .. 'return obj.GetScore(obj)', 'number')
+    local optional = parse(accessors .. 'return obj?:GetScore()', { nonstandardSymbols = { '?:' } })
+    lt.assertEquals(#optional.errors, 0)
+    vm:publish('main', optional)
+    lt.assertEquals(ls.vm.viewValue((vm:getMainReturn('main'))), 'number')
+    publish('main', accessors .. 'if flag then return obj:GetScore() end')
+    local branch = assert(vm.files.main)
+    local guide = require 'parser.guide'
+    local statement = assert(guide.eachKind(branch, 'return')())
+    local call = assert(branch.first[statement])
+    lt.assertEquals(ls.vm.viewValue((vm:evaluate('main', call))), 'number')
+    expect(accessors .. 'return obj:GetScore()', 'number')
+    local ast = assert(vm.files.main)
+    local method = assert(guide.eachKind(ast, 'method')())
+    local names = vm:getFieldCompletionNames('main', assert(ast.first[method]))
+    lt.assertEquals(names.GetScore, true)
+    lt.assertEquals(names.SetScore, true)
+    vm = previous
+end
+do
+    local copy = [[
+---@generic Src: any[]
+---@param (readonly) src Src
+---@writes dest[]: Src[integer] - nil
+local function copy(dest, src) end
+]]
+    expect(copy .. [[
+---@generic T
+---@param (readonly) list T[]
+---@return T
+local function first(list) end
+local items = { 1 }
+copy(items, {})
+return first(items)
+]], '1')
+    expect(copy .. [[
+local items = { 1 }
+copy(items, {})
+return items[1]
+]], '1')
+    expect(copy .. [[
+local items = {}
+copy(items, {})
+return items[1]
+]], 'nil')
+    expect(copy .. [[
+local items = { 1 }
+copy(items, {})
+copy(items, { 'x' })
+copy(items, {})
+return items[2]
+]], 'integer | "x"')
+    expect([[
+---@alias Empty never
+---@writes items[]: Empty
+local function noop(items) end
+local items = { false }
+noop(items)
+return items[1]
+]], 'false')
+    expect([[
+---@writes items[]: nil
+local function clear(items) end
+local items = { 1 }
+clear(items)
+return items[1]
+]], 'integer | nil')
+end
+do
+    local push = [[
+---@generic T
+---@param value T
+---@writes list[]: T
+local function push(list, value) end
+]]
+    local seed = push .. 'local t = { 1 }\n'
+    expect(seed .. [[
+local before = t[1]
+push(t, 'a')
+return before
+]], '1')
+    expect(seed .. [[
+push(t, 'a')
+return t[1]
+]], 'integer | string')
+    expect(seed .. [[
+push(t, 'a')
+return t[2]
+]], 'integer | string')
+    expect(seed .. [[
+t[#t+1] = false
+return t[2]
+]], 'integer | boolean')
+    expect(seed .. [[
+---@type boolean
+local cond
+if cond then
+    push(t, 'a')
+end
+return t[2]
+]], 'integer | string')
+    expect(seed .. [[
+push(t, 'a')
+t = {}
+push(t, true)
+return t[1]
+]], 'boolean')
+    expect(push .. [[
+local t = { { id = 1 } }
+push(t, { id = 'x' })
+return t[1].id
+]], 'integer | string')
+    expect(push .. [[
+local t = { 1, 2, 3 }
+push(t, 'a')
+local first = t[1]
+push(t, true)
+return t[2]
+]], 'integer | string | boolean')
+    expect(push .. [[
+local t = { 1, 2, 3 }
+push(t, 'a')
+local first = t[1]
+push(t, true)
+return first
+]], 'integer | string')
+    expect(push .. [[
+local t = { 1, name = 'x' }
+push(t, 'a')
+return t[1]
+]], '1')
+    expect(push .. [[
+local t = { [2] = 'x' }
+push(t, 1)
+return t[2]
+]], '"x"')
+    expect(push .. [[
+---@type integer[]
+local t = { 1 }
+push(t, 'a')
+return t[1]
+]], 'integer')
+    expect(seed .. [[
+local function push(list, value) end
+push(t, 'a')
+return t[1]
+]], '1')
+    expect(push .. [[
+local t = { [2] = false, [1] = 0 }
+push(t, 'a')
+return t[3]
+]], 'integer | boolean | string')
+    expect(push .. [[
+local t = { 1, nil, 3 }
+push(t, 'a')
+return t[1]
+]], '1')
+    expect(push .. [[
+local t = { 1 }
+t[1] = 2
+push(t, 'a')
+return t[1]
+]], '2')
+    expect(push .. [[
+local function pair() return 1, false end
+local t = { pair() }
+push(t, 'a')
+return t[3]
+]], 'integer | boolean | string')
+    expect(seed .. [[
+push(t, 'a')
+put(t, 'name', 42)
+return t.name
+]], '42')
+end
 local useAppend = [[
 local list = {}
 enqueue(list, 'abc')
 return list[1]
 ]]
 publish('queue', [[
----@writes list [] value
+---@generic T
+---@param value T
+---@writes list[]: T
 function enqueue(list, value) end
 ]])
 expect(useAppend, 'string')
+publish('seeded', [[
+local items = { 1 }
+enqueue(items, 'x')
+return items[1]
+]])
+lt.assertEquals(ls.vm.viewValue((vm:getMainReturn('seeded'))), 'integer | string')
 publish('queue', [[
 function enqueue(list, value) end
 ]])
 lt.assertEquals(ls.vm.viewValue((vm:getMainReturn('main'))), 'nil')
+lt.assertEquals(ls.vm.viewValue((vm:getMainReturn('seeded'))), '1')
 expect([[
 local t = {}
 t[#t+1] = 'a'
@@ -60,25 +403,30 @@ put(t, 'label', 42)
 return t.label
 ]], '42')
 expect([[
----@writes queue [] item
+---@generic T
+---@param item T
+---@writes queue[]: T
 local function push(item, queue) end
 local queue = {}
 push(42, queue)
 return queue[1]
 ]], 'integer')
 expect([[
----@overload fun(value: string, list: table)
+---@generic T
+---@overload fun(value: T, list: table)
 ---@param list table
 ---@param index integer
----@param value string
----@writes list [] value
+---@param value T
+---@writes list[]: T
 local function putItem(list, index, value) end
 local t = {}
 putItem('a', t)
 return t[1]
 ]], 'string')
 expect([[
----@writes list [] value
+---@generic T
+---@param value T
+---@writes list[]: T
 local function push(list, value) end
 local t = {}
 local function push(list, value) end
@@ -111,8 +459,7 @@ put(a, 'id', 42)
 return t.id
 ]], '42')
 expect([[
----@writes t id integer
----@writes t name string
+---@writes t: { id: integer, name: string }
 local function init(t) end
 local t = {}
 init(t)
@@ -188,7 +535,10 @@ end
     publish('caller', "local alias = install\nalias('Installed', _G, { id = 41 })")
     lt.assertEquals(vm:hasSharedEnvironmentDeclaration('main', 'Installed'), false)
     publish('installer', [[
----@writes target key value
+---@generic K, V
+---@param key K
+---@param value V
+---@writes target: { [K]: V }
 function install(key, target, value) end
 ]])
     expect('return Installed.id', '41')
@@ -253,6 +603,33 @@ return a.id
     local value, ready = vm:getMainReturn('main')
     lt.assertEquals(ready, true)
     lt.assertEquals(value, false)
+    local insert = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/table.lua'))
+    publish('table', New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8'):compileFile(insert))
+    publish('main', [[
+---@generic Src: any[]
+---@param (readonly) src Src
+---@writes dest[]: Src[integer] - nil
+local function copy(dest, src) end
+local items = { 1 }
+copy(items, {})
+for _, value in ipairs(items) do
+    local original = value
+end
+table.insert(items, 1, 'x')
+for _, value in ipairs(items) do
+    local item = value
+end
+]])
+    local iteration = assert(vm.files.main)
+    local values = {}
+    for node, kind in ipairs(iteration.kind) do
+        if kind == 'read' and iteration.data[node] == 'value' then
+            local item, complete = vm:evaluate('main', node)
+            lt.assertEquals(complete, true)
+            values[#values+1] = ls.vm.viewValue(item)
+        end
+    end
+    lt.assertEquals(values, { '1', 'integer | string' })
     expect([[
 local t = {}
 rawset(t, 'id', false)
@@ -340,7 +717,15 @@ local a = t
     expect(inherited .. 'return a.id', '"default"')
     expect(inherited .. "return rawget(a, 'id')", 'nil')
     expect(inherited .. [[
----@writes t name value
+---@reads obj['id']
+local function getId(obj) end
+return getId(a)
+]], '"default"')
+    expect(inherited .. [[
+---@generic K, V
+---@param name K
+---@param value V
+---@writes t: { [K]: V }
 local function put(t, name, value) end
 put(t, 'id', 7)
 return a.id
@@ -427,12 +812,12 @@ return t.item
         lt.assertEquals(ls.vm.viewValue(value), expected)
     end
     local definition = 'function lookup(t, k) end'
-    publish('lookup', '---@reads t k\n' .. definition)
+    publish('lookup', '---@reads t[k]\n' .. definition)
     publish('main', code)
     checkRead('string')
     publish('lookup', definition)
     checkRead('string | nil')
-    publish('lookup', '---@reads t k\n' .. definition)
+    publish('lookup', '---@reads t[k]\n' .. definition)
     checkRead('string')
     publish('main', code:gsub('lookup', 'rawget'))
     checkRead('string')

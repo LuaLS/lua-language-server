@@ -669,7 +669,10 @@ local function checkModules(name, alias, stale, mode) ---@async
                 contents = "local import = require\nimport 'sample'\nreturn {" .. ('42,'):rep(4500) .. '}'
             elseif graphs.onDemand and i == 4 then
                 contents = [[
----@writes target key value
+---@generic K, V
+---@param key K
+---@param value V
+---@writes target: { [K]: V }
 local function put(target, key, value) end
 local t = {}
 put(t, 'name', 1)

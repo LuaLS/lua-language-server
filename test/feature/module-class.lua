@@ -172,3 +172,34 @@ return PublicApi]])))
         hover('id', 'integer')
     end
 end)
+
+local uncertain = [[
+local mod = {}
+---@class Worker
+mod.Worker = {}
+---@async
+function mod.Worker:run() end
+local alias = mod
+local function reset()
+    alias = {}
+end
+reset()
+alias.other = true
+---@type Worker
+local worker
+worker:run()
+]]
+
+TEST_FRAME(uncertain, function (_, uri, scope)
+    local ast = assert(scope:awaitSnapshot(uri))
+    local task <close> = ls.task.create()
+    local hints = ls.feature.calls.hints(scope, uri, ast, 0, #uncertain, task)
+    local offsets = {}
+    for _, hint in ipairs(hints) do
+        if hint.text == 'await' then offsets[#offsets+1] = hint.offset end
+    end
+    lt.assertEquals(offsets, { uncertain:find('worker:run()', 1, true) - 1 })
+end, {
+    ['Lua.hint.await'] = true,
+    ['Lua.hint.awaitPropagate'] = true,
+})

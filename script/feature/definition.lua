@@ -109,7 +109,19 @@ end
 ---@return Location[]
 local function typeDefinitions(param, name, source)
     local applied = ls.feature.helper.typeExpression(param.snapshot, param.sources, source) ~= source
-    local declarations = param.vm:getTypeDeclarations(param.uri, name, applied)
+    local declarations
+    local kind = param.snapshot.kind[source]
+    if kind == 'cat-import-source' or kind == 'cat-import-name' or kind == 'cat-import-as' then
+        local origin, item = param.vm:findTypeImportNode(param.uri, source)
+        if not origin or not item then return {} end
+        if kind == 'cat-import-source' then
+            if not origin.file or not param.vm.files[origin.file] then return {} end
+            return { { uri = origin.file, range = { 0, 0 }, originRange = { guide.getRange(param.snapshot, source) } } }
+        end
+        declarations = param.vm:getImportedDeclarations(param.uri, origin, param.snapshot.data[item], true)
+    else
+        declarations = param.vm:getTypeDeclarations(param.uri, name, applied)
+    end
     local results = {}
     for _, declaration in ipairs(declarations) do
         results[#results+1] = typeLocation(param, source, declaration.uri, declaration.node)
@@ -267,6 +279,7 @@ function ls.feature.definition(uri, offset)
     if not param then
         return {}
     end
+    param.lexicalNode = guide.unpackFieldAt(param.snapshot, offset) or param.lexicalNode
     local results = providers.runner(param)
     local symbol, from, to = require 'metaprogram.editor'.symbol(param)
     if symbol and symbol.start then
@@ -345,7 +358,7 @@ end)
 
 local lexicalKinds = {
     'read', 'name', 'field', 'safe-field', 'method', 'safe-method', 'label-name',
-    'cat-name', 'cat-see-name', 'param', 'vararg-param',
+    'cat-name', 'cat-see-name', 'cat-import-name', 'cat-import-as', 'cat-import-source', 'param', 'vararg-param',
 }
 
 findLexicalNode = function (param)
@@ -385,6 +398,9 @@ findLexicalNode = function (param)
 end
 
 local typeKinds = {
+    ['cat-import-name'] = true,
+    ['cat-import-as'] = true,
+    ['cat-import-source'] = true,
     ['cat-name'] = true,
     ['cat-see-name'] = true,
     ['class'] = true,
@@ -414,9 +430,14 @@ function ls.feature.declaration(uri, offset)
                 } }
             end
         elseif classMemberKinds[kind] then
+            local key = navigation.numericKey(snapshot, node)
+            if key then
+                local start, finish = guide.getRange(snapshot, key)
+                if offset < start or offset > finish then return {} end
+            end
             local declarations = scope.vm:getClassFieldNavigation(uri, node)
             local results = {}
-            ls.feature.helper.pushNavigationSources(scope.vm, uri, node, declarations, function (location)
+            ls.feature.helper.pushNavigationSources(scope.vm, uri, key or node, declarations, function (location)
                 results[#results+1] = location
             end)
             return ls.feature.helper.organizeResultsByRange(results)
@@ -528,6 +549,9 @@ ls.feature.provider.definition(function (param, action) ---@async
     local target = graph?.definitions?[nodeId]
     local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
     if declarations then
+        if param.snapshot.environment and graph?.environmentBindings[nodeId] == param.snapshot.environment then
+            param.classMemberWithImplementation = nodeId
+        end
         for uri, locations in pairs(declarations) do
             local targetSnapshot = assert(param.vm.files[uri], 'definition target snapshot missing')
             for _, location in ipairs(locations) do
@@ -552,7 +576,7 @@ ls.feature.provider.definition(function (param, action) ---@async
         end
         return
     end
-    if target then
+    if target and target ~= param.snapshot.environment then
         local targetStart, targetFinish = guide.getRange(param.snapshot, target)
         action.push {
             uri = param.uri,

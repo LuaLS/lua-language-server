@@ -156,7 +156,8 @@ end
 ---@param edit VM.DiagnosticEdit
 ---@return boolean
 function M.isolated(vm, uri, old, ast, edit)
-    if old.version ~= ast.version then return false end
+    if old.environment or ast.environment then return false end
+    if old.version ~= ast.version or old.optionalChainFalsy ~= ast.optionalChainFalsy then return false end
     local before = count(vm, uri, old, edit.before)
     if not before then return false end
     local after = count(vm, uri, ast, edit.after)

@@ -1,3 +1,4 @@
+local clientOptions = require 'language-server.initialization-options'
 local workspaceEdit = require 'language-server.workspace-edit'
 
 ls.capability.registerCapability.textDocumentSync = {
@@ -15,7 +16,7 @@ ls.capability.register('textDocument/didChange', function (server, params, task)
         ls.file.applyClientChanges(uri, changes, version, server.positionEncoding)
         local change = changes[1]
         local range = change?.range
-        if #changes ~= 1 or not range or not server.client?.params?.initializationOptions?.fixIndents
+        if #changes ~= 1 or not range or not clientOptions(server.client?.params)?.fixIndents
         or not change?.text:match('^\r?\n[ \t]+\r?\n$') then
             return
         end

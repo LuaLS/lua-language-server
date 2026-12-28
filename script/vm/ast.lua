@@ -83,7 +83,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field environments table<integer, integer|boolean|nil>
 ---@field environmentBindings table<integer, integer?>
 ---@field signatures table<integer, integer>
----@field safeCallTargets? table<integer, true> # 可选调用及连续可选链中的被调表达式
+---@field safeCallTargets? table<integer, integer> # 连续可选链中被调表达式对应的调用节点
 ---@field callbackContexts table<integer, VM.CallbackContext>
 ---@field functionTags table<integer, integer[]?>
 ---@field noReturnSignatures table<integer, true?>
@@ -530,6 +530,9 @@ end
 local function bindEnvironment(locals, graph)
     local environment = locals._ENV
     if environment then
+        if graph.localOwners[environment] ~= graph.functionOwner and graph.declaredTypes[environment] then
+            return graph.declaredInitializers[environment] or false
+        end
         return graph.initializers[environment] or false
     end
     if graph.implicitEnvironment ~= nil then
@@ -652,7 +655,7 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf, guard)
         local callee = ast.first[nodeId]
         if ls.vm.hasSafeChain(ast, nodeId) then
             graph.safeCallTargets = graph.safeCallTargets or {}
-            graph.safeCallTargets[callee] = true
+            graph.safeCallTargets[callee] = nodeId
         end
         while ast.kind[callee] == 'paren' do
             callee = ast.first[callee]
@@ -1602,7 +1605,17 @@ function Graph:__init(ast, parent)
             localTypes[name] = nodes
         end
     end
-    bindBlock(ast, ast.root, {}, self, 0, {})
+    local locals = {}
+    local environment = ast.environment
+    if environment then
+        local annotation = assert(ast.first[environment])
+        locals._ENV = environment
+        self.localOwners[environment] = ast.root
+        self.declaredTypes[environment] = annotation
+        self.declaredInitializers[environment] = annotation
+        self.initializers[environment] = annotation
+    end
+    bindBlock(ast, ast.root, locals, self, 0, {})
     bindWrittenReceivers(ast, self)
     globalAlias.bind(ast, self)
     local forwards = self.forwardClassWrites
@@ -3382,8 +3395,12 @@ function VM:getDefinitions(uri, nodeId)
             return next(definitions) and definitions or nil
         end
     end
+    if ast.environment and graph.environmentBindings[nodeId] == ast.environment then
+        return self:getFieldDefinitions(uri, nodeId, true)
+    end
     local declaration = graph.definitions[nodeId]
     if declaration then
+        if declaration == ast.environment then return nil end
         local locations = { [uri] = { declaration } }
         local seen = { [declaration] = true }
         for _, target in ipairs(graph.functionDeclarations[declaration] or {}) do

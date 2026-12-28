@@ -7,6 +7,7 @@ local metadata = require 'feature.completion.metadata'
 
 ls.feature.provider.completion(require 'metaprogram.editor'.complete)
 ls.feature.provider.completion(require 'feature.symbol-link'.completion)
+ls.feature.provider.completion((require 'feature.completion.type-import'))
 
 local blockHeads = { 'alias', 'const', 'definition', 'diagnostic', 'function', 'hover' }
 
@@ -89,7 +90,7 @@ ls.feature.provider.completion(function (param, action)
     end
     local tags = {
         'alias', 'as', 'async', 'cast', 'class', 'declareclass', 'deprecated', 'diagnostic',
-        'enum', 'field', 'generic', 'meta', 'module', 'nodiscard',
+        'enum', 'field', 'generic', 'import', 'meta', 'module', 'nodiscard',
         'operator', 'overload', 'param', 'return', 'see', 'tag', 'type', 'vararg', 'version',
     }
     for _, tag in ipairs(tags) do
@@ -193,6 +194,9 @@ ls.feature.provider.completion(function (param, action) ---@async
     local line = param.lineLeft
     local owner, expression = line:match('^%s*%-%-%-@class%s+([%w_%.]+)%s*:%s*(.*)$')
     local seeExpression = line:match('^%s*%-%-%-@see%s+([%w_%.]*)$')
+    expression = expression or line:match('^%s*%-%-%-@return%s+(.*)$')
+                            or line:match('^%s*%-%-%-@alias%s+[%w_%.]+%s+(.*)$')
+                            or line:match('^%s*%-%-%-@field%s+[%w_%.]+%??%s+(.*)$')
     if not expression then
         expression = line:match('^%s*%-%-%-@type%s+(.*)$')
                   or line:match('^%s*%-%-%-@declareclass%s+[%w_]+%s*:%s*([%w_%.]*)$')

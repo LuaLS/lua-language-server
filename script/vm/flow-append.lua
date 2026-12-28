@@ -224,7 +224,22 @@ function M.collectArguments(build, entry)
     end
 end
 
---- 只为未注解的空表记录追加点，按可达路径合并读点之前的写入。
+local function arrayInitializer(ast, node)
+    if ast.kind[node] ~= 'table' then return false end
+    local field = ast.first[node]
+    while field do
+        if ast.kind[field] == 'table-index' then
+            local key = ast.first[field]
+            if ast.kind[key] ~= 'integer' or ast.data[key] < 1 then return false end
+        elseif ast.kind[field] ~= 'table-item' then
+            return false
+        end
+        field = ast.next[field]
+    end
+    return true
+end
+
+--- 为未注解的局部列表记录追加点，按可达路径合并读点之前的写入。
 ---@param build VM.FlowBuild
 ---@param owner integer
 ---@param entry VM.FlowPoint
@@ -234,14 +249,16 @@ function M.collect(build, owner, entry, reached)
     local plans = {}
     local function record(binding, event, node, slot)
         if plans[binding] == false then return end
-        local init = graph.declaredInitializers[binding]
-        if not node or ast.kind[init] ~= 'table' or ast.first[init]
-        or graph.declaredTypes[binding] or graph.classTypes[binding] or graph.castTargets[binding] then
+        if not node or graph.declaredTypes[binding] or graph.classTypes[binding] or graph.castTargets[binding] then
             plans[binding] = false
             return
         end
         local plan = plans[binding]
         if not plan then
+            if not arrayInitializer(ast, graph.declaredInitializers[binding]) then
+                plans[binding] = false
+                return
+            end
             local existing = graph.arrayPlans?[binding]
             plan = { steps = existing?.steps or {}, bits = {}, offset = existing and #existing.steps or 0 }
             plans[binding] = plan

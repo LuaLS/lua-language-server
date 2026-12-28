@@ -289,7 +289,12 @@ local function comparisonOf(comparisons, subject, value, order)
             return comparison
         end
     end
-    local root = type(subject) == 'number' and subject or subject.root
+    local root
+    if type(subject) == 'table' then
+        root = subject.root
+    else
+        root = subject
+    end
     local comparison = { root = root, subject = subject, value = value, order = order }
     known[#known+1] = comparison
     return comparison
@@ -651,8 +656,9 @@ local evaluateFlow
 
 ---@param build VM.FlowBuild
 ---@param node? integer
+---@param includeFalse? boolean
 ---@return boolean?
-local function knownNil(build, node)
+local function knownShortCircuit(build, node, includeFalse)
     local ast = build.ast
     local graph = build.graph
     while ast.kind[node] == 'paren' do
@@ -661,6 +667,9 @@ local function knownNil(build, node)
     local kind = ast.kind[node]
     if kind == 'nil' then
         return true
+    end
+    if kind == 'boolean' and includeFalse then
+        return ast.data[node] == false
     end
     if kind == 'boolean' or kind == 'integer' or kind == 'float'
     or kind == 'string' or kind == 'table' or kind == 'function' then
@@ -676,7 +685,7 @@ local function knownNil(build, node)
         and not graph.declaredReturnSlots[declaration] then
             local initializer = graph.declaredInitializers[declaration]
             if type(initializer) == 'number' then
-                return knownNil(build, initializer)
+                return knownShortCircuit(build, initializer, includeFalse)
             end
         end
     end
@@ -708,7 +717,7 @@ local function directFieldEffects(build, callee)
                 elseif receiver and appendFlow.isAppendIndex(ast, receiver) then
                     effect.numeric = true
                 elseif not write.returnIndex and type(write.initializer) == 'number'
-                and knownNil(build, write.initializer) == false then
+                and knownShortCircuit(build, write.initializer) == false then
                     effect.nonNil = true
                 else
                     effect = true
@@ -776,14 +785,14 @@ local function evaluateChainFlow(build, point, node, skipped)
         ---@type VM.FlowPoint
         local following = { edges = {} }
         local subject = guardSubject(build, receiver, true)
-        local isNil = knownNil(build, receiver)
-        if isNil == true then
+        local stops = knownShortCircuit(build, receiver, ast.optionalChainFalsy)
+        if stops == true then
             connect(point, skipped)
-        elseif isNil == false then
-            connect(point, following, subject, nonNil, nil, true)
         else
-            connect(point, following, subject, nonNil, nil, true)
-            connect(point, skipped, subject, nilBit, nil, true)
+            connect(point, following, subject, ast.optionalChainFalsy and truthy or nonNil, nil, true)
+            if stops == nil then
+                connect(point, skipped, subject, ast.optionalChainFalsy and falsy or nilBit, nil, true)
+            end
         end
         point = following
     end
@@ -796,7 +805,7 @@ local function evaluateChainFlow(build, point, node, skipped)
         addCall(build, point, node)
     end
     if kind == 'field' or kind == 'safe-field'
-    or kind == 'method' and ast.kind[ast.first[node]] == 'read' then
+    or (kind == 'method' or kind == 'safe-method') and (build.graph.callWrites or ast.kind[ast.first[node]] == 'read') then
         addRead(build, point, node)
     end
     return point
@@ -867,7 +876,7 @@ function evaluateFlow(build, point, node)
         addCall(build, point, node)
     end
     if kind == 'field' or kind == 'read'
-    or kind == 'method' and ast.kind[ast.first[node]] == 'read' then
+    or (kind == 'method' or kind == 'safe-method') and (build.graph.callWrites or ast.kind[ast.first[node]] == 'read') then
         addRead(build, point, node)
     end
     return point
@@ -2192,7 +2201,12 @@ local function recordCastReads(build, reached, inputs)
             for _, sequence in ipairs(alternatives or {}) do
                 active = active or #sequence > 0
             end
-            local declaration = type(subject) == 'number' and subject or subject?.root
+            local declaration
+            if type(subject) == 'table' then
+                declaration = subject.root
+            else
+                declaration = subject
+            end
             if active and declaration
             and (type(subject) == 'number' or not graph.capturedWrites[declaration])
             and not callMayRebindLocal(graph, point, subject, order) then
@@ -2402,7 +2416,12 @@ local function recordCreationFacts(build, reached, predecessors, comparisonInput
                         end
                     end
                     for subject, restriction in pairs(restrictions) do
-                        local declaration = type(subject) == 'number' and subject or subject.call and subject.root
+                        local declaration
+                        if type(subject) == 'number' then
+                            declaration = subject
+                        elseif subject.call then
+                            declaration = subject.root
+                        end
                         if declaration and (canCaptureCast(needed, point, declaration)
                         or type(subject) == 'table' and stableCapture(graph, declaration)) then
                             for _, comparison in ipairs(build.comparisons[subject]) do
@@ -2533,7 +2552,8 @@ local function applyCreationFacts(ast, graph, creationFacts)
                 graph.flowReads[read] = flowRead
             end
             local comparisons = creation?.initialCalls?[declaration]
-            if comparisons and graph.parameters[declaration] and graph.valueReads[read]?[1] == declaration then
+            local sources = graph.valueReads[read]
+            if comparisons and graph.parameters[declaration] and sources and sources[1] == declaration then
                 local flowRead = graph.flowReads[read] or {}
                 flowRead.initialCallComparisons = comparisons
                 graph.flowReads[read] = flowRead

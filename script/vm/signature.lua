@@ -1015,7 +1015,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
     local group = ast.annotationGroups[annotation]
     local generics, genericPacks, defaults = ls.vm.collectSignatureGenerics(ast, annotation)
     local outerBindings = unshadowedBindings(bindings, generics)
-    local noReturn
+    local noReturn, hasReturn
     while parameterEntries and annotation and ast.annotationGroups[annotation] == group do
         local kind = ast.kind[annotation]
         if ast.trailingAnnotations[annotation] then
@@ -1042,6 +1042,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         elseif kind == 'cat-vararg' then
             varargType = ast.first[annotation]
         elseif kind == 'cat-return' then
+            hasReturn = true
             noReturn = noReturn or ls.vm.declaresNeverReturn(ast, annotation)
             local child = ast.first[annotation]
             while child do
@@ -1220,11 +1221,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         elseif kind == 'cat-nodiscard' then
             nodiscard = true
         elseif kind == 'cat-reads' and not ast.trailingAnnotations[node] then
-            local target = ast.first[node]
-            local key = ast.next[target]
-            if ast.kind[target] == 'cat-entry-name' and ast.kind[key] == 'cat-entry-name' then
-                reader = { receiver = ast.data[target], key = ast.data[key] }
-            end
+            reader = node
         elseif kind == 'cat-declareclass' and not ast.trailingAnnotations[node] then
             local name = ast.data[ast.first[node]]
             local typed = generics[name] ~= nil
@@ -1248,7 +1245,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
             if classFactory then classFactory.arguments = arguments end
         end
     end
-    return ls.vm.expandSignaturePacks {
+    ---@type VM.Signature
+    local signature = {
         [signatureKind] = true,
         uri = uri,
         node = nodeId,
@@ -1269,7 +1267,6 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         genericDefaults = defaults,
         outerBindings = outerBindings,
         classFactory = classFactory,
-        reader = reader,
         effects = ls.vm.signatureWrites(uri, ast, groupNodes(ast, group), parameters),
         canInferReturns = canInferReturns,
         variadicReturns = variadicReturns or nil,
@@ -1279,6 +1276,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         nodiscard = nodiscard,
         noReturn = noReturn,
     }
+    if reader then ls.vm.bindSignatureReader(vm, signature, ast, reader, hasReturn or false) end
+    return ls.vm.expandSignaturePacks(signature)
 end
 
 --- 仅供签名提示使用，在唯一声明的元组形参求值失败时保留注解原文。
@@ -1459,6 +1458,11 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
     if kind == 'cat-function' then
         return self:inferCallbackArgument(scope, assert(ast.first[nodeId]), actual, side)
     end
+    if (kind == 'cat-array' or kind == 'cat-table' or kind == 'cat-generic')
+    and type(actual) == 'table' and vm.tableSources[actual] then
+        local complete = self:inferNestedIndex(scope, nodeId, actual, tableLiteral, side)
+        if complete ~= nil then return complete end
+    end
     local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId)
     if indexFields then
         local fields = tableLiteral and actual or self:localIndexFields(actual)
@@ -1479,29 +1483,8 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         local abstract = ls.vm.asType(expanded)
         local key, value
         local indexer, array, tuple = abstract?.indexer, abstract?.array, abstract?.tuple
-        local classes = abstract?.classes
-        if not indexer and classes and #classes == 1 then
-            local declaration = classes[1]
-            local targetAst = assert(vm.files[declaration.uri])
-            local base = annotation.declarationBody(targetAst, declaration.node)
-            local bindings
-            if targetAst.kind[base] == 'cat-generics' then
-                bindings = annotation.classBindings(vm, declaration, abstract?.arguments)
-                if not bindings then
-                    return false
-                end
-                base = targetAst.next[base]
-            end
-            if base and targetAst.kind[base] == 'cat-table' then
-                local following = targetAst.next[base]
-                if not following or targetAst.kind[following] == 'cat-tail' then
-                    local shape, shapeComplete = ls.vm.evaluateType(vm, declaration.uri, base, nil, bindings)
-                    if not shapeComplete then
-                        return false
-                    end
-                    indexer = ls.vm.asType(shape)?.indexer
-                end
-            end
+        if not indexer and abstract?.classes then
+            indexer = self:classArgumentIndex(abstract)
         end
         if indexer then
             key, value = indexer[1], indexer[2]
@@ -1893,6 +1876,42 @@ function Inference:bindReceiver(arguments, incompleteArgument)
     return offset
 end
 
+---@param ast LuaParser.Ast
+---@param node? integer
+---@param generics table<string, true|integer>
+---@return boolean
+local function hasBareGeneric(ast, node, generics)
+    node = unwrapSignatureType(ast, node)
+    if ast.kind[node] ~= 'cat-intersection' then
+        return isGenericTypeNode(ast, node, generics)
+    end
+    local left = ast.first[node]
+    return hasBareGeneric(ast, left, generics) or hasBareGeneric(ast, ast.next[left], generics)
+end
+
+---@async
+---@param vm VM
+---@param signature VM.Signature
+---@param entry VM.SignatureEntry
+---@return string? name
+---@return integer? check
+local function dependentInput(vm, signature, entry)
+    if not entry.expression or entry.variadic then return nil end
+    local ast = vm.files[signature.uri]
+    if not ast or ast.kind[entry.expression] ~= 'cat-intersection' then return nil end
+    local first = ast.first[entry.expression]
+    local left = unwrapSignatureType(ast, first)
+    local right = unwrapSignatureType(ast, ast.next[first])
+    if not left or not right then return nil end
+    if not isGenericTypeNode(ast, left, signature.generics) then
+        if not isGenericTypeNode(ast, right, signature.generics) then return nil end
+        left, right = right, left
+    end
+    local name = ast.data[left]
+    if signature.genericPacks?[name] or hasBareGeneric(ast, right, signature.generics) then return nil end
+    if ls.vm.signatureUsesGeneric(ast, right, name) then return name, right end
+end
+
 ---@async
 ---@param self VM.SignatureInference
 ---@param arguments VM.ValuePack
@@ -1950,6 +1969,15 @@ local function collectInputs(self, arguments, tableLiterals, incompleteArgument,
                 return nil
             end
         elseif parameter.expression and not parameter.variadic then
+            local generic, check = dependentInput(vm, signature, parameter)
+            if generic and check then
+                local inputs = self.dependentInputs or {}
+                self.dependentInputs = inputs
+                local group = inputs[generic] or {}
+                inputs[generic] = group
+                group[#group+1] = { expression = parameter.expression, check = check, index = index }
+                goto continue
+            end
             local callback = ls.vm.pendingCallback(actual)
             if callback and not self.ambiguousCallbacks?[index] then
                 pending = pending or {}
@@ -2012,6 +2040,7 @@ function Inference:inferTypeArguments(arguments, tableLiterals, incompleteArgume
     local offset, pending = collectInputs(self, arguments, tableLiterals, incompleteArgument)
     if not offset then return nil end
     if pending and not self:inferPendingCallbacks(pending) then return nil end
+    if self.dependentInputs and not self:bindDependentInputs(arguments) then return nil end
     local open = self.openGenerics
     for name in pairs(signature.generics) do
         if self.bindings[name] and self.callbackInputs[name] and self.callbackOutputs[name] then
@@ -2105,7 +2134,7 @@ local function expressionBindings(context, uri, ast, inference, bindings, call, 
     end
     local seen = {}
     for name, binding in pairs(bindings) do
-        local value, complete = ls.vm.evaluateTableValue(
+        local value, complete = ls.vm.evaluateIndexedArgument(
             context, uri, ast, binding[1], call.tableValueNodes, seen
         )
         if not complete then
@@ -2156,7 +2185,7 @@ end
 ---@param signature VM.Signature
 ---@param entry VM.SignatureEntry
 ---@param call VM.CallArguments
----@param incompleteArgument integer
+---@param incompleteArgument? integer
 ---@param checks? table<string, VM.ValuePack?>
 ---@return VM.Value?
 ---@return boolean
@@ -2191,7 +2220,9 @@ local function expectedParameter(context, uri, ast, signature, entry, call, inco
     if not types then
         return nil, false
     end
-    return ls.vm.evaluateType(context.vm, assert(signature.uri), assert(entry.expression), nil, types)
+    local check = inference.inputChecks?[entry.expression]
+    if check == false then return ls.vm.typeValue('any'), true end
+    return ls.vm.evaluateType(context.vm, assert(signature.uri), check or assert(entry.expression), nil, types)
 end
 
 --- 补全只实例化当前形参，不求返回值，也不改写共享声明。
@@ -2280,6 +2311,7 @@ local function instantiateSignature(inference, bindings, packs, typeBindings, ca
         asyncSlots = signature.asyncSlots,
         nodiscard = signature.nodiscard,
         narrowArguments = signature.narrowArguments,
+        reader = signature.reader,
         effects = signature.effects,
     }
     if inference.openGenerics and next(instance.generics) then
@@ -2319,7 +2351,14 @@ local function instantiateSignature(inference, bindings, packs, typeBindings, ca
                 local expression = entry.expression
                 if expression then
                     local resolved
-                    if isReturn and typeBindings then
+                    local check = inference.inputChecks?[expression]
+                    if not isReturn and check ~= nil then
+                        if check == false then
+                            value, resolved = ls.vm.typeValue('any'), true
+                        else
+                            expression = check
+                        end
+                    elseif isReturn and typeBindings then
                         value, resolved = inference:arrayHeadReturn(expression, typeBindings, callUri, callee)
                     elseif not isReturn and entry.variadic then
                         value, resolved = parameterInput(vm, signature, entry, inference.receiverBindings)
@@ -2475,7 +2514,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
             if not signature.returnsInferred and recursion ~= context.recursionCount then return nil, false end
         end
     end
-    if not next(signature.generics) then
+    if not next(signature.generics) and not signature.reader?.infer then
         local arguments = call?.arguments
         if signature.returnCases and not arguments and callee then
             arguments = ls.vm.bodyCallArguments(context, uri, ast, callee, signature.returnCases)
@@ -2523,6 +2562,9 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
             results[#results+1] = pack
         end
         return ls.vm.mergeReturnPacks(results), true
+    end
+    if signature.reader?.infer and not next(signature.generics) then
+        return getReturnPack(ls.vm.readReturnSignature(context, uri, ast, signature, call), arguments), true
     end
     if signature.forwarding then
         signature = ls.vm.forwardedSignature(context, uri, ast, callee, signature, call)
@@ -2614,7 +2656,35 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
     if not instance then
         return nil, false
     end
+    if instance.reader?.infer then instance = ls.vm.readReturnSignature(context, uri, ast, instance, call) end
     return getReturnPack(instance, arguments), true
+end
+
+--- 按本次调用的泛型绑定求出写入注解中的类型。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
+---@param signature VM.Signature
+---@param effect VM.WriteEffect
+---@param expression integer
+---@return VM.Value?
+---@return boolean
+function ls.vm.evaluateWriteType(context, uri, ast, callee, signature, effect, expression)
+    local vm = context.vm
+    local bindings = signature.outerBindings
+    if next(signature.generics) then
+        local skip = effect.element and effect.receiver or nil
+        local call, ready = ls.vm.evaluateCallArguments(context, uri, ast, callee, skip, true)
+        if not call or not ready then return nil, false end
+        local inference = New 'VM.SignatureInference' (vm, signature, uri, call.tableValueNodes)
+        local inferred = inference:inferTypeArguments(call.arguments, call.tableLiterals or {}, skip)
+        if not inferred then return nil, false end
+        bindings = expressionBindings(context, uri, ast, inference, inferred, call)
+        if not bindings then return nil, false end
+    end
+    return ls.vm.evaluateType(vm, effect.uri, expression, nil, bindings, uri)
 end
 
 --- 根据已匹配的函数签名求取调用返回值。
@@ -3360,15 +3430,27 @@ function ls.vm.argumentCheckSignature(vm, uri, ast, callee, signature)
         local extra = index > #signature.parameters
         local entry = inputDeclaration(signature, index, forwarded)
         if not entry.expression and not (entry.generic and (forwarded or receiverBindings?[entry.type])) then goto continue end
-        local value, complete
-        if forwarded then
+        local value, complete, item, checks
+        local dependent = index > 0 and entry ~= signature.receiver and dependentInput(vm, forwarded or signature, entry)
+        if dependent then
+            value, complete = vm:withEvaluation(function (context) ---@async
+                fullCall = fullCall or ls.vm.evaluateCallArguments(context, uri, ast, callee)
+                if not fullCall or fullCall.arguments.alternatives?[2] then return nil, false end
+                local call = fullCall
+                if forwarded and input then
+                    local start = input.first + (ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0)
+                    call = ls.vm.forwardedCall(fullCall, start)
+                end
+                return expectedParameter(context, uri, ast, forwarded or signature, entry, call)
+            end)
+        elseif forwarded then
             value, complete = parameterInput(vm, forwarded, entry)
         else
             value, complete = parameterInput(vm, signature, entry, receiverBindings)
         end
         if not complete then goto continue end
-        local item = ls.vm.signatureInputElement(entry, value)
-        local checks
+        if dependent then goto checked end
+        item = ls.vm.signatureInputElement(entry, value)
         if index > 0 and entry.expression and entry ~= signature.receiver and needsCallbackClasses(forwarded or signature, item) then
             fullCall = fullCall or vm:withEvaluation(ls.vm.evaluateCallArguments, uri, ast, callee)
             if forwarded and input then
@@ -3407,6 +3489,7 @@ function ls.vm.argumentCheckSignature(vm, uri, ast, callee, signature)
                 classes[index] = class
             end
         end
+        ::checked::
         instance = instance or copyForCheck(signature)
         if extra then
             instance.variadicType = ls.vm.valueType(value)
@@ -3615,15 +3698,25 @@ end
 ---@return VM.ValuePack? results
 ---@return boolean complete
 function ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
-    local hasValue, hasNil, complete, nilMember
-    signature, hasValue, hasNil, complete, nilMember = ls.vm.splitOptional(signature)
+    local hasValue, hasSkipped, complete, skipped
+    signature, hasValue, hasSkipped, complete, skipped = ls.vm.splitChain(
+        context.vm, uri, ast.first[nodeId], signature, ast.kind[nodeId] == 'safe-call', context.fieldQuery)
     if not complete then
         return nil, false
     end
     if not hasValue then
-        return { nilMember, n = 1 }, true
+        if ast.optionalChainFalsy then
+            ls.vm.recordOptionalStep(context, uri, nodeId, nil, false, skipped)
+        end
+        return { skipped, n = 1 }, true
     end
-    local shortCircuit = hasNil and { nilMember, n = 1 } or nil
+    local shortCircuit = hasSkipped and { skipped, n = 1 } or nil
+    if ast.optionalChainFalsy and shortCircuit then
+        local results, resolved = evaluateCallTargets(context, uri, ast, nodeId, signature)
+        if not resolved or not results then return nil, false end
+        ls.vm.recordOptionalStep(context, uri, nodeId, ls.vm.selectPackValue(results, 1), true, skipped)
+        return ls.vm.mergeReturnPacks { results, shortCircuit }, true
+    end
     return evaluateCallTargets(context, uri, ast, nodeId, signature, shortCircuit)
 end
 

@@ -49,7 +49,8 @@ local function signatures(scope, uri, ast, callee, allowCandidate, cursor)
         end
         local position = (#candidates > 1 or candidates[1]?.forwarding) and cursor?.position or nil
         local pending = cursor?.pending and position or nil
-        local allowUnknown = position ~= nil or #candidates == 1 and next(candidates[1].generics) ~= nil
+        local allowUnknown = position ~= nil
+                          or #candidates == 1 and (next(candidates[1].generics) ~= nil or candidates[1].reader?.infer)
         local args = ls.vm.evaluateCallArguments(context, uri, ast, callee, pending, allowUnknown)
         if not args and position then
             args = ls.vm.evaluateCallArguments(context, uri, ast, callee, cursor?.recovery, true)
@@ -73,7 +74,7 @@ local function signatures(scope, uri, ast, callee, allowCandidate, cursor)
                 active = i
             end
             local instance
-            if next(candidate.generics) then
+            if next(candidate.generics) or candidate.reader?.infer then
                 local pack = ls.vm.evaluateSignatureCall(context, uri, ast, callee, candidate, args)
                 instance = ls.feature.helper.callInstance(pack)
                 if not instance and allowCandidate and candidate.forwarding and args.arguments.alternatives then

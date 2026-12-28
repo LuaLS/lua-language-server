@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local methodReferences = require 'vm.method-references'
+local fieldKey = require 'vm.field-key'
 
 local declarationKinds = {
     ['name']         = true,
@@ -14,6 +15,15 @@ local fieldKinds = {
     ['safe-method'] = true,
 }
 
+--- 识别方括号内的固定数字下标，保留负号和括号的范围。
+---@param ast LuaParser.Ast
+---@param node integer
+---@return integer?
+local function numericKey(ast, node)
+    local key = ast.next[ast.first[node]]
+    if key and type(fieldKey.literalOf(ast, key)) == 'number' then return key end
+end
+
 --- 从光标覆盖的节点里选取最内层的字段名或其他可导航符号。
 ---@param param Feature.References.Param|Feature.Implementation.Param|Feature.Definition.Param
 ---@param kinds string[]
@@ -27,6 +37,7 @@ local function symbolNode(param, kinds)
             key = ast.first[node]
             if ast.kind[key] ~= 'string' then goto continue end
         elseif fieldKinds[kind] or kind == 'index' then
+            if ast.kind[ast.first[node]] == 'unpack-source' then goto continue end
             key = ast.next[ast.first[node]]
             if ast.kind[key] ~= 'string' and ast.kind[key] ~= 'field-name' then goto continue end
         end
@@ -139,6 +150,7 @@ end
 ---@return string? name
 ---@return (string|number|boolean)[]? path
 local function sharedGlobalFieldPath(vm, uri, ast, graph, receiver)
+    if ast.kind[receiver] == 'unpack-source' then receiver = ast.data[receiver] end
     if not graph then
         return nil
     end
@@ -254,6 +266,7 @@ end
 ---@return integer? root
 local function fieldDeclaration(param, graph, receiver)
     local ast = param.snapshot
+    if ast.kind[receiver] == 'unpack-source' then receiver = ast.data[receiver] end
     if not receiver then
         return nil, nil
     end
@@ -416,6 +429,7 @@ return {
     conflictingFieldWrite = conflictingFieldWrite,
     declarationKinds      = declarationKinds,
     fieldKinds            = fieldKinds,
+    numericKey            = numericKey,
     tableOwner            = tableOwner,
     localLocations        = localLocations,
 }

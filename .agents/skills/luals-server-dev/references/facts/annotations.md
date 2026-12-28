@@ -1,5 +1,13 @@
 # 事实台账：注解诊断
 
+## 类型导入与文件局部名称
+
+- 断言：库内路径与模块名可以选定文件。按名导入局部类型时保留原始泛型和声明。只写库名、使用命名空间或星号时，不列出文件局部类型。缺失的逐项名称和命名空间成员报告 `cats-undefined-name`。
+- 反例：同名文件或未导入的类型不补足指定路径中的缺失声明。限制名称不会使已绑定返回值丢失原类型的成员。
+- 证据：`test/project/type-import.lua`、`test/feature/type-import.lua`、`test/lsp/stdio-restoration.mjs`。
+- 代码：`script/vm/type-import.lua`、`script/vm/type-visibility.lua`、`script/feature/diagnostic/providers/undefined-doc-name.lua`。
+- 状态：已验证。
+
 ## 函数签名按槽容忍已确认的泛型实参数量错误（2026-12-27）
 
 - 断言：形参或返回槽中的类、别名拒绝给定实参数量时，声明保留 `cats-type-argument-count`，签名中仅该槽为 `any`，其余槽和独立重载可用于匹配、求值和诊断。回调按内层槽处理。

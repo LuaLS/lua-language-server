@@ -14,6 +14,7 @@
 ---@field contextArgument? integer # 仅用其他实参确定此位置的签名
 ---@field editingArgument? integer # 签名帮助中光标所在的实参
 ---@field signatureHelp? boolean # 展示尚未填入的形参
+---@field requireMatch? boolean # 没有匹配的重载时不回退到候选列表
 ---@field parameterQuery? VM.ParameterQuery # 本次形参查询中共享同一段尾实参的转发结果
 ---@field arguments VM.ValuePack
 ---@field tableLiterals table<integer, true?>
@@ -266,11 +267,14 @@ end
 ---@param value? VM.Value
 ---@return VM.Signature|VM.OverloadSet|nil
 function ls.vm.resolveCallSite(vm, uri, callee, value)
-    if (ls.vm.asUnion(value) or ls.vm.asType(value)?.aliases)
-    and vm:getBindings(uri)?.safeCallTargets?[callee] then
-        local target, present, _, complete = ls.vm.splitOptional(value)
-        if not complete or not present then return nil end
-        value = target
+    if ls.vm.asUnion(value) or ls.vm.asType(value)?.aliases then
+        local call = vm:getBindings(uri)?.safeCallTargets?[callee]
+        if call then
+            local guarded = vm.files[uri]?.kind[call] == 'safe-call'
+            local target, present, _, complete = ls.vm.splitChain(vm, uri, callee, value, guarded)
+            if not complete or not present then return nil end
+            value = target
+        end
     end
     return ls.vm.resolveCallable(vm, value)
 end
@@ -406,7 +410,7 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
     local generics, genericPacks, defaults = ls.vm.collectSignatureGenerics(ast, annotation)
     local signatures = {}
     local hasBaseSignature = false
-    local elementWrites
+    local nodiscard, elementWrites
     local current = annotation
     while current and ast.annotationGroups[current] == group do
         local kind = ast.kind[current]
@@ -414,6 +418,8 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
             if not appendOverload(signatures, vm, uri, ast.first[current], bindings, generics, genericPacks, defaults) then
                 return nil, false
             end
+        elseif kind == 'cat-nodiscard' then
+            nodiscard = true
         elseif kind == 'cat-writes' and ast.kind[ast.next[ast.first[current]]] == 'cat-write-element' then
             elementWrites = elementWrites or {}
             elementWrites[#elementWrites+1] = current
@@ -481,6 +487,7 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
         table.insert(signatures, 1, signature)
     end
     for _, signature in ipairs(signatures) do
+        if nodiscard then signature.nodiscard = true end
         signature.name = graph.functionNames?[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]
         if elementWrites and not signature.effects then
@@ -940,6 +947,7 @@ local function recordTableValue(ast, tableValueNodes, value, node)
 end
 
 --- 将末位调用的各条返回路径追加到已有实参。
+---@async
 ---@param arguments VM.ValuePack
 ---@param tail VM.ValuePack
 ---@return VM.ValuePack
@@ -1005,7 +1013,8 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
         end
         if ast.kind[callee] == 'safe-method' or ls.vm.hasSafeChain(ast, receiverNode) then
             local hasValue, ignored
-            receiver, hasValue, ignored, complete = ls.vm.splitNil(receiver)
+            receiver, hasValue, ignored, complete = ls.vm.splitChain(
+                context.vm, uri, receiverNode, receiver, ast.kind[callee] == 'safe-method', context.fieldQuery)
             if not complete or not hasValue then
                 return nil, false
             end
@@ -1546,9 +1555,8 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
             return hasNil
         end
         local input = actual
-        actual, complete = ls.vm.evaluateTableValue(
-            context, uri, ast, actual, call.tableValueNodes, nil, callee
-        )
+        local evaluate = ls.vm.asType(expected)?.fields and ls.vm.evaluateTableValue or ls.vm.evaluateIndexedArgument
+        actual, complete = evaluate(context, uri, ast, actual, call.tableValueNodes, nil, callee)
         if not complete then
             local node = call.tableValueNodes?[input]
             if not node or type(input) ~= 'table' then return nil end
@@ -1589,6 +1597,7 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
         candidates, call.arguments, checkExpression, resolveGeneric, strict, call.incompleteTail,
         call.contextArgument, call.literalBases, recordInput
     )
+    if fallback and call.requireMatch then return nil end
     local position = not call.contextArgument and call.editingArgument
     if fallback and position and position <= call.arguments.n
     and not call.incompleteTail and selected and #selected > 1 then
@@ -1783,12 +1792,26 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
     return values, true
 end
 
+---@async
+---@param value? VM.Value
+---@return boolean
+local function neverSlot(value)
+    local abstract = ls.vm.asType(value)
+    if not abstract then return false end
+    if abstract.type == 'never' then return true end
+    if not abstract.aliases or ls.vm.isSpeculative(abstract) then return false end
+    local expanded, complete = ls.vm.expandSequenceAliases(abstract)
+    return complete and ls.vm.asType(expanded)?.type == 'never'
+end
+
 --- 合并返回槽并保留各条返回路径。
+---@async
 ---@param packs VM.ValuePack[]
 ---@return VM.ValuePack
 function ls.vm.mergeReturnPacks(packs)
     local alternatives = {}
     local emptyAlternatives = {}
+    ---@async
     ---@param pack VM.ValuePack
     local function append(pack)
         if pack.alternatives then
@@ -1797,7 +1820,7 @@ function ls.vm.mergeReturnPacks(packs)
             end
         else
             for index = 1, pack.variadic and pack.n - 1 or pack.n do
-                if ls.vm.asType(pack[index])?.type == 'never' then
+                if neverSlot(pack[index]) then
                     emptyAlternatives[#emptyAlternatives+1] = pack
                     return
                 end

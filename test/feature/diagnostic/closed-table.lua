@@ -265,6 +265,66 @@ end
 ]], { 'type-assign-mismatch/bad', 'type-assign-mismatch/bad' })
 
 
+check([[
+---@param rows { [string]: integer }[]
+local function update(rows) end
+---@type { [string]: string }[]
+local rows
+update(rows)
+---@type table<string, integer>[]
+local compatible
+update(compatible)
+---@type table<string, any>[]
+local dynamic
+update(dynamic)
+---@type table<string, number>[]
+local numbers = compatible
+---@type table<string, integer>[]
+local assigned = rows
+---@return { [string]: integer }[]
+local function get() return rows end
+]], { 'type-param-mismatch/rows', 'type-assign-mismatch/rows', 'type-return-mismatch/rows' })
+
+check([[
+---@alias Key string
+---@alias Values<T> table<Key, T>
+---@param dict table<string, integer>
+local function take(dict) end
+---@type Values<string>
+local wrong
+take(wrong)
+---@type Values<integer>
+local same
+take(same)
+---@param groups table<integer, Values<integer>[]>
+local function grouped(groups) end
+---@type table<integer, Values<string>[]>
+local nested
+grouped(nested)
+]], { 'type-param-mismatch/wrong', 'type-param-mismatch/nested' })
+
+check([[
+---@param rows { [string | integer]: number }[]
+local function read(rows) end
+---@type { [integer | string]: boolean }[]
+local reversed
+read(reversed)
+---@type { [integer | string]: integer }[]
+local narrower
+read(narrower)
+---@param item { tag: string, [integer]: number }
+local function tagged(item) end
+---@type { tag: string, [integer]: boolean }
+local badIndex
+tagged(badIndex)
+---@type { tag: boolean, [integer]: number }
+local badField
+tagged(badField)
+---@type { tag: string, [integer]: integer }
+local good
+tagged(good)
+]], { 'type-param-mismatch/reversed', 'type-param-mismatch/badIndex', 'type-param-mismatch/badField' })
+
 local number = [[
 ---@param i integer
 local function take(i) return i end

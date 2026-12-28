@@ -35,6 +35,28 @@ return function (TEST, expectRange)
 ---@field a string
 ---@field b 1
 ]], node('class', 'A'), field('a', name('string')), field('b', node('cat-integer', 1)))
+	check('---@reads t[key]', node('cat-reads', nil, key('t'), key('key')))
+	check("---@reads t['name']", node('cat-reads', nil, key('t'), node('cat-string', 'name')))
+	check('---@reads t["last-name"]', node('cat-reads', nil, key('t'), node('cat-string', 'last-name')))
+	for source, code in pairs {
+		['---@reads t key'] = 'expected-cat-read-source',
+		['---@reads t.name'] = 'expected-cat-read-source',
+		['---@reads t[]'] = 'expected-cat-read-source',
+		['---@reads t[key'] = 'expected-cat-close-bracket',
+		['---@reads t[a.b]'] = 'expected-cat-close-bracket',
+	} do
+		local ast = require('parser').parse(source)
+		lt.assertEquals(#ast.errors, 1, source)
+		lt.assertEquals(ast.errors[1].code, code, source)
+	end
+	check('---@writes arg: { [K]: V }', node('cat-writes', nil, key('arg'),
+		node('cat-table', nil, node('cat-table-field', 'index', name('K'), name('V')))))
+	check('---@writes list[]: T', node('cat-writes', nil, key('list'), node('cat-write-element', '[]'), name('T')))
+	for _, source in ipairs { '---@writes t k v', '---@writes list [] value', '---@writes t:', '---@writes list[]:' } do
+		local ast = require('parser').parse(source)
+		lt.assertEquals(#ast.errors, 1, source)
+		lt.assertEquals(ast.errors[1].code, 'expected-cat-type', source)
+	end
 	check('---@alias A 1', node('cat-alias', nil, key('A'), node('cat-integer', 1)))
 	check('---@alias (exact) int integer', node('cat-alias', nil,
 		node('cat-attributes', nil, node('cat-attribute', 'exact')), key('int'), name('integer')))

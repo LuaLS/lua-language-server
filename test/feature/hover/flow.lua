@@ -136,6 +136,65 @@ end
 ]], { 'local ret: { new: any, old: any }[]', 'local ret: { new: any, old: any }[]' })
 
 checkLabels([[
+---@generic Src: any[]
+---@param (readonly) src Src
+---@writes items[]: Src[integer] - nil
+local function append(items, src) end
+local items = { 1 }
+local copy = append
+copy(items, {})
+local <?same?> = items[1]
+copy(items, { 'x' })
+local <?changed?> = items[2]
+]], { 'local same: 1', "local changed: integer | 'x'" })
+
+checkLabels([[
+--!include tableinsert
+---@generic T
+---@param (readonly) items T[]
+---@return fun(): T?
+local function each(items) end
+local <?items?> = { 1 }
+local <?before?> = items[1]
+local insert = table.insert
+insert(items, 1, 'x')
+local <?first?> = items[1]
+local <?second?> = items[2]
+for item in each(items) do
+    local <?element?> = item
+end
+]], {
+    'local items: (integer | string)[]',
+    'local before: 1',
+    'local first: integer | string',
+    'local second: integer | string',
+    'local element: integer | string',
+})
+
+checkLabels([[
+--!include tableinsert
+---@type boolean
+local cond
+local items = { 1 }
+if cond then
+    table.insert(items, 'x')
+    local <?after?> = items[2]
+else
+    local <?other?> = items[1]
+end
+local <?joined?> = items[2]
+]], { 'local after: integer | string', 'local other: 1', 'local joined: integer | string' })
+
+checkLabels([[
+--!include tableinsert
+local items = { 1 }
+local function put() table.insert(items, 'x') end
+local function get()
+    local <?element?> = items[1]
+end
+]], { 'local element: integer | string' })
+
+checkLabels([[
 --!include tableinsert
 local insert = table.insert
 local <?items?> = {}

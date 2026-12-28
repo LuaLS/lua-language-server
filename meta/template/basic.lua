@@ -49,14 +49,8 @@ function assert(v, ...) end
 ---@overload fun(opt?: Lua.GcControl): integer
 ---@overload fun(opt: 'step', size?: integer): boolean
 ---#if VERSION == 5.2 then
----@overload fun(opt: 'count'): (number, integer)
 ---@overload fun(opt: 'setmajorinc', value?: integer): integer
 ---@overload fun(opt: 'incremental'|'generational'): integer
----#else
----@overload fun(opt: 'count'): number
----#end
----#if VERSION >= 5.2 or JIT then
----@overload fun(opt: 'isrunning'): boolean
 ---#end
 ---#if VERSION < 5.5 then
 ---@overload fun(opt: 'setpause'|'setstepmul', value?: integer): integer
@@ -66,9 +60,34 @@ function assert(v, ...) end
 ---@overload fun(opt: 'generational', minormul?: integer, majormul?: integer): 'incremental'|'generational'
 ---#elseif VERSION >= 5.5 then
 ---@overload fun(opt: 'incremental'|'generational'): 'incremental'|'generational'
----@overload fun(opt: 'param', name: Lua.GcParam, value?: integer): integer
+---@overload fun(opt: 'param', name: Lua.GcParam, value: integer): integer
 ---#end
 function collectgarbage(opt, ...) end
+
+---@param opt 'count'
+---#if VERSION == 5.2 then
+---@return number, integer
+---#else
+---@return number
+---#end
+---@nodiscard
+function collectgarbage(opt) end
+
+---#if VERSION >= 5.2 or JIT then
+---@param opt 'isrunning'
+---@return boolean
+---@nodiscard
+function collectgarbage(opt) end
+---#end
+
+---#if VERSION >= 5.5 then
+---@param opt 'param'
+---@param name Lua.GcParam
+---@param value? nil
+---@return integer
+---@nodiscard
+function collectgarbage(opt, name, value) end
+---#end
 
 ---#DES 'dofile'
 ---@generic T: Lua.FilePath
@@ -237,7 +256,7 @@ function rawequal(v1, v2) end
 ---@generic T: table, K
 ---@param (readonly) table T
 ---@param (readonly) index K
----@reads table index
+---@reads table[index]
 ---@return Lua.RawMember<T, K>
 ---@nodiscard
 function rawget(table, index) end
@@ -251,12 +270,12 @@ function rawget(table, index) end
 function rawlen(v) end
 
 ---#DES 'rawset'
----@generic T: table
+---@generic T: table, K, V
 ---@param table T
----@param (readonly) index any
----@param (readonly) value any
+---@param (readonly) index K
+---@param (readonly) value V
 ---@return T
----@writes table index value
+---@writes table: { [K]: V }
 function rawset(table, index, value) end
 
 ---#DES 'select'

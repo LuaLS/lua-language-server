@@ -2,6 +2,22 @@
 
 格式：断言 / 证据 / 代码 / 状态。
 
+## 读取来源与返回类型
+
+- 断言：没有显式 `@return` 时，`@reads` 的形参键随实参变化，固定字符串键不受同名形参影响。已声明的接收者类型可以提供定义处的返回类型。交替读取整数、字符串和整数，调用悬浮与签名帮助的返回值依次对应三个读点。
+- 反例：无法绑定的键形参不能按同名字段收窄。原表没有目标字段时，普通读取会找到元表的后备字段，显式使用 `Lua.RawMember` 的 `rawget` 返回空值。显式多返回值仍保留第二个结果。
+- 证据：`test/vm/signature-writes.lua`、`test/vm/type-index-argument.lua`、`test/feature/partial-signature.lua`、`test/feature/diagnostic/nil-field.lua`。
+- 代码：`script/vm/signature-reads.lua`、`script/vm/annotation.lua`、`meta/template/basic.lua`。
+- 状态：已验证。
+
+## 显式类型的签名写入
+
+- 断言：同一次索引写入的两个候选键都保留各自旧值，空表读取包含空值，已有非空字段写入非空值不增加空值。计算出的两个访问器都进入候选，点号、冒号和可选方法调用都能取得返回类型。只有一个列表参数的函数可以直接声明数字元素。
+- 反例：单纯以原记录替换实参会丢失无关字段。只在字段读点保留可达写入会使点号调用成功、冒号调用丢失方法。
+- 证据：`test/vm/signature-writes.lua`、`test/parser/cats.lua`。
+- 代码：`script/vm/signature-writes.lua`、`script/vm/array-builder.lua`、`script/vm/flow-read.lua`、`script/vm/flow-write-prefix.lua`。
+- 状态：已验证。
+
 ## 泛型类型索引和记录形参按目标键读取实参（2026-12-27）
 
 - 断言：固定键类型索引和具名记录不因不相交的写入失去原字段。泛型键已绑定为常量时沿用同一读点。布尔键、稀疏数值键和具名字段可以分别取得值。重载顺序和同一实参绑定多个泛型不影响选择。

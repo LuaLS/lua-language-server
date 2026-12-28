@@ -119,12 +119,60 @@ For just a few features, leave the switch off and use `"runtime.nonstandardSymbo
 
 The forms `?[`, `?(` and `?:` need their own entries. The switch does not enable extra comment styles or backtick strings.
 
+### Optional chain short-circuiting
+
+`runtime.optionalChainMode` defaults to `"nil"`. For runtimes such as FiveM that also stop on `false`, use the following settings.
+
+```json
+{
+  "runtime.nonstandardSymbol": ["?.", "?[", "?:", "?("],
+  "runtime.optionalChainMode": "falsy"
+}
+```
+
+Enable the syntax separately. If you already have a list of extensions, add the symbols you need to that list. When a chain stops, it skips the remaining operations and returns the value that stopped it. Parentheses end the chain. The `??` operator still uses its right operand only when the left operand is `nil`.
+
 **Conflicting syntax**　Enabling conflicting syntax extensions together results in undefined behavior. This also applies when one comes from the LuaJIT switch and the other from `runtime.nonstandardSymbol`. If you need only one, leave the switch off and enable it by name.
+
+### Unpacking table fields by name
+
+Add `"in"` to `runtime.nonstandardSymbol` to enable FiveM-style unpacking. This extension is off by default, including when LuaJIT extensions are enabled. Ordinary `for` loops work without it.
+
+```lua
+local name, score in player
+name, score in getPlayer()
+```
+
+The first line declares two locals and reads the matching fields from `player`. The second updates those variables, calling `getPlayer` once and using only its first return value. The source can be a name, field, call or parenthesized expression. Use parentheses around a table constructor.
+
+Once the source is present, completion on the left suggests fields you have not selected yet. Go to Definition on an unpacked name opens the source field. Later uses of a local lead to the local declaration. To use a different name, write an explicit field assignment. Renaming only the unpacked local would change the key it reads, so the editor declines that rename.
+
+## Initial environment for a file
+
+Some hosts give specific scripts their own environment table. Declare its type in your project or a library visible to those files.
+
+```lua
+---@class Sandbox
+---@field publish fun(name: string)
+```
+
+In the project's `.luarc.json`, select the environment by path. This example matches `manifest.lua` at the root and in subdirectories, with one exception that uses the shared global environment.
+
+```json
+{
+  "[**/manifest.lua]": { "runtime.environment": "Sandbox" },
+  "[tools/manifest.lua]": { "runtime.environment": "" }
+}
+```
+
+In matching files, LuaLS suggests `publish` and checks its arguments. Bare names resolve to fields of the initial `_ENV` without falling back to shared globals. Local declarations and reassignments of `_ENV` still take effect. The setting only affects analysis. The host supplies the runtime environment.
+
+Patterns are relative to the configuration directory. Within a path segment, `*` matches any number of characters and `?` matches one. Use `**/` for zero or more directories.
 
 ## Order of settings
 
 1. Apply ordinary folder settings from parent to child. A new scalar replaces the old one. Maps merge by key. A `null` map value cancels an inherited entry. Lists follow the rules below.
-2. Apply matching path rules. **A rule in an outer file wins over a rule in a child file.** Within one file, apply broad directories, narrow directories and then exact file paths. JSON key order has no effect.
+2. Apply matching path rules. **A rule in an outer file wins over a rule in a child file.** Within one file, apply wildcard rules, broad directories, narrow directories and then exact file paths. JSON key order has no effect.
 3. For each setting missing from both steps, LuaLS checks the JSON or JSONC file passed to `--config-path`, then the client, then the built-in defaults. The first source that provides the setting supplies its entire value.
 
 Suppose your editor sets both `runtime.path` and `runtime.version`. Your project sets only `"runtime.path": ["script/?.lua"]`. LuaLS searches only `script/?.lua` and still uses the editor's Lua version. The same rule applies to maps. If the project sets `diagnostics.severity`, LuaLS skips the editor's entire severity map.
@@ -200,6 +248,26 @@ Within a single layer, an exact ID takes priority over a pattern. To suppress on
 local placeholder = 1
 ```
 
+## Named libraries and type visibility
+
+Existing `workspace.library` path arrays still work. To choose types by library, name the directories in the project's `.luarc.json` or `.luarc.jsonc`. In VS Code Settings, both `Lua.workspace.library` and `Lua.workspace.imports` take arrays of strings.
+
+```json
+{
+  "workspace.library": {
+    "Base": "./libs/base",
+    "Game": { "path": "./libs/game", "imports": ["Base"] }
+  },
+  "workspace.imports": ["Game"]
+}
+```
+
+- The project sees public type names from Game through `workspace.imports`. Game sees public type names from Base through its own `imports` list.
+- If a Game function returns a Base object, the project still gets member completion on that object. To use Base type names in annotations, add Base to the project list or [import the types](type-system.en.md#importing-types) in individual files.
+- Each list is independent. Omit it or use `["*"]` to keep the existing visibility across roots. Use `[]` to keep only the current root and enabled built-in types. The short path form for Base omits its list.
+
+The project sets each library's direct sources. Libraries can refer to each other. Imports do not propagate through dependencies, and a library's own configuration cannot change the project's dependencies. These settings control type names. The mount settings still determine which files load.
+
 ## Addons
 
 If you already have the declarations, add their directory directly. This works with CI and editors that have no Addon manager.
@@ -253,6 +321,8 @@ The tables list all settings in the [directory configuration schema](#generate-s
 | `runtime.enableLuaJITExtensions` | boolean | `false` | Enable extensions when `runtime.version` is `LuaJIT`. You can also enable them individually with `runtime.nonstandardSymbol`. Avoid combining conflicting extensions. |
 | `runtime.fileEncoding` | `utf8` / `ansi` / `utf16le` / `utf16be` | `utf8` | Encoding used to read Lua files from disk. |
 | `runtime.libraryVersions` | object | `{}` | Versions of libraries used by this workspace. Map each library name to a dotted version string such as `11.4`. Omitted libraries are not checked. |
+| `runtime.environment` | string | `""` | Type name of the initial `_ENV`. Leave empty for the shared global environment. |
+| `runtime.optionalChainMode` | string | `"nil"` | Stop on `nil` only (`"nil"`) or on both `nil` and `false` (`"falsy"`). |
 | `runtime.nonstandardSymbol` | array | `[]` | Enable the listed syntax extensions. Avoid combining conflicting extensions. |
 | `runtime.path` | array | `["?.lua", "?/init.lua"]` | Search module paths in order. Each `?` stands for the module path. |
 | `runtime.pathStrict` | boolean | `false` | Only search at the paths specified by `runtime.path`. Disable this to also search subdirectories. |
@@ -269,7 +339,8 @@ Set `workspace.shared`, `workspace.library` and `workspace.dofileRoots` directly
 | `workspace.folders` | array | `[]` | Only in the outermost root config. A nonempty list creates workspaces only for the listed relative directories. |
 | `workspace.ignoreDir` | array | `[".vscode"]` | Files and directories to skip when scanning. Uses `.gitignore` patterns. |
 | `workspace.ignoreSubmodules` | boolean | `true` | Skip Git submodules when scanning. |
-| `workspace.library` | array | `[]` | External dependency directories. Relative paths are resolved from the declaring configuration. |
+| `workspace.imports` | string array | `["*"]` | [Named libraries](#named-libraries-and-type-visibility) whose public type names the project imports automatically. |
+| `workspace.library` | array or object | `[]` | External dependency directories. Relative paths start at the declaring configuration. The object form names libraries and sets their sources. |
 | `workspace.maxPreload` | integer | `5000` | Maximum number of files to preload. |
 | `workspace.preloadFileSize` | integer | `500` | Maximum size of a file to preload, in KB. |
 | `workspace.shared` | array | `[]` | Source directories shared by multiple projects. Each project analyzes them in its own context. |

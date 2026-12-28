@@ -65,7 +65,9 @@ end
 local function classify(ast, node, owner, generic)
     local kind = ast.kind[node]
     if kind == 'class' then return 'class', mods.declaration end
-    if kind == 'cat-see-name' then return 'class' end
+    if kind == 'cat-import-name' or kind == 'cat-see-name' then return 'class' end
+    if kind == 'cat-import-as' then return 'class', mods.declaration end
+    if kind == 'cat-import-namespace' or kind == 'cat-import-library' then return 'namespace' end
     if kind == 'cat-name' then
         if generic(node) then return 'type', mods.modification end
         if ast.data[node] == 'self' then return 'type', mods.readonly end
@@ -86,6 +88,7 @@ local function classify(ast, node, owner, generic)
         return 'property', mods.declaration
     end
     if kind == 'cat-tail' then return 'comment' end
+    if kind == 'cat-import-source' then return 'string' end
     if kind == 'cat-string' then return 'string', mods.static end
     if kind == 'cat-integer' then return 'number', mods.static end
     if kind == 'cat-boolean' then return 'keyword', mods.readonly end
@@ -144,7 +147,7 @@ return function (ast, text, parents, add)
         else
             local token, flags = classify(ast, node, owner, generic)
             if token then
-                if kind ~= 'cat-string' and type(ast.data[node]) == 'string' then
+                if kind ~= 'cat-string' and kind ~= 'cat-import-source' and type(ast.data[node]) == 'string' then
                     finish = math.min(finish, start + #ast.data[node])
                 end
                 add(start, finish, token, flags)

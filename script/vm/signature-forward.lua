@@ -231,6 +231,7 @@ function ls.vm.forwardingOf(ast, signature, vm, seen)
     return nil
 end
 
+---@async
 ---@param pack VM.ValuePack
 ---@param first integer
 ---@return VM.ValuePack
@@ -282,6 +283,7 @@ function Inference:bindForwarded(source)
 end
 
 --- 截取转发给内层调用的实参，保留字面量和表值的来源。
+---@async
 ---@param call VM.CallArguments
 ---@param first integer
 ---@return VM.CallArguments

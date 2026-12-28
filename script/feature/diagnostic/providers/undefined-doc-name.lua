@@ -43,9 +43,40 @@ local closeAngle = string.byte '>'
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function undefinedDocNameProvider(param, callback)
-    if not param.nodes['cat-name'] and not param.nodes['cat-alias'] then return end
     local ast = param.ast
     local vm, uri = param.scope.vm, param.uri
+    if ast.environment then
+        local name = ast.data[ast.first[ast.environment]]
+        local declarations, _, pending = vm:getTypeDeclarations(uri, name)
+        if not pending and #declarations == 0 and not ls.vm.isBasicType(name) then
+            callback {
+                code    = 'cats-undefined-name',
+                level   = 0,
+                start   = 0,
+                finish  = 0,
+                message = 'runtime.environment: ' .. (~'Undefined type or alias `{}`.' % { name }),
+            }
+        end
+    end
+    for _, id in ipairs(param.nodes['cat-import'] or {}) do
+        local source = vm:getTypeImport(uri, id)
+        local item = source.first
+        while item and ast.kind[item] == 'cat-import-name' do
+            local name = ast.data[item]
+            if #vm:getImportedDeclarations(uri, source, name, true) == 0 then
+                local start, finish = guide.getRange(ast, item)
+                callback {
+                    code    = 'cats-undefined-name',
+                    level   = 0,
+                    start   = start,
+                    finish  = finish,
+                    message = ~'Undefined type or alias `{}`.' % { name },
+                }
+            end
+            item = ast.next[item]
+        end
+    end
+    if not param.nodes['cat-name'] and not param.nodes['cat-alias'] then return end
     local types = docType.fileTypes(ast)
     local isGeneric = genericScope(param)
     local compactParts = {}

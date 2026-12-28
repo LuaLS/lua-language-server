@@ -473,7 +473,7 @@ function M:awaitSyntaxSnapshot(uri)
                 text = text,
                 version = version,
                 configRevision = configRevision,
-                options = self:makeCompileOptions(uri),
+                options = document.file.binary and { binary = true } or self:makeCompileOptions(uri),
             }, metaBuilder.isTrustedPackageSource(uri, text))
         end)
     end
@@ -510,6 +510,13 @@ function M:makeCompileOptions(uri)
         options.unicodeName = true
     end
 
+    local environment = self.config:get(uri, 'Lua.runtime.environment')
+    if environment and environment ~= '' then
+        options.environment = environment
+    end
+    if self.config:get(uri, 'Lua.runtime.optionalChainMode') == 'falsy' then
+        options.optionalChainFalsy = true
+    end
     local symbols = self.config:get(uri, 'Lua.runtime.nonstandardSymbol')
     if type(symbols) == 'table' and #symbols > 0 then
         options.nonestandardSymbols = symbols

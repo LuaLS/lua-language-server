@@ -145,3 +145,41 @@ local user = publish('use.lua', 'return Registry.make(), Registry.make(4)')
 expect(user, { 'Data<boolean>', 'Data<4>' })
 publish('factory.lua', definition:gsub('boolean', 'string'))
 expect(user, { 'Data<string>', 'Data<4>' })
+
+local shared = [[
+---@class Builder<T = boolean>
+---@overload fun(value: T): Builder<T>
+---@overload fun(): Builder<T>
+Build = {}
+Make = Build
+function Build.count() return 7 end
+]]
+publish('builder.lua', shared)
+local consumer = publish('use.lua', [[
+local alias = Make
+return Make(1), alias('x'), Make(), Make.count()
+]])
+expect(consumer, { 'Builder<1>', "Builder<'x'>", 'Builder<boolean>', '7' })
+publish('builder.lua', shared:gsub('boolean', 'string'))
+expect(consumer, { 'Builder<1>', "Builder<'x'>", 'Builder<string>', '7' })
+
+publish('builder.lua', shared .. [[
+Make = {}
+function Make.count() return 8 end
+]])
+local replaced = publish('use.lua', 'return Make, Make.count()')
+local value, ready = vm:evaluate('use.lua', returnRead(replaced))
+assert(ready)
+lt.assertEquals(ls.vm.resolveCallable(vm, value), nil)
+local count = assert(replaced.next[returnRead(replaced)])
+lt.assertEquals(vm:evaluate('use.lua', count), 8)
+publish('builder.lua', shared)
+check('return Make(2)', { 'Builder<2>' })
+
+publish('builder.lua', shared:gsub('Make = Build', [[
+---@type { count: fun(): integer }
+Make = Build]]))
+local annotated = publish('use.lua', 'return Make')
+local record, complete = vm:evaluate('use.lua', returnRead(annotated))
+assert(complete and record)
+lt.assertEquals(ls.vm.resolveCallable(vm, record), nil)

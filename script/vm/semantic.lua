@@ -148,7 +148,7 @@ end
 function M:getFileReturns(uri)
     self.observedModules[uri] = self.observedModules[uri] or true
     local ast = self:getCurrentSnapshot(uri)
-    if not ast or ast.errors[1] then return nil end
+    if not ast or ast.binary or ast.errors[1] then return nil end
     return self:withEvaluation(function (context) ---@async
         local active = context.activeModules
         if active[uri] then
@@ -185,7 +185,7 @@ function M:getModuleReturn(uri)
         self.observedModules[uri] = true
     end
     local ast = self:getCurrentSnapshot(uri)
-    if not ast then
+    if not ast or ast.binary then
         return nil, false
     end
     if observed and observed ~= true then
@@ -1127,6 +1127,9 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     local graph = assert(vm:getGraph(uri))
     local declaration = graph.definitions[nodeId]
     local annotation = declaration and graph.declaredTypes[declaration]
+    if declaration and declaration == ast.environment and graph.valueReads[nodeId] ~= nil then
+        annotation = nil
+    end
     local slot = declaration and graph.parameters[declaration]
     local assigned = slot and graph.valueReads[nodeId] and graph.reassignedLocals[declaration]
                  and not graph.signatures[slot.functionNode]
@@ -1380,10 +1383,15 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
             end
             return ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
         end
-        local annotation = graph.environmentBindings[nodeId]
-            and graph.declaredTypes[graph.environmentBindings[nodeId]]
+        local binding = graph.environmentBindings[nodeId]
+        local annotation = binding and graph.declaredTypes[binding]
         if annotation then
-            local declared, resolved = ls.vm.evaluateType(vm, uri, annotation)
+            local declared, resolved
+            if binding == ast.environment then
+                declared, resolved = base, complete
+            else
+                declared, resolved = ls.vm.evaluateType(vm, uri, annotation)
+            end
             if resolved then
                 local value, fieldComplete, status = ls.vm.evaluateTypeField(vm, declared, name, uri)
                 if status == 'found' then
@@ -1403,14 +1411,20 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     return ls.vm.evaluateNode(context, uri, initializer)
 end
 
-local function onlyEmptyTables(value)
-    if getmetatable(value) == nil then return not next(value) end
+local function arrayBase(value)
+    if getmetatable(value) == nil then return value end
     local union = ls.vm.asUnion(value)
-    if not union then return false end
+    if not union then return nil end
+    local base
     for _, member in union:each() do
-        if type(member) ~= 'table' or getmetatable(member) ~= nil or next(member) then return false end
+        if type(member) ~= 'table' or getmetatable(member) ~= nil then return nil end
+        if not base or not next(base) then
+            base = member
+        elseif next(member) and base ~= member then
+            return nil
+        end
     end
-    return true
+    return base
 end
 
 ---@async
@@ -1426,9 +1440,12 @@ local function evaluateWrittenRecord(context, uri, nodeId, fieldKey)
     local vm = context.vm
     local graph = vm.graphs[uri]
     if complete and not skip and type(value) == 'table'
-    and graph?.arrayPlans?[graph?.definitions[nodeId] or nodeId] and onlyEmptyTables(value) then
-        local array = ls.vm.arrayAtRead(context, uri, graph, nodeId)
-        if array then return array, true end
+    and graph?.arrayPlans?[graph?.definitions[nodeId] or nodeId] then
+        local base = arrayBase(value)
+        if base then
+            local array = ls.vm.arrayAtRead(context, uri, graph, nodeId, base)
+            if array then return array, true end
+        end
     end
     if complete and not skip and graph and type(value) == 'table' then
         local record = ls.vm.asType(value)
@@ -1496,6 +1513,12 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
         return nil, false
     end
     local kind = ast.kind[nodeId]
+    if kind == 'environment-type' then
+        return ls.vm.evaluateType(self, uri, nodeId)
+    end
+    if kind == 'unpack-source' then
+        return ls.vm.evaluateNode(context, uri, ast.data[nodeId], 1, fieldKey)
+    end
     local cache = context.fieldQuery?.values or self.values
     if ls.vm.isCall(kind) and returnIndex ~= 0 then
         local results, complete = ls.vm.evaluateNode(context, uri, nodeId, 0)

@@ -6,6 +6,25 @@
 
 ## Requirements
 
+### Requirement: 按字段名解包表
+
+`runtime.nonstandardSymbol` 的 `in` 项 SHALL 单独启用局部声明和普通赋值中的表解包，默认关闭。未启用时 SHALL 在解包关键字上报告 `syntax-nonstandard-symbol`。LuaJIT 扩展总开关 SHALL NOT 单独开启本项。普通泛型循环、注释和字符串 SHALL 保持原义。
+
+#### Scenario: 局部声明从同一来源读取字段
+- **WHEN** 多个局部变量通过 `in` 从一个名称、带后缀的表达式或括号表达式解包
+- **THEN** 快照 SHALL 只绑定一次右侧表达式。求值 SHALL 使用声明前的作用域和第一个返回值，按每个目标名分别读取字段，不按表的遍历顺序取值
+- **AND** 调用的实参检查和流分析 SHALL 只发生一次。字段本身的 `false` 和 `nil` SHALL 保留
+
+#### Scenario: 解包到已有目标
+- **WHEN** 左侧含变量、具名字段或固定字符串、整数下标
+- **THEN** 解包 SHALL 按变量名或最后一级键读取，再按普通赋值规则写入。动态下标 SHALL 报告非法赋值目标
+- **AND** 来源可空或不可索引时 SHALL 在右侧报告一次相应诊断。字段不存在或赋值类型不符时 SHALL 检查对应目标
+
+#### Scenario: 在解包位置查询字段
+- **WHEN** 用户在右侧来源已经确定时编辑左侧名字
+- **THEN** 补全 SHALL 根据来源表推荐符合标识符规则的字段，排除其他目标已经取用的键。解包名称 SHALL 能跳转到来源字段，后续局部变量引用 SHALL 能跳转到本地声明
+- **AND** 语义着色 SHALL 保留原标识符的角色，不重复标记隐含的字段读取。会改变所取字段的单边重命名 SHALL 被拒绝
+
 ### Requirement: 按运行时配置启用 LuaJIT 扩展语法
 
 解析器 SHALL 在 `runtime.version` 为 `LuaJIT` 且 `runtime.enableLuaJITExtensions` 为真时启用 V3 的扩展语法集合。开关 SHALL 默认为假。各版本均 SHALL 支持通过 `runtime.nonstandardSymbol` 独立启用单项，且总开关 SHALL 保留显式配置的其他语法。同时启用相互冲突的语法时，行为未定义。以下场景均以语法不冲突为前提。
@@ -336,6 +355,11 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **WHEN** `never` 与其他类型合并
 - **THEN** 联合 SHALL 排除 `never`；只有 `never` 时 SHALL 保留它
 - **AND** 合并返回包时，固定槽含 `never` 的路径 SHALL NOT 与其他可能的路径一同参与后续调用；单独的变参尾槽含 `never` SHALL NOT 使路径为空
+
+#### Scenario: 固定返回槽中的别名确定为 never
+- **WHEN** 合并返回路径时，固定槽的普通别名、泛型别名或计算别名可明确展开为 `never`
+- **THEN** VM SHALL 与直接声明 `never` 同样处理该路径。用末尾调用展开实参时，其他可返回路径的实参推断 SHALL 不受影响
+- **AND** 展开未完成、递归、推测或仍有可返回成员的别名 SHALL NOT 仅因可能含 `never` 被排除。变参尾槽不参与判定，所有路径都不返回时保留原有结果
 
 #### Scenario: 声明不正常返回的签名
 - **WHEN** 函数声明或函数类型的固定返回槽直接声明为 `never`

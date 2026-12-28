@@ -80,6 +80,7 @@ local function needCheckNilProvider(param, callback)
             end
         elseif kind == 'field' or kind == 'method' or kind == 'index' then
             local receiver = ast.first[node]
+            if ast.kind[receiver] == 'unpack-source' then receiver = ast.first[receiver] end
             if receiver then
                 check(receiver)
             end

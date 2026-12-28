@@ -48,6 +48,32 @@ for _, op in ipairs { '+=', '-=', '*=', '/=', '//=', '%=', '^=', '|=', '&=', '<<
     check('x ' .. op .. ' 1', enabled, true)
 end
 
+do
+    local unpacking = { nonstandardSymbols = { 'in' } }
+    for _, code in ipairs { 'local x, y in point', 'x in get().value', 'x, t.y in point', 'local x <const> in point' } do
+        check(code, unpacking, true)
+        local ast = parse(code)
+        lt.assertEquals(#ast.errors, 1, code)
+        lt.assertEquals(ast.errors[1].code, 'nonstandard-symbol', code)
+        check(code, enabled, false)
+    end
+    check('for x, y in pairs(t) do end', unpacking, true)
+    check('for x, y in pairs(t) do end', nil, true)
+    check('local x, y in get().position', unpacking, true)
+    check('x, t[1], t["y"] in value', unpacking, true)
+    check('local text = "x in y" -- a, b in f()', nil, true)
+    check('t[k] in point', unpacking, false)
+    check('local x in', unpacking, false)
+    check('local x in a, b', unpacking, false)
+    check('local x in { x = 2 }', unpacking, false)
+    local ast = parse('local a, b, c in get()', unpacking)
+    local calls = 0
+    for _, kind in ipairs(ast.kind) do
+        if kind == 'call' then calls = calls + 1 end
+    end
+    lt.assertEquals(calls, 1)
+end
+
 check('return a ~= b', enabled, true)
 check('return a ~= b', disabled, true)
 check('return a << 1, a >> 1', disabled, true)

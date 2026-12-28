@@ -240,6 +240,7 @@ function M.collect(build, entry, reached, predecessors, returnedTables, exits)
                 local node = assert(event.node)
                 local kind = ast.kind[node]
                 if kind == 'field' or kind == 'safe-field'
+                or graph.callWrites and (kind == 'method' or kind == 'safe-method')
                 or returnedTables[node] or kind == 'read' and not onlyEffects and not graph.definitions[node] then
                     visible = visible or view(writes, #writes)
                     graph.fieldReadWrites[node] = visible

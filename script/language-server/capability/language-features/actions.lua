@@ -1,3 +1,4 @@
+local clientOptions = require 'language-server.initialization-options'
 local referenceLocations = require 'language-server.reference-locations'
 local workspaceEdit = require 'language-server.workspace-edit'
 local template = require 'config.template'
@@ -279,7 +280,7 @@ ls.capability.register('codeLens/resolve', function (server, lens, task) ---@asy
     if not locations then return end
     lens.command = {
         title = '{} 个引用' % { #locations },
-        command = server.client.params?.initializationOptions?.codeLensViewReferences and 'lua.showReferences' or 'editor.action.showReferences',
+        command = clientOptions(server.client.params)?.codeLensViewReferences and 'lua.showReferences' or 'editor.action.showReferences',
         arguments = { data.uri, lens.range.start, locations },
     }
     task:resolve(lens)

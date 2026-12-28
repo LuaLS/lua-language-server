@@ -294,7 +294,7 @@ local function paramTypeMismatchProvider(param, callback)
                 local slots = argumentSlots(vm, uri, ast, arguments, checkpoint)
                 local mismatch, expected, actual
                 local getAlternatives
-                local grouped = value?.groupedParameters
+                local grouped = ls.vm.isOverloadSet(value) and value.groupedParameters or nil
                 if grouped or #signatures > 1 and mayBeCorrelated(slots) then
                     mismatch, expected, actual = groupedMismatch(vm, uri, ast, callee, slots, signatures, methodCall, comparisons, grouped)
                 end

@@ -1,3 +1,4 @@
+local clientOptions = require 'language-server.initialization-options'
 local native = require 'luals.native'
 
 ---@class LanguageServer
@@ -78,7 +79,7 @@ local function makeReporting(server)
 end
 
 function M:refreshStatusReporting()
-    local enabled = self.status == 'initialized' and self.client.params?.initializationOptions?.statusBar
+    local enabled = self.status == 'initialized' and clientOptions(self.client.params)?.statusBar
     if enabled and #self.scopes > 0 then
         enabled = false
         for _, scope in ipairs(self.scopes) do
@@ -116,7 +117,7 @@ end
 
 --- 按扩展初始化选项同步自动闭合和注解续行规则。
 function M:refreshLanguageConfiguration()
-    if not self.client.params?.initializationOptions?.languageConfiguration then
+    if not clientOptions(self.client.params)?.languageConfiguration then
         return
     end
     local scope = self.scopes[1]

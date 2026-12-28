@@ -72,3 +72,27 @@ local parent = {}
     scope.vm:publish(parent, nil)
     scope.vm:flushPublications()
 end, config)
+
+TEST_FRAME([[
+Alias('bad'<??>)
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local factory = scope.roots[1].uri / 'factory.lua'
+    local library <close> = ls.file.setServerText(factory, [[
+---@meta
+---@class Factory
+---@overload fun(id: integer): string
+Build = {}
+Alias = Build
+function Build.count() end
+]])
+    assert(scope:awaitSnapshot(factory))
+    local ast = assert(scope:awaitSnapshot(uri))
+    local source = scope:getDocument(uri).text
+    local help = assert(ls.feature.calls.help(scope, uri, ast, source, marks['?'][1][1]))
+    lt.assertEquals(#help.signatures, 1)
+    lt.assertEquals(help.signatures[1].parameters[1].label, 'id')
+    lt.assertEquals(diagnostics(uri, source), { { 'type-param-mismatch', "'bad'" } })
+    scope.vm:publish(factory, nil)
+    scope.vm:flushPublications()
+end, config)

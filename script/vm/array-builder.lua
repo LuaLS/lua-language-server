@@ -1,6 +1,7 @@
 ---@async
 local function selectedValue(context, uri, ast, step)
     local callee = ast.first[step.node]
+    if not callee then return nil end
     local fn, ready = ls.vm.evaluateNode(context, uri, callee)
     if not ready then return nil end
     local signatures
@@ -16,22 +17,32 @@ local function selectedValue(context, uri, ast, step)
         if not call then return nil end
         signatures = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, fn.signatures, call)
     end
-    local slot
+    local selected, owner
     for _, signature in ipairs(signatures or {}) do
         local found
         for _, effect in ipairs(signature.effects or {}) do
             if effect.receiver == step.slot then
-                if not effect.element or not effect.value then return false end
-                if slot and slot ~= effect.value then return false end
-                slot = effect.value
+                if not effect.element then return false end
+                if selected then
+                    if selected.value ~= effect.value then return false end
+                    if not effect.value and (selected.expression ~= effect.expression or owner ~= signature) then
+                        return false
+                    end
+                end
+                selected, owner = effect, signature
                 found = true
             end
         end
         if not found then return nil end
     end
-    if not slot then return nil end
+    if not selected or not owner then return nil end
+    if not selected.value then
+        local value, complete = ls.vm.evaluateWriteType(context, uri, ast, callee, owner, selected, selected.expression)
+        if not complete then return false end
+        return true, value
+    end
     local node = callee
-    for _ = 1, slot do
+    for _ = 1, selected.value do
         node = ast.next[node]
         if not node then return false end
     end
@@ -75,20 +86,8 @@ local function widen(value, sources, literal, seen)
 end
 
 ---@async
-local function elementAt(context, uri, ast, node, direct, captured)
-    local value, complete = ls.vm.evaluateNode(context, uri, node)
-    if not complete and ast.kind[node] == 'table' then
-        value = ls.vm.appendedTable(context, uri, ast, node)
-        if not value then return nil, false end
-    elseif not complete then
-        return nil, false
-    elseif direct and ls.vm.asUnion(value) then
-        local nonNil, hasValue, hasNil, ready = ls.vm.splitNil(value)
-        if ready and hasNil then
-            if not hasValue then return nil, true end
-            value = nonNil
-        end
-    end
+local function elementValue(context, uri, ast, node, value, captured)
+    local complete
     if type(value) == 'table' and getmetatable(value) == nil and not ls.vm.isFunctionSignature(value) then
         local readPoint
         if ast.kind[node] ~= 'table' then readPoint = node end
@@ -104,14 +103,83 @@ local function elementAt(context, uri, ast, node, direct, captured)
     return widen(value, context.vm.tableSources, ast.kind[node] == 'table'), true
 end
 
+---@async
+local function elementAt(context, uri, ast, node, direct, captured)
+    local value, complete = ls.vm.evaluateNode(context, uri, node)
+    if not complete and ast.kind[node] == 'table' then
+        value = ls.vm.appendedTable(context, uri, ast, node)
+        if not value then return nil, false end
+    elseif not complete then
+        return nil, false
+    elseif direct and ls.vm.asUnion(value) then
+        local nonNil, hasValue, hasNil, ready = ls.vm.splitNil(value)
+        if ready and hasNil then
+            if not hasValue then return nil, true end
+            value = nonNil
+        end
+    end
+    return elementValue(context, uri, ast, node, value, captured)
+end
+
+---@async
+local function initialElements(context, uri, ast, source, base)
+    if source.arrayScalars then return source.arrayScalars end
+    local count = 0
+    for _ in pairs(source.fields) do count = count + 1 end
+    local values, scalars = {}, {}
+    local cacheable = true
+    for i = 1, count do
+        local field, item = source.fields[i], base[i]
+        if not field or item == nil then return nil end
+        if type(item) == 'table' then
+            cacheable = false
+            local node = ast.kind[field] == 'table-item' and ast.first[field] or ast.next[field]
+            local value, ready = elementValue(context, uri, ast, node, item)
+            if not ready then return nil end
+            values[#values+1] = value
+        else
+            local name = ls.vm.valueType(item)
+            if not scalars[name] then
+                scalars[name] = true
+                values[#values+1] = ls.vm.typeValue(name)
+            end
+        end
+    end
+    if cacheable then source.arrayScalars = values end
+    return values
+end
+
+---@async
+local function addInitialElements(context, uri, ast, initializer, base, elements, items)
+    if type(initializer) ~= 'number' then return false end
+    if not base then
+        if not ast.first[initializer] then return true end
+        local value, ready = ls.vm.evaluateNode(context, uri, initializer)
+        if not ready or type(value) ~= 'table' or getmetatable(value) ~= nil then return false end
+        base = value
+    end
+    if not next(base) then return true end
+    local source = context.vm.tableSources[base]
+    if not source or source.uri ~= uri or source.node ~= initializer then return false end
+    local values = initialElements(context, uri, ast, source, base)
+    if not values then return false end
+    for i, value in ipairs(values) do
+        items[i] = value
+        elements:add(value)
+    end
+    items.n = #values
+    return true
+end
+
 --- 在读点合并可达的追加元素，声明预览单独查看整个构造过程。
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param graph VM.Graph
 ---@param node integer
+---@param base? table
 ---@return VM.Type?
-function ls.vm.arrayAtRead(context, uri, graph, node)
+function ls.vm.arrayAtRead(context, uri, graph, node, base)
     local binding = graph.definitions[node] or node
     local plan = graph.arrayPlans?[binding]
     if not plan then return nil end
@@ -133,15 +201,23 @@ function ls.vm.arrayAtRead(context, uri, graph, node)
     local items = { n = 0 }
     for index, step in ipairs(plan.steps) do
         if mask & (1 << (index-1)) == 0 then goto continue end
-        local value = step.node
+        local value, element = step.node, nil
         if step.slot then
-            value = selectedValue(context, uri, ast, step)
+            value, element = selectedValue(context, uri, ast, step)
             if value == false then return nil end
             if not value then goto continue end
         end
-        local element, ready = elementAt(context, uri, ast, value, not step.slot, plan.ownerMasks ~= nil)
-        if not ready then return nil end
+        if value ~= true then
+            local ready
+            element, ready = elementAt(context, uri, ast, value, not step.slot, plan.ownerMasks ~= nil)
+            if not ready then return nil end
+        end
+        if step.slot and ls.vm.asType(ls.vm.expandAliases(element))?.type == 'never' then goto continue end
         if element ~= nil or step.slot then
+            if items.n == 0
+            and not addInitialElements(context, uri, ast, graph.declaredInitializers[binding], base, elements, items) then
+                return nil
+            end
             items.n = items.n + 1
             items[items.n] = element
             elements:add(element)

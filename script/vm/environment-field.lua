@@ -636,6 +636,10 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
                     goto continue
                 end
                 value, complete = ls.vm.evaluateNode(context, source, initializer, base.returnIndex)
+                if  complete and #plan.bases == 1 and not base.conditional
+                and sourceAst.kind[initializer] == 'read' and classCall.owner(vm, value) then
+                    tree[classKey] = vm.tableSources[value]
+                end
             end
         end
         if not complete then
@@ -778,7 +782,7 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
         end
     end
     ---@param node table
-    ---@return VM.Value
+    ---@return VM.Type
     function build(node)
         local names, indexes = {}, {}
         for key in pairs(node) do

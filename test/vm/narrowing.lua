@@ -3538,7 +3538,7 @@ do
 ---@class ReaderState
 ---@field item? string
 State = {}
----@reads t k
+---@reads t[k]
 local function lookup(t, k) end
 ]]
     expectFieldReturnType(prefix .. [[

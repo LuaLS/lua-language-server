@@ -1,3 +1,5 @@
+local clientOptions = require 'language-server.initialization-options'
+
 ls.capability.register('$/psi/view', function (_, params, task) ---@async
     local ast, document = ls.feature.helper.awaitSnapshot(params.uri)
     if ast and document then
@@ -13,7 +15,7 @@ ls.capability.register('$/psi/select', function (server, params, task)
 end)
 
 ls.capability.register('$/status/click', function (server)
-    if not server.client.params.initializationOptions?.statusBar then
+    if not clientOptions(server.client.params)?.statusBar then
         return
     end
     local title = '重新诊断工作区'

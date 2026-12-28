@@ -1,7 +1,7 @@
 local constructor = require 'vm.constructor-check'
 local fieldOverload = require 'vm.class-overload'
 
----@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, factoryArguments?: table<string, string>, classBindings?: table<string, VM.ValuePack> }
+---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, originalName?: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, factoryArguments?: table<string, string>, classBindings?: table<string, VM.ValuePack> }
 ---@alias VM.RecordField { name: string|number, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, sourceUri?: Uri, sourceNode?: integer, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
 ---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, sourceUri?: Uri, sourceNode?: integer }
 
@@ -52,7 +52,7 @@ end
 ---@param classes? VM.TypeDeclaration[]
 ---@return VM.Type
 function ls.vm.createType(name, classes)
-    return New 'VM.Type' (name, classes)
+    return New 'VM.Type' (classes?[1]?.originalName or name, classes)
 end
 
 --- 创建按整数下标读取的注解数组。
@@ -1516,6 +1516,22 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth, returnSlot,
             base and sourceType or nil
         )
+    end
+    if sourceIndexer and targetIndexer then
+        local sourceKey, sourceReady = ls.vm.expandAliases(sourceIndexer[1])
+        local targetKey, targetReady = ls.vm.expandAliases(targetIndexer[1])
+        if sourceReady and targetReady and sameSlot(sourceKey, targetKey) then
+            local compatible, mismatch = compareTypes(sourceIndexer[2], targetIndexer[2], strict, seen, depth + 1)
+            if compatible == false or not targetType?.fields then
+                return compatible, mismatch
+            end
+            if not sourceType?.fields then return nil end
+            local fields, fieldMismatch = compareRecordFields(
+                source, sourceType.fields, target, targetType.fields, strict, false, false, seen, depth
+            )
+            if fields == false or compatible == true then return fields, fieldMismatch end
+            return nil
+        end
     end
     if targetType?.fields then
         if (targetIndexer or targetType.indexers) and ls.vm.sameTypeMember(source, target) then

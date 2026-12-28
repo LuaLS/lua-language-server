@@ -1,6 +1,8 @@
----@alias VM.TypeRoot { priority: integer, kind?: string }
+---@alias VM.TypeRoot { priority: integer, kind?: string, uri?: Uri, typeSources?: table<Uri, true> }
+---@alias VM.TypeLibrary { uri: Uri, imports?: string[] }
 
 ---@class VM
+---@field typeLibraries? table<string, VM.TypeLibrary>
 local VM = Class 'VM'
 local defaultRoot = { priority = 0 }
 
@@ -9,6 +11,14 @@ local defaultRoot = { priority = 0 }
 ---@return VM.TypeRoot
 local function rootOf(vm, uri)
     return uri and vm.resolveTypeRoot and vm.resolveTypeRoot(uri) or defaultRoot
+end
+
+---@param view VM.TypeRoot
+---@param source VM.TypeRoot
+---@return boolean
+local function visible(view, source)
+    return source.priority <= view.priority
+       and (not view.typeSources or source.kind == 'builtin' or view.typeSources[source.uri] == true)
 end
 
 ---@param left VM.TypeDeclaration
@@ -115,19 +125,22 @@ end
 ---@return true? pending
 local function globalClasses(vm, name, view)
     local pending
-    local limit = rootOf(vm, view).priority
+    local root = rootOf(vm, view)
+    local limit = root.priority
     local classes = {}
     for source, nodes in pairs(vm:getClassDeclarations(name) or {}) do
-        local priority = rootOf(vm, source).priority
-        if priority <= limit then
+        local owner = rootOf(vm, source)
+        local priority = owner.priority
+        if visible(root, owner) then
             collect(classes, source, nodes, priority, priority < limit and view or nil)
         end
     end
     local factories = vm.declarations['factory:declaration'] and vm.declarations['factory-call:' .. name]
     if factories then
         for source, bindings in pairs(factories) do
-            local priority = rootOf(vm, source).priority
-            if priority <= limit then
+            local owner = rootOf(vm, source)
+            local priority = owner.priority
+            if visible(root, owner) then
                 pending = addFactoryClasses(vm, classes, name, source, bindings, priority) or pending
             end
         end
@@ -147,7 +160,8 @@ function VM:getBoundClasses(uri, source, node)
     local name = assert(self.files[source]).data[node]
     for _, id in ipairs(self.fileDeclarations[source]?['class:' .. name] or {}) do
         if id == node then
-            return (globalClasses(self, name, uri))
+            local view = visible(rootOf(self, uri), rootOf(self, source)) and uri or source
+            return (globalClasses(self, name, view))
         end
     end
     local declarations = self:getTypeDeclarations(source, name)
@@ -185,6 +199,10 @@ function VM:getTypeDeclarations(uri, name, applied)
         if #aliases > 0 then return aliases, false, pending end
     end
 
+    if uri and self.fileDeclarations[uri]?['type-import'] and not basic then
+        local imported, isClass = self:findImportedType(uri, name)
+        if imported then return imported, isClass == true end
+    end
     local root = rootOf(self, uri)
     local classes, pending = globalClasses(self, name, uri)
     if basic and not applied then return classes, #classes > 0, pending end
@@ -194,7 +212,7 @@ function VM:getTypeDeclarations(uri, name, applied)
     for source, nodes in pairs(self:getAliasDeclarations(name) or {}) do
         local owner = rootOf(self, source)
         local priority = owner.priority
-        if priority > root.priority or classPriority and priority <= classPriority then
+        if not visible(root, owner) or classPriority and priority <= classPriority then
             goto continue
         end
         if selected and selected ~= owner then
@@ -222,7 +240,7 @@ end
 ---@return table<string, true>
 function VM:getTypeCompletionNames(uri)
     local names = ls.vm.basicTypeNames()
-    local priority = rootOf(self, uri).priority
+    local root = rootOf(self, uri)
     local hasFactories = self.declarations['factory:declaration']
     for key, sources in pairs(self.declarations) do
         local name = key:match('^class:(.*)$') or key:match('^alias:(.*)$')
@@ -232,7 +250,7 @@ function VM:getTypeCompletionNames(uri)
         end
         if name and not names[name] then
             for source, nodes in pairs(sources) do
-                if  rootOf(self, source).priority <= priority
+                if  visible(root, rootOf(self, source))
                 and not (candidate and self.fileDeclarations[source]?['local-type:' .. name]) then
                     if not candidate then
                         names[name] = true
@@ -249,6 +267,7 @@ function VM:getTypeCompletionNames(uri)
             end
         end
     end
+    if self.fileDeclarations[uri]?['type-import'] then self:addImportNames(uri, names) end
     for name in pairs(self:getBindings(uri)?.localTypes or {}) do
         names[name] = true
     end

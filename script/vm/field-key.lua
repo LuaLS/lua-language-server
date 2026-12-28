@@ -24,6 +24,25 @@ local function isDynamicFieldKey(key)
         or keyType == 'lightuserdata' or keyType == 'cdata' or keyType == 'truly'
 end
 
+--- 判断下标是否匹配数组元素，写入时只接受确定的整数键。
+---@async
+---@param key? VM.Value
+---@param writing? boolean
+---@return boolean?
+local function arrayIndex(key, writing)
+    if type(key) == 'number' then return key >= 1 and math.tointeger(key) ~= nil end
+    if key == nil or type(key) == 'string' or type(key) == 'boolean' then return false end
+    if writing then
+        local kind = ls.vm.asType(key)?.type
+        if kind == 'any' or kind == 'unknown' or kind == 'never' then return false end
+        return ls.vm.isSubtype(key, ls.vm.typeValue('integer'))
+    end
+    if isDynamicFieldKey(key) then
+        return matchesDynamicField(key, ls.vm.typeValue('integer'))
+    end
+    return nil
+end
+
 --- 比较两个字段表达式的根绑定、词法环境和逐级固定键。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
@@ -189,7 +208,26 @@ local function stringIndexes(abstract)
     return fields
 end
 
+--- 按固定字符串键查询共享全局接收者，避免展开无关字段。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver? integer
+---@return string?
+local function sharedReceiverKey(vm, uri, ast, receiver)
+    if not receiver or ast.kind[receiver] ~= 'read' then return nil end
+    local key = ast.next[receiver]
+    if ast.kind[key] ~= 'field-name' and ast.kind[key] ~= 'string' then return nil end
+    local graph = assert(vm:getBindings(uri))
+    local name = ls.vm.sharedGlobalName(graph, ast, receiver)
+    if name and not graph.environmentCastNames[name] then
+        return ast.data[key]
+    end
+end
+
 return {
+    sharedReceiverKey   = sharedReceiverKey,
+    arrayIndex          = arrayIndex,
     stringIndexes       = stringIndexes,
     writeName           = writeName,
     functionKey         = functionKey,

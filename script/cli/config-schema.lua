@@ -182,6 +182,7 @@ local rootOnly = {
     ['Lua.workspace.dofileRoots'] = true,
     ['Lua.workspace.folders'] = true,
     ['Lua.workspace.library'] = true,
+    ['Lua.workspace.imports'] = true,
     ['Lua.workspace.shared'] = true,
 }
 
@@ -234,6 +235,29 @@ function M.luarc(messages)
     for name, source in pairs(config) do
         definitions[name] = localize(name, property(name, source), messages)
     end
+    local libraries = definitions['Lua.workspace.library']
+    definitions['Lua.workspace.library'] = {
+        description = libraries.description,
+        anyOf = {
+            libraries,
+            {
+                type = 'object',
+                additionalProperties = { anyOf = {
+                    { type = 'string', minLength = 1 },
+                    {
+                        type = 'object',
+                        required = { 'path' },
+                        properties = {
+                            path = { type = 'string', minLength = 1 },
+                            imports = { type = 'array', items = { type = 'string' } },
+                        },
+                        additionalProperties = false,
+                    },
+                    { type = 'null' },
+                } },
+            },
+        },
+    }
     for alias in pairs(compatibility.keys) do
         local current = compatibility.resolve(compatibility.keys, alias)
         local description = messages['config.' .. alias:sub(5)]

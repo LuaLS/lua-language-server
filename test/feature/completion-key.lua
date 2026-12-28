@@ -198,3 +198,64 @@ local plain = { ["<?content-type?>"] = "ok" }
     lt.assertEquals(#definitions(2), 0)
     lt.assertEquals(#definitions(3), 0)
 end)
+
+for _, receiver in ipairs { 'request', 'alias', 'make()' } do
+    complete(declarations .. receiver .. '["co<??>old"]', function (items, offset)
+        local key = assert(items['content-type'])
+        lt.assertEquals(key.detail, 'string')
+        lt.assertEquals(key.textEdit, { start = offset - 2, finish = offset + 3, newText = 'content-type' })
+        assert(not key.additionalTextEdits and not items.user)
+    end)
+end
+
+complete(declarations .. "request['<??>']", function (items)
+    lt.assertEquals(items["O\\'Reilly"].textEdit.newText, "O\\'Reilly")
+    lt.assertEquals(items['end'].textEdit.newText, 'end')
+    lt.assertEquals(items.port.detail, 'integer')
+end)
+complete(declarations .. 'request["O<??>', function (items)
+    lt.assertEquals(items["O'Reilly"].textEdit.newText, "O'Reilly\"")
+end)
+complete(access .. '---@type RestrictedKeys\nlocal obj\nobj["<??>"]', function (items)
+    assert(items.visible and not items.secret and not items.internal and not items.inherited)
+end)
+complete([[
+---@class IndexNames
+---@field [1] integer
+---@field ["1"] boolean
+---@field [2] string
+---@field ['a"b\\c'] integer
+---@field run fun()
+---@type IndexNames
+local obj
+obj["<??>"]
+]], function (items)
+    lt.assertEquals(items['1'].detail, 'boolean')
+    assert(not items['2'])
+    lt.assertEquals(items['a\\"b\\\\c'].textEdit.newText, 'a\\"b\\\\c')
+    lt.assertEquals(items.run.textEdit.newText, 'run')
+end)
+for _, code in ipairs {
+    'send { mode = "a", ["<??>"] = "ok" }',
+    'value = { mode = "a", ["<??>"] = "ok" }',
+    '---@type Container\nlocal c = { options = { mode = "a", ["<??>"] = "ok" } }',
+} do
+    complete(mixed .. code, function (items)
+        lt.assertEquals(items['content-type'].textEdit.newText, 'content-type')
+        assert(not items.mode)
+    end)
+end
+for _, code in ipairs {
+    'request["<??>" .. suffix]',
+    'request[lookup("<??>")]',
+    'request[1] = "<??>"',
+    'send { mode = "<??>" }',
+} do
+    complete(declarations .. code, function (items)
+        assert(not items.port and not items['content-type'])
+    end)
+end
+
+complete(declarations .. "request['O\\'<??>", function (items)
+    lt.assertEquals(items["O\\'Reilly"].textEdit.newText, "O\\'Reilly'")
+end)

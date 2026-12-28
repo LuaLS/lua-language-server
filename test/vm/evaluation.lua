@@ -42,7 +42,7 @@ local dict
         if complete then
             local expanded, ready = ls.vm.expandAliases(value)
             lt.assertEquals(ready, true)
-            local indexer = assert(expanded?.indexer)
+            local indexer = assert(ls.vm.asType(expanded)?.indexer)
             lt.assertEquals(ls.vm.viewValue(indexer[1]), 'string')
             lt.assertEquals(ls.vm.viewValue(indexer[2]), expected)
         end
@@ -106,6 +106,50 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(complete, true, code)
     lt.assertEquals(type(value), 'table', code)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
+end
+
+do
+    local options = {
+        nonstandardSymbols = { '?.', '?[', '?:', '?(', '??' },
+        optionalChainFalsy = true,
+    }
+    expectReturn('local obj = false; return obj?.child.name', false, options)
+    expectReturn('local obj = false; return obj?[1] ?? 42', false, options)
+    expectReturn('local obj = nil; return obj?.child ?? 42', 42, options)
+    expectReturn('local obj = false; return obj?:run().value', false, options)
+    expectReturn('local fn = false; return fn?(1).name', false, options)
+    expectReturn('local obj = { child = false }; return obj?.child?.name', false, options)
+    expectReturnType([[
+---@alias MaybeBox { child: { value: integer } } | false | nil
+---@type MaybeBox
+local obj
+return obj?.child.value
+]], 'integer | false | nil', options)
+    expectReturnType([[
+---@type (fun(): integer, string) | false
+local fn
+local _, second = fn?()
+return second
+]], 'string | nil', options)
+end
+
+do
+    local options = { nonstandardSymbols = { 'in' } }
+    expectReturn('local t = { x = 3, y = 4 }; local y, x in t; return x * 10 + y', 34, options)
+    expectReturn('local x = { x = 5 }; local x in x; return x', 5, options)
+    expectReturn('local x, y; x, y in ({ y = 3, x = 1 }); return x + y', 4, options)
+    expectReturn('local t = {}; t.x in ({ x = false }); return t.x', false, options)
+    expectReturn('local t = {}; t[2] in ({ 5, 6 }); return t[2]', 6, options)
+    expectReturn('local x in ({ x = false }); return x', false, options)
+    expectReturn('local t = {}; t.x = 42; local x in t; return x', 42, options)
+    expectReturn('local t = {x=2}; t.x = 3; local x in t; return x', 3, options)
+    expectReturn('local x, y; x, y in ({ x = 1, y = 3 }); return y', 3, options)
+    expectReturnType([[
+---@return { x: integer, y: string }, boolean
+local function get() end
+local x, y in get()
+return y
+]], 'string', options)
 end
 
 expectReturnType('return HostData', 'any')
@@ -1822,7 +1866,7 @@ local function receive() return t['result'] end
 request((t), receive)
 ]], 'unknown', 'any')
     check([[
----@writes t result integer
+---@writes t: { result: integer }
 local function request(cb, t) end
 local t = {}
 request(function () return t.typo end, t)

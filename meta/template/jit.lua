@@ -41,7 +41,13 @@ function jit.attach(callback, event) end
 function jit.security(option) end
 
 ---#DES 'jit.prngstate'
----@param (readonly) state? integer[]
+---@param state? nil
+---@return integer[]
+---@nodiscard
+function jit.prngstate(state) end
+
+---#DES 'jit.prngstate'
+---@param (readonly) state integer[]
 ---@return integer[]
 function jit.prngstate(state) end
 

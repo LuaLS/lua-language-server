@@ -49,7 +49,9 @@ do
     assert(not next(vm.values) and vm.tableSources[value] == source)
     assert(vm.observedModules.module == observed)
     assert(vm.valueGeneration == generation and vm:diagnosticRevision('module') == version)
-    lt.assertEquals(vm:evaluate('module', node).id, 1)
+    local restored, ready = vm:evaluate('module', node)
+    assert(ready and type(restored) == 'table')
+    lt.assertEquals(restored.id, 1)
 end
 
 do

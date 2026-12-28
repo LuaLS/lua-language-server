@@ -37,6 +37,34 @@ return example(1)
     end)
 end
 TEST_FRAME([[
+---@param user { name: string }
+---@reads user['name']
+local function readName(user) end
+]], function (_, uri, scope)
+    local text = assert(scope:getDocument(uri)).text
+    local hover = assert(ls.feature.hover(uri, assert(text:find('readName', 1, true))))
+    assert(hover.value:find('-> string', 1, true), hover.value)
+end)
+TEST_FRAME([[
+---@reads t[key]
+local function fetch(t, key) end
+---@type { id: integer, name: string }
+local user
+local id = fetch(user, 'id')
+local name = fetch(user, 'name')
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    for _, key in ipairs { 'id', 'name', 'id' } do
+        local offset = assert(doc.text:find("fetch(user, '" .. key .. "')", 1, true))
+        local hover = assert(ls.feature.hover(uri, offset))
+        local help = assert(ls.feature.calls.help(scope, uri, ast, doc.text, offset + 5))
+        for _, label in ipairs { hover.value, help.signatures[1].label } do
+            assert(label:find('-> ' .. (key == 'id' and 'integer' or 'string'), 1, true), label)
+        end
+    end
+end)
+TEST_FRAME([[
 ---@param value integer | nil~
 ---@param ... string?~
 ---@return boolean?~

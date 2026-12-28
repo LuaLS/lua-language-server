@@ -2,6 +2,7 @@ local compatibility = require 'config.compatibility'
 local template = require 'config.template'
 local diagnostic = require 'config.diagnostic'
 
+local libraryBindings = {}
 local diagnosticLayers = {}
 local diagnosticKeys = {}
 for key, group in pairs(diagnostic.groupKeys) do
@@ -99,6 +100,27 @@ local function makeLookInto(setter)
     end
 end
 
+---@class Config.PathRule
+---@field target Uri
+---@field path string
+---@field pack table<string, any>
+---@field base? Uri
+
+---@type table<Config.PathRule, Glob>
+local ruleMatchers = setmetatable({}, { __mode = 'k' })
+
+---@param config Config
+---@param dir Uri
+---@param rule Config.PathRule
+local function setRulePattern(config, dir, rule)
+    local path = rule.path:gsub('\\', '/')
+    if not path:find('[*?]') then return end
+    local prefix = path:match('^([^*?]*/)[^/]*[*?]') or ''
+    rule.base = config:resolvePath(dir, prefix)
+    local pattern = path:sub(#prefix + 1):gsub('([%[{},])', '\\%1')
+    ruleMatchers[rule] = ls.glob.glob('/' .. pattern, { ignoreCase = ls.env.IGNORE_CASE, fullPath = true })
+end
+
 ---@param uri Uri
 ---@param data table
 ---@return boolean changed
@@ -113,7 +135,9 @@ function M:applyRC(uri, data)
         local path = type(name) == 'string' and name:match('^%[(.+)%]$')
         if path and type(block) == 'table' then
             local target = self:resolvePath(dirUri, path)
+            ---@type Config.PathRule
             local rule = { target = target, path = path, pack = {} }
+            setRulePattern(self, dirUri, rule)
             makeLookInto(function (key, value)
                 if template[key] then
                     rule.pack[key] = value
@@ -126,6 +150,9 @@ function M:applyRC(uri, data)
     end
     if #rules > 0 then
         table.sort(rules, function (a, b)
+            if (a.base == nil) ~= (b.base == nil) then
+                return a.base ~= nil
+            end
             if #a.target ~= #b.target then
                 return #a.target < #b.target
             end
@@ -173,6 +200,9 @@ local function normalize(key, value)
         return value
     end
     if type(value) == 'table' then
+        if key == 'Lua.workspace.library' and #value == 0 and next(value) then
+            return value
+        end
         if unit.name == 'Array' and #value > 0 then
             return value
         end
@@ -270,6 +300,7 @@ end
 local mountKeys = {
     ['Lua.workspace.dofileRoots'] = true,
     ['Lua.workspace.shared'] = true,
+    ['Lua.workspace.imports'] = true,
     ['Lua.workspace.library'] = true,
 }
 local workspaceKeys = {
@@ -280,6 +311,25 @@ local workspaceKeys = {
 
 local function under(uri, root)
     return uri == root or root == '' or ls.util.stringStartWith(uri, root .. '/', ls.env.IGNORE_CASE)
+end
+
+---@param target Uri
+---@param rule Config.PathRule
+---@param cached table
+---@return boolean
+local function matchesRule(target, rule, cached)
+    if not rule.base then
+        return under(target, rule.target)
+    end
+    if cached[rule] == nil then
+        local matches = false
+        if target ~= rule.base and under(target, rule.base) then
+            local path = ls.uri.decode(target):sub(#ls.uri.decode(rule.base) + 2)
+            matches = ruleMatchers[rule]:check(path)
+        end
+        cached[rule] = matches
+    end
+    return cached[rule]
 end
 
 local function pathItem(dir, item)
@@ -415,6 +465,7 @@ function M:get(uri, key)
     local result
     local rank = 0
     local layers
+    local bindings
     local function apply(value, dir, rule)
         rank = dir and rank + 1 or 0
         if value == nil then
@@ -431,8 +482,27 @@ function M:get(uri, key)
         if rule then
             value = normalize(key, value)
         end
-        if unit?.name == 'Array' then
-            result = mergeArray(key, unit, result, value, (mountKeys[key] or key == 'Lua.workspace.folders') and (dir or self.clientRoot) or nil)
+        if key == 'Lua.workspace.library' and #value == 0 and next(value) then
+            bindings = bindings or {}
+            result = result or {}
+            for name, entry in pairs(value) do
+                if type(name) ~= 'string' or name == '' then goto continue end
+                if entry == ls.json.null then
+                    bindings[name] = nil
+                else
+                    local path = type(entry) == 'string' and entry or type(entry) == 'table' and entry.path
+                    if type(path) ~= 'string' or path == '' then goto continue end
+                    local imports = type(entry) == 'table' and entry.imports or nil
+                    bindings[name] = {
+                        path = pathItem(dir or self.clientRoot, path),
+                        imports = type(imports) == 'table' and imports or nil,
+                    }
+                end
+                ::continue::
+            end
+        elseif unit?.name == 'Array' then
+            local paths = mountKeys[key] and key ~= 'Lua.workspace.imports' or key == 'Lua.workspace.folders'
+            result = mergeArray(key, unit, result, value, paths and (dir or self.clientRoot) or nil)
         elseif unit?.name == 'Hash' then
             if diagnosticKeys[key] and next(value) then
                 layers = layers or {}
@@ -453,10 +523,11 @@ function M:get(uri, key)
     for _, dir in ipairs(dirs) do
         apply(self.configMap[dir][key], dir)
     end
+    cached = cached or {}
     for i = #dirs, 1, -1 do
         local dir = dirs[i]
         for _, rule in ipairs(self.configMap[dir].rules or {}) do
-            if under(target, rule.target) or workspaceKeys[key] and rule.target == self.root then
+            if matchesRule(target, rule, cached) or workspaceKeys[key] and rule.target == self.root then
                 apply(rule.pack[key], dir, rule.target)
             end
         end
@@ -471,7 +542,20 @@ function M:get(uri, key)
     if result == nil then
         result = unit?.default
     end
-    cached = cached or {}
+    if bindings then
+        cached[libraryBindings] = bindings
+        local names, seen = {}, {}
+        for name in pairs(bindings) do names[#names+1] = name end
+        table.sort(names)
+        for _, path in ipairs(result) do seen[path] = true end
+        for _, name in ipairs(names) do
+            local path = bindings[name].path
+            if not seen[path] then
+                seen[path] = true
+                result[#result+1] = path
+            end
+        end
+    end
     if layers then
         cached[diagnosticLayers] = cached[diagnosticLayers] or {}
         cached[diagnosticLayers][key] = layers
@@ -479,6 +563,13 @@ function M:get(uri, key)
     cached[key] = result
     self.effective[target] = cached
     return result
+end
+
+--- 查询项目按名称挂载的库及其直接类型来源。
+---@return table<string, { path: string, imports?: string[] }>
+function M:getLibraryBindings()
+    self:get(self.root, 'Lua.workspace.library')
+    return self.effective[self.root]?[libraryBindings] or {}
 end
 
 --- 按诊断 ID 查询分层配置，保留旧分组的兼容设置。

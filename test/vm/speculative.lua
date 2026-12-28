@@ -314,7 +314,7 @@ apply({}, t)
 ]]), 'string | nil')
 check(fieldAfter([[
 ---@param (mutable) t table
----@writes t other true
+---@writes t: { other: true }
 local function apply(t) end
 apply(t)
 ]]), 'string')

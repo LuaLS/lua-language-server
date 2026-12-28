@@ -1,5 +1,5 @@
 local guide = require 'parser.guide'
-local constructorFields = require 'vm.constructor-fields'
+local fieldKey = require 'feature.completion.field-key'
 local word = require 'feature.completion.word'
 local metadata = require 'feature.completion.metadata'
 local keywordSnippet = require 'feature.completion.keyword'
@@ -68,17 +68,7 @@ local function isBareFieldName(name, version, unicodeName)
     return identifier.valid(name, version, unicodeName) and (not unicodeName or utf8.len(name) ~= nil)
 end
 
----@param name string
----@return string
-local function quoteFieldName(name)
-    local escaped = name:gsub("[%c\\']", function (char)
-        if char == '\\' or char == "'" then
-            return '\\' .. char
-        end
-        return '\\{%03d}' % { char:byte() }
-    end)
-    return "'" .. ls.util.escapeInvalidUtf8(escaped) .. "'"
-end
+local quoteFieldName = fieldKey.quoted
 
 --- 向左吸附到非空白符号，限定补全替换的起点。
 ---@param text string
@@ -138,6 +128,7 @@ end
 ---@param options? Feature.Completion.Options
 ---@return CompletionItem[]
 function ls.feature.helper.completionAt(document, snapshot, offset, options)
+    if snapshot.binary then return {} end
     local view = options?.view
     local scope = assert(document.scope)
     local uri = document.file.uri
@@ -425,6 +416,7 @@ ls.feature.provider.completion(function (param, action)
     end
 end)
 
+ls.feature.provider.completion(fieldKey.complete)
 local completeArgument = require 'feature.completion.string'
 ls.feature.provider.completion(completeArgument)
 -- 连续输入只在实参起点复用旧调用，其他上下文由完整快照处理。
@@ -506,19 +498,7 @@ ls.feature.provider.completion(function (param, action) ---@async
         finish = finish + 1
     end
     local ast = param.snapshot
-    local expected, complete = ls.feature.helper.getTableAssignmentType(param.vm, param.uri, ast, sources, tableNode)
-    local fields, recordOnly
-    if complete then fields, recordOnly = constructorFields(param.vm, expected, param.uri, tableNode) end
-    local names, optional
-    if fields then
-        names, optional, recordOnly = {}, {}, recordOnly and #fields > 0
-        for _, field in ipairs(fields) do
-            names[field.name] = true
-            optional[field.name] = field.optional == true
-        end
-    else
-        names, optional, recordOnly = param.vm:getTableArgumentCompletionFields(param.uri, tableNode, param.offset)
-    end
+    local names, optional, recordOnly = fieldKey.constructorChoices(param, sources, tableNode)
     if recordOnly then
         action.skip()
     else
@@ -539,21 +519,6 @@ ls.feature.provider.completion(function (param, action) ---@async
                 end
             end
         end
-    end
-    local field = ast.first[tableNode]
-    while field do
-        local fieldStart, fieldFinish = guide.getRange(ast, field)
-        if not (fieldStart <= param.offset and param.offset <= fieldFinish) then
-            if ast.kind[field] == 'table-name' then
-                names[ast.data[field]] = nil
-            elseif ast.kind[field] == 'table-index' then
-                local key = ast.first[field]
-                if ast.kind[key] == 'string' then
-                    names[ast.data[key]] = nil
-                end
-            end
-        end
-        field = ast.next[field]
     end
     local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
     for name in pairs(names) do
@@ -614,6 +579,50 @@ local function members(param, receiver, trigger)
     end
     return names, records, numeric
 end
+
+ls.feature.provider.completion(function (param, action) ---@async
+    local ast = param.snapshot
+    if not ast.unpackings or param.inComment or param.inString then return end
+    for _, node in ipairs(param.sourcesAtCursor) do
+        local unpacking = ast.unpackings[node]
+        if not unpacking or param.offset > unpacking.keyword then goto continue end
+        local word, start = param.scanner:getWordBack()
+        local finish = param.offset
+        local used = {}
+        local current
+        for key in pairs(unpacking.fields) do
+            local left, right = guide.getRange(ast, key)
+            if left <= param.offset and param.offset <= right then
+                current = key
+                finish = right
+            else
+                used[ast.data[key]] = true
+            end
+        end
+        if not current then
+            local left = guide.getRange(ast, node)
+            local prefix = param.document.text:sub(left + 1, start - 1)
+            if word ~= '' or not (prefix:find(',%s*$') or prefix:find('^local%s+$')) then return end
+        end
+        local names, records = members(param, unpacking.source, 'in')
+        local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
+        for name in pairs(names) do
+            if not used[name] and name:sub(1, #word) == word and isBareFieldName(name, ast.version, unicodeName) then
+                local info = metadata.getFieldCompletionMetadata(records[name], param.vm)
+                info.memberName = name
+                action.push {
+                    label = name,
+                    kind = ls.spec.CompletionItemKind.Field,
+                    textEdit = { start = start - 1, finish = finish, newText = name },
+                    metadata = info,
+                }
+            end
+        end
+        action.skip()
+        break
+        ::continue::
+    end
+end, 35)
 
 --- 补全接收者字段和方法。
 stableProvider(function (param, action) ---@async
@@ -840,13 +849,33 @@ stableProvider(function (param, action) ---@async
     while text:sub(finish + 1, finish + 1):match('[%w_\128-\255]') do
         finish = finish + 1
     end
-    local locals = metadata.globalLocals(param.document, param.snapshot, start - 1, param.offset, param.view?.anchor)
-    if not locals then
-        param.privateEnvironment = true
-        return
-    end
+    local locals, shadowed, environment = metadata.globalLocals(
+        param.document, param.snapshot, start - 1, param.offset, param.view?.anchor
+    )
     local version = param.snapshot.version
     local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
+    if not locals then
+        param.privateEnvironment = true
+        if not environment or not shadowed then return end
+        local records = {}
+        local names = ls.vm.getTypeFieldCompletionNames(param.vm, environment, param.uri, records)
+        local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
+        for name in pairs(names) do
+            if not shadowed[name] and matchesWord(name, word) and isBareFieldName(name, version, unicodeName) then
+                local info, signatures = metadata.getFieldCompletionMetadata(records[name], param.vm)
+                info.memberName = name
+                info.symbol = '(field) _ENV.' .. name
+                ---@type TextEdit
+                local edit = { start = start - 1, finish = finish, newText = name }
+                if #signatures > 0 then
+                    pushCallSnippets(action, name, signatures, mode, info, param, edit)
+                else
+                    action.push { label = name, kind = ls.spec.CompletionItemKind.Field, textEdit = edit, metadata = info }
+                end
+            end
+        end
+        return
+    end
     if param.onIncomplete and param.argumentLiteral and word == '' and finish == param.offset then
         param.onIncomplete()
         return

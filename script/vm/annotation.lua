@@ -753,6 +753,7 @@ local function optionalIndexKeys(key)
     return nil
 end
 
+--- 按类型索引规则查询字段，缺失的键返回空值。
 ---@async
 ---@param vm VM
 ---@param uri Uri
@@ -760,12 +761,12 @@ end
 ---@param key? VM.Value
 ---@return VM.Value?
 ---@return boolean
-local function annotationIndex(vm, uri, base, key)
+function ls.vm.annotationIndex(vm, uri, base, key)
     local keys = optionalIndexKeys(key)
     if keys then
         local values = ls.vm.createUnion()
         for _, member in keys:each() do
-            local value, complete = annotationIndex(vm, uri, base, member)
+            local value, complete = ls.vm.annotationIndex(vm, uri, base, member)
             if not complete then return nil, false end
             values:add(value)
         end
@@ -824,6 +825,9 @@ end
 function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
     local ast = assert(vm.files[uri])
     local kind = ast.kind[nodeId]
+    if kind == 'environment-type' then
+        return ls.vm.evaluateNamedType(vm, uri, ast.data[nodeId])
+    end
     if kind == 'cat-implicit-unknown' then
         return ls.vm.typeValue('unknown'), true
     end
@@ -988,7 +992,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             key, keyComplete = ls.vm.expandAliases(key, seen)
             if not keyComplete then return nil, false end
         end
-        return annotationIndex(vm, uri, base, key)
+        return ls.vm.annotationIndex(vm, uri, base, key)
     end
 
     local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId or nil)

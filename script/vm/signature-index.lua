@@ -1,3 +1,6 @@
+local classField = require 'vm.class-field'
+local generic = require 'vm.generic'
+
 ---@alias VM.IndexedTableEntry { key: number|string|boolean, value: VM.Value }
 
 local keyTypeOrder = { number = 1, string = 2, boolean = 3 }
@@ -170,7 +173,7 @@ end
 ---@param uri Uri
 ---@param node integer
 ---@param actual table
----@param name string
+---@param name number|string|boolean
 ---@param member table
 ---@return integer? read
 ---@return true? literal
@@ -188,7 +191,10 @@ local function memberSource(vm, uri, node, actual, name, member)
     if parent?.uri ~= uri then return nil end
     local field = parent?.fields[name]
     if not field then return nil end
-    local _, child = ls.vm.tableFieldDeclaration(ast, field)
+    local child = ast.first[field]
+    if ast.kind[field] ~= 'table-item' and ast.kind[field] ~= 'table-name' then
+        child = ast.next[field]
+    end
     while ast.kind[child] == 'paren' do child = ast.first[child] end
     if source.uri == uri and child == source.node then return child, true end
     if ast.kind[child] == 'read' or ast.kind[child] == 'field' or returnedHere(ast, uri, child, source) then
@@ -334,6 +340,154 @@ function Inference:localIndexFields(actual, array, depth, requested)
     return (fieldsAtRead(self.vm, uri, node, actual, array, depth, requested))
 end
 
+---@async
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean?
+local function matchesIndex(left, right)
+    local forward = ls.vm.canCast(left, right)
+    local backward = ls.vm.canCast(right, left)
+    if forward or backward then
+        return true
+    end
+    if forward == nil or backward == nil then
+        return nil
+    end
+    return false
+end
+
+---@param expanded table
+---@return VM.IndexedTableEntry[]?
+local function sortedEntries(expanded)
+    ---@type VM.IndexedTableEntry[]
+    local entries = {}
+    for key, value in pairs(expanded) do
+        local keyType = type(key)
+        if keyType ~= 'number' and keyType ~= 'string' and keyType ~= 'boolean' then
+            return nil
+        end
+        entries[#entries+1] = { key = key, value = value }
+    end
+    ---@param left VM.IndexedTableEntry
+    ---@param right VM.IndexedTableEntry
+    ---@return boolean
+    local function comesBefore(left, right)
+        local leftType, rightType = type(left.key), type(right.key)
+        if leftType ~= rightType then
+            return keyTypeOrder[leftType] < keyTypeOrder[rightType]
+        end
+        if leftType == 'boolean' then
+            return left.key == false and right.key == true
+        end
+        return left.key < right.key
+    end
+    table.sort(entries, comesBefore)
+    return entries
+end
+
+---@async
+---@param vm VM
+---@param uri Uri
+---@param point integer
+---@param parent table
+---@param entry VM.IndexedTableEntry
+---@return table? fields
+local function nestedFields(vm, uri, point, parent, entry)
+    local row = entry.value
+    if type(row) ~= 'table' then return nil end
+    local child, direct = memberSource(vm, uri, point, parent, entry.key, row)
+    if direct then return row end
+    if child then return (fieldsAtRead(vm, uri, child, row)) end
+end
+
+--- 从字典数组或数组字典按读点合并内层候选，避免按行重复绑定泛型。
+---@async
+---@param scope VM.SignatureInferenceScope
+---@param node integer
+---@param actual table
+---@param literal? boolean
+---@param side? VM.CallbackSlot
+---@return boolean? complete
+function Inference:inferNestedIndex(scope, node, actual, literal, side)
+    local vm, uri = self.vm, self.callUri
+    if not uri then return nil end
+    local ast = assert(vm.files[scope.uri])
+    local rows = ast.kind[node] == 'cat-array'
+    local dictionary = rows and ast.first[node] or node
+    local key, value = ls.vm.indexTableNodes(ast, dictionary, vm, scope.uri)
+    if not key or not value then return nil end
+    if not rows and ast.kind[value] ~= 'cat-array' then return nil end
+    if not self:usesGeneric(scope, value) then return nil end
+    local fixedKey = not self:usesGeneric(scope, key)
+    local keyType
+    if fixedKey then
+        local complete
+        keyType, complete = ls.vm.evaluateType(vm, scope.uri, key, nil, scope.bindings)
+        if not complete then return false end
+    end
+    local source = vm.tableSources[actual]
+    if not source then return nil end
+    local point = self.recordRead or self.tableValueNodes?[actual] or literal and source.node
+    if not point then return nil end
+    local outer = literal and actual or fieldsAtRead(vm, uri, point, actual, actual, 2)
+    if not outer then return true end
+    local entries = sortedEntries(outer)
+    if not entries then return true end
+    local keys, values = ls.vm.createUnion(), ls.vm.createUnion()
+    local known = true
+    for _, entry in ipairs(entries) do
+        local index = entry.key
+        if rows then
+            if type(index) ~= 'number' or index < 1 or not math.tointeger(index) then goto continue end
+        else
+            if fixedKey and not matchesIndex(index, keyType) then goto continue end
+            keys:add(index)
+            if not known then goto continue end
+        end
+        local expanded, ready = ls.vm.expandAliases(entry.value)
+        if not ready then return false end
+        local abstract = ls.vm.asType(expanded)
+        if abstract then
+            if rows then
+                local pair = abstract.indexer or abstract.classes and self:classArgumentIndex(abstract)
+                if not pair then return true end
+                if fixedKey and not matchesIndex(pair[1], keyType) then goto continue end
+                keys:add(pair[1])
+                values:add(pair[2])
+            else
+                local element, complete, found = ls.vm.arrayArgumentElement(abstract)
+                if not complete then return false end
+                if found then values:add(element) else known = false end
+            end
+        else
+            local inner = nestedFields(vm, uri, point, actual, entry)
+            if rows then
+                local fields = inner and sortedEntries(inner)
+                if not fields then return true end
+                for _, item in ipairs(fields) do
+                    if not fixedKey or matchesIndex(item.key, keyType) then
+                        keys:add(item.key)
+                        values:add(item.value)
+                    end
+                end
+            elseif inner then
+                local elements = ls.vm.getTableArrayElements(inner)
+                if elements.n > 0 then values:add(elements:result()) end
+            else
+                known = false
+            end
+        end
+        ::continue::
+    end
+    if keys.n > 0 and not self:inferCompoundArgument(scope, key, keys:result(), nil, side) then return false end
+    if known and values.n > 0 then
+        local element = rows and value or ast.first[value]
+        if not element then return false end
+        return self:inferCompoundArgument(scope, element, values:result(), nil, side)
+    end
+    return true
+end
+
 --- 从传入的表构造式或局部表按索引声明反推泛型。
 ---@async
 ---@param scope VM.SignatureInferenceScope
@@ -354,46 +508,10 @@ function Inference:inferIndexedTableLiteral(scope, indexFields, actual, side)
     or ls.vm.asUnion(expanded) then
         return true
     end
-    ---@type VM.IndexedTableEntry[]
-    local entries = {}
-    for key, value in pairs(expanded) do
-        local keyType = type(key)
-        if keyType ~= 'number' and keyType ~= 'string' and keyType ~= 'boolean' then
-            return false
-        end
-        entries[#entries+1] = { key = key, value = value }
-    end
-    ---@param left VM.IndexedTableEntry
-    ---@param right VM.IndexedTableEntry
-    ---@return boolean
-    local function comesBefore(left, right)
-        local leftType, rightType = type(left.key), type(right.key)
-        if leftType ~= rightType then
-            return keyTypeOrder[leftType] < keyTypeOrder[rightType]
-        end
-        if leftType == 'boolean' then
-            return left.key == false and right.key == true
-        end
-        return left.key < right.key
-    end
-    table.sort(entries, comesBefore)
+    local entries = sortedEntries(expanded)
+    if not entries then return false end
 
     local knownKeys, knownValues, genericFields = {}, {}, {}
-    ---@async
-    ---@param left? VM.Value
-    ---@param right? VM.Value
-    ---@return boolean?
-    local function matches(left, right)
-        local forward = ls.vm.canCast(left, right)
-        local backward = ls.vm.canCast(right, left)
-        if forward or backward then
-            return true
-        end
-        if forward == nil or backward == nil then
-            return nil
-        end
-        return false
-    end
     ---@async
     ---@param value? VM.Value
     ---@param candidates VM.Value[]
@@ -401,7 +519,7 @@ function Inference:inferIndexedTableLiteral(scope, indexFields, actual, side)
     local function matchesAny(value, candidates)
         local uncertain = false
         for _, candidate in ipairs(candidates) do
-            local matched = matches(value, candidate)
+            local matched = matchesIndex(value, candidate)
             if matched == nil then
                 uncertain = true
             elseif matched then
@@ -437,9 +555,9 @@ function Inference:inferIndexedTableLiteral(scope, indexFields, actual, side)
             for _, entry in ipairs(entries) do
                 local matched
                 if keyGeneric then
-                    matched = matches(entry.value, value)
+                    matched = matchesIndex(entry.value, value)
                 elseif valueGeneric then
-                    matched = matches(entry.key, key)
+                    matched = matchesIndex(entry.key, key)
                 else
                     matched = true
                 end
@@ -628,4 +746,103 @@ function Inference:argumentIndexKeys(name, bindings)
         if not collect(entry.expression) then return nil end
     end
     if next(keys) ~= nil then return keys end
+end
+
+---@async
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@param bindings? table<string, VM.ValuePack>
+---@return VM.ValuePack? indexer
+---@return boolean valid
+local function fieldIndexer(vm, declaration, bindings)
+    local uri = declaration.uri
+    local ast = assert(vm.files[uri])
+    local index = classField.fieldIndex(ast, declaration.node, nil, vm.memberPermissions[uri])
+    if not index.hasIndex then return nil, true end
+    local result
+    for _, entry in ipairs(index.all) do
+        local mode = ast.data[entry]
+        if mode == 'index' or mode == 'index-optional' then
+            if result or index.nonPublic[entry] or index.directions[entry] == 'set' then
+                return nil, false
+            end
+            local keyNode = ast.first[entry]
+            if not keyNode then return nil, false end
+            local valueNode = ast.next[keyNode]
+            if not valueNode then return nil, false end
+            local key, ready = ls.vm.evaluateType(vm, uri, keyNode, nil, bindings)
+            if not ready then return nil, false end
+            local value, complete = ls.vm.evaluateType(vm, uri, valueNode, nil, bindings)
+            if not complete then return nil, false end
+            if mode == 'index-optional' then
+                local values = ls.vm.createUnion()
+                values:add(value)
+                values:add(nil)
+                value = values:result()
+            end
+            result = { key, value, n = 2 }
+        end
+    end
+    return result, true
+end
+
+--- 只从实参类及其已解析父类中唯一的公开索引提取键值候选。
+---@async
+---@param class VM.Type
+---@return VM.ValuePack?
+function Inference:classArgumentIndex(class)
+    local vm = self.vm
+    ---@type table<Uri, table<integer, VM.Type|false>>
+    local visited = {}
+    ---@type VM.ValuePack?
+    local result
+
+    ---@async
+    ---@param current VM.Type
+    ---@return boolean
+    local function visit(current)
+        if current.array or current.tuple or current.indexers then return false end
+        if current.indexer then
+            if result then return false end
+            result = current.indexer
+        end
+        if not current.classes then
+            return current.indexer ~= nil or current.fields ~= nil
+        end
+        for _, declaration in ipairs(current.classes) do
+            local nodes = visited[declaration.uri]
+            local seen = nodes?[declaration.node]
+            if seen ~= nil then
+                if not seen or not ls.vm.sameTypeMember(seen, current) then return false end
+                goto continue
+            end
+            if not nodes then
+                nodes = {}
+                visited[declaration.uri] = nodes
+            end
+            nodes[declaration.node] = false
+            local ast, base, source = generic.classBody(vm, declaration)
+            local bindings = generic.classBindings(vm, declaration, current.arguments)
+            if ast.kind[base] == 'cat-generics' then
+                if not bindings then return false end
+                base = ast.next[base]
+            end
+            local indexer, valid = fieldIndexer(vm, declaration, bindings)
+            if not valid or indexer and result then return false end
+            result = result or indexer
+            while base and ast.kind[base] ~= 'cat-tail' do
+                local parent, ready = ls.vm.evaluateClassBase(vm, declaration, source, base, nil, bindings)
+                if not ready then return false end
+                local expanded, complete = ls.vm.expandAliases(parent)
+                local abstract = ls.vm.asType(expanded)
+                if not complete or not abstract or not visit(abstract) then return false end
+                base = ast.next[base]
+            end
+            nodes[declaration.node] = current
+            ::continue::
+        end
+        return true
+    end
+
+    if visit(class) then return result end
 end

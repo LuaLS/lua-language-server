@@ -79,7 +79,7 @@ M.text = nil
 M.diagnostic = nil
 
 M.__getter.text = function (self)
-    return self.file:getText() or ''
+    return self.file.binary and '' or self.file:getText() or ''
 end
 
 ---@type table<string, true>
@@ -89,7 +89,7 @@ M.words = nil
 ---@return table<string, true>
 ---@return true
 M.__getter.words = function (self)
-    local text = self.file:getText() or ''
+    local text = self.text
     ---@type table<string, true>
     local words = {}
     for word in text:gmatch('[%a_][%w_]*') do
@@ -138,8 +138,7 @@ M.positionConverter = nil
 ---@return PositionConverter
 ---@return true
 M.__getter.positionConverter = function (self)
-    local text = self.file:getText() or ''
-    return positionConverter.parse(text), true
+    return positionConverter.parse(self.text), true
 end
 
 ---@param positionEncoding? Encoder.Encoding  # 默认 'utf-8'

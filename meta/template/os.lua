@@ -49,16 +49,23 @@ function os.difftime(t2, t1) end
 ---#end
 
 ---#DES 'os.execute'
+---@param command? nil
 ---#if VERSION == 5.1 then
----@param command? string
 ---@return integer code
-function os.execute(command) end
 ---#else
----@overload fun(command?: nil): boolean
----@param command string
----@return ...([true, 'exit', 0] | [nil, string, integer])
-function os.execute(command) end
+---@return boolean
 ---#end
+---@nodiscard
+function os.execute(command) end
+
+---#DES 'os.execute'
+---@param command string
+---#if VERSION == 5.1 then
+---@return integer code
+---#else
+---@return ...([true, 'exit', 0] | [nil, string, integer])
+---#end
+function os.execute(command) end
 
 ---#if VERSION <= 5.1 and not JIT then
 ---#DES 'os.exit<5.1'
@@ -99,7 +106,14 @@ function os.rename(oldname, newname) end
 ---| "time"
 
 ---#DES 'os.setlocale'
----@param locale    string|nil
+---@param locale?   nil
+---@param category? Lua.LocaleCategory
+---@return string? localecategory
+---@nodiscard
+function os.setlocale(locale, category) end
+
+---#DES 'os.setlocale'
+---@param locale    string
 ---@param category? Lua.LocaleCategory
 ---@return string? localecategory
 function os.setlocale(locale, category) end

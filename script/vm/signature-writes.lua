@@ -1,6 +1,6 @@
 local guide = require 'parser.guide'
 
----@alias VM.WriteEffect { uri: Uri, node: integer, name?: string, receiver: integer, key?: integer, fixed?: string, element?: true, value?: integer, expression: integer }
+---@alias VM.WriteEffect { uri: Uri, node: integer, name?: string, receiver: integer, key?: integer, fixed?: string, keyExpression?: integer, record?: true, optional?: true, element?: true, value?: integer, expression: integer }
 ---@class VM.Signature
 ---@field effects? VM.WriteEffect[]
 ---@class VM.Graph
@@ -13,7 +13,22 @@ local guide = require 'parser.guide'
 ---@field writeShapes? VM.WriteEffect[]
 ---@field checkingWrites? table<string, boolean>
 
---- 提取签名中的表、键和值参数，未绑定形参的名称表示固定字段或声明类型。
+local function writeSlots(params)
+    local positions, slots = {}, {}
+    for i, param in ipairs(params) do
+        if param.name then positions[param.name] = i end
+        if param.generic then
+            if slots[param.type] == nil then
+                slots[param.type] = i
+            else
+                slots[param.type] = false
+            end
+        end
+    end
+    return { positions = positions, slots = slots }
+end
+
+--- 从写入注解提取目标与字段，直接绑定的泛型保留调用处的键和值节点。
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param group? integer[]
@@ -21,47 +36,76 @@ local guide = require 'parser.guide'
 ---@return VM.WriteEffect[]?
 function ls.vm.signatureWrites(uri, ast, group, params)
     local effects
+    local indexes
     for _, node in ipairs(group or {}) do
-        if ast.kind[node] == 'cat-writes' then
-            local receiver = ast.first[node]
-            local key = ast.next[receiver]
-            local value = ast.next[key]
-            local positions = {}
-            for i, param in ipairs(params) do
-                if param.name then positions[param.name] = i end
-            end
-            local target = positions[ast.data[receiver]]
-            if target and value and ast.data[key] then
-                effects = effects or {}
-                local slot = positions[ast.data[key]]
-                local element = ast.kind[key] == 'cat-write-element'
-                effects[#effects+1] = {
-                    uri = uri, node = node, receiver = target,
-                    key = slot, fixed = not element and not slot and ast.data[key] or nil,
-                    element = element or nil,
-                    value = ast.kind[value] == 'cat-name' and positions[ast.data[value]] or nil,
-                    expression = value,
-                }
-            end
+        if ast.kind[node] ~= 'cat-writes' then goto continue end
+        local receiver = ast.first[node]
+        local expression = ast.next[receiver]
+        indexes = indexes or writeSlots(params)
+        local slots = indexes.slots
+        local target = indexes.positions[ast.data[receiver]]
+        if not target or not expression then goto continue end
+        local function slot(id)
+            if ast.kind[id] == 'cat-name' then return slots[ast.data[id]] or nil end
         end
+        local function addEffect(value, mode, key)
+            if not value then return end
+            local keyed = mode == 'index' or mode == 'index-optional'
+            effects = effects or {}
+            effects[#effects+1] = {
+                uri = uri, node = node, receiver = target, expression = value,
+                fixed = key and not keyed and ast.data[key] or nil,
+                key = keyed and slot(key) or nil,
+                keyExpression = keyed and key or nil,
+                value = mode ~= 'record' and slot(value) or nil,
+                optional = mode == 'optional' or mode == 'index-optional' or nil,
+                element = mode == 'element' or nil,
+                record = mode == 'record' or nil,
+            }
+        end
+        if ast.kind[expression] == 'cat-write-element' then
+            addEffect(ast.next[expression], 'element')
+        elseif ast.kind[expression] == 'cat-table' then
+            local field = ast.first[expression]
+            while field do
+                local key = ast.first[field]
+                addEffect(ast.next[key], ast.data[field], key)
+                field = ast.next[field]
+            end
+        else
+            addEffect(expression, 'record')
+        end
+        ::continue::
     end
     return effects
 end
 
 local function collectShapes(list, uri, ast, graph, fn, annotation, nodes)
     local receivers = {}
+    local generics = ls.vm.collectSignatureGenerics(ast, annotation)
+    local parameterTypes = {}
+    local cursor = annotation
+    while cursor and ast.annotationGroups[cursor] == ast.annotationGroups[annotation] do
+        if ast.kind[cursor] == 'cat-param' then
+            local name = ast.first[ast.first[cursor]]
+            if name then parameterTypes[ast.data[name]] = ast.next[name] end
+        end
+        cursor = ast.next[cursor]
+    end
     local function collect(param, overload)
         local params = {}
         while param do
             local key = overload and ast.first[param] or param
             local name
             if not overload or ast.kind[key] == 'cat-entry-name' then name = ast.data[key] end
-            params[#params+1] = { name = name, type = 'any' }
+            local node = overload and ast.next[key] or parameterTypes[name]
+            local generic = ast.kind[node] == 'cat-name' and generics[ast.data[node]]
+            params[#params+1] = { name = name, type = generic and ast.data[node] or 'any', generic = generic and true or nil }
             param = ast.next[param]
         end
         for _, effect in ipairs(ls.vm.signatureWrites(uri, ast, nodes, params) or {}) do
             if effect.element then
-                if not effect.value or receivers[effect.receiver] then goto continue end
+                if receivers[effect.receiver] then goto continue end
                 receivers[effect.receiver] = true
             elseif overload then
                 goto continue
@@ -188,11 +232,11 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
         for _, effect in ipairs(candidates) do
             if not matchesName(vm, name, effect) then goto continue end
             if effect.element then
-                if not argument(ast, call, 2) then goto continue end
+                if effect.value and effect.value ~= effect.receiver and not argument(ast, call, 2) then goto continue end
                 local receiver = argument(ast, call, effect.receiver)
                 local binding = ast.kind[receiver] == 'read' and graph.definitions[receiver]
                 local init = binding and graph.declaredInitializers[binding]
-                if ast.kind[init] == 'table' and not ast.first[init] then
+                if ast.kind[init] == 'table' then
                     local arrays = graph.arrayCalls or {}
                     local slots = arrays[call] or {}
                     slots[effect.receiver] = binding
@@ -238,6 +282,78 @@ function ls.vm.confirmSignatureWrite(vm, uri, ast, write)
         end
     end
     return false
+end
+
+---@async
+local function expandWriteKey(key, value, conditional, emit)
+    local expanded, ready = ls.vm.expandAliases(key)
+    if not ready then return false end
+    local keys = ls.vm.asUnion(expanded)
+    if keys then
+        for _, member in keys:each() do
+            if member ~= nil then emit(member, value, true) end
+        end
+    elseif expanded ~= nil and ls.vm.valueType(expanded) ~= 'never' then
+        emit(expanded, value, conditional)
+    end
+    return true
+end
+
+---@async
+local function expandWriteRecord(value, emit)
+    local expanded, ready = ls.vm.expandAliases(value)
+    if not ready then return false end
+    local record = ls.vm.asType(expanded)
+    if not record then return true end
+    for _, field in ipairs(record.fields or {}) do
+        emit(field.name, field.value, field.optional)
+    end
+    if record.indexer then
+        local index = record.indexer
+        if not expandWriteKey(index[1], index[2], record.indexerOptional, emit) then return false end
+    end
+    for _, field in ipairs(record.indexers or {}) do
+        if not expandWriteKey(field.key, field.value, field.optional, emit) then return false end
+    end
+    return true
+end
+
+--- 核实调用并展开当前读点能观察到的具名字段和索引写入。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param write VM.FieldWrite
+---@param emit fun(key: VM.Value, value?: VM.Value, conditional?: boolean)
+---@return boolean
+function ls.vm.expandSignatureWrite(context, uri, ast, write, emit)
+    local effect = write.effect
+    if not effect or not ls.vm.confirmSignatureWrite(context.vm, uri, ast, write) then return true end
+    local callee = assert(ast.first[write.target])
+    ---@async
+    local function resolve(expression)
+        local signature, ready = ls.vm.evaluateNode(context, uri, callee)
+        if not ready or not ls.vm.isSignature(signature) then return nil, false end
+        return ls.vm.evaluateWriteType(context, uri, ast, callee, signature, effect, expression)
+    end
+    local value, complete
+    if write.initializer == true then
+        value, complete = resolve(effect.expression)
+        if not complete then return false end
+    end
+    if effect.record then return expandWriteRecord(value, emit) end
+    if effect.fixed then
+        emit(effect.fixed, value, effect.optional)
+        return true
+    end
+    local key
+    if write.keyNode then
+        key, complete = ls.vm.evaluateNode(context, uri, write.keyNode)
+    elseif effect.keyExpression then
+        key, complete = resolve(effect.keyExpression)
+    end
+    if not complete then return false end
+    return expandWriteKey(key, value, effect.optional, emit)
 end
 
 --- 在有签名写入的函数里，为后续调用的局部表实参登记字段读点。

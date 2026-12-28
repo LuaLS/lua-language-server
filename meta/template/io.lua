@@ -40,7 +40,12 @@ function io.close(file) end
 function io.flush() end
 
 ---#DES 'io.input'
----@overload fun():Lua.File
+---@param file? nil
+---@return Lua.File
+---@nodiscard
+function io.input(file) end
+
+---#DES 'io.input'
 ---@param file string|Lua.File
 ---@return Lua.File
 function io.input(file) end
@@ -80,7 +85,12 @@ function io.lines(filename, ...) end
 function io.open(filename, mode) end
 
 ---#DES 'io.output'
----@overload fun():Lua.File
+---@param file? nil
+---@return Lua.File
+---@nodiscard
+function io.output(file) end
+
+---#DES 'io.output'
 ---@param file string|Lua.File
 ---@return Lua.File
 function io.output(file) end
@@ -186,6 +196,11 @@ function file:read(...) end
 ---| "set" # ---#DESTAIL 'seekwhence.set'
 ---|>"cur" # ---#DESTAIL 'seekwhence.cur'
 ---| "end" # ---#DESTAIL 'seekwhence.end'
+
+---#DES 'file:seek'
+---@return ...Lua.FileResult<integer>
+---@nodiscard
+function file:seek() end
 
 ---#DES 'file:seek'
 ---@param whence? Lua.SeekWhence

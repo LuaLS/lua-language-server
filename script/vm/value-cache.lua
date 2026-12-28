@@ -142,6 +142,16 @@ end
 ---@param uri Uri
 ---@param limit integer
 function M.discardAfter(vm, uri, limit)
+    local steps = vm.optionalSteps
+    if steps and steps[uri] then
+        if limit == 0 then
+            steps[uri] = nil
+        else
+            for node in pairs(steps[uri]) do
+                if node > limit then steps[uri][node] = nil end
+            end
+        end
+    end
     local values = vm.values[uri]
     if not values then
         return

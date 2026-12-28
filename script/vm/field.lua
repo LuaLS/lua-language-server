@@ -165,25 +165,9 @@ local function evaluateArrayField(array, key, queryStatus)
             return evaluateArrayField(array, member, queryStatus)
         end)
     end
-    if type(key) == 'number' then
-        if key >= 1 and math.tointeger(key) then
-            return array[1], not queryStatus, 'found'
-        end
-        return nil, not queryStatus, 'missing'
-    end
-    if isDynamicFieldKey(key) then
-        assert(key ~= nil)
-        local matched = matchesDynamicField(key, ls.vm.typeValue('integer'))
-        if matched == true then
-            return array[1], not queryStatus, 'found'
-        end
-        if matched == false then
-            return nil, not queryStatus, 'missing'
-        end
-    end
-    if key == nil or type(key) == 'string' or type(key) == 'boolean' then
-        return nil, not queryStatus, 'missing'
-    end
+    local matched = fieldKey.arrayIndex(key)
+    if matched then return array[1], not queryStatus, 'found' end
+    if matched == false then return nil, not queryStatus, 'missing' end
     return nil, false, 'unknown'
 end
 
@@ -423,7 +407,7 @@ end
 ---@type async fun(context: VM.Evaluation, uri: Uri, ast: LuaParser.Ast, write: VM.FieldWrite, receiver: integer): VM.Value?, boolean
 local callReceiver
 
----@alias VM.ReachableFieldWrite { key: VM.Value, write: VM.FieldWrite, initializer: integer|false, returnIndex?: integer, finish: integer, loop?: integer, conditional?: true, unknownBase?: true, rank?: integer, coveredBy?: table<VM.FieldWrite, true>, branch?: true, proof?: VM.BranchProof }
+---@alias VM.ReachableFieldWrite { key: VM.Value, write: VM.FieldWrite, initializer: integer|boolean, effectValue?: VM.Value, returnIndex?: integer, finish: integer, loop?: integer, conditional?: true, unknownBase?: true, rank?: integer, coveredBy?: table<VM.FieldWrite, true>, branch?: true, proof?: VM.BranchProof }
 
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -571,39 +555,34 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, readKey, cur
             matches = binding == graph.environmentBindings[nodeId]
         end
         if matches then
-            local writtenKey, complete
+            if requireCertain and (unknownBase or conditional) then return false end
+            local function emit(key, value, optional)
+                writes[#writes+1] = {
+                    key = key,
+                    write = write,
+                    initializer = write.initializer,
+                    effectValue = value,
+                    returnIndex = write.returnIndex,
+                    finish = write.finish,
+                    loop = write.loop,
+                    conditional = conditional or optional or nil,
+                    unknownBase = unknownBase or nil,
+                    rank = rank,
+                    coveredBy = coveredBy,
+                    branch = branch == 'last' or nil,
+                    proof = type(branch) == 'table' and branch.proof and not unknownBase
+                        and rawequal(writtenBase, base) and context.vm.tableSources[base] and branch.proof or nil,
+                }
+            end
             if write.effect then
-                if not ls.vm.confirmSignatureWrite(context.vm, uri, ast, write) then
-                    return true
-                end
-                if write.keyNode then
-                    writtenKey, complete = ls.vm.evaluateNode(context, uri, write.keyNode)
-                else
-                    writtenKey, complete = write.effect.fixed, true
-                end
+                return ls.vm.expandSignatureWrite(context, uri, ast, write, emit)
             elseif environmentWrite then
-                writtenKey, complete = ast.data[write.target], true
+                emit(ast.data[write.target])
             else
-                writtenKey, complete = evaluateFieldKey(context, uri, ast, assert(ast.first[write.target]))
+                local key, complete = evaluateFieldKey(context, uri, ast, assert(ast.first[write.target]))
+                if not complete or key == nil then return false end
+                emit(key)
             end
-            if not complete or writtenKey == nil or requireCertain and (unknownBase or conditional) then
-                return false
-            end
-            writes[#writes+1] = {
-                key = writtenKey,
-                write = write,
-                initializer = write.initializer,
-                returnIndex = write.returnIndex,
-                finish = write.finish,
-                loop = write.loop,
-                conditional = conditional or nil,
-                unknownBase = unknownBase or nil,
-                rank = rank,
-                coveredBy = coveredBy,
-                branch = branch == 'last' or nil,
-                proof = type(branch) == 'table' and branch.proof and not unknownBase
-                    and rawequal(writtenBase, base) and context.vm.tableSources[base] and branch.proof or nil,
-            }
         end
         return true
     end
@@ -1221,9 +1200,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 local effect = write.write.effect
                 local actions = write.write.castActions
                 if effect and initializer == true then
-                    local resolved
-                    value, resolved = ls.vm.evaluateType(context.vm, effect.uri, effect.expression)
-                    if not resolved then return nil, false, true, false end
+                    value = write.effectValue
                 elseif actions then
                     local current, complete = ls.vm.evaluateNode(context, uri, write.write.target)
                     if not complete then
@@ -1308,9 +1285,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             local effect = cover.write.effect
             local actions = cover.write.castActions
             if effect and initializer == true then
-                local resolved
-                value, resolved = ls.vm.evaluateType(context.vm, effect.uri, effect.expression)
-                if not resolved then return nil, false, true, false end
+                value = cover.effectValue
             elseif actions then
                 local current, complete = ls.vm.evaluateNode(context, uri, cover.write.target)
                 if not complete then
@@ -1873,15 +1848,16 @@ end
 ---@param callOrigin? integer 已确认指向当前原表的局部调用结果
 ---@param moduleExport? VM.ModuleExport
 ---@param requested? table<VM.FlowKey, true>
+---@param indexed? boolean
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoint, includeNilWrites, callOrigin, moduleExport, requested)
+local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoint, includeNilWrites, callOrigin, moduleExport, requested, indexed)
     local union = ls.vm.asUnion(value)
     if union then
         local members = ls.vm.createUnion()
         for _, member in union:each() do
             local abstract, complete = evaluateTableValue(
-                context, uri, ast, member, nodes, seen, readPoint, includeNilWrites, nil, moduleExport
+                context, uri, ast, member, nodes, seen, readPoint, includeNilWrites, nil, moduleExport, nil, indexed
             )
             if not complete then
                 return nil, false
@@ -1901,7 +1877,7 @@ local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
         local literal = ls.vm.declaredTableLiteral(context, uri, ast, readPoint, value)
         if literal then
             local record, ready = evaluateTableValue(
-                context, uri, ast, literal, nodes, seen, readPoint, includeNilWrites, nil, moduleExport
+                context, uri, ast, literal, nodes, seen, readPoint, includeNilWrites, nil, moduleExport, nil, indexed
             )
             if ready then exported.exportRecord = ls.vm.asType(record) end
         end
@@ -1919,6 +1895,7 @@ local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
     end
     local nodeId = nodes?[value] or readPoint
     local source = context.vm.tableSources[value]
+    if indexed and source?.partialFields then return nil, false end
     if moduleExport and source?.partialFields then moduleExport.partial = true end
     local abstract = ls.vm.createType('table')
     if not requested then seen[value] = abstract end
@@ -1962,7 +1939,8 @@ local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
 
     local graph = source and source.uri == uri and context.vm:getBindings(uri) or nil
     local binding = source and graph?.tableClassBindings[source.node]
-    local fieldKeys, last = fieldKey.tableKeys(keys, source, moduleExport ~= nil or requested ~= nil, moduleExport ~= nil and binding ~= nil)
+    local keepIndexes = moduleExport ~= nil or requested ~= nil or indexed == true
+    local fieldKeys, last = fieldKey.tableKeys(keys, source, keepIndexes, moduleExport ~= nil and binding ~= nil)
     if not fieldKeys then return nil, false end
     ---@async
     local function readValue(key, definitions)
@@ -2006,7 +1984,7 @@ local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
                 end
             end
             member, complete = evaluateTableValue(
-                context, uri, ast, member, nodes, seen, nodeId, includeNilWrites, nil, moduleExport
+                context, uri, ast, member, nodes, seen, nodeId, includeNilWrites, nil, moduleExport, nil, indexed
             )
             if not complete then
                 return nil, false
@@ -2019,6 +1997,9 @@ local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
                 indexers[#indexers+1] = { key = key, value = member, sources = sources }
             end
         end
+    end
+    if indexed and indexers and source and graph and ls.vm.hasCapturedTableWrites(ast, graph, source.node) then
+        return nil, false
     end
     abstract.indexers = indexers
     if last > 0 then
@@ -2038,7 +2019,7 @@ local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
             if found then
                 hasNumericValue = true
                 member, complete = evaluateTableValue(
-                    context, uri, ast, member, nodes, seen, moduleExport and nodeId or readPoint, includeNilWrites, nil, moduleExport
+                    context, uri, ast, member, nodes, seen, moduleExport and nodeId or readPoint, includeNilWrites, nil, moduleExport, nil, indexed
                 )
                 if not complete then
                     return nil, false
@@ -2082,6 +2063,21 @@ local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
         end
     end
     return abstract, true
+end
+
+--- 为依赖实参结构的类型表达式保留静态索引，包括嵌套的稀疏键。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param value? VM.Value
+---@param nodes? table<table, integer>
+---@param seen? table<table, VM.Type>
+---@param readPoint? integer
+---@return VM.Value?
+---@return boolean
+function ls.vm.evaluateIndexedArgument(context, uri, ast, value, nodes, seen, readPoint)
+    return evaluateTableValue(context, uri, ast, value, nodes, seen, readPoint, nil, nil, nil, nil, true)
 end
 
 --- 普通表无法整体展开时，按本次类型索引需要的键读取实参，不复用局部记录。
@@ -2274,11 +2270,7 @@ local function declaredEntry(abstract, key)
     end
     local array = abstract.array
     if array then
-        if type(key) == 'number' then
-            if key < 1 or not math.tointeger(key) then return nil, nil end
-        elseif not ls.vm.isSubtype(key, ls.vm.typeValue('integer')) then
-            return nil, nil
-        end
+        if not fieldKey.arrayIndex(key, true) then return nil, nil end
         return array[1], 'element'
     end
     if abstract.fields then
@@ -2294,21 +2286,7 @@ local function declaredEntry(abstract, key)
     return nil, nil
 end
 
----@param vm VM
----@param uri Uri
----@param ast LuaParser.Ast
----@param receiver? integer
----@return string?
-local function sharedReceiverKey(vm, uri, ast, receiver)
-    if not receiver or ast.kind[receiver] ~= 'read' then return nil end
-    local key = ast.next[receiver]
-    if ast.kind[key] ~= 'field-name' and ast.kind[key] ~= 'string' then return nil end
-    local graph = assert(vm:getBindings(uri))
-    local name = ls.vm.sharedGlobalName(graph, ast, receiver)
-    if name and not graph.environmentCastNames[name] then
-        return ast.data[key]
-    end
-end
+local sharedReceiverKey = fieldKey.sharedReceiverKey
 
 --- 查询字段写入目标的声明类型。
 ---@async
@@ -2338,11 +2316,15 @@ function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
             abstract = ls.vm.asType(ls.vm.evaluateType(vm, source, class))
         end
         if abstract?.classes then
-            local blocked, directional
+            local blocked, directional, element
             local value, known, status = evaluateClassField(vm, abstract.classes, key, false, abstract.arguments, {
                 source = 'declarations',
                 writing = true,
                 onDirection = function (direction)
+                    if direction == 'element' then
+                        element = true
+                        return
+                    end
                     directional = true
                     if direction == 'readonly' then
                         blocked = true
@@ -2358,7 +2340,7 @@ function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
                 if match == 'found' then return expected, ready, 'field' end
             end
             if status == 'found' then
-                return value, known, directional and 'set' or 'field'
+                return value, known, directional and 'set' or element and 'element' or 'field'
             end
         end
         local literal = abstract and ls.vm.declaredTableLiteral(context, uri, ast, receiver, abstract)
@@ -2931,14 +2913,17 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
     local fieldKey = sharedReceiverKey(context.vm, uri, ast, receiver)
     local base, complete = ls.vm.evaluateFieldReceiver(context, uri, receiver, fieldKey)
     local kind = ast.kind[nodeId]
-    local safe = kind == 'safe-field' or kind == 'safe-method' or ls.vm.hasSafeChain(ast, receiver)
-    local hasNil, nilMember
+    local guarded = kind == 'safe-field' or kind == 'safe-method'
+    local hasSkipped, skipped
     if complete then
-        if safe then
+        if guarded or ls.vm.hasSafeChain(ast, receiver) then
             local hasValue
-            base, hasValue, hasNil, complete, nilMember = ls.vm.splitOptional(base)
+            base, hasValue, hasSkipped, complete, skipped = ls.vm.splitChain(context.vm, uri, receiver, base, guarded, context.fieldQuery)
             if complete and not hasValue then
-                return nilMember, true, 'unknown'
+                if ast.optionalChainFalsy and not queryStatus then
+                    ls.vm.recordOptionalStep(context, uri, nodeId, nil, false, skipped)
+                end
+                return skipped, true, 'unknown'
             end
         else
             base, complete = ls.vm.expandAliases(base)
@@ -3075,10 +3060,13 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
             value = members:result()
         end
     end
-    if resolved and hasNil and not queryStatus then
+    if resolved and hasSkipped and not queryStatus then
+        if ast.optionalChainFalsy then
+            ls.vm.recordOptionalStep(context, uri, nodeId, value, true, skipped)
+        end
         local members = ls.vm.createUnion()
         members:add(value)
-        members:add(nilMember)
+        members:add(skipped)
         value = members:result()
     end
     return value, resolved, status, skipNarrowing
@@ -3364,7 +3352,8 @@ end
 ---@return VM.Declarations?
 function M:getClassNestedFieldDefinitions(value, path)
     local expanded, complete = ls.vm.expandAliases(value)
-    local abstract = complete and ls.vm.asType(expanded)
+    if not complete then return nil end
+    local abstract = ls.vm.asType(expanded)
     local queue = {}
     for _, class in ipairs(abstract?.classes or {}) do
         queue[#queue+1] = { declaration = class, arguments = abstract?.arguments }
@@ -3700,10 +3689,14 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
     return self:withEvaluation(function (context) ---@async
         local ast = assert(self.files[uri])
         local receiver = ast.first[nodeId]
-        local selected = globalAlias.metaMethod(self, uri, ast, nodeId)
+        local environment = ast.environment and ast.kind[nodeId] == 'read'
+                          and self:getGraph(uri)?.environmentBindings[nodeId] == ast.environment
+        local selected = not environment and globalAlias.metaMethod(self, uri, ast, nodeId)
         if selected then return selected.sources end
         local base, complete
-        if navigation and receiver then
+        if environment then
+            base, complete = ls.vm.evaluateReadEnvironment(context, uri, nodeId)
+        elseif navigation and receiver then
             base, complete = self:evaluateForNavigation(uri, receiver)
         else
             base, complete = ls.vm.evaluateNode(context, uri, receiver)
@@ -3714,7 +3707,12 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
         if not complete and not declared then
             return nil
         end
-        local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
+        local key, keyComplete
+        if environment then
+            key, keyComplete = ast.data[nodeId], true
+        else
+            key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
+        end
         if not keyComplete then
             return nil
         end
@@ -3731,7 +3729,7 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
                 return classDefinitions
             end
         end
-        local member = globalAlias.classField(context, uri, ast, nodeId, base, key)
+        local member = not environment and globalAlias.classField(context, uri, ast, nodeId, base, key)
         if member then return ls.vm.fieldSources(member) end
         local kind = type(key)
         local source = self.tableSources[base]
@@ -3817,7 +3815,7 @@ end
 ---@param node integer
 ---@param receiver integer
 ---@param base? VM.Value
----@param key string
+---@param key string|number
 ---@return VM.TypeDeclaration[]?
 local function inheritedReceiverClasses(context, uri, ast, node, receiver, base, key)
     local vm = context.vm
@@ -3836,7 +3834,20 @@ local function inheritedReceiverClasses(context, uri, ast, node, receiver, base,
     end
 end
 
---- 分别查询具名类字段的注解声明与原型方法，不改变字段求值的优先级。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver integer
+---@return string|number|nil
+local function classNavigationKey(context, uri, ast, receiver)
+    local literal = fieldKey.literalOf(ast, ast.next[receiver])
+    if type(literal) == 'number' then return literal end
+    local key, complete = evaluateFieldKey(context, uri, ast, receiver)
+    if complete and type(key) == 'string' then return key end
+end
+
+--- 分别查询类字段的注解声明与原型方法，不改变字段求值的优先级。
 ---@async
 ---@param uri Uri
 ---@param nodeId integer
@@ -3849,10 +3860,8 @@ function M:getClassFieldNavigation(uri, nodeId)
         if not receiver then return nil, nil end
         local selected = globalAlias.metaMethod(self, uri, ast, nodeId)
         if selected then return nil, selected.sources end
-        local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
-        if not keyComplete or type(key) ~= 'string' then
-            return nil, nil
-        end
+        local key = classNavigationKey(context, uri, ast, receiver)
+        if not key then return nil, nil end
         local base, complete = ls.vm.evaluateNode(context, uri, receiver)
         if not complete then
             return nil, nil
@@ -3867,10 +3876,10 @@ function M:getClassFieldNavigation(uri, nodeId)
         for index = 1, members.n do
             local abstract = ls.vm.asType(members[index])
             local classes = abstract?.classes or inherited
-            local exported = abstract?.exportClassFields?[key]
+            local exported = type(key) == 'string' and abstract?.exportClassFields?[key]
             if exported then
                 declarations = ls.vm.mergeFieldSources(declarations, exported)
-            elseif abstract and abstract.indexedMethods?[key] then
+            elseif type(key) == 'string' and abstract and abstract.indexedMethods?[key] then
                 implementations = ls.vm.mergeFieldSources(implementations, ls.vm.recordFieldSources(abstract, key))
             elseif classes then
                 local arguments = abstract?.arguments
@@ -3882,14 +3891,16 @@ function M:getClassFieldNavigation(uri, nodeId)
                         declarations = ls.vm.mergeFieldSources(declarations, locations)
                     end,
                 })
-                local methods = classField.methodSources(
-                    self, classes, key, arguments, abstract?.prototype, uri, nodeId, inherited ~= nil
-                )
-                implementations = ls.vm.mergeFieldSources(implementations, methods)
+                if type(key) == 'string' then
+                    local methods = classField.methodSources(
+                        self, classes, key, arguments, abstract?.prototype, uri, nodeId, inherited ~= nil
+                    )
+                    implementations = ls.vm.mergeFieldSources(implementations, methods)
+                end
             end
         end
         local shared = not declarations and ls.vm.asType(expanded)
-        if shared and shared.classes then
+        if type(key) == 'string' and shared and shared.classes then
             local extras = globalAlias.sharedMethods(self, uri, ast, receiver, key, shared.type)
             implementations = ls.vm.mergeFieldSources(implementations, extras)
         end

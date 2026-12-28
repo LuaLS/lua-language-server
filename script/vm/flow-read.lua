@@ -982,7 +982,8 @@ function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proof
             local sources, origin, origins = localSourcesAtRead(
                 point, order, entry, predecessors, declaration,
                 graph.capturedWrites[declaration] == true, implicit,
-                graph.implicitMethodReads[read] ~= nil or parameter ~= nil and (parameter.typeNode ~= nil or callGuards[declaration] ~= nil)
+                declaration == build.ast.environment or graph.implicitMethodReads[read] ~= nil
+                or parameter ~= nil and (parameter.typeNode ~= nil or callGuards[declaration] ~= nil)
             )
             if origin and sources and #sources > 1 and sources[1] == declaration then
                 local paired = build.paired and #sources == 2 and point.facts and read
@@ -1127,6 +1128,7 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
                 local node = assert(event.node)
                 local kind = ast.kind[node]
                 if kind == 'field' or kind == 'safe-field'
+                or graph.callWrites and (kind == 'method' or kind == 'safe-method')
                 or returnedTables[node] or kind == 'read' and not graph.definitions[node] then
                     local receiver = ast.first[node]
                     local declaration = ast.kind[receiver] == 'read' and graph.definitions[receiver]

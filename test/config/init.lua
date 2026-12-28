@@ -43,6 +43,38 @@ do
     assert(template['editor.acceptSuggestionOnEnter'].default == 'on')
 end
 
+do
+    local config = ls.config.create(test.rootUri)
+    local rc = test.rootUri .. '/.luarc.json'
+    local key = 'Lua.runtime.environment'
+    local rules = {
+        ['[**/fxmanifest.lua]'] = { ['runtime.environment'] = 'Manifest' },
+        ['[resources/[cars]/*.lua]'] = { ['runtime.environment'] = 'Cars' },
+        ['[resources/[cars]/client.lua]'] = { ['runtime.environment'] = '' },
+        ['[*.test.lua]'] = { ['runtime.environment'] = 'Test' },
+        ['[my scripts/demo?.lua]'] = { ['runtime.environment'] = 'Demo' },
+    }
+    assert(config:applyRC(rc, rules))
+    assert(not config:applyRC(rc, rules))
+    local function check(path, expected)
+        lt.assertEquals(config:get(ls.uri.normalize(test.rootUri .. '/' .. path), key), expected)
+    end
+    check('fxmanifest.lua', 'Manifest')
+    check('resources/[trucks]/demo/fxmanifest.lua', 'Manifest')
+    check('resources/[cars]/test.lua', 'Cars')
+    check('resources/[cars]/client.lua', '')
+    check('x.test.lua', 'Test')
+    check('sub/x.test.lua', '')
+    check('resources/[cars]/sub/x.lua', '')
+    check('resources/c/test.lua', '')
+    check('otherfxmanifest.lua', '')
+    check('my scripts/demo1.lua', 'Demo')
+    check('my scripts/demo12.lua', '')
+    check('fxmanifest.lua/main.lua', '')
+    assert(config:applyRC(rc, {}))
+    check('fxmanifest.lua', '')
+end
+
 local config = ls.config.create(test.rootUri)
 
 do
@@ -393,6 +425,30 @@ do
     config:removeRC(server / '.luarc.jsonc')
     lt.assertEquals(config:get(file, 'Lua.diagnostics.disable'), { 'one', 'two' })
     lt.assertEquals(config:get(file, 'Lua.diagnostics.severity')['unused-local'], 'Warning')
+end
+
+do
+    local root = 'file:///import-config'
+    local sub = root / 'app'
+    local config = ls.config.create(sub)
+    config:setRoots(root, {})
+    config:applyClientConfig { ['workspace.imports'] = { '*' } }
+    config:applyRC(root / '.luarc.json', {
+        ['workspace.library'] = { Base = './api', Game = './game', Old = './old' },
+    })
+    config:applyRC(sub / '.luarc.json', {
+        ['workspace.library'] = { Game = { path = 'lib', imports = { 'Base' } }, Old = ls.json.null },
+        ['workspace.imports'] = {},
+    })
+    lt.assertEquals(config:get(sub, 'Lua.workspace.imports'), {})
+    lt.assertEquals(config:get(sub, 'Lua.workspace.library'), { root / 'api', sub / 'lib' })
+    lt.assertEquals(config:getLibraryBindings(), {
+        Base = { path = root / 'api' },
+        Game = { path = sub / 'lib', imports = { 'Base' } },
+    })
+    config:removeRC(sub / '.luarc.json')
+    lt.assertEquals(config:get(sub, 'Lua.workspace.imports'), { '*' })
+    lt.assertEquals(config:get(sub, 'Lua.workspace.library'), { root / 'api', root / 'game', root / 'old' })
 end
 
 do

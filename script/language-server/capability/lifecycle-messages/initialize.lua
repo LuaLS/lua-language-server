@@ -1,3 +1,4 @@
+local clientOptions = require 'language-server.initialization-options'
 local completion = require 'language-server.capability.language-features.completion-options'
 local workspaceLog = require 'language-server.workspace-log'
 
@@ -20,13 +21,16 @@ ls.capability.register('initialize', function (server, params, task)
     end
 
     local capabilities = ls.util.tableMerge({}, ls.capability.serverCapabilities)
-    capabilities.experimental = capabilities.experimental or {}
-    capabilities.experimental.luals = { mode = 'lsp', help = 'luals help' }
+    local experimental = {}
+    local extensions = capabilities.experimental
+    if type(extensions) == 'table' then ls.util.tableMerge(experimental, extensions) end
+    experimental.luals = { mode = 'lsp', help = 'luals help' }
+    capabilities.experimental = experimental
     capabilities.positionEncoding = server.positionEncoding
     if params.capabilities and rawget(params.capabilities, 'offsetEncoding') then
         capabilities.offsetEncoding = server.positionEncoding
     end
-    if params.initializationOptions?.useSemanticByRange then
+    if clientOptions(params)?.useSemanticByRange then
         local semantic = ls.util.tableMerge({}, capabilities.semanticTokensProvider)
         semantic.full = nil
         capabilities.semanticTokensProvider = semantic

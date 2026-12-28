@@ -12,6 +12,8 @@
 ---@field bindings table<string, VM.ValuePack?>
 ---@field receiverBindings? table<string, VM.ValuePack?>
 ---@field packs table<string, VM.ValuePack?>
+---@field dependentInputs? table<string, { expression: integer, check: integer, index: integer }[]>
+---@field inputChecks? table<integer, integer|false>
 ---@field callbackInputs table<string, VM.ValuePack?>
 ---@field checkingExpression? integer
 ---@field callbackChecks? table<integer, table<string, VM.ValuePack?>>
@@ -119,6 +121,40 @@ local function knownArgument(value)
         if kind == 'any' or kind == 'unknown' or kind == 'never' or ls.vm.isSpeculative(member) then
             return false
         end
+    end
+    return true
+end
+
+--- 独立输入绑定后，才用交集的裸泛型接收实参，并保留依赖侧供本次调用检查。
+---@async
+---@param arguments VM.ValuePack
+---@return boolean
+function Inference:bindDependentInputs(arguments)
+    local checks = {}
+    self.inputChecks = checks
+    for name, inputs in pairs(assert(self.dependentInputs)) do
+        if self.bindings[name] or self.receiverBindings?[name]
+        or self.callbackInputs[name] or self.callbackOutputs[name] then goto continue end
+        for _, input in ipairs(inputs) do
+            local index = input.index
+            local actual = arguments[index]
+            if index > arguments.n or arguments.variadic and index == arguments.n
+            or not knownArgument(actual) or ls.vm.pendingCallback(actual) then
+                checks[input.expression] = false
+            elseif not self:addCandidate(self.scope, name, actual) then
+                return false
+            end
+        end
+        local binding = self.bindings[name]
+        if not self.constraints[name] then
+            local known = binding and knownArgument(binding[1])
+            for _, input in ipairs(inputs) do
+                if checks[input.expression] == nil then
+                    checks[input.expression] = known and input.check or false
+                end
+            end
+        end
+        ::continue::
     end
     return true
 end

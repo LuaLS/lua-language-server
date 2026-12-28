@@ -814,11 +814,15 @@ return value
         check("collectgarbage('generational')", modes)
         check("collectgarbage('incremental', 160, 144, 11)", modes)
     end
-    if index == 5 then check("collectgarbage('param', 'pause')", 'integer') end
+    if index == 5 then
+        check("collectgarbage('param', 'pause')", 'integer')
+        check("collectgarbage('param', 'pause', 100)", 'integer')
+    end
     if index == 2 then check("collectgarbage('setmajorinc', 200)", 'integer') end
     if index == 1 or index == 6 then
         check('coroutine.running()', 'thread | nil')
         check('os.execute()', 'integer')
+        check("os.execute('command')", 'integer')
         check("io.write('')", 'true | nil', 'nil | string', 'nil | integer')
     else
         check('coroutine.running()', 'thread', 'boolean')
@@ -826,6 +830,12 @@ return value
         check("os.execute('command')", 'true | nil', '"exit" | string', '0 | integer')
         check("io.write('')", 'Lua.File | nil', 'nil | string', 'nil | integer')
     end
+    check("os.setlocale(nil, 'time')", 'string | nil')
+    check("os.setlocale('C')", 'string | nil')
+    check('io.input()', 'Lua.File')
+    check('io.input(io.stdin)', 'Lua.File')
+    check('io.output()', 'Lua.File')
+    check('io.output(io.stdout)', 'Lua.File')
     check("io.read('*n')", 'number | nil', 'nil | string', 'nil | integer')
     check("io.read('*a')", 'string | nil', 'nil | string', 'nil | integer')
     check("io.stdout:read('*a')", 'string | nil', 'nil | string', 'nil | integer')

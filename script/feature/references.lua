@@ -39,14 +39,15 @@ local function collectTypeReferences(param, checkpoint)
     local ast = param.snapshot
     for _, id in ipairs(param.sources) do
         local kind = ast.kind[id]
-        if kind == 'cat-name' or kind == 'cat-see-name' or kind == 'class' or kind == 'cat-entry-name' then
+        if kind == 'cat-name' or kind == 'cat-see-name' or kind == 'class' or kind == 'cat-entry-name'
+        or kind == 'cat-import-name' or kind == 'cat-import-as' then
             local name = ast.data[id]
             local start = guide.getRange(ast, id)
             if type(name) ~= 'string' or param.offset > start + #name then return true end
             local results = param.indexed
-            return typeReferences(param.vm, param.uri, id, param.includeDeclaration, function (uri, view, node)
+            return typeReferences(param.vm, param.uri, id, param.includeDeclaration, function (uri, view, node, prefix)
                 local at = guide.getRange(view, node)
-                results[#results+1] = { uri = uri, range = { at, at + #name } }
+                results[#results+1] = { uri = uri, range = { at + (prefix or 0), at + #view.data[node] } }
             end, checkpoint)
         end
     end
@@ -508,7 +509,7 @@ ls.feature.provider.references(function (param, action)
         if alias then
             declaration = alias
         end
-        if param.includeDeclaration then
+        if param.includeDeclaration and declaration ~= ast.environment then
             push(guide.getRange(ast, declaration))
             for _, statement in ipairs(graph?.functionDeclarations?[declaration] or {}) do
                 local target = ast.first[statement]

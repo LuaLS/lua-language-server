@@ -548,10 +548,21 @@ local function mayAddElements(vm, signature, position)
     return ls.vm.asType(ls.vm.expandAliases(item))?.array ~= nil
 end
 
-local function changesList(vm, signature, position)
+---@alias VM.ArgumentEffectTest async fun(vm: VM, signature: VM.Signature, position: integer, uri: Uri, ast: LuaParser.Ast, callee: integer): boolean
+
+---@async
+local function changesList(vm, signature, position, uri, ast, callee)
     if mutableSlot(vm, signature, position) then return true end
+    if not signature.effects then return false end
     if ls.vm.hasImplicitReceiver(vm, signature) then position = position - 1 end
-    return writesSlot(signature, position)
+    for _, effect in ipairs(signature.effects) do
+        if effect.receiver == position then
+            if not effect.element then return true end
+            local value, ready = vm:withEvaluation(ls.vm.evaluateWriteType, uri, ast, callee, signature, effect, effect.expression)
+            if not ready or ls.vm.asType(ls.vm.expandAliases(value))?.type ~= 'never' then return true end
+        end
+    end
+    return false
 end
 
 local function unknownEffect(test)
@@ -565,7 +576,7 @@ end
 ---@param callee integer
 ---@param signatures VM.Signature[]
 ---@param position integer
----@param test async fun(vm: VM, signature: VM.Signature, position: integer): boolean
+---@param test VM.ArgumentEffectTest
 ---@return boolean
 local function overloadEffect(context, uri, ast, callee, signatures, position, test)
     local incomplete = test == deferredSlot and position or nil
@@ -575,7 +586,7 @@ local function overloadEffect(context, uri, ast, callee, signatures, position, t
     local matches = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
     if not matches or #matches == 0 then return unknownEffect(test) end
     for _, match in ipairs(matches) do
-        if test(context.vm, match, position) then return true end
+        if test(context.vm, match, position, uri, ast, callee) then return true end
     end
     return false
 end
@@ -587,16 +598,16 @@ end
 ---@param callee integer
 ---@param position integer
 ---@param value? VM.Value
----@param test async fun(vm: VM, signature: VM.Signature, position: integer): boolean
+---@param test VM.ArgumentEffectTest
 ---@return boolean
 local function argumentEffect(vm, uri, ast, callee, position, value, test)
     local callable = ls.vm.resolveCallable(vm, value)
     if not callable then return test ~= deferredSlot and unknownEffect(test) end
-    if ls.vm.isSignature(callable) then return test(vm, callable, position) end
+    if ls.vm.isSignature(callable) then return test(vm, callable, position, uri, ast, callee) end
     local signatures = callable.signatures
     local result
     for _, signature in ipairs(signatures) do
-        local current = test(vm, signature, position)
+        local current = test(vm, signature, position, uri, ast, callee)
         if result ~= nil and result ~= current then
             return vm:withEvaluation(overloadEffect, uri, ast, callee, signatures, position, test)
         end
@@ -605,8 +616,9 @@ local function argumentEffect(vm, uri, ast, callee, position, value, test)
     return result == true
 end
 
-local function canSkipWrite(vm, signature, position)
-    return not changesList(vm, signature, position)
+---@async
+local function canSkipWrite(vm, signature, position, uri, ast, callee)
+    return not changesList(vm, signature, position, uri, ast, callee)
 end
 
 --- 只有所有匹配签名都承诺写入该实参时才认定调用违反只读约束。
@@ -635,7 +647,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param callee integer
 ---@param position integer
----@param test async fun(vm: VM, signature: VM.Signature, position: integer): boolean
+---@param test VM.ArgumentEffectTest
 ---@return boolean
 local function callMayWrite(context, uri, ast, callee, position, test)
     local value, complete = ls.vm.evaluateNode(context, uri, callee)
@@ -685,7 +697,7 @@ end
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param receiver? integer
----@param test async fun(vm: VM, signature: VM.Signature, position: integer): boolean
+---@param test VM.ArgumentEffectTest
 ---@return boolean
 ---@param depth? integer
 local function mayWriteArgument(context, uri, ast, receiver, test, depth)
@@ -736,8 +748,9 @@ function ls.vm.mayChangeList(context, uri, ast, receiver)
     return mayWriteArgument(context, uri, ast, receiver, changesList)
 end
 
-local function invalidatesElements(vm, signature, position)
-    if changesList(vm, signature, position) then return true end
+---@async
+local function invalidatesElements(vm, signature, position, uri, ast, callee)
+    if changesList(vm, signature, position, uri, ast, callee) then return true end
     local offset = ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0
     return position > offset and not ls.vm.signatureParameterAt(signature, position - offset)
 end

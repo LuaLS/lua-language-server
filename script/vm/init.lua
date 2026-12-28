@@ -2,11 +2,13 @@
 ls.vm = {}
 
 require 'vm.vm'
+require 'vm.type-import'
 require 'vm.type-visibility'
 require 'vm.dependencies'
 require 'vm.class-factory'
 require 'vm.type'
 require 'vm.union'
+require 'vm.optional-chain'
 require 'vm.custom-node'
 require 'vm.flow'
 require 'vm.flow-reuse'

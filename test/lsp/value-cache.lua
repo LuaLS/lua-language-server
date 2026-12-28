@@ -29,7 +29,13 @@ end
 -- 同一位置连续输入再退格。尾部节点号即使相同，也要重新求值。
 assert(scope:awaitSnapshot(other.uri))
 loadSource('exported = { x = 1, y = 2 }\nlocal stable = 1\n')
-local original = assert(vm:getMainReturn(other.uri))
+---@async
+local function exportedTable()
+    local value, complete = vm:getMainReturn(other.uri)
+    assert(complete and type(value) == 'table')
+    return value
+end
+local original = exportedTable()
 local source = assert(vm.tableSources[original])
 local cached = assert(vm.values[other.uri])
 local alias = assert(ls.vm.evaluateNamedType(vm, other.uri, 'Count'))
@@ -68,7 +74,7 @@ edit(0, 17, 18, '3')
 assert(vm.valueGeneration == vm.generation and vm.values[other.uri] ~= cached)
 assert(not vm.tableSources[original])
 assert(not select(2, ls.vm.expandAliases(alias)))
-lt.assertEquals(vm:getMainReturn(other.uri).x, 3)
+lt.assertEquals(exportedTable().x, 3)
 
 -- 独立文件只丢弃自己的缓存。访问过模块返回值后则必须同时更新调用方。
 loadSource('local t = { x = 1 }\nreturn t')
@@ -135,10 +141,10 @@ assert(vm:getMainReturn(other.uri) == savedValue)
 
 -- 关闭时丢弃未保存的外部写入，调用方必须重新读到磁盘版本。
 edit(0, 17, 18, '2')
-lt.assertEquals(vm:getMainReturn(other.uri).x, 2)
+lt.assertEquals(exportedTable().x, 2)
 file:removeByClient()
 assert(scope:awaitSnapshot(uri))
-lt.assertEquals(vm:getMainReturn(other.uri).x, 1)
+lt.assertEquals(exportedTable().x, 1)
 
 -- 新增、移除外部定义和可能改变逃逸分析的读取都要保守失效。
 for _, pair in ipairs {

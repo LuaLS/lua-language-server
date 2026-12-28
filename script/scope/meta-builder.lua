@@ -1,3 +1,5 @@
+local clientOptions = require 'language-server.initialization-options'
+
 ---@class MetaBuilder
 ---@field library? string
 ---@field builtin? table<string, string>
@@ -27,7 +29,7 @@ function M:getDocFormater()
     if not version then
         return nil, nil
     end
-    local native = server.client.params.initializationOptions?['viewDocument']
+    local native = clientOptions(server.client.params)?.viewDocument
     local prefix = native and 'HOVER_NATIVE_DOCUMENT_LUA' or 'HOVER_DOCUMENT_LUA'
     local key = prefix .. version
     -- 缺少文档模板时，本地化接口会返回键名本身。

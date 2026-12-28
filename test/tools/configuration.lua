@@ -86,6 +86,10 @@ end
 assert(not files['luarc.schema.json']:find('%%config%.'))
 assert(not files['luarc.zh-cn.schema.json']:find('%%config%.'))
 assert(not props['Lua.workspace.folders'])
+lt.assertEquals(props['Lua.workspace.imports'].default, { '*' })
+lt.assertEquals(props['Lua.workspace.imports'].items.type, 'string')
+lt.assertEquals(props['Lua.workspace.library'].type, 'array')
+lt.assertEquals(rc.definitions['Lua.workspace.library'].anyOf[2].additionalProperties.anyOf[2].properties.path.type, 'string')
 for _, field in ipairs { 'inferParamType', 'maxUnionVariants', 'inferTableSize' } do
     local name = 'Lua.type.' .. field
     assert(not props[name])
@@ -139,9 +143,18 @@ lt.assertEquals(rc.definitions['Lua.workspace.dofileRoots'].type, 'array')
 local jitSwitch = 'Lua.runtime.enableLuaJITExtensions'
 lt.assertEquals(props[jitSwitch].default, false)
 lt.assertEquals(rc.definitions[jitSwitch].default, false)
+local environment = 'Lua.runtime.environment'
+lt.assertEquals(props[environment].default, '')
+lt.assertEquals(rc.definitions[environment].default, '')
+assert(rule.properties['runtime.environment'])
+local chainMode = 'Lua.runtime.optionalChainMode'
+for _, setting in ipairs { props[chainMode], rc.definitions[chainMode] } do
+    lt.assertEquals(setting.default, 'nil')
+    lt.assertEquals(setting.enum, { 'nil', 'falsy' })
+end
 local symbols = rc.definitions['Lua.runtime.nonstandardSymbol'].items.enum
 for _, token in ipairs {
-    '...', '- ...', '+=', '+ +=', '- +=', '?.(', '?.[', '??', 'ternary',
+    '...', '- ...', '+=', '+ +=', '- +=', 'in', '?.(', '?.[', '??', 'ternary',
     '~>>', '~>>=', '..=', '~=', 'const', '->', 'number_underscore',
 } do
     assert(ls.util.arrayHas(symbols, token))

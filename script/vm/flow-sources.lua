@@ -550,7 +550,7 @@ function M.writeSources(build, point, subject, predecessors, entry, guardedPath,
         budget = budget - #incoming
         local nextPoint
         if #incoming > 1 then
-            if field and build.graph.capturedWrites[subject.root] then return nil end
+            if type(subject) == 'table' and build.graph.capturedWrites[subject.root] then return nil end
             defaults = defaults or {}
             expanded = expanded or {}
             expanded[point] = true

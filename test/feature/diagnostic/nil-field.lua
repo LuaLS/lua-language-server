@@ -557,9 +557,12 @@ end
 ]], {})
 
 check([[
----@writes target key value
+---@generic K, V
+---@param key K
+---@param value V
+---@writes target: { [K]: V }
 local function put(target, key, value) end
----@writes target item nil
+---@writes target: { item: nil }
 local function clear(target) end
 ---@param same Owner
 ---@param dynamic Owner
@@ -656,7 +659,10 @@ end
 ]], { 'captured.item', 'changed.item', 'replaced.item' })
 
 check([[
----@writes target key value
+---@generic K, V
+---@param key K
+---@param value V
+---@writes target: { [K]: V }
 local function put(target, key, value) end
 ---@param owner Owner
 ---@param flag boolean
@@ -764,7 +770,10 @@ end
 ]], { 'self.tab', 'self.page' })
 
 check([[
----@writes target key value
+---@generic K, V
+---@param key K
+---@param value V
+---@writes target: { [K]: V }
 local function put(target, key, value) end
 local api = {}
 function api.log(a, b, c) end
@@ -1074,14 +1083,28 @@ end
 
 do
     local reads = [[
----@reads object key
+---@reads object[key]
 ---@return Item?
 local function get(object, key) end
----@reads object item
+---@reads object['item']
 local function find(object) end
----@reads object key
+---@reads object[key]
 local function reverse(key, object) end
 ]]
+    check(reads .. [[
+---@reads obj['item']
+local function fixed(obj, item) end
+---@reads obj[item]
+local function byKey(obj, item) end
+---@reads obj[item]
+local function missing(obj) end
+---@param t Owner
+local function test(t)
+    if fixed(t, 'run') then print(t.item.id) end
+    if byKey(t, 'run') then print(t.item.id) end
+    if missing(t) then print(t.item.id) end
+end
+]], { 't.item', 't.item' })
     check(reads .. [[
 function Owner:fill()
     local fetch = get
@@ -1129,7 +1152,7 @@ end
 local function now(cb) end
 ---@param (deferred) cb fun()
 local function later(cb) end
----@writes o item nil
+---@writes o: { item: nil }
 local function clear(o) end
 function Owner:callbacks()
     if not get(self, 'item') then return end
@@ -1150,7 +1173,7 @@ end
 ]], {})
 
     check(reads .. [[
----@reads self key
+---@reads self[key]
 function Owner:query(key) end
 function Owner:read()
     if self:query('item') then return self.item.id end

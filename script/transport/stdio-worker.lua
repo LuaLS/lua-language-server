@@ -1,9 +1,17 @@
 local jsonrpc = require 'transport.jsonrpc'
 local methods = {}
 
+---@param format integer | 'L'
+---@return string?
+local function read(format)
+    local content = io.read(format)
+    if type(content) == 'string' then return content end
+    return nil
+end
+
 ---@return string?
 function methods.readContent()
-    return jsonrpc.readContent(io.read)
+    return jsonrpc.readContent(read)
 end
 
 ---@param std 'stdin' | 'stdout' |'stderr'

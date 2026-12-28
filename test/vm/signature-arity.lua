@@ -141,7 +141,7 @@ for _, fragment in ipairs {
 local function read(x) end
 return read(1)
 ]], true)
-    local node = assert(next(ast.incompleteTypeArguments))
+    local node = assert(next(assert(ast.incompleteTypeArguments)))
     lt.assertEquals(ast.kind[node], 'cat-generic')
     lt.assertEquals(ast.data[ast.first[node]], 'Pair')
     local _, ready = vm:evaluate('editing', returnRead(ast))

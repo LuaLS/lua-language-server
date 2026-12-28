@@ -594,3 +594,7 @@
 - DM44 服务端的 Class 工厂登记 Class.Object，存档基类另将可选的 `__class__` 声明为必填。修复前，CSCharacterInventory 取到必填声明，CSCharacterEquipmentSlot 取到可选声明。两个类的 28 个共同记录字段中，只有此处的可选性冲突。单独传装备槽和传两者的联合均不能满足背包参数。
 - `test/vm/class-order.lua` 中 Slot.name 修复前为 `string | nil`，修复后两种父类排列都为 `string`。定义指向细化字段的文件，撤回后指向祖先，恢复后重新取细化类型。无关父类、匿名父类、未确定的父类、不同泛型实参和循环继承均有独立断言。`test/feature/diagnostic-vm.lua` 保留子类自行把必填字段改为可选后的传参诊断。
 - 以 `b822d5dd8` 为基线，同一副本 433 份项目源码（23,441,084 字节）和 14 份标准库，`--test project.snapshot --mem-limit=2` 各跑两轮。诊断墙钟从 18.697、16.614 秒变为 16.892、17.053 秒，诊断后 GC 的 Lua 堆从 114.62、114.67 MiB 变为 114.67、114.64 MiB。该入口含 Hint，项目诊断 52 → 49。Insiders 完成 447 份诊断后，Information 及以上 24 → 21，仅消除 CSCharacterStorge.lua:136、CSCurrentChara.lua:551 和 MoshenBag.lua:141 三处不匹配。
+
+## 类工厂回调字典（2026-12-29）
+
+- `test/vm/class-factory.lua` 在同一工厂声明的回调字典中使用实例接收者。重新取得同名类、直接派生类和未重新调用工厂的隔代子类传给父类均通过，改写整数属性为字符串的子类仍不相容。

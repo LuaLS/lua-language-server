@@ -33,11 +33,12 @@ end
 ---@param uri Uri
 ---@param node integer
 ---@param receiver integer
+---@param tableStarts table<string, integer|false>
 ---@return string?
-local function invalidReceiver(vm, uri, node, receiver)
+local function invalidReceiver(vm, uri, node, receiver, tableStarts)
     local ast = assert(vm.files[uri])
     local key = sharedReceiverKey(vm, uri, ast, receiver)
-    if key and namespaceField(vm, uri, node) then return nil end
+    if key and namespaceField(vm, uri, node, tableStarts) then return nil end
     local value, complete = vm:withEvaluation(ls.vm.evaluateNode, uri, receiver, nil, key)
     if not complete then return nil end
     if ast.optionalChainFalsy and ls.vm.hasSafeChain(ast, node) then
@@ -63,13 +64,14 @@ end
 local function provide(param, callback)
     local ast = param.ast
     local checkpoint = ls.await.step(16)
+    local tableStarts = {}
     for _, node in ipairs(param.nodes.accesses) do
         if ast.kind[node] == 'call' then goto continue end
         local receiver = ast.first[node]
         if not receiver or not ast.next[receiver] then goto continue end
         if ast.kind[receiver] == 'unpack-source' and not ast.first[receiver] then goto continue end
         checkpoint()
-        local name = invalidReceiver(param.scope.vm, param.uri, node, receiver)
+        local name = invalidReceiver(param.scope.vm, param.uri, node, receiver, tableStarts)
         if name then
             local start, finish = guide.getRange(ast, receiver)
             callback {

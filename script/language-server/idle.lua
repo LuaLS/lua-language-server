@@ -95,7 +95,7 @@ local function collector(server)
             coroutine.yield(false)
         end
     end
-    local resume = coroutine.wrap(function () ---@async
+    local worker = coroutine.create(function () ---@async
         for _, scope in ipairs(server.scopes) do
             scope.vm?:compactIdle(checkpoint)
             compactFiles(scope, checkpoint)
@@ -112,7 +112,9 @@ local function collector(server)
     end)
     return function ()
         deadline = time.monotonic() + sliceMS
-        return resume()
+        local ok, finished = coroutine.resume(worker)
+        if not ok then error(finished, 0) end
+        return finished
     end
 end
 

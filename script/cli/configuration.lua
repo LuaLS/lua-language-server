@@ -88,10 +88,11 @@ local function describe(temp)
     elseif temp.name == 'Hash' then
         conf.additionalProperties = describe(temp.subvalue)
     elseif temp.name == 'Or' then
-        conf.anyOf = {}
+        local alternatives = {}
         for i, sub in ipairs(temp.subs) do
-            conf.anyOf[i] = describe(sub)
+            alternatives[i] = describe(sub)
         end
+        conf.anyOf = alternatives
     end
     return conf
 end

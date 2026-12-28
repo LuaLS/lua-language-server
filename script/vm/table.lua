@@ -166,10 +166,20 @@ function ls.vm.partialTable(context, uri, ast, node, exporting)
     and (ast.kind[node] ~= 'read' or not context.vm:getBindings(uri)?.definitions[node]) then
         return nil, false
     end
-    local query = { uri = uri, globalRoot = globalRoot, values = {}, literals = {} }
+    local vm = context.vm
+    local generation = vm.generation
+    local query = vm.partialQuery
+    if not globalRoot and query and query.uri == uri then
+        vm.partialQuery = nil
+    else
+        query = { uri = uri, globalRoot = globalRoot, values = {}, literals = {} }
+    end
     local recursion = context.recursionCount
     local fields = setmetatable({ fieldQuery = query }, { __index = context })
     local value, complete = ls.vm.evaluateNode(fields, uri, node)
+    if not globalRoot and fields.recursionCount == recursion and vm.generation == generation then
+        vm.partialQuery = query
+    end
     if not complete or type(value) ~= 'table' then return nil, false end
     if globalRoot then
         if fields.recursionCount ~= recursion then return nil, false end

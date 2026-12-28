@@ -635,7 +635,21 @@ local function conditionTarget(build, point, flag, node, target, expected, depth
         elseif ast.kind[right] == 'nil' then
             node = left
         else
-            return target
+            if graph.reassignedLocals[flag] then return target end
+            if ast.kind[left] == 'string' then left, right = right, left end
+            if ast.kind[left] ~= 'call' or ast.kind[right] ~= 'string' then return target end
+            local value = ast.data[right]
+            local tested = comparisonSubjectOf(build, left, value)
+            if type(tested) ~= 'table' or not tested.call then return target end
+            local binding = tested.root
+            if graph.localOwners[binding] ~= graph.localOwners[flag] or graph.reassignedLocals[binding]
+            or graph.capturedWrites[binding] or graph.castTargets[binding] then return target end
+            local comparison = comparisonOf(build.comparisons, tested, value, right)
+            local equal = expected == (operator == '==')
+            ---@type VM.FlowPoint
+            local guard = { edges = {} }
+            connect(guard, target, comparison, equal and truthy or falseBit, nil, true, equal)
+            return guard
         end
         fact = expected == (operator == '==') and nilBit or nonNil
     elseif depth == 0 then

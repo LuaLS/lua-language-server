@@ -705,8 +705,9 @@ function ls.scope.watchFiles()
     local function update(scope, uri)
         if scope.preloadExcluded?[uri] and not ls.file.isOpenedByClient(uri) then
             scope:trackPreloadOpen(uri, false)
-            if scope.documents[uri] then
-                Delete(scope.documents[uri])
+            local document = scope.documents[uri]
+            if document then
+                Delete(document)
                 scope.vm:publish(uri, nil)
                 scope.wordIndex:markRemoved(uri)
             end

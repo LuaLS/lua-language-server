@@ -35,7 +35,7 @@ local function property(name, source)
     if diagnosticMaps[name] then
         prop.properties = {}
         for code in pairs(diagnosticMaps[name]) do
-            prop.properties[code] = prop.additionalProperties
+            prop.properties[code] = source.additionalProperties
         end
     elseif name == 'Lua.diagnostics.disable' then
         local names = util.tableMerge({}, define.diagnosticDatas)
@@ -69,7 +69,8 @@ function M.messages(language)
     for key, value in pairs(entries) do
         messages[key] = value
     end
-    messages['config.runtime.path'] = messages['config.runtime.path']:gsub('{}', '?.lua')
+    local runtimePath = messages['config.runtime.path']
+    if runtimePath then messages['config.runtime.path'] = runtimePath:gsub('{}', '?.lua') end
     return messages
 end
 

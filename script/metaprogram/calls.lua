@@ -2,6 +2,7 @@ local tag = require 'metaprogram.tag'
 local M = {}
 
 ---@alias Meta.WrapNode fun(uri: Uri, nodeId: integer, slot?: integer): table
+---@alias Meta.CallNode async fun(uri: Uri, nodeId: integer, slot?: integer): table
 ---@alias Meta.WrapRange fun(uri: Uri, start: integer, finish: integer): table
 
 ---@async
@@ -110,9 +111,10 @@ local function signatureParameter(vm, signature, name)
     return nil
 end
 
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param id integer
----@param node Meta.WrapNode
+---@param node Meta.CallNode
 ---@param parameterIndex fun(name: string): integer?
 ---@return table
 local function wrapCall(param, id, node, parameterIndex)
@@ -155,6 +157,7 @@ local function wrapCall(param, id, node, parameterIndex)
     end
 
     --- 按实际下标或声明形参名查找实参及其位置。
+    ---@async
     ---@param key string|integer
     ---@return table?
     ---@return integer?
@@ -233,7 +236,7 @@ end
 --- 向当前文件的元编程环境安装按标签查询声明和调用点的迭代器。
 ---@param env table
 ---@param param Feature.Diagnostic.Param
----@param node Meta.WrapNode
+---@param node Meta.CallNode
 ---@param range Meta.WrapRange
 ---@param declaration? Uri
 function M.install(env, param, node, range, declaration)
@@ -260,6 +263,7 @@ function M.install(env, param, node, range, declaration)
     ---@async
     local function query(name, calls)
         local matches = {}
+        ---@async
         local function collect(id, file, source, graph, fn)
             local function parameterIndex(key)
                 return parameter(source, graph, fn, key)

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 4.0.7 (Preview)
+`2026-12-29`
+
+* `CHG` Speed up workspace diagnostics for projects with large shared tables and repeated field lookups.
+* `FIX` Preserve type narrowing when a local boolean stores the result of a type comparison.
+* `FIX` Avoid false argument errors when a class factory defines a dictionary of callbacks that take the instance as their first parameter.
+* `FIX` Accept explicit casts from literals to classes derived from the corresponding primitive type.
+
 ## 4.0.6 (Preview)
 `2026-12-29`
 

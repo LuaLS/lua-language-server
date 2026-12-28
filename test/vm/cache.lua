@@ -1589,3 +1589,20 @@ do
     vm:publish('local', snapshot.parse('return 1'))
     lt.assertEquals(check('string', 'library') > current, true)
 end
+
+do
+    local vm = newVM()
+    ---@async
+    local function query(value)
+        local ast, node = publishCode(vm, 'local.lua', 'local t = { x = ' .. value .. ', other = missing() } return t')
+        assert(not vm.partialQuery)
+        local first = vm:withEvaluation(ls.vm.partialTable, 'local.lua', ast, node)
+        local cached = assert(vm.partialQuery)
+        local second = vm:withEvaluation(ls.vm.partialTable, 'local.lua', ast, node)
+        assert(rawequal(first, second))
+        assert(rawequal(cached, vm.partialQuery))
+        lt.assertEquals(assert(second).x, value)
+    end
+    query(1)
+    query(2)
+end

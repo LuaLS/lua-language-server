@@ -27,7 +27,9 @@ local error          = error
 _ENV = nil
 
 local hasPoint       = pcall(sformat, '%p', _G)
-local multiUserValue = not pcall(getuservalue, stderr, '')
+---@type any
+local invalidSlot    = ''
+local multiUserValue = not pcall(getuservalue, stderr, invalidSlot)
 
 local function getPoint(obj)
     if hasPoint then

@@ -321,6 +321,7 @@ end
 ---@field members? table<string|number|boolean, VM.SharedMember[]>
 ---@field conflicts table<string|number|boolean, VM.SharedMember[]>
 ---@field nestedConflict? true
+---@field nameOrder? string[]
 
 ---@alias VM.ExternalFieldPlan { sources: table<Uri, integer>, count: integer, plan: VM.SharedFieldPlan }
 
@@ -792,7 +793,23 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
                 indexes[#indexes+1] = key
             end
         end
-        table.sort(names, ls.util.stringLess)
+        local order = node == tree and plan.nameOrder
+        if order and #order == #names then
+            for _, key in ipairs(order) do
+                if node[key] == nil then
+                    order = nil
+                    break
+                end
+            end
+        else
+            order = nil
+        end
+        if order then
+            names = order
+        else
+            table.sort(names, ls.util.stringLess)
+            if node == tree and #names > 16 then plan.nameOrder = names end
+        end
         table.sort(indexes)
         if node[false] then indexes[#indexes+1] = false end
         if node[true] then indexes[#indexes+1] = true end
@@ -961,6 +978,7 @@ local function externalDataTable(vm, uri, name)
        and not graph.environmentCastNames[name] and not next(graph.implicitEnvironmentWrites)
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
@@ -969,12 +987,17 @@ end
 ---@return VM.SharedFieldCache?
 local function sharedFieldCache(vm, uri, name, offset)
     local members = vm:getDeclarations('global-member:' .. name)
-    if  not members and not externalDataTable(vm, uri, name)
-    or  vm:getDeclarations('write-key:' .. name) and vm:getDeclarations('writes:declaration') then
-        return nil
-    end
+    if not members and not externalDataTable(vm, uri, name) then return nil end
+    local effects = vm:getDeclarations('write-key:' .. name) and vm:getDeclarations('writes:declaration')
+    if effects and (vm.checkingWrites?[name] or ls.vm.signatureGlobals(vm, name, uri)) then return nil end
     local fields = vm:getDeclarations('field-write:' .. name)
-    if fields and not independentFields(vm, fields) then return nil end
+    if fields and not independentFields(vm, fields) then
+        for source, nodes in pairs(fields) do
+            for _, target in ipairs(nodes) do
+                if vm:getSharedEnvironmentDirectWrite(source, target) then return nil end
+            end
+        end
+    end
     local declarations = vm:getDeclarations('global:' .. name)?[uri]
     local source, finish = nil, 0
     if declarations or members?[uri] then
@@ -1003,7 +1026,7 @@ local function sharedFieldCache(vm, uri, name, offset)
     local entry
     for i, previous in ipairs(recent) do
         if previous.name == name and previous.uri == source and previous.finish == finish then
-            if i == 1 and fields then return previous, nil end
+            if i == 1 and (fields or effects) then return previous, nil end
             entry = previous
             table.remove(recent, i)
             break
@@ -1014,7 +1037,7 @@ local function sharedFieldCache(vm, uri, name, offset)
     end
     table.insert(recent, 1, entry)
     if #recent > 8 then table.remove(recent) end
-    if fields then return entry, nil end
+    if fields or effects then return entry, nil end
     ---@type VM.SharedFieldCache
     local fresh = { entry = entry, fields = {} }
     vm.sharedFieldValues[name] = fresh
@@ -1084,7 +1107,9 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
         local plan = entry?.plan
         if not plan then
             local partial
-            plan, partial = planFieldWrites(vm, uri, name, writes, offset, fieldKey)
+            local key
+            if not entry then key = fieldKey end
+            plan, partial = planFieldWrites(vm, uri, name, writes, offset, key)
             if entry and not partial then entry.plan = plan end
         end
         local preferred = plan.preferred

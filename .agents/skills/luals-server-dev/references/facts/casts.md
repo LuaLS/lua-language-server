@@ -124,3 +124,7 @@
 - 对照：可选字段类型含 Item 和 false 时，语句式 `-?` 与 `-nil` 都保留 `Item | false`。`assert(o.item)` 的结果只有 Item，后续独立读取原字段仍为 `Item | false | nil`。
 - 代码：`script/parser/cats.lua` 的 `parseCast` 支持增减转换，`@as` 解析类型表达式。`script/vm/semantic.lua` 的 `applyCastSequence` 处理语句式转换，标准库 `meta/template/basic.lua` 通过真值签名声明 assert。
 - 状态：实测现状。未修改语法或诊断范围。
+
+## 基础类型子类与字面量断言（2026-12-29）
+
+- `test/feature/diagnostic-vm.lua` 中整数、字符串、布尔字面量显式转换到对应基础类型派生类，包括可选目标，无不相交诊断。小数和字符串转整数派生类、两个不同整数常量之间的转换保留诊断。

@@ -17,7 +17,7 @@ function M.encode(luaTable)
     return table.concat(buf)
 end
 
----@alias JSONRPC.Reader fun(len: number | 'L'): string?
+---@alias JSONRPC.Reader fun(len: integer | 'L'): string?
 
 ---@param reader JSONRPC.Reader
 ---@return table<string, string>?

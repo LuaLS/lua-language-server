@@ -1009,6 +1009,8 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
             local expected = targetField.value
             if receiver and ls.vm.isFunctionSignature(expected) then
                 expected = fieldOverload.forReceiver(expected, receiver)
+            elseif receiver and expected and sourceField.value and ls.vm.asType(expected)?.indexer then
+                expected = fieldOverload.forFactoryIndex(expected, sourceField.value)
             end
             if targetField.optional then
                 local values = ls.vm.createUnion()
@@ -1498,7 +1500,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             return nil
         end
         local sourceClasses = sourceType?.classes
-        local partialClass = constructing and (not sourceClasses or constructingShape) and not sourceArray
+        local partialClass = constructing == true and (not sourceClasses or constructingShape == true) and not sourceArray
                              and not sourceTuple and not sourceIndexer and not sourceIndexers
         local emptyClassValue = false
         if sourceType then

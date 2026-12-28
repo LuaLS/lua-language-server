@@ -21,6 +21,24 @@ local function conversion(ast, node)
 end
 
 ---@async
+---@param literal? VM.Value
+---@param target? VM.Value
+---@return boolean
+local function overlapsLiteral(literal, target)
+    local kind = type(literal)
+    if kind ~= 'number' and kind ~= 'string' and kind ~= 'boolean' then return false end
+    local expanded = ls.vm.expandAliases(target)
+    local union = ls.vm.asUnion(expanded)
+    for index = 1, union?.n or 1 do
+        local member = expanded
+        if union then member = union[index] end
+        local base = ls.vm.primitiveBase(member)
+        if base == kind or base == 'integer' and math.type(literal) == 'integer' then return true end
+    end
+    return false
+end
+
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param accept fun(diag: Feature.Diagnostic)
 local function provide(param, accept)
@@ -54,7 +72,8 @@ local function provide(param, accept)
         and ls.vm.valueType(ls.vm.expandAliases(to)) == 'table' then
             goto continue
         end
-        if known and ls.vm.asType(intersection)?.type == 'never' then
+        if known and ls.vm.asType(intersection)?.type == 'never'
+        and not overlapsLiteral(from, to) and not overlapsLiteral(to, from) then
             local start, finish = guide.getRange(ast, target)
             accept {
                 code = 'cast-type-mismatch',

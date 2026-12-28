@@ -1650,3 +1650,7 @@
 - 反例：仅知析取为真或合取为假、条件判断前可能重写标记或来源、循环回边重写、闭包清空来源时仍保留可空类型。进入分支后仅重写标记不撤销原事实，清空来源则重新报警。
 - DM44 副本给两份幻翼等级缓存和装备解封缓存补显式可空类型，初始化悬浮均含 `nil`，取反后的循环读取均去掉 `nil`。原工程 `UITooltipHelper.lua` 的 `isFilled` 来自 `runeConfig` 的非空比较，图标和名称两处读取都仅在该标记为真时发生。
 - 证据：`test/vm/narrowing.lua`、`test/feature/diagnostic-vm.lua`。实现见 `script/vm/flow.lua` 和 `script/vm/flow-linked.lua`。
+
+## 类型比较保存到局部布尔标记（2026-12-29）
+
+- `test/feature/diagnostic/not-indexable.lua` 以自定义重载区分数值和表。直接比较、保存比较结果后取反两处均无诊断，比较后将来源改写为整数的一处仍报告不可索引。

@@ -110,17 +110,55 @@ end
 ---@param signature VM.Signature
 ---@param receiver VM.Type
 ---@return VM.Signature
+local function withReceiver(signature, receiver)
+    local bound = ls.util.tableMerge({}, signature)
+    bound.parameters = table.move(signature.parameters, 1, #signature.parameters, 1, {})
+    bound.parameters[1] = ls.util.tableMerge({}, signature.parameters[1])
+    bound.parameters[1].value = ls.vm.instanceView(receiver)
+    bound.parameters[1].type = receiver.type
+    return bound
+end
+
+---@param signature VM.Signature
+---@param receiver VM.Type
+---@return VM.Signature
 local function bindSelf(signature, receiver)
     local first = signature.parameters[1]
     if first?.name ~= 'self' or not first.value or not rawequal(first.value, signature.outerBindings?.self?[1]) then
         return signature
     end
-    local bound = ls.util.tableMerge({}, signature)
-    bound.parameters = table.move(signature.parameters, 1, #signature.parameters, 1, {})
-    bound.parameters[1] = ls.util.tableMerge({}, first)
-    bound.parameters[1].value = ls.vm.instanceView(receiver)
-    bound.parameters[1].type = receiver.type
-    return bound
+    return withReceiver(signature, receiver)
+end
+
+--- 对同一类工厂声明的回调字典按实际实例比较 self 参数。
+---@param expected VM.Value
+---@param actual VM.Value
+---@return VM.Value
+function M.forFactoryIndex(expected, actual)
+    local map = ls.vm.asType(expected)
+    if not map or not map.indexer then return expected end
+    local target = map.indexer[2]
+    if not ls.vm.isSignature(target) or not target.node or not target.uri then return expected end
+    local source = ls.vm.asType(actual)?.indexer?[2]
+    if not ls.vm.isSignature(source) or source.node ~= target.node or source.uri ~= target.uri then return expected end
+    local actualSelf = source.parameters[1]
+    if actualSelf?.name ~= 'self' or not actualSelf.value then return expected end
+    local first = target.parameters[1]
+    if first?.name ~= 'self' or not first.value then return expected end
+    local receiver = ls.vm.asType(actualSelf.value)
+    if not receiver or not receiver.classes then return expected end
+    for _, declaration in ipairs(receiver.classes) do
+        local factory = declaration.factory
+        local name = factory?.factoryGeneric
+        if name and factory?.uri == target.uri and rawequal(first.value, target.outerBindings?[name]?[1])
+        and rawequal(actualSelf.value, source.outerBindings?[name]?[1]) then
+            local bound = ls.util.tableMerge(ls.vm.createType('table'), map)
+            bound.indexer = ls.util.tableMerge({}, map.indexer)
+            bound.indexer[2] = withReceiver(target, receiver)
+            return bound
+        end
+    end
+    return expected
 end
 
 --- 比较子类与父类的函数字段时，让父类声明的 self 接收者指向同一实例。

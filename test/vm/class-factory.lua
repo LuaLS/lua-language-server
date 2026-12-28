@@ -640,3 +640,43 @@ Register('Panel', 'Second')
     lt.assertEquals(#registry:getTypeDeclarations('calls.lua', 'First'), 0)
     lt.assertEquals(#registry:getTypeDeclarations('calls.lua', 'Panel'), 2)
 end
+
+do
+    local registry = ls.vm.create()
+    registry:publish('factory.lua', snapshot.parse([[
+---@generic T
+---@declareclass T
+---@field protected listeners { [any]: fun(self: T): boolean }
+---@param name `T`
+---@return T
+function Define(name) end
+]]))
+    registry:publish('base.lua', snapshot.parse([[
+---@class Parent
+---@field id integer
+local Parent = Define 'Parent'
+]]))
+    registry:publish('child.lua', snapshot.parse([[
+---@class Child: Parent
+local Child = Define 'Child'
+---@class Inherited: Child
+local Inherited = {}
+---@class Bad: Parent
+---@field id string
+local Bad = Define 'Bad'
+]]))
+    registry:publish('extension.lua', snapshot.parse([[
+---@class Child
+local Child = Define 'Child'
+]]))
+    registry:flushPublications()
+    local parent = assert(ls.vm.evaluateNamedType(registry, 'base.lua', 'Parent'))
+    local child = assert(ls.vm.evaluateNamedType(registry, 'child.lua', 'Child'))
+    local other = assert(ls.vm.evaluateNamedType(registry, 'extension.lua', 'Child'))
+    local bad = assert(ls.vm.evaluateNamedType(registry, 'child.lua', 'Bad'))
+    local inherited = assert(ls.vm.evaluateNamedType(registry, 'child.lua', 'Inherited'))
+    lt.assertEquals(ls.vm.canCast(inherited, parent), true)
+    lt.assertEquals(ls.vm.canCast(child, other), true)
+    lt.assertEquals(ls.vm.canCast(child, parent), true)
+    lt.assertEquals(ls.vm.canCast(bad, parent), false)
+end

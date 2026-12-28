@@ -130,3 +130,58 @@ Factory = {}
 function Factory() end
 function Factory.new() end
 ]], { 'Factory' })
+
+check([[
+Registry = { flag = false }
+function Registry.create() end
+local field = Registry.flag.name
+]], { 'Registry.flag' })
+
+check([[
+Registry = {}
+function Registry.create() end
+Registry = 42
+local field = Registry.name
+]], { 'Registry' })
+
+check([[
+Registry = {}
+function Registry.create() end
+local _ENV = { Registry = false }
+local field = Registry.name
+]], { 'Registry' })
+
+check([[
+Registry = {}
+local sandbox = {}
+sandbox.Registry = 1
+function Registry.create() end
+local field = sandbox.Registry.name
+]], { 'sandbox.Registry' })
+
+check([[
+Registry = {}
+_ENV.Registry = false
+local field = Registry.name
+]], { 'Registry' })
+
+check([[
+---@overload fun(value: number): 'number'
+---@overload fun(value: table): 'table'
+local function kind(value) end
+---@param value integer|{ id: integer }
+local function direct(value)
+    if kind(value) ~= 'number' then return value.id end
+end
+---@param obj integer|{ id: integer }
+local function fromFlag(obj)
+    local numeric = kind(obj) == 'number'
+    if not numeric then return obj.id end
+end
+---@param changed integer|{ id: integer }
+local function changedAfterTest(changed)
+    local numeric = kind(changed) == 'number'
+    changed = 1
+    if not numeric then return changed.id end
+end
+]], { 'changed' })

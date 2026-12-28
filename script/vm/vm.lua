@@ -57,6 +57,7 @@ local native = require 'luals.native'
 ---@field sharedClassPaths? table<string, VM.ClassFieldPath>
 ---@field sharedFieldValues table<string, VM.SharedFieldCache>
 ---@field recentFieldPlans? VM.SharedFieldPlanEntry[]
+---@field partialQuery? VM.FieldQuery
 ---@field externalFieldPlans table<string, VM.ExternalFieldPlan>
 ---@field namespaceFields table<string, VM.NamespaceField|false>
 local M = Class 'VM'
@@ -170,6 +171,7 @@ local function clearValues(vm)
     vm.receiverHints = nil
     vm.sharedFieldValues = {}
     vm.recentFieldPlans = nil
+    vm.partialQuery = nil
     vm.externalFieldPlans = {}
     vm.namespaceFields = {}
     vm.values = {}
@@ -315,6 +317,7 @@ function M:flushPublications()
         self.sharedFieldValues = {}
         self.globalFactories = nil
         self.recentFieldPlans = nil
+        self.partialQuery = nil
         self.externalFieldPlans = {}
         self.namespaceFields = {}
         if self.meta or self.metaAliases then registry.invalidate(self) end

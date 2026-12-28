@@ -30,8 +30,9 @@ ls.capability.register('initialize', function (server, params, task)
     if params.capabilities and rawget(params.capabilities, 'offsetEncoding') then
         capabilities.offsetEncoding = server.positionEncoding
     end
-    if clientOptions(params)?.useSemanticByRange then
-        local semantic = ls.util.tableMerge({}, capabilities.semanticTokensProvider)
+    local provider = capabilities.semanticTokensProvider
+    if clientOptions(params)?.useSemanticByRange and provider then
+        local semantic = ls.util.tableMerge({}, provider)
         semantic.full = nil
         capabilities.semanticTokensProvider = semantic
     end

@@ -2,6 +2,7 @@
 do
     local key = {}
     local values = { 11, 22, [4] = false, [key] = 33, tag = 44, [0] = 55 }
+    ---@type table<any, integer|boolean>
     local seen = {}
     local walk = coroutine.wrap(function () ---@async
         for k, v in pairs(values) do

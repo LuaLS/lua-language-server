@@ -446,3 +446,54 @@ return SharedPanel.new, alias.new, typed.new, alias.create, typed.create, typed.
     publishCode(vm, 'raw.lua', other)
     check { both, both, class, raw, {}, raw, {} }
 end
+
+do
+    local vm = newVM()
+    local namespace = require 'vm.namespace-field'
+    local api = snapshot.parse([[
+---@meta
+---@class Lib.API
+API = {}
+function API.run() end
+function API.stop() end
+]])
+    vm:publish('api.lua', api)
+    vm:publish('extra.lua', snapshot.parse([[
+---@meta
+---@class Lib.API
+API = {}
+function API.more() end
+]]))
+    vm:publish('local.lua', snapshot.parse([[
+---@generic K, V
+---@param key K
+---@param value V
+---@writes t: { [K]: V }
+function put(t, key, value) end
+local env = {}
+env.API = {}
+put(env, 'API', false)
+]]))
+    local starts, count = {}, 0
+    for node, kind in ipairs(api.kind) do
+        if kind == 'field' then
+            lt.assertEquals(namespace(vm, 'api.lua', node, starts), 'unknown')
+            count = count + 1
+        end
+    end
+    lt.assertEquals(count, 2)
+    assert(starts.API)
+    vm:publish('install.lua', snapshot.parse("put(_ENV, 'API', false)"))
+    local replaced = {}
+    for node, kind in ipairs(api.kind) do
+        if kind == 'field' then namespace(vm, 'api.lua', node, replaced) end
+    end
+    lt.assertEquals(replaced.API, false)
+    vm:publish('install.lua', nil)
+    vm:publish('extra.lua', snapshot.parse('---@type number\nAPI = {}'))
+    for node, kind in ipairs(api.kind) do
+        if kind == 'field' then
+            assert(not namespace(vm, 'api.lua', node, {}))
+        end
+    end
+end

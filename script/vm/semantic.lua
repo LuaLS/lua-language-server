@@ -1585,6 +1585,12 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     end
     local values = cache[uri]
     local cached = values?[nodeId]
+    if kind == 'function' and context.fieldQuery and cached == nil then
+        local signature = self.values[uri]?[nodeId]
+        if ls.vm.isSignature(signature) and not signature.canInferReturns then
+            return signature, true
+        end
+    end
     if cached ~= nil and not (fieldKey and ls.vm.asType(cached)?.classes) then
         return cached, true
     end

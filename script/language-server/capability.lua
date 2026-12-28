@@ -11,7 +11,8 @@ ls.capability.defaultOptions = {
     validAfterShutdown = false,
 }
 
----@type LSP.ServerCapabilities
+---@class LuaLS.ServerCapabilities: LSP.ServerCapabilities
+---@field offsetEncoding? LSP.PositionEncodingKind
 ls.capability.serverCapabilities = {}
 
 ---@type LSP.ServerCapabilities

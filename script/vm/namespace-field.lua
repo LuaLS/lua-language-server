@@ -158,12 +158,46 @@ local function visible(node, uri, offset)
     return node ~= nil and (node.shared == true or node.source ~= uri or node.first <= offset)
 end
 
+---@async
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@return integer|false
+local function tableStart(vm, uri, name)
+    local writes = vm:getDeclarations('global:' .. name)
+    if not writes or not writes[uri] or vm.checkingWrites?[name] or ls.vm.signatureGlobals(vm, name, uri) then
+        return false
+    end
+    for source, targets in pairs(vm:getDeclarations('field-write:' .. name) or {}) do
+        for _, target in ipairs(targets) do
+            if vm:getSharedEnvironmentDirectWrite(source, target) then return false end
+        end
+    end
+    local start
+    for source, nodes in pairs(writes) do
+        if #nodes ~= 1 then return false end
+        local ast = assert(vm.files[source])
+        local graph = assert(vm:getBindings(source))
+        local target = nodes[1]
+        local write = graph.fieldWritesByNode[target]
+        if not graph.globalWrites[target] or not write or write.conditional or write.loop or write.scope ~= ast.root
+        or graph.declaredTypes[target] or write.declaredType or ast.kind[write.initializer] ~= 'table'
+        or graph.environmentCastNames[name] or next(graph.implicitEnvironmentWrites) then
+            return false
+        end
+        if source == uri then start = write.finish end
+    end
+    return start or false
+end
+
 --- 按顶层固定路径查询共享全局表成员和无类型约束的空表写入。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
+---@param tableStarts? table<string, integer|false> 只检查直接接收者是否可索引时使用，限当前文件
 ---@return VM.FieldStatus?
-local function lookup(vm, uri, nodeId)
+local function lookup(vm, uri, nodeId, tableStarts)
     if vm.resolveEnvironment then return nil end
     local ast = assert(vm.files[uri])
     local root, path = ls.vm.fieldPathRoot(ast, nodeId)
@@ -172,6 +206,14 @@ local function lookup(vm, uri, nodeId)
     local name = ls.vm.sharedGlobalName(graph, ast, root)
     if not name or graph.readOwners[root] ~= ast.root or graph.environmentCastNames[name]
     or graph.globalGuardNames[name] or next(graph.implicitEnvironmentWrites) then return nil end
+    if tableStarts and path[2] == nil and ast.first[nodeId] == root then
+        local start = tableStarts[name]
+        if start == nil then
+            start = tableStart(vm, uri, name)
+            tableStarts[name] = start
+        end
+        if start and guide.getRange(ast, root) >= start then return 'unknown' end
+    end
     local index = vm.namespaceFields
     local node = index[name]
     if node == nil then

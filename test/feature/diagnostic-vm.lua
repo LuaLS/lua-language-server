@@ -12454,6 +12454,19 @@ local ctx = { ast = {} }
 ---@cast ctx Context
 ]=], {}, nil, 'type-cast-mismatch')
 expectDiagnostics([=[
+---@class ModifierKey: integer
+---@class Caption: string
+---@class Switch: boolean
+local key = 42 --[[@as ModifierKey]]
+local optional = 1 --[[@as ModifierKey?]]
+local label = 'start' --[[@as Caption]]
+local switch = false --[[@as Switch]]
+local bad = 1.5 --[[@as ModifierKey]]
+local wrong = '42' --[[@as ModifierKey]]
+local other = 42 --[[@as 43]]
+]=], { 'type-cast-mismatch', 'type-cast-mismatch', 'type-cast-mismatch' }, nil, 'type-cast-mismatch', true)
+
+expectDiagnostics([=[
 local x = {}
 local s = x --[[@as <?string?>]]
 ]=], { 'type-cast-mismatch' }, nil, 'type-cast-mismatch', true)

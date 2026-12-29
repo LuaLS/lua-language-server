@@ -1,5 +1,5 @@
 local commands = {
-    help = true, version = true, check = true, open = true, status = true, close = true, kill = true,
+    help = true, version = true, check = true, addon = true, open = true, status = true, close = true, kill = true,
     hover = true, definition = true, references = true, symbols = true, diagnostic = true, result = true,
 }
 local main, exec

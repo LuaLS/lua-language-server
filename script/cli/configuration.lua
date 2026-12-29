@@ -133,6 +133,15 @@ for name, temp in pairs(template) do
     if temp.name == 'Hash' then
         insertHash(name, conf, temp)
     end
+    if name == 'Lua.workspace.addonOptions' then
+        conf.additionalProperties = {
+            type = 'object',
+            properties = {
+                path = { type = 'string', minLength = 1 },
+                features = { type = 'object', additionalProperties = { type = { 'string', 'number', 'boolean', 'null' } } },
+            },
+        }
+    end
     config[name] = conf
 
     ::CONTINUE::

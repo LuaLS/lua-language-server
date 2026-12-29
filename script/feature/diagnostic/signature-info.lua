@@ -394,7 +394,7 @@ function M.returnValues(ast, statement)
     return values
 end
 
---- 取得签名槽位的期望类型；`any`/`unknown` 返回 `nil`。
+--- 取得签名槽位的期望类型，显式空值保留类型名。
 ---@async
 ---@param entry VM.SignatureEntry
 ---@return VM.Value? value
@@ -407,11 +407,7 @@ function M.expectedOf(entry)
     if name == 'any' or name == 'unknown' then
         return nil
     end
-    local value = ls.vm.typeValue(name)
-    if not value then
-        return nil
-    end
-    return value, name
+    return ls.vm.typeValue(name), name
 end
 
 --- 取得参数或返回槽的期望类型，未实例化的泛型按声明约束检查。
@@ -448,7 +444,49 @@ function M.expectedSlot(vm, uri, signature, entry)
         return expect, view, true
     end
     local expect, view = M.expectedOf(entry)
-    return expect, view, expect ~= nil
+    return expect, view, view ~= nil
+end
+
+--- 在整个值匹配失败后，检查签名能否覆盖所有可区分的成员。
+---@async
+---@param value? VM.Value
+---@param accept async fun(member?: VM.Value): boolean, string?
+---@return boolean? covered
+---@return string? expectedView
+function M.acceptsEach(value, accept)
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then return nil end
+
+    ---@async
+    ---@param member? VM.Value
+    ---@param single? boolean
+    ---@return boolean?
+    ---@return string?
+    local function check(member, single)
+        local basic = ls.vm.asType(member)
+        if basic?.type == 'boolean' then
+            local ok, view = accept(false)
+            if not ok then return false, view end
+            return accept(true)
+        end
+        if basic?.type == 'number' and not basic?.classes then
+            local ok, view = accept(ls.vm.typeValue('integer'))
+            if not ok then return false, view end
+            return accept(ls.vm.typeValue('float'))
+        end
+        if not single then return accept(member) end
+        return nil
+    end
+
+    local members = ls.vm.asUnion(expanded)
+    if not members then
+        return check(expanded, true)
+    end
+    for i = 1, members.n do
+        local ok, view = check(members[i])
+        if not ok then return false, view end
+    end
+    return true
 end
 
 return M

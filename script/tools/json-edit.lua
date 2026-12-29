@@ -403,7 +403,7 @@ local function decode_ast(str)
     while statusTop > 0 do
         decode_item()
     end
-    if string_find(statusBuf, "[^ \t\r\n]", statusPos) then
+    if next_byte() ~= -1 then
         decode_error "trailing garbage"
     end
     return res
@@ -531,7 +531,7 @@ local function apply_array_insert_after(str, option, value, node)
 end
 
 local function apply_array_insert_empty(str, option, value, node)
-    local start_text = str:sub(1, node.s)
+    local start_text = str:sub(1, node.f - 2):gsub('[ \t\r\n]+$', '')
     local finish_text = str:sub(node.f - 1)
     option.depth = option.depth + node.d + 1
     local bd = {}
@@ -572,7 +572,7 @@ local function apply_object_insert(str, option, value, t, k)
         bd[#bd+1] = finish_text
         return table_concat(bd)
     else
-        local start_text = str:sub(1, t.s)
+        local start_text = str:sub(1, t.f - 2):gsub('[ \t\r\n]+$', '')
         local finish_text = str:sub(t.f - 1)
         option.depth = option.depth + t.d + 1
         local bd = {}
@@ -589,9 +589,24 @@ local function apply_object_insert(str, option, value, t, k)
     end
 end
 
-local function apply_remove(str, s, f)
+local function apply_remove(str, s, f, siblings)
     local start_text = str:sub(1, s - 1)
-    local finish_text = str:sub(f + 1)
+    local finish_text = str:sub(f)
+    statusPos = f
+    if next_byte() == 44 then
+        finish_text = str:sub(f, statusPos - 1)..str:sub(statusPos + 1)
+    else
+        local previous = 0
+        for _, item in pairs(siblings) do
+            if item.f < s and item.f > previous then previous = item.f end
+        end
+        if previous > 0 then
+            statusPos = previous
+            if next_byte() == 44 then
+                start_text = str:sub(1, statusPos - 1)..str:sub(statusPos + 1, s - 1)
+            end
+        end
+    end
     local start_pos = del_first_empty_line(start_text)
     local finish_pos = del_last_empty_line(finish_text)
     if start_pos and finish_pos then
@@ -667,13 +682,13 @@ function OP.remove(str, _, path)
             --warning: path does not exist
             return str
         end
-        return apply_remove(str, t.v[k].s, t.v[k].f)
+        return apply_remove(str, t.v[k].s, t.v[k].f, t.v)
     else
         if t.v[k] == nil then
             --warning: path does not exist
             return str
         end
-        return apply_remove(str, t.v[k].key_s, t.v[k].f)
+        return apply_remove(str, t.v[k].key_s, t.v[k].f, t.v)
     end
 end
 

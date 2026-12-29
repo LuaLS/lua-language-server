@@ -392,19 +392,14 @@ function M.alias(name, creator)
     M._alias[name] = creator
 end
 
---[[@@@ alias(transparent) Class.Resolve<T: string | table>
-    local name = T:valueType()
-    if name == 'string' then return lua.type(T) end
-    if name == 'table' then return T end
-    return lua.type(name) or T
-]]
 ---@alias(transparent) Class.Instance<T: table> T & Lua.Constructor<T, '__init', fun(): T>
 
 -- 实例化一个类
----@generic T: string | table
----@param name T
+---@overload fun<U: table>(name: U, tbl?: table): Class.Instance<U>
+---@generic T
+---@param name `T`
 ---@param tbl? table
----@return Class.Instance<Class.Resolve<T>>
+---@return Class.Instance<T>
 function M.new(name, tbl)
     local class = M._classes[name]
     if not class then

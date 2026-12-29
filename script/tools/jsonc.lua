@@ -368,7 +368,7 @@ function json.decode_jsonc(str)
     while statusTop > 0 do
         decode_item()
     end
-    if string_find(statusBuf, "[^ \t\r\n]", statusPos) then
+    if next_byte() ~= -1 then
         decode_error "trailing garbage"
     end
     return res

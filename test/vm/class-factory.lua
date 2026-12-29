@@ -680,3 +680,113 @@ local Child = Define 'Child'
     lt.assertEquals(ls.vm.canCast(child, parent), true)
     lt.assertEquals(ls.vm.canCast(bad, parent), false)
 end
+
+-- 首次查找也能排除非类名位置的字面量，位置有分歧时仍检查所有签名。
+do
+    local registry = ls.vm.create()
+    local declarations = [[
+---@generic T
+---@param name `T` | table
+---@declareclass T
+function Register(tag, name) end
+]]
+    registry:publish('factory.lua', snapshot.parse(declarations))
+    registry:publish('calls.lua', snapshot.parse([[
+local first = Register('Tag', 'First')
+Register('Tag', 'Second')
+]]))
+    ---@async
+    local function count(name)
+        return #registry:getTypeDeclarations('calls.lua', name)
+    end
+    local queries = 0
+    registry.resolveEnvironment = function (_, _, _, name)
+        if name == 'Register' then queries = queries + 1 end
+        return nil, nil
+    end
+    lt.assertEquals(count('Tag'), 0)
+    lt.assertEquals(queries, 0)
+    lt.assertEquals(count('First'), 1)
+    assert(queries > 0)
+    lt.assertEquals(count('Second'), 1)
+    registry:publish('factory.lua', snapshot.parse(declarations .. [[
+---@declareclass name
+function Make(name, tag) end
+]]))
+    registry:publish('more.lua', snapshot.parse("Make('Tag', 'Second')"))
+    lt.assertEquals(count('Tag'), 1)
+    lt.assertEquals(count('Second'), 1)
+    registry:publish('factory.lua', snapshot.parse(declarations))
+    registry:publish('other.lua', snapshot.parse([[
+---@declareclass name
+function Make(name, tag) end
+]]))
+    lt.assertEquals(count('Tag'), 1)
+    lt.assertEquals(count('First'), 1)
+end
+
+-- 确定类名位置后，另一个字符串不阻止复用，也不排除真正的类名。
+do
+    local registry = ls.vm.create()
+    local function setFactory(name)
+        registry:publish('factory.lua', snapshot.parse(([[
+---@declareclass {}
+---@param first string
+---@param second string
+function Define(first, second) end
+]]) % { name }))
+    end
+    setFactory('second')
+    registry:publish('calls.lua', snapshot.parse([[
+Define('Tag', 'Warm')
+Define('Ignored', 'Item')
+]]))
+    registry:publish('types.lua', snapshot.parse('---@alias Envelope { item: Item }'))
+    registry:publish('use.lua', snapshot.parse('return 1'))
+    lt.assertEquals(#registry:getTypeDeclarations('use.lua', 'Warm'), 1)
+    lt.assertEquals(#registry:getTypeDeclarations('use.lua', 'Ignored'), 0)
+    assert(registry.visibleClasses?['use.lua']?.Ignored)
+    lt.assertEquals(#registry:getTypeDeclarations('use.lua', 'Item'), 1)
+    local envelope = assert(ls.vm.evaluateNamedType(registry, 'types.lua', 'Envelope'))
+    local first = ls.vm.expandAliases(envelope)
+    local second = ls.vm.expandAliases(envelope)
+    assert(first and rawequal(first, second))
+    setFactory('first')
+    assert(not registry.visibleClasses and not registry.aliasBodies)
+    lt.assertEquals(#registry:getTypeDeclarations('use.lua', 'Ignored'), 1)
+    lt.assertEquals(#registry:getTypeDeclarations('use.lua', 'Item'), 0)
+    registry:publish('factory.lua', nil)
+    lt.assertEquals(#registry:getTypeDeclarations('use.lua', 'Ignored'), 0)
+end
+
+-- 同一记录的第二个字段解析成功，也不能让第一个字段的未完成结果进入缓存。
+do
+    local registry = ls.vm.create()
+    registry:publish('factory.lua', snapshot.parse([[
+---@declareclass name
+---@field id integer
+---@param name string
+function Build(name) end
+]]))
+    registry:publish('calls.lua', snapshot.parse("Build('Late')"))
+    registry:publish('types.lua', snapshot.parse('---@alias Packet { item: Late, other: Late }'))
+    local ready = false
+    registry.resolveEnvironment = function (_, _, _, name)
+        if name == 'Build' and not ready then
+            ready = true
+            return nil, false
+        end
+        return nil, nil
+    end
+    local packet = assert(ls.vm.evaluateNamedType(registry, 'types.lua', 'Packet'))
+    local first = ls.vm.asType(ls.vm.expandAliases(packet))
+    local second = ls.vm.asType(ls.vm.expandAliases(packet))
+    assert(first and second and not rawequal(first, second))
+    local fields = assert(second.fields)
+    lt.assertEquals(#fields, 2)
+    for _, field in ipairs(fields) do
+        local item = assert(ls.vm.asType(field.value))
+        assert(item.classes)
+    end
+    assert(rawequal(second, ls.vm.expandAliases(packet)))
+end

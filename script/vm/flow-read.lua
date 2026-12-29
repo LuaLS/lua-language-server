@@ -139,17 +139,21 @@ local function solveFieldWrites(reached, predecessors, entry, pointWrites, hasWr
                     end
                 end
             end
-            if point ~= entry then
-                result = result or {}
-                if not sameSet(result, definite[point]) then
-                    definite[point] = result
-                    changed = true
-                end
+            if result and not sameSet(result, definite[point]) then
+                definite[point] = result
+                changed = true
             end
         end
     end
     return definite
 end
+
+---@alias VM.FlowWriteDistances {
+---    point: VM.FlowPoint,
+---    ranks: table<VM.FieldWrite, integer>,
+---    points: table<VM.FieldWrite, VM.FlowPoint>,
+---    orders: table<VM.FieldWrite, integer>,
+---}
 
 --- 固定键只可能被同键或动态键覆盖。动态键在求值前仍需和所有写入比较。
 ---@alias VM.FlowWriteIndex {
@@ -159,7 +163,9 @@ end
 ---    dynamic: VM.FieldWrite[],
 ---    group: table<VM.FieldWrite, VM.FieldWrite[]>,
 ---    hasWrites: table<VM.FlowPoint, true>,
+---    repeated?: table<VM.FieldWrite, true>,
 ---    coverIndex?: table,
+---    previousRead?: VM.FlowWriteDistances,
 ---}
 
 --- 收集读点可达的字段写入；无法证明必然执行时标记为条件写入。
@@ -197,9 +203,22 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
     -- 每层只遍历入队时已经存在的节点，首次访问的层数就是最短距离。
     local pending = { point }
     local cursor, distance = 1, 0
+    local previousRead = index.previousRead
     while cursor <= #pending do
-        distance = distance + 1
         local last = #pending
+        if previousRead and cursor == last and cursor > 1 and pending[cursor] == previousRead.point then
+            for write, rank in pairs(previousRead.ranks) do
+                local owner = previousRead.points[write]
+                if not visited[owner] then
+                    collected[write] = not required[write] or write.loop ~= nil
+                    ranks[write] = distance + rank
+                    writePoints[write] = owner
+                    writeOrders[write] = previousRead.orders[write]
+                end
+            end
+            break
+        end
+        distance = distance + 1
         for i = cursor, last do
             for _, previous in ipairs(predecessors[pending[i]] or {}) do
                 if index.hasWrites[previous] and not visited[previous] then
@@ -220,6 +239,9 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
             end
         end
         cursor = last + 1
+    end
+    if not index.repeated then
+        index.previousRead = { point = point, ranks = ranks, points = writePoints, orders = writeOrders }
     end
     if not next(collected) then
         return {}
@@ -273,12 +295,16 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
                 elseif coverPoint == point or definite[coverPoint]?[write] then
                     covered = true
                 elseif ranks[cover] < ranks[write] then
-                    local bypass = bypassPoints[coverPoint]
-                    if not bypass then
-                        bypass = collectBypassPoints(point, coverPoint, predecessors)
-                        bypassPoints[coverPoint] = bypass
+                    if not index.repeated?[cover] and not definite[writePoint]?[cover] then
+                        covered = true
+                    else
+                        local bypass = bypassPoints[coverPoint]
+                        if not bypass then
+                            bypass = collectBypassPoints(point, coverPoint, predecessors)
+                            bypassPoints[coverPoint] = bypass
+                        end
+                        covered = not bypass[writePoint]
                     end
-                    covered = not bypass[writePoint]
                 end
                 if covered then
                     if not coveredBy then
@@ -1087,6 +1113,7 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
     local writeIndex = { reached = reached, all = {}, dynamic = {}, group = {}, hasWrites = {} }
     ---@type table<VM.FlowKey, VM.FieldWrite[]>
     local groups = {}
+    local seen = {}
     for _, point in ipairs(reached) do
         local writes
         for _, event in ipairs(point.events or {}) do
@@ -1094,6 +1121,11 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
                 writes = writes or {}
                 local write, key = event.write, event.key
                 writes[#writes+1] = write
+                if seen[write] then
+                    writeIndex.repeated = writeIndex.repeated or {}
+                    writeIndex.repeated[write] = true
+                end
+                seen[write] = true
                 writeIndex.all[#writeIndex.all+1] = write
                 if key == nil then
                     writeIndex.dynamic[#writeIndex.dynamic+1] = write

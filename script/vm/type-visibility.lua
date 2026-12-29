@@ -2,6 +2,8 @@
 ---@alias VM.TypeLibrary { uri: Uri, imports?: string[] }
 
 ---@class VM
+---@field visibleClasses? table<Uri, table<string, VM.TypeDeclaration[]>>
+---@field incompleteFactories? integer
 ---@field typeLibraries? table<string, VM.TypeLibrary>
 local VM = Class 'VM'
 local defaultRoot = { priority = 0 }
@@ -61,11 +63,13 @@ end
 ---@param priority integer
 ---@param localOnly? boolean
 ---@return true? pending
+---@return true? unstable
 local function addFactoryClasses(vm, classes, name, source, bindings, priority, localOnly)
-    local pending
+    local pending, unstable
     for _, binding in ipairs(bindings) do
-        local candidate, retry = vm:getFactoryClass(source, binding, name)
+        local candidate, retry, unresolved = vm:queryFactoryClass(source, binding, name)
         pending = pending or retry
+        unstable = unstable or unresolved
         if candidate then
             if vm.files[source]?.kind[candidate.node] == 'string' then
                 local private = vm.fileDeclarations[source]?['local-type:' .. name]
@@ -87,7 +91,10 @@ local function addFactoryClasses(vm, classes, name, source, bindings, priority, 
             end
         end
     end
-    return pending
+    if pending or unstable then
+        vm.incompleteFactories = (vm.incompleteFactories or 0) + 1
+    end
+    return pending, unstable
 end
 
 ---@param vm VM
@@ -124,7 +131,10 @@ end
 ---@return VM.TypeDeclaration[]
 ---@return true? pending
 local function globalClasses(vm, name, view)
-    local pending
+    local cached = view and vm.visibleClasses?[view]?[name]
+    if cached then return cached end
+    local generation = vm.generation
+    local pending, unstable
     local root = rootOf(vm, view)
     local limit = root.priority
     local classes = {}
@@ -141,12 +151,20 @@ local function globalClasses(vm, name, view)
             local owner = rootOf(vm, source)
             local priority = owner.priority
             if visible(root, owner) then
-                pending = addFactoryClasses(vm, classes, name, source, bindings, priority) or pending
+                local retry, unresolved = addFactoryClasses(vm, classes, name, source, bindings, priority)
+                pending = pending or retry
+                unstable = unstable or unresolved
             end
         end
     end
     table.sort(classes, comesBefore)
     if factories then applyFactoryBase(vm, classes) end
+    if view and not pending and not unstable and generation == vm.generation then
+        vm.visibleClasses = vm.visibleClasses or {}
+        local byName = vm.visibleClasses[view] or {}
+        byName[name] = classes
+        vm.visibleClasses[view] = byName
+    end
     return classes, pending
 end
 

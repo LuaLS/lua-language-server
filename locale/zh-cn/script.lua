@@ -25,7 +25,7 @@ return {
     ["Expected a type in the annotation."] = "注解中缺少类型。",
     ["Expected an attribute name."] = "缺少属性名。",
     ["Expected an index type."] = "缺少索引类型。",
-    ["Expected a field source such as `t[key]` or `t[\"name\"]`."] = "请用 `t[key]` 或 `t[\"name\"]` 指定字段来源。",
+    ["Expected a field source such as `t[K]` or `t[\"name\"]`."] = "请用 `t[K]` 或 `t[\"name\"]` 指定字段来源。",
     ["Expected an integer in the annotation."] = "注解中此处需要整数。",
     ["Expected arguments after the method name."] = "方法名后缺少调用参数。",
     ["Invalid section in a custom type alias."] = "自定义类型别名中的代码段无效。",

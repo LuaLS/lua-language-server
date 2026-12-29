@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 4.0.8 (Preview)
+`2026-12-29`
+
+* `BREAKING` Keys in `@reads` now use types. Replace `@reads t[key]` with `@reads t[K]` and bind `K` using `@generic K` and `@param key K`. Quoted keys still work.
+* `NEW` Use `@writes t[K]: V` as shorthand for `@writes t: { [K]: V }`. Record and array writes still work.
+* `NEW` Manage API declarations with `luals addon`. Use `workspace.addons` and `workspace.addonOptions` to share project selections, local packages and feature settings. The initial catalog includes 22 packages.
+* `CHG` Speed up workspace diagnostics for deeply nested type aliases, class factories, shared namespaces, and long functions with many branches.
+* `CHG` Run workspace diagnostics in parallel when editing the LuaLS server itself.
+* `FIX` Report incompatible arguments and return values for explicit `nil` types. Accept numbers covered by integer and float overloads and single return values covered by multiple overloads.
+* `FIX` Preserve type narrowing when a callable table forwards an assertion through `@overload`.
+* `FIX` Go to the correct method definition when its result is indexed or used in a longer chain.
+* `FIX` Infer fields written by an overloaded function when the arguments identify a single signature with `@writes`.
+
 ## 4.0.7 (Preview)
 `2026-12-29`
 

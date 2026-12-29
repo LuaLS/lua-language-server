@@ -5,7 +5,7 @@ _G = _ENV
 ---@generic K, V
 ---@param key K
 ---@param value V
----@writes target: { [K]: V }
+---@writes target[K]: V
 function put(target, key, value) end
 ]]
 local function publish(uri, code)
@@ -44,7 +44,9 @@ end
 publish('lib', declarations)
 do
     local getters = [[
----@reads t[name]
+---@generic K
+---@param name K
+---@reads t[K]
 local function get(t, name) end
 ---@reads t['name']
 local function fixed(t, name) end
@@ -83,16 +85,113 @@ return custom(item)
 ---@generic T, K
 ---@param target T
 ---@param k K
----@reads target[k]
+---@reads target[K]
 local function reverse(k, target) end
 return reverse('name', item)
 ]], '"Lua"')
     expect([[
 local obj = { count = 7 }
----@reads self[key]
+---@generic K
+---@param key K
+---@reads self[K]
 function obj:get(key) end
 return obj:get('count')
 ]], '7')
+end
+do
+    local lookup = [[
+---@overload fun(path: string, key: string): integer
+---@param path string
+---@param out? table
+---@writes out: { size?: integer }
+local function lookup(path, out) end
+local t = {}
+]]
+    expect(lookup .. [[
+lookup('.', t)
+return t.size
+]], 'integer | nil')
+    expect(lookup .. [[
+local read = lookup
+local alias = t
+local result = read('.', alias)
+return t.size
+]], 'integer | nil')
+    expect(lookup .. [[
+t.size = false
+lookup(false, t)
+return t.size
+]], 'false')
+    expect(lookup .. [[
+lookup('.', t)
+t = {}
+return t.size
+]], 'nil')
+    expect([[
+---@overload fun(out: table, flag: boolean)
+---@param out table
+---@param flag string
+---@writes out: { value: integer }
+local function fill(out, flag) end
+local t = { value = false }
+fill(t, true)
+return t.value
+]], 'false')
+    expect([[
+---@overload fun(out: table)
+---@param out table
+---@writes out: { value: integer }
+local function fill(out) end
+local t = { value = false }
+fill(t)
+return t.value
+]], 'false')
+    expect([[
+---@overload fun(path: string, key: string): integer
+---@generic V
+---@param path string
+---@param out table
+---@param value V
+---@writes out: { entry: { data: V } }
+local function fill(path, out, value) end
+local t = {}
+fill('.', t, 42)
+return t.entry.data
+]], '42')
+end
+do
+    local variants = [[
+---@return ...Variants
+local function choose() end
+---@overload fun(out: table, name: string, enabled: boolean)
+---@param out table
+---@param name string
+---@writes out: { id: integer }
+local function update(out, name) end
+local t = { id = false }
+update(t, choose())
+return t.id
+]]
+    expect('---@alias Variants [string] | [string, boolean]\n' .. variants, 'false')
+    expect('---@alias Variants ["a"] | ["b"]\n' .. variants, 'integer')
+end
+do
+    local def = [[
+---@overload fun(key: string)
+---@param out table
+]]
+    local fn = 'function loadInfo(out) end'
+    publish('writer', def .. '---@writes out: { size: integer }\n' .. fn)
+    expect([[
+local t = { size = false }
+loadInfo(t)
+return t.size
+]], 'integer')
+    publish('writer', def .. fn)
+    local value, ready = vm:getMainReturn('main')
+    lt.assertEquals(ready, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'false')
+    vm:publish('writer', nil)
 end
 expect([[
 ---@alias value string
@@ -812,12 +911,12 @@ return t.item
         lt.assertEquals(ls.vm.viewValue(value), expected)
     end
     local definition = 'function lookup(t, k) end'
-    publish('lookup', '---@reads t[k]\n' .. definition)
+    publish('lookup', '---@generic K\n---@param k K\n---@reads t[K]\n' .. definition)
     publish('main', code)
     checkRead('string')
     publish('lookup', definition)
     checkRead('string | nil')
-    publish('lookup', '---@reads t[k]\n' .. definition)
+    publish('lookup', '---@generic K\n---@param k K\n---@reads t[K]\n' .. definition)
     checkRead('string')
     publish('main', code:gsub('lookup', 'rawget'))
     checkRead('string')

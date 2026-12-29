@@ -16,6 +16,7 @@ local function prepare(options, report)
     scope.configRevision = options.revision
     scope.config.clientMap = options.clientMap
     scope.config.overrides = options.overrides
+    scope.config:setAddonSettings(options.addonSettings)
     for uri, config in pairs(options.configMap) do
         scope.config.configMap[uri] = config
     end

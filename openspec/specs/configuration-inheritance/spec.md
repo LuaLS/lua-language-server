@@ -324,16 +324,141 @@ LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举�
 
 Addon 管理器 SHALL 仅向 LuaLS 提供 API 声明及其配套文档和分析设置。管理器 SHALL NOT 为用户程序分发、安装、更新或卸载 Lua 库实现、原生模块或其运行时依赖。
 
-#### Scenario: 项目只安装了声明包
-- **GIVEN** 项目尚未安装某个第三方库的运行时实现
-- **WHEN** 用户安装并为项目启用该库的 Addon
-- **THEN** LuaLS SHALL 能根据声明提供成员补全和定义跳转，无需加载该库的运行时实现
-- **AND** Addon 管理器 SHALL NOT 修改用户程序的模块搜索路径或把声明包登记为已安装的运行时库
+轻量版 LuaLS 随附的 Addon 内容 SHALL 仅包含目录索引。声明包按需安装，可独立于 LuaLS 更新。默认情况下项目 SHALL 只需记录启用的包名和选项，无需将声明内容复制到项目中。另行提供的全量离线版 LuaLS SHALL 自带与该服务器版本兼容的全部官方声明包。
+
+#### Scenario: 独立发布官方声明包
+- **WHEN** LuaLS 团队发布一批官方 Addon
+- **THEN** 官方在线来源 SHALL 为 [LuaLS/LLS-Addons 的 GitHub Releases](https://github.com/LuaLS/LLS-Addons/releases)。每批 SHALL 提供一份完整目录索引和索引中各包独立的成品附件，声明包发布无需同时发布语言服务器
+- **AND** 每份索引 SHALL 能确定各包选定修订所属的发布批次和下载位置。安装某包时 SHALL NOT 要求客户端下载整个仓库、访问各声明作者的上游仓库或自行应用迁移补丁
+
+#### Scenario: 只有 LuaLS 维护的声明发生变化
+- **GIVEN** 官方包的上游提交号没有变化，LuaLS 团队修改了其中的声明或配套配置并发布新批次
+- **WHEN** 用户请求更新该包
+- **THEN** LuaLS SHALL 能按官方发布的包内容识别更新，SHALL NOT 只比较上游提交号，也不得仅因同批次内的其他包发生变化而重新下载未变更的包
+
+#### Scenario: 官方索引保留各包的历史兼容版本
+- **GIVEN** 官方目录包含 FiveM 的新旧两份修订，新修订需要更高版本的 LuaLS，Penlight 的最新修订与两版 LuaLS 都兼容
+- **WHEN** 旧版 LuaLS 需要安装缺包或更新这两个官方包
+- **THEN** LuaLS SHALL 逐包选择当前有效索引中与自身兼容的最新修订，取得较早批次的 FiveM 和最新的 Penlight。索引 SHALL 保留选择历史兼容修订所需的信息及其下载位置
+- **AND** 兼容判断 SHALL 使用语言服务器版本，SHALL NOT 根据项目设置的 Lua 运行时版本或 `Lua.runtime.libraryVersions` 选择声明包修订
+- **AND** 若某包没有可用的兼容修订，LuaLS SHALL 指出具体包和兼容问题，不得将不兼容的修订当作可用包
+
+#### Scenario: 两版 LuaLS 共用本机安装目录
+- **GIVEN** 同一台机器上的两版 LuaLS 对某包分别需要较早和较新的兼容修订
+- **WHEN** 新版更新该包，随后旧版再次打开项目或安装自己所需的兼容修订
+- **THEN** 本机 SHALL 能同时保留并使用两份修订。新版的更新不得令旧版使用不兼容的声明，旧版的安装也不得将新版所用副本降级
+- **AND** 选择不同修订 SHALL NOT 要求改写项目清单或在项目中记录版本。用户维护的 `path` 仍直接指向指定目录
+
+#### Scenario: 自动淘汰已被完全替代的本机修订
+- **GIVEN** 同一官方包的本机修订 1 和修订 2 支持相同的 LuaLS 版本，较新的修订 3 仅支持其中较新的 LuaLS
+- **WHEN** 这些修订已在本机成功安装，修订 1 未被使用
+- **THEN** LuaLS SHALL 自动淘汰修订 1，保留修订 2 和 3。即使执行更新的 LuaLS 仅需要修订 3，也不得使较早的 LuaLS 失去本机兼容副本
+- **AND** 只有旧修订支持的每个 LuaLS 版本都能在本机选择同一个包的更新且可用的已安装修订时，旧修订才算被完全替代。无法确定覆盖范围时 SHALL 保留旧修订
+- **AND** 新修订仅存在于在线目录、全量版随附数据或尚未成功安装时 SHALL NOT 视为已经替代。安装失败、刷新索引、项目停用或长期未访问均不能单独成为删除依据
+
+#### Scenario: 旧修订仍被其他进程使用
+- **GIVEN** 两个 LuaLS 进程同时使用同一份本机修订，另一个进程成功安装了可以完全替代它的新修订
+- **WHEN** 其中一个使用者结束，另一个仍在使用旧修订
+- **THEN** LuaLS SHALL 保留旧修订，允许剩余使用者继续读取。无法可靠确认使用状态时 SHALL 同样保留
+- **WHEN** 所有使用者均已释放，后续再次执行自动清理
+- **THEN** LuaLS SHALL 重新确认兼容覆盖和使用状态后再移除旧修订，避免在新使用者取得该修订后将其删除
+- **AND** 自动清理 SHALL 仅处理 LuaLS 自己管理的本机已安装修订，SHALL NOT 清理全量版随附的文件、显式引用的本地来源或用户维护的目录
+
+#### Scenario: 同一项目逐包选择声明来源
+- **GIVEN** `Lua.workspace.addons` 显式启用 Penlight、LuaSocket 和 TeamSDK，`Lua.workspace.addonOptions` 按包名保存可选的 `path` 和 `features`
+- **WHEN** Penlight 的 `path` 指向项目内的副本，TeamSDK 的 `path` 指向团队另行维护的目录，LuaSocket 未指定 `path`
+- **THEN** LuaLS SHALL 分别从指定的两个目录和本机共享目录加载这些包。`path` 指向包含 `config.json` 的声明包根目录
+- **AND** 只配置 `features` 的包 SHALL 继续使用本机共享目录。仅在 `addonOptions` 中出现的包 SHALL NOT 因此自动启用
+- **AND** 已挂载的项目内声明 SHALL NOT 作为项目源码重复加载。定义跳转 SHALL 指向实际使用的文本文件
+
+#### Scenario: 项目只保存实际加载的包目录
+- **WHEN** 用户通过[安装命令](../command-line/spec.md#scenario-安装来源和目的地分开指定)选择声明来源和安装位置
+- **THEN** 默认来源 SHALL 为 LuaLS 的包目录。使用默认共享安装时项目无需写入 `path`
+- **AND** 仅传入 `--from` 引用现有声明包时，`path` SHALL 指向该来源。传入 `--path` 安装独立副本时，`path` SHALL 指向目的地，项目无需记录副本的原始来源
+
+#### Scenario: 主动指定声明包的安装位置
+- **WHEN** 用户在[点名安装时指定 `--path`](../command-line/spec.md#scenario-安装时指定路径和功能选项)，要求将声明包放入项目内的新目录或空目录
+- **THEN** LuaLS SHALL 将点名的声明包以普通文本放入指定目录，成功后显式启用该包并记录它的 `path`。从此该副本由用户维护
+- **AND** 只在项目配置中填写 `path` SHALL 直接使用该位置的声明包，SHALL NOT 触发复制或下载
+
+#### Scenario: 用户维护指定路径的包
+- **GIVEN** 一个已启用包的 `path` 指向用户维护的完整声明包，或多个项目引用同一份内部声明包
+- **WHEN** LuaLS 加载声明、读取功能选项或管理项目的安装、更新和卸载
+- **THEN** LuaLS SHALL 支持使用目录内的包清单、声明和附加设置，无需该包存在于官方目录或已安装到本机
+- **AND** 管理命令 SHALL NOT 修改、更新或删除该目录内的文件。各个项目可以独立配置功能选项
+
+#### Scenario: 在另一台机器上离线使用项目声明
+- **GIVEN** 项目配置为某个包保存了相对路径 `./libs/penlight`，团队提交了展开的声明、清单及所需的直接依赖
+- **WHEN** 队友将完整项目检出到另一处，在没有本机共享副本且未联网时打开该项目
+- **THEN** LuaLS SHALL 从项目配置所在目录解析相对路径并使用检出的声明，定义跳转 SHALL 打开版本管理中的文本文件，无需先执行安装
+
+#### Scenario: 用户指定的路径不可用
+- **GIVEN** 已启用的包有显式 `path`，但该位置缺少有效的包，即使本机或官方目录存在同名包
+- **WHEN** 用户打开项目、刷新配置、按清单补装或未指定 `--path` 直接启用该包
+- **THEN** LuaLS SHALL 指出对应包和路径，SHALL NOT 改用同名本机副本或自动向该路径写入声明
+
+#### Scenario: 只安装或更新一个包
+- **GIVEN** 用户需要安装一个没有声明依赖的 Addon
+- **WHEN** 用户显式安装该包或更新其本机副本
+- **THEN** LuaLS SHALL 允许用户只取得该包的内容，无需下载其他声明包或升级语言服务器
+- **AND** 本机的多个项目 SHALL 可以复用已安装的副本
+
+#### Scenario: 轻量版与全量离线版的发布渠道
+- **WHEN** 提供支持声明包管理的 LuaLS 发行物
+- **THEN** 扩展市场 SHALL 只发布轻量版，随附 Addon 索引，不打入全部声明包
+- **AND** 当前版本的全量离线版 LuaLS SHALL 通过[扩展仓库的 GitHub Release](https://github.com/LuaLS/vscode-lua/releases) 提供。同平台的轻量版和全量离线版 SHALL 使用相同的语言服务器版本
+- **AND** 发行物下载入口 SHALL 与 LLS-Addons 仓库的官方声明目录及单包更新入口区分
+
+#### Scenario: 全量离线版 LuaLS 自带适配本版本的全部声明包
+- **GIVEN** 某次构建使用的官方索引中，FiveM 有新旧两份修订，新修订要求较新的 LuaLS，最新 Penlight 兼容两版 LuaLS
+- **WHEN** 分别为这两个版本构建全量离线版 LuaLS
+- **THEN** 每份发行物 SHALL 同时包含 LuaLS 本身、配套索引及构建时该版本能用的所有官方声明包。每个包只带一份当时最新的兼容修订，并保留匹配的直接依赖信息
+- **AND** 较早版本 SHALL 自带较早的 FiveM，较新版本 SHALL 自带新版 FiveM，两者都带最新 Penlight。官方索引仍保留历史兼容版本，单份发行物无需收录同一个包的全部历史
+- **AND** 运行时 SHALL 只从当前 LuaLS 安装目录读取其随附内容，无需用户另外下载、手动放置或导入声明归档。切换工作目录或在项目中放入同名文件 SHALL NOT 改变随附来源
+
+#### Scenario: 在断网项目使用全量离线版 LuaLS
+- **GIVEN** 用户取得全量离线版 LuaLS，其中自带 Penlight、LuaFileSystem 和其他声明包，项目只选择了 Penlight
+- **WHEN** 用户打开项目且尚未安装这些声明
+- **THEN** LuaLS SHALL 只提示缺少的声明，不自行解压或下载
+- **WHEN** 用户按项目清单安装
+- **THEN** LuaLS SHALL 只展开所缺的 Penlight 及其直接依赖 LuaFileSystem，无需联网即可加载声明。只将 Penlight 作为显式选择
+- **AND** LuaLS SHALL NOT 因为其他包也随全量版分发就为项目解压或启用它们。再次安装时 SHALL 复用已解压且兼容的副本
+
+#### Scenario: 带包名的安装和卸载同步修改项目清单
+- **WHEN** 用户在项目中执行 `luals addon install penlight`
+- **THEN** LuaLS SHALL 按该包的来源使用指定路径或补齐本机副本，并将包名加入 `Lua.workspace.addons`，已有条目不得重复
+- **WHEN** 用户执行 `luals addon uninstall penlight`
+- **THEN** LuaLS SHALL 只从当前项目的 `Lua.workspace.addons` 移除该包，保留该包在 `Lua.workspace.addonOptions` 中的 `path` 和 `features`，保留其他包的选择和选项
+
+#### Scenario: 暂停使用后再次启用用户维护的包
+- **GIVEN** 项目通过 `path` 引用 TeamSDK 并设置了功能选项，其他已启用的包都不依赖它
+- **WHEN** 用户卸载 TeamSDK 并重新打开项目
+- **THEN** LuaLS SHALL 停止加载它的声明和附加设置，SHALL NOT 仅因保留了选项而提示缺包
+- **WHEN** 用户再次安装 TeamSDK，未提供新的路径或选项
+- **THEN** LuaLS SHALL 沿用保留的来源和功能选项
+
+#### Scenario: 安装并加载直接声明依赖
+- **GIVEN** Penlight 的声明依赖 LuaFileSystem，用户只选择了 Penlight
+- **WHEN** 用户安装 Penlight 或按项目清单补齐缺包
+- **THEN** LuaLS SHALL 分别按各自的 `path` 选择来源，补齐缺少的本机包并记录启用来源。`Lua.workspace.addons` 只保存用户明确选择的 Penlight
+- **AND** 加载项目时 SHALL 启用两个包。项目及其直接依赖所需的声明均已就绪时 SHALL 能离线使用
+- **AND** 已有 Penlight 且其直接依赖未指定 `path`、本机也尚未安装该依赖时，打开项目 SHALL 仅提示缺失。用户执行 `luals addon install` 时 SHALL 只补齐该依赖
+
+#### Scenario: 卸载时保留显式启用和多个包共用的依赖
+- **GIVEN** `hc` 和 `love-nuklear` 都直接依赖 `love2d`
+- **WHEN** 用户卸载其中一个包
+- **THEN** LuaLS SHALL 保留另一个包和 `love2d` 的安装与启用状态
+- **AND** 移除最后一个使用者后，显式启用的 `love2d` SHALL 保留。只有隐式依赖时 SHALL 撤回启用，并保留本机共享副本或用户维护的文件
+
+#### Scenario: 本机共享包的卸载
+- **GIVEN** 两个项目都启用了同一份本机安装的声明包
+- **WHEN** 用户在一个项目中卸载该包
+- **THEN** LuaLS SHALL 只撤回当前项目的选择，保留本机副本和另一项目的使用能力
 
 #### Scenario: 无编辑器时按项目安装缺失的包
 - **GIVEN** 项目配置列出了两个 Addon，其中一个已安装
 - **WHEN** 用户在项目目录显式执行不带包名的 Addon 安装命令
-- **THEN** LuaLS SHALL 只安装缺失的包，无需启动 VS Code
+- **THEN** LuaLS SHALL 用 `luals addon install` 只补齐尚未安装且未指定 `path` 的包，保留已安装包及项目清单，无需启动 VS Code
 - **AND** 在相同环境中重新运行项目检查时 SHALL 可以使用两个包的声明
 
 #### Scenario: 同一安装在不同项目分别启用
@@ -349,7 +474,32 @@ Addon 管理器 SHALL 仅向 LuaLS 提供 API 声明及其配套文档和分析�
 
 ### Requirement: Addon 按项目选择可选功能
 
-Addon SHALL 能在包清单中声明具名的可选功能。每项功能有默认开关，可以贡献附加声明目录和分析设置。LuaLS SHALL 提供不依赖编辑器的 CLI，允许用户列出可选功能、查看默认值和当前项目的生效状态，并对当前项目启用、停用或恢复默认值。编辑器界面 SHALL 复用相同的选择和解析规则。
+Addon SHALL 能在包清单中声明具名的可选功能。功能选项 SHALL 支持布尔值、枚举、字符串和数字。每项有默认值。布尔开关和枚举候选可以贡献附加声明目录和分析设置。LuaLS SHALL 提供不依赖编辑器的 CLI，允许用户列出选项、查看类型、默认值和当前项目的生效值，以及为当前项目设置选项或恢复默认值。编辑器界面 SHALL 复用相同的选择和解析规则。
+
+#### Scenario: 包清单与项目选项分别保存
+- **GIVEN** `Lua.workspace.addons` 是仅含显式包名的字符串数组，`Lua.workspace.addonOptions` 中每个包的 `features` 按选项名存放项目显式选择的值
+- **WHEN** 项目为已启用的包或其直接依赖设置选项
+- **THEN** 布尔选项的 `true` 表示显式启用，`false` 表示显式关闭。省略任意选项或恢复默认值 SHALL 采用该包的默认设置
+- **AND** 仅修改或重置某个包的功能选项 SHALL NOT 改变该包的 `path`、自动把它加入显式包清单或改变其他项目使用的声明与选项
+
+#### Scenario: 选项按声明的类型保存
+- **GIVEN** 一个包声明了布尔选项、枚举、可自由填写的字符串和数字
+- **WHEN** 用户为项目设置各项的值
+- **THEN** LuaLS SHALL 保留各值的类型。枚举只接受声明的候选，字符串和数字不受预设候选列表限制
+- **AND** 合法的 `false`、`0` 和空字符串 SHALL 与未指定选项区分。恢复默认后 SHALL 清除对应的显式选择，不改变其他选项
+
+#### Scenario: 只校验选项类型、枚举候选和目标设置
+- **GIVEN** 包为项目提供可选功能
+- **WHEN** CLI 或编辑器解析项目选项
+- **THEN** LuaLS SHALL 按声明的类型和枚举候选检查，映射到分析设置时 SHALL 复用目标设置已有的校验和转换。首版不引入包自定义的取值范围、长度或格式规则
+- **AND** CLI 遇到无效输入时 SHALL 指出包、选项和原因并保留原配置。手工配置中的无效选项 SHALL 单独提示并回退到该项的默认值，其他有效选项仍生效
+
+#### Scenario: 自定义值仅映射到预先声明的分析设置
+- **GIVEN** 声明包将一个字符串选项或数字选项映射到明确的分析设置
+- **WHEN** 用户为当前项目选择一个合法值
+- **THEN** LuaLS SHALL 以选项的值和类型参与该包的设置合并。项目显式设置仍优先，撤回该包时 SHALL 保留其他来源
+- **AND** 自由填写的值 SHALL NOT 用于指定或拼接附加声明目录，也不得作为代码执行。附加目录仅由布尔开关和预先列出的枚举候选选择
+- **AND** 首版 SHALL NOT 新增供元编程直接读取 Addon 选项的接口
 
 #### Scenario: 同一安装在两个项目选用不同声明
 - **GIVEN** 两个项目启用了同一份 Penlight 声明包，全局声明是默认关闭的可选功能

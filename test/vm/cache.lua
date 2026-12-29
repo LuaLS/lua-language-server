@@ -679,6 +679,86 @@ return Catalog.title
     assert(vm.values[uri][receiver] == record)
 end
 
+-- 不同读点的键集可以缩小或替换，只有顺序能复用。
+do
+    local vm = newVM()
+    local code = { 'Catalog = {}' }
+    for i = 1, 70 do
+        code[#code+1] = 'Catalog.all.k{} = {}' % { i, i }
+        if i > 2 then
+            code[#code+1] = 'Catalog.part.k{} = -{}' % { i, i }
+        end
+        if i > 1 then
+            code[#code+1] = 'Catalog.other.k{} = {}' % { i, i }
+        end
+    end
+    code[#code+1] = 'Catalog.other.extra = 99'
+    vm:publish('keys.lua', snapshot.parse(table.concat(code, '\n')))
+    local ast, all = publishCode(vm, 'use.lua', 'return Catalog.all, Catalog.part, Catalog.other')
+    ---@async
+    local function fields(node, count)
+        local value, ready = vm:evaluate('use.lua', node)
+        assert(ready)
+        local entries = assert(ls.vm.asType(value)?.fields)
+        lt.assertEquals(#entries, count)
+        for i = 2, count do
+            local prior, current = entries[i-1].name, entries[i].name
+            assert(type(prior) == 'string' and type(current) == 'string')
+            assert(ls.util.stringLess(prior, current))
+        end
+        return entries
+    end
+    lt.assertEquals(fields(all, 70)[1].name, 'k1')
+    local order = assert(vm.fieldOrders)
+    local slot, keys = next(order)
+    local part = ast.next[all]
+    lt.assertEquals(fields(part, 68)[1].value, -10)
+    assert(order[slot] == keys and not next(order, slot))
+    lt.assertEquals(fields(ast.next[part], 70)[1].name, 'extra')
+    assert(order[slot] ~= keys)
+end
+
+-- 单个别名须保留 nil 和 false，联合仍返回独立的成员列表。
+do
+    local vm = newVM()
+    vm:publish('aliases.lua', snapshot.parse([[
+---@alias Off false
+---@alias Empty nil
+---@alias Answer false | "ok"
+]]))
+    ---@async
+    local function expand(name)
+        local alias = assert(ls.vm.evaluateNamedType(vm, 'aliases.lua', name))
+        local value, complete = ls.vm.expandAliases(alias)
+        assert(complete)
+        return value
+    end
+    lt.assertEquals(expand('Off'), false)
+    lt.assertEquals(expand('Empty'), nil)
+    local first = assert(ls.vm.asUnion(expand('Answer')))
+    first:add(42)
+    lt.assertEquals(assert(ls.vm.asUnion(expand('Answer'))).n, 2)
+end
+
+-- 交替读取同名全局表时，完整结果归属各自的可见写入计划。
+do
+    local vm = newVM()
+    vm:publish('base.lua', snapshot.parse('Catalog = {}\nfunction Catalog.init() end'))
+    local ast, last = publishCode(vm, 'a.lua', 'Catalog.id = 1\nlocal first = Catalog.id\nreturn Catalog.id')
+    local _, other = publishCode(vm, 'b.lua', 'Catalog.id = 2\nreturn Catalog.id')
+    local first = secondInitializer(vm, 'a.lua', ast)
+    expectType(vm, 'a.lua', first, '1')
+    local own = assert(vm.sharedFieldValues.Catalog)
+    expectType(vm, 'b.lua', other, '2')
+    assert(vm.sharedFieldValues.Catalog ~= own)
+    expectType(vm, 'a.lua', last, '1')
+    assert(vm.sharedFieldValues.Catalog == own)
+    assert(vm:releaseValues())
+    assert(not vm.recentFieldPlans and not vm.sharedFieldValues.Catalog)
+    expectType(vm, 'a.lua', last, '1')
+    assert(vm.sharedFieldValues.Catalog ~= own)
+end
+
 -- 交替读取多个写入文件，计划按读点复用，值不跨文件共享。
 do
     local vm = newVM()
@@ -1605,4 +1685,89 @@ do
     end
     query(1)
     query(2)
+end
+
+-- 静态别名只共享声明体，跨代与泛型实例仍分别求值。
+do
+    local vm = newVM()
+    local uri = 'use.lua'
+    vm:publish('types.lua', snapshot.parse([[
+---@alias Packet { count: integer, next?: Packet }
+---@alias Box<T> { data: T }
+]]))
+    local ast, read = publishCode(vm, uri, [[
+---@type Packet, Packet, Box<integer>, Box<string>
+local a, b, c, d
+return a, b, c.data, d.data, a.count
+]])
+    local other = ast.next[read]
+    local number = ast.next[other]
+    local text = ast.next[number]
+    local count = ast.next[text]
+    local old = expectType(vm, uri, read, 'Packet')
+    local first = ls.vm.expandAliases(old)
+    local second = ls.vm.expandAliases(expectType(vm, uri, other, 'Packet'))
+    assert(first and rawequal(first, second))
+    expectType(vm, uri, number, 'integer')
+    expectType(vm, uri, text, 'string')
+    expectType(vm, uri, count, 'integer')
+    assert(vm:releaseValues())
+    assert(not vm.aliasBodies)
+    local fresh, complete = ls.vm.expandAliases(old)
+    assert(complete and fresh and not rawequal(first, fresh))
+    expectType(vm, uri, number, 'integer')
+    vm:publish('types.lua', snapshot.parse('---@alias Packet Packet'))
+    lt.assertEquals(select(2, ls.vm.expandAliases(old)), false)
+    local recursive = expectType(vm, uri, read, 'Packet')
+    lt.assertEquals(select(2, ls.vm.expandAliases(recursive)), false)
+    vm:publish('types.lua', snapshot.parse('---@alias Packet { count: string }'))
+    expectType(vm, uri, count, 'string')
+end
+
+do
+    local vm = newVM()
+    local workspace, library = { priority = 0 }, { priority = -1 }
+    vm:setTypeRootResolver(function (uri)
+        return uri == 'lib' and library or workspace
+    end)
+    vm:publish('lib', snapshot.parse('---@class Options'))
+    vm:publish('a', snapshot.parse('---@class Options'))
+    vm:publish('b', snapshot.parse('return 1'))
+    local first = vm:getTypeDeclarations('a', 'Options')
+    local second = vm:getTypeDeclarations('b', 'Options')
+    lt.assertEquals(#first, 2)
+    lt.assertEquals(first[2].viewUri, 'a')
+    lt.assertEquals(second[2].viewUri, 'b')
+    lt.assertEquals(#vm:getTypeDeclarations('lib', 'Options'), 1)
+    vm:publish('a', nil)
+    lt.assertEquals(#vm:getTypeDeclarations('b', 'Options'), 1)
+    vm:setTypeRootResolver(function () return workspace end)
+    lt.assertEquals(vm:getTypeDeclarations('b', 'Options')[1].viewUri, nil)
+end
+
+-- 相同字段数不代表键集相同。局部查询的结果不能提升为普通全局表。
+do
+    local vm = newVM()
+    local definitions = { 'Catalog = {}', 'Catalog.a = {}', 'Catalog.b = {}' }
+    for i = 1, 18 do
+        definitions[#definitions+1] = 'Catalog.a.x{} = {}' % { i, i }
+        definitions[#definitions+1] = 'Catalog.b.y{} = {}' % { i, i + 20 }
+    end
+    vm:publish('catalog.lua', snapshot.parse(table.concat(definitions, '\n')))
+    local uri = 'consumer.lua'
+    local ast, node = publishCode(vm, uri, [[
+local t = { a = Catalog.a.x3, b = Catalog.b.y3, c = Catalog.a.x4, other = missing() }
+return t, Catalog.b.y18, Catalog.a.x18
+]])
+    local partial = vm:withEvaluation(ls.vm.partialTable, uri, ast, node)
+    assert(partial)
+    lt.assertEquals(partial.a, 3)
+    lt.assertEquals(partial.b, 23)
+    lt.assertEquals(partial.c, 4)
+    assert(vm.partialQuery?.shared?.Catalog)
+    assert(not vm.sharedFieldValues.Catalog.fields.a)
+    expectType(vm, uri, ast.next[node], '38')
+    expectType(vm, uri, ast.next[ast.next[node]], '18')
+    assert(vm:releaseValues())
+    assert(not vm.partialQuery and not vm.fieldOrders and not vm.visibleClasses)
 end

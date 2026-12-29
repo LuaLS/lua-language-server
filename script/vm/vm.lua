@@ -29,7 +29,14 @@ local native = require 'luals.native'
 ---    arrayScalars?: VM.Value[],
 ---}
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
----@alias VM.FieldQuery { uri: Uri, optionalSteps?: VM.OptionalSteps, globalRoot?: integer, values: table<Uri, table<integer, VM.Value>>, literals: table<integer, table> }
+---@alias VM.FieldQuery {
+---    uri: Uri,
+---    shared?: table<string, VM.SharedFieldCache>,
+---    optionalSteps?: VM.OptionalSteps,
+---    globalRoot?: integer,
+---    values: table<Uri, table<integer, VM.Value>>,
+---    literals: table<integer, table>,
+---}
 ---@alias VM.Evaluation { vm: VM, thread: thread, fieldQuery?: VM.FieldQuery, callReceivers?: table<VM.FieldWrite, { value?: VM.Value }>, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, recursionCount?: integer, forwarding?: table<VM.Signature, true>, genericCallbacks?: table<VM.Signature|VM.OverloadSet, true>, callbacks?: table<VM.UniqueCall|VM.CallbackContext, VM.Signature|false>, inferring: table<Uri, table<integer, true>> }
 
 ---@class VM
@@ -55,7 +62,9 @@ local native = require 'luals.native'
 ---@field preferredGlobals table<string, VM.GlobalPreference|false>
 ---@field classWriteSources? table<Uri, table<Uri, true>>
 ---@field sharedClassPaths? table<string, VM.ClassFieldPath>
+---@field fieldOrders? table<integer, string[]>
 ---@field sharedFieldValues table<string, VM.SharedFieldCache>
+---@field aliasBodies? table<Uri, table<integer, VM.Value>>
 ---@field recentFieldPlans? VM.SharedFieldPlanEntry[]
 ---@field partialQuery? VM.FieldQuery
 ---@field externalFieldPlans table<string, VM.ExternalFieldPlan>
@@ -171,6 +180,9 @@ local function clearValues(vm)
     vm.receiverHints = nil
     vm.sharedFieldValues = {}
     vm.recentFieldPlans = nil
+    vm.aliasBodies = nil
+    vm.visibleClasses = nil
+    vm.fieldOrders = nil
     vm.partialQuery = nil
     vm.externalFieldPlans = {}
     vm.namespaceFields = {}
@@ -317,6 +329,9 @@ function M:flushPublications()
         self.sharedFieldValues = {}
         self.globalFactories = nil
         self.recentFieldPlans = nil
+        self.aliasBodies = nil
+        self.visibleClasses = nil
+        self.fieldOrders = nil
         self.partialQuery = nil
         self.externalFieldPlans = {}
         self.namespaceFields = {}

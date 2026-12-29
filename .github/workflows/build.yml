@@ -119,6 +119,12 @@ jobs:
         timeout-minutes: 2
         run: node test/lsp/socket.mjs
 
+      - name: Test addon commands and project loading
+        timeout-minutes: 5
+        run: |
+          node test/tools/addon.mjs
+          node test/tools/addon-lsp.mjs
+
       - name: Test CLI and editor sessions
         timeout-minutes: 5
         run: node test/tools/session.mjs

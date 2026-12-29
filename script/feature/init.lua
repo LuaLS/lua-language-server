@@ -1,7 +1,7 @@
 ---@class Feature
 ls.feature = {}
 
----@class Feature.Provider
+---@class Feature.Providers
 ls.feature.provider = {}
 
 require 'feature.source-node'

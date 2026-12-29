@@ -1,7 +1,7 @@
 local sourceFlow = require 'vm.flow-sources'
 
 ---@class VM.Signature
----@field reader? { receiver: integer, key?: integer, fixed?: string, infer?: true }
+---@field reader? { receiver: integer, expression: integer, generic: boolean, infer?: true }
 ---@alias VM.FlowReader { call: integer, target: VM.FlowPoint }
 ---@alias VM.ReadProof { owner: integer|string, key: VM.FlowKey, calls: integer[][], nonNilDefaults: integer[], nonNilEffects?: VM.FieldWrite[] }
 
@@ -18,6 +18,23 @@ local function readReturns(vm, uri, base, key)
     end
 end
 
+---@async
+---@param vm VM
+---@param signature VM.Signature
+---@param expression integer
+---@param bindings? table<string, VM.ValuePack?>
+---@param callUri? Uri
+---@return VM.Value?
+local function readKey(vm, signature, expression, bindings, callUri)
+    local key, complete = ls.vm.evaluateType(vm, assert(signature.uri), expression, nil, bindings, callUri)
+    if not complete then return nil end
+    local expanded, ready = ls.vm.expandAliases(key)
+    if not ready or ls.vm.hasUnboundType(expanded) then return nil end
+    local kind = ls.vm.asType(expanded)?.type
+    if kind ~= 'any' and kind ~= 'unknown' and kind ~= 'never' then return expanded end
+    return nil
+end
+
 --- 按包含隐式接收者的完整参数列表绑定读取来源。
 ---@async
 ---@param vm VM
@@ -25,31 +42,29 @@ end
 ---@param ast LuaParser.Ast
 ---@param node integer
 ---@param hasReturn boolean
-function ls.vm.bindSignatureReader(vm, signature, ast, node, hasReturn)
+---@param generic boolean
+function ls.vm.bindSignatureReader(vm, signature, ast, node, hasReturn, generic)
     local target = ast.first[node]
     local key = ast.next[target]
-    if ast.kind[target] ~= 'cat-entry-name' then return end
-    local fixed = ast.kind[key] == 'cat-string'
-    if not fixed and ast.kind[key] ~= 'cat-entry-name' then return end
-    local receiver, argument
+    if ast.kind[target] ~= 'cat-entry-name' or not key then return end
+    local receiver
     local parameters = ls.vm.signatureForCall(vm, signature, false).parameters
     for index, param in ipairs(parameters) do
         if param.name == ast.data[target] then receiver = index end
-        if not fixed and param.name == ast.data[key] then argument = index end
     end
-    if not receiver or not fixed and not argument then return end
+    if not receiver then return end
     signature.reader = {
         receiver = receiver,
-        key = argument,
-        fixed = fixed and ast.data[key] or nil,
+        expression = key,
+        generic = generic,
         infer = not hasReturn and signature.canInferReturns or nil,
     }
     if not signature.reader.infer then return end
     signature.canInferReturns = nil
     local base = parameters[receiver].value
-    local field = signature.reader.fixed
-    if argument then field = parameters[argument].value end
-    if signature.uri and base ~= nil and field ~= nil then
+    if not signature.uri or base == nil or generic then return end
+    local field = readKey(vm, signature, key, signature.outerBindings)
+    if field ~= nil then
         signature.returns = readReturns(vm, signature.uri, base, field) or signature.returns
     end
 end
@@ -61,14 +76,13 @@ end
 ---@param ast LuaParser.Ast
 ---@param signature VM.Signature
 ---@param call VM.CallArguments
+---@param bindings? table<string, VM.ValuePack?>
 ---@return VM.Signature
-function ls.vm.readReturnSignature(context, uri, ast, signature, call)
+function ls.vm.readReturnSignature(context, uri, ast, signature, call, bindings)
     local reader = signature.reader
     if not reader or not reader.infer then return signature end
-    local args = call.arguments
-    local key = reader.fixed
-    if reader.key then key = ls.vm.selectPackValue(args, reader.key) end
-    local source = ls.vm.selectPackValue(args, reader.receiver)
+    local key = readKey(context.vm, signature, reader.expression, bindings or signature.outerBindings, uri)
+    local source = ls.vm.selectPackValue(call.arguments, reader.receiver)
     if source == nil or key == nil then return signature end
     local base, ready = ls.vm.evaluateTableValue(context, uri, ast, source, call.tableValueNodes)
     if not ready then
@@ -156,40 +170,34 @@ function ls.vm.fieldReadProof(build, point, subject, predecessors, entry, guarde
     }
 end
 
+---@async
+---@param vm VM
+---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param callee integer
 ---@param signature VM.Signature
 ---@param proof VM.ReadProof
 ---@return boolean
-local function matches(ast, graph, callee, signature, proof)
+local function matches(vm, uri, ast, graph, callee, signature, proof)
     local reader = signature.reader
     if not reader or signature.effects then return false end
     local kind = ast.kind[callee]
     local method = kind == 'method' or kind == 'safe-method'
     local argument = method and ast.first[callee] or ast.next[callee]
-    local owner
-    local key = reader.fixed
-    local index = 1
-    while argument do
-        if index == reader.receiver then
-            owner = ownerOf(ast, graph, argument)
-        end
-        if index == reader.key then
-            local node = argument
-            while ast.kind[node] == 'paren' do node = ast.first[node] end
-            local literal = ast.kind[node]
-            if literal ~= 'string' and literal ~= 'integer' and literal ~= 'float' and literal ~= 'boolean' then
-                return false
-            end
-            key = ast.data[node]
-        end
-        if owner and key ~= nil then break end
-        index = index + 1
+    for _ = 2, reader.receiver do
+        if not argument then return false end
         argument = ast.next[method and callee or argument]
         method = false
     end
-    return owner == proof.owner and key == proof.key
+    if ownerOf(ast, graph, argument) ~= proof.owner then return false end
+    local bindings = signature.outerBindings
+    if reader.generic then
+        local ready
+        bindings, ready = vm:withEvaluation(ls.vm.effectBindings, uri, ast, callee, signature)
+        if not ready then return false end
+    end
+    return readKey(vm, signature, reader.expression, bindings, uri) == proof.key
 end
 
 --- 依据调用点实际绑定的签名确认首个返回值来自同一张表的同一个键。
@@ -208,7 +216,7 @@ function ls.vm.confirmFieldReads(vm, uri, proof)
             if not callee then return false end
             local value, complete = vm:evaluate(uri, callee)
             if complete and ls.vm.isSignature(value) then
-                if matches(ast, graph, callee, value, proof) then
+                if matches(vm, uri, ast, graph, callee, value, proof) then
                     found = true
                     break
                 end

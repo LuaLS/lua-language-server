@@ -847,6 +847,29 @@ function ls.vm.collectSignatureGenerics(ast, annotation)
     return generics, packs, defaults
 end
 
+--- 根据声明组找出唯一可能承载类名的形参，完整签名仍由调用时求值。
+---@param ast LuaParser.Ast
+---@param marker integer
+---@return string?
+function ls.vm.factoryParameterName(ast, marker)
+    local name = ast.data[ast.first[marker]]
+    if type(name) ~= 'string' or ast.trailingAnnotations[marker] then return nil end
+    local generics = ls.vm.collectSignatureGenerics(ast, marker)
+    if not generics[name] then return name end
+    local parameter
+    for _, annotation in ipairs(groupNodes(ast, ast.annotationGroups[marker]) or {}) do
+        if ast.kind[annotation] == 'cat-param' then
+            local key = ast.first[ast.first[annotation]]
+            if ast.kind[key] == 'cat-entry-name'
+            and factoryTypeParameter(ast, ast.next[key], generics) == name then
+                if parameter then return nil end
+                parameter = ast.data[key]
+            end
+        end
+    end
+    return parameter
+end
+
 ---@async
 ---@param vm VM
 ---@param uri Uri
@@ -1276,7 +1299,10 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         nodiscard = nodiscard,
         noReturn = noReturn,
     }
-    if reader then ls.vm.bindSignatureReader(vm, signature, ast, reader, hasReturn or false) end
+    if reader then
+        local key = ast.next[ast.first[reader]]
+        ls.vm.bindSignatureReader(vm, signature, ast, reader, hasReturn or false, containsGeneric(ast, key, generics))
+    end
     return ls.vm.expandSignaturePacks(signature)
 end
 
@@ -2590,7 +2616,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
         local member = ls.vm.projectArgumentField(context.vm, actual, signature.projectedField, literal)
         bindings.T = { member, n = 1 }
     end
-    local hasExpression = signature.receiver?.expression ~= nil
+    local hasExpression = signature.receiver?.expression ~= nil or signature.reader?.infer == true
     local spreadExpression = false
     for _, entry in ipairs(signature.returns) do
         if entry.expression then
@@ -2656,8 +2682,32 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
     if not instance then
         return nil, false
     end
-    if instance.reader?.infer then instance = ls.vm.readReturnSignature(context, uri, ast, instance, call) end
+    if instance.reader?.infer then
+        instance = ls.vm.readReturnSignature(context, uri, ast, instance, call, typeBindings)
+    end
     return getReturnPack(instance, arguments), true
+end
+
+--- 为调用后验证的读写注解恢复本次调用的泛型绑定。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
+---@param signature VM.Signature
+---@param write? VM.WriteEffect
+---@return table<string, VM.ValuePack?>?
+---@return boolean
+function ls.vm.effectBindings(context, uri, ast, callee, signature, write)
+    if not next(signature.generics) then return signature.outerBindings, true end
+    local skip = write?.element and write.receiver or nil
+    local call, ready = ls.vm.evaluateCallArguments(context, uri, ast, callee, skip, write ~= nil)
+    if not call or not ready then return nil, false end
+    local inference = New 'VM.SignatureInference' (context.vm, signature, uri, call.tableValueNodes)
+    local inferred = inference:inferTypeArguments(call.arguments, call.tableLiterals or {}, skip)
+    if not inferred then return nil, false end
+    local bindings = expressionBindings(context, uri, ast, inference, inferred, call)
+    return bindings, bindings ~= nil
 end
 
 --- 按本次调用的泛型绑定求出写入注解中的类型。
@@ -2672,19 +2722,9 @@ end
 ---@return VM.Value?
 ---@return boolean
 function ls.vm.evaluateWriteType(context, uri, ast, callee, signature, effect, expression)
-    local vm = context.vm
-    local bindings = signature.outerBindings
-    if next(signature.generics) then
-        local skip = effect.element and effect.receiver or nil
-        local call, ready = ls.vm.evaluateCallArguments(context, uri, ast, callee, skip, true)
-        if not call or not ready then return nil, false end
-        local inference = New 'VM.SignatureInference' (vm, signature, uri, call.tableValueNodes)
-        local inferred = inference:inferTypeArguments(call.arguments, call.tableLiterals or {}, skip)
-        if not inferred then return nil, false end
-        bindings = expressionBindings(context, uri, ast, inference, inferred, call)
-        if not bindings then return nil, false end
-    end
-    return ls.vm.evaluateType(vm, effect.uri, expression, nil, bindings, uri)
+    local bindings, ready = ls.vm.effectBindings(context, uri, ast, callee, signature, effect)
+    if not ready then return nil, false end
+    return ls.vm.evaluateType(context.vm, effect.uri, expression, nil, bindings, uri)
 end
 
 --- 根据已匹配的函数签名求取调用返回值。

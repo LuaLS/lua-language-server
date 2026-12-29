@@ -1,6 +1,6 @@
 # CLI and sessions
 
-[中文](cli.md) · [V4 guide](README.en.md) · [Command reference](#command-and-argument-reference)
+[中文](cli.md) · [V4 guide](README.en.md) · [Command reference](#command-and-argument-reference) · [Addons](#manage-declaration-packages)
 
 Run `luals` without arguments for LSP over stdio. Use `luals help` for commands and `luals version` for the local server version.
 
@@ -17,6 +17,62 @@ Choose one transport. CLI sessions select their own address and need neither opt
 `--socket` only connects to the loopback address. Pass the port the editor is listening on, from 1 to 65535. LuaLS exits with an error if the connection fails or times out. The positive integer in `--listen-local` names a file. Use `--log-path` to set the log directory. The two options are mutually exclusive.
 
 Local sockets need a directory that supports Unix domain sockets. If a Windows mount under WSL cannot bind the socket, set `--log-path` to a directory on the Linux file system. If the file already exists, choose a different ID.
+
+## Manage declaration packages
+
+`luals addon` supplies API declarations to editors and project checks. Install the Lua modules and native dependencies your program needs separately.
+
+```sh
+luals addon search bee
+luals addon install bee
+luals addon list
+luals addon install
+```
+
+`search` reads the local index. Omit the query to see all packages. Installing by name adds the package to [`workspace.addons`](configuration.en.md#addons) and installs its direct dependencies. `list` shows explicit selections, who needs each dependency, and the shared revision or local path in use. Teammates and CI can run `install` without a name to restore missing packages. This leaves existing copies and project settings unchanged. Opening a project only warns about missing packages. If an installation or update leaves the project config unchanged, reload the project to pick up the new files.
+
+Commands search upwards for `.luarc.json`, falling back to `.luarc.jsonc` in each directory. If neither exists, a project edit creates a config in the current directory. With `workspace.folders`, commands select the innermost containing project. Use `--project ./client` when outside all listed projects. Relative command arguments always start at the terminal's current directory. Saved paths are relative to the configuration file when possible.
+
+### Choose a source and destination
+
+```sh
+luals addon install bee --path ./libs/bee
+luals addon install TeamSDK --from ../TeamSDK --option globals=true
+luals addon install TeamSDK --from ../TeamSDK --path ./libs/TeamSDK
+```
+
+- By default, projects share an installation on this computer. Use `--path` to copy a complete package into a new or empty directory for version control. Only the named package is copied. Its dependencies keep their own sources.
+- `--from` references a local package directory containing `config.json` and `library/`. This works for private packages. With both flags, the project uses only the copy at the destination.
+- You maintain any specified directory. If it goes missing, LuaLS reports the path and keeps your source selection. `luals addon uninstall bee` removes the explicit selection and keeps files, paths and options. Dependencies still in use remain active.
+
+### Project options
+
+These examples assume the local TeamSDK package declares a boolean `globals` option that defaults to `false`.
+
+```sh
+luals addon option TeamSDK
+luals addon option TeamSDK globals
+luals addon option TeamSDK globals true
+luals addon option TeamSDK globals --reset
+```
+
+Changes affect only the selected project. Options accept booleans, enums, numbers or strings according to the package manifest. `--reset` restores the package default. Use `--value=--reset` for the literal string `--reset` or `--value=` for an empty string. During installation, repeat `--option key=value` as needed. Only the first equals sign separates the key from the value.
+
+### Updates and offline use
+
+```sh
+luals addon refresh
+luals addon update bee
+luals addon update
+luals addon install --offline
+luals addon update --offline
+```
+
+Installation first reuses a compatible local copy, then checks the current full LuaLS installation for a bundled package. Otherwise it downloads the exact asset in the local index from [LLS-Addons Releases](https://github.com/LuaLS/LLS-Addons/releases). Online operations require system `curl` and the corresponding published assets. If Windows `curl` reports `0x80092012`, LuaLS retries with Windows PowerShell over HTTPS with certificate revocation checking enabled. `refresh` updates only the index.
+
+`update` checks online first. Give a name to update just that package, or omit it to update shared packages used by the current project. If the server is unreachable, LuaLS checks for a newer bundled revision. It keeps newer installed copies and leaves user-maintained directories alone. Compatibility depends on the LuaLS version, independently of the project's Lua version.
+
+Add `--offline` to `install` or `update` to prevent all network access, including dependency downloads. For disconnected machines, use a full LuaLS build for your platform from the [extension releases](https://github.com/LuaLS/vscode-lua/releases) or reference local packages with `--from`.
 
 ## Check a folder on disk
 

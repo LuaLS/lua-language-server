@@ -11,6 +11,8 @@ for key, group in pairs(diagnostic.groupKeys) do
 end
 
 ---@class Config
+---@field addonSettings? table[]
+---@field addonPacks? table[]
 local M = Class 'Config'
 
 ---@param root Uri
@@ -169,6 +171,24 @@ function M:applyRC(uri, data)
     return not ls.util.equal(oldPack, newPack)
 end
 
+--- 独立编译声明包设置，保留原始配置以便诊断线程重建路径规则。
+---@param settings? table[]
+function M:setAddonSettings(settings)
+    if not self.addonSettings and not settings then return end
+    self.addonSettings = settings
+    self.addonPacks = nil
+    self.effective = {}
+    if not settings or #settings == 0 then return end
+    local packs = {}
+    local config = ls.config.create(self.root)
+    for _, data in ipairs(settings) do
+        config:applyRC(self.root / '.luarc.json', data)
+        local pack = config.configMap[self.root]
+        if pack then packs[#packs+1] = pack end
+    end
+    self.addonPacks = packs
+end
+
 ---@param uri Uri
 ---@return boolean changed
 function M:removeRC(uri)
@@ -200,6 +220,7 @@ local function normalize(key, value)
         return value
     end
     if type(value) == 'table' then
+        if key == 'Lua.workspace.addonOptions' then return value end
         if key == 'Lua.workspace.library' and #value == 0 and next(value) then
             return value
         end
@@ -298,6 +319,8 @@ function M:getRaw(uri, key)
 end
 
 local mountKeys = {
+    ['Lua.workspace.addons'] = true,
+    ['Lua.workspace.addonOptions'] = true,
     ['Lua.workspace.dofileRoots'] = true,
     ['Lua.workspace.shared'] = true,
     ['Lua.workspace.imports'] = true,
@@ -482,7 +505,39 @@ function M:get(uri, key)
         if rule then
             value = normalize(key, value)
         end
-        if key == 'Lua.workspace.library' and #value == 0 and next(value) then
+        if key == 'Lua.workspace.addonOptions' then
+            result = result or {}
+            for name, entry in pairs(value) do
+                if entry == ls.json.null then
+                    result[name] = nil
+                elseif type(name) == 'string' and type(entry) == 'table' then
+                    local option = result[name] or {}
+                    if entry.path == ls.json.null then
+                        option.path = nil
+                    elseif entry.path ~= nil then
+                        if type(entry.path) ~= 'string' or entry.path == '' or entry.path:find('%z') then
+                            option.path = ''
+                        elseif ls.uri.isFile(entry.path) then
+                            option.path = ls.uri.decode(entry.path)
+                        else
+                            local base = ls.uri.decode(dir or self.clientRoot)
+                            option.path = require 'addon.files'.absolute(entry.path, base)
+                        end
+                    end
+                    if type(entry.features) == 'table' then
+                        option.features = option.features or {}
+                        for id, item in pairs(entry.features) do
+                            if item == ls.json.null then
+                                option.features[id] = nil
+                            else
+                                option.features[id] = item
+                            end
+                        end
+                    end
+                    result[name] = option
+                end
+            end
+        elseif key == 'Lua.workspace.library' and #value == 0 and next(value) then
             bindings = bindings or {}
             result = result or {}
             for name, entry in pairs(value) do
@@ -501,7 +556,8 @@ function M:get(uri, key)
                 ::continue::
             end
         elseif unit?.name == 'Array' then
-            local paths = mountKeys[key] and key ~= 'Lua.workspace.imports' or key == 'Lua.workspace.folders'
+            local paths = mountKeys[key] and key ~= 'Lua.workspace.imports' and key ~= 'Lua.workspace.addons'
+                       or key == 'Lua.workspace.folders'
             result = mergeArray(key, unit, result, value, paths and (dir or self.clientRoot) or nil)
         elseif unit?.name == 'Hash' then
             if diagnosticKeys[key] and next(value) then
@@ -520,10 +576,27 @@ function M:get(uri, key)
             result = value
         end
     end
+    cached = cached or {}
+    if self.addonPacks then
+        for _, pack in ipairs(self.addonPacks) do
+            apply(pack[key], self.root)
+            for _, rule in ipairs(pack.rules or {}) do
+                if rule.pack[key] ~= nil and matchesRule(target, rule, cached) then
+                    apply(rule.pack[key], self.root, rule.target)
+                end
+            end
+        end
+        if result ~= nil then
+            local value = self.overrides[key]
+            if value == nil and not ls.util.equal(self.clientMap[key], unit?.default) then
+                value = self.clientMap[key]
+            end
+            if value ~= nil then apply(value, self.root) end
+        end
+    end
     for _, dir in ipairs(dirs) do
         apply(self.configMap[dir][key], dir)
     end
-    cached = cached or {}
     for i = #dirs, 1, -1 do
         local dir = dirs[i]
         for _, rule in ipairs(self.configMap[dir].rules or {}) do

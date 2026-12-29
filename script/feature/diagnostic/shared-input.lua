@@ -20,6 +20,7 @@ local snapshots = require 'parser.shared-snapshot'
 ---@field clientRoot Uri
 ---@field revision integer
 ---@field clientMap table
+---@field addonSettings? table[]
 ---@field overrides table
 ---@field configMap table
 ---@field mounts Uri[]
@@ -58,6 +59,7 @@ function M.prepare(scope, batch, id)
         mounts = scope.includeUris,
         revision = revision,
         clientMap = config.clientMap,
+        addonSettings = config.addonSettings,
         overrides = config.overrides,
         configMap = {},
         roots = {},

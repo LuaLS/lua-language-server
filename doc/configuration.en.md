@@ -270,6 +270,21 @@ The project sets each library's direct sources. Libraries can refer to each othe
 
 ## Addons
 
+Use [`luals addon`](cli.en.md#manage-declaration-packages) to commit the names and options your project uses. This example shares the local installation of `bee` and references a team-maintained TeamSDK package with a `globals` option.
+
+```json
+{
+  "workspace.addons": ["bee", "TeamSDK"],
+  "workspace.addonOptions": {
+    "TeamSDK": { "path": "../TeamSDK", "features": { "globals": true } }
+  }
+}
+```
+
+`workspace.addons` lists explicit selections. Direct dependencies load automatically and can have their own options. A `workspace.addonOptions` entry alone does not enable a package. Paths are relative to the config declaring them and point to the package root containing `config.json`. LuaLS leaves user-maintained directories intact during updates and removal.
+
+Explicit project settings take precedence over package settings. An invalid hand-edited option produces a warning and falls back to its own default. Resetting an inherited option in a subproject writes `null` to restore the package default. Existing manual library paths work independently.
+
 If you already have the declarations, add their directory directly. This works with CI and editors that have no Addon manager.
 
 ```json
@@ -295,7 +310,7 @@ LuaLS looks for the `${addons}` root in this order.
 
 If none is set, LuaLS skips the path. Put the placeholder at the start of the path. The rest cannot contain parent directory segments. If the directory was missing on first load, reload the project after installation. Jump to a declaration to check the resolved path.
 
-`runtime.libraryVersions` only controls version checks. It does not install libraries or enable Addons. The server does not scan keywords for packages. Apply any extra settings from the Addon in the editor or the project config.
+`runtime.libraryVersions` only controls version checks. It does not install libraries or enable Addons. The server does not scan keywords for packages. Packages enabled through `workspace.addons` supply their analysis settings. If you only mount a directory manually, apply the corresponding settings yourself.
 
 In the preview, a client config refresh may undo a temporary Addon selection. Put the declaration path in the project config to keep it. A V3 `plugin.lua` will not run. See [plugins and libraries](README.en.md#plugins-and-libraries).
 
@@ -335,6 +350,8 @@ Set `workspace.shared`, `workspace.library` and `workspace.dofileRoots` directly
 
 | Key | Type or choices | Default | Purpose |
 | --- | --- | --- | --- |
+| `workspace.addons` | string array | `[]` | [Declaration packages](#addons) explicitly enabled by this project. |
+| `workspace.addonOptions` | object | `{}` | Per-package directory `path` and project options `features`. |
 | `workspace.dofileRoots` | array | `[]` | Search these directories for `dofile` and `loadfile` in order, then the project root. |
 | `workspace.folders` | array | `[]` | Only in the outermost root config. A nonempty list creates workspaces only for the listed relative directories. |
 | `workspace.ignoreDir` | array | `[".vscode"]` | Files and directories to skip when scanning. Uses `.gitignore` patterns. |

@@ -191,6 +191,7 @@ TEST_FRAME(mixed .. [[
 send { ["<?mode?>"] = "<?content-type?>" }
 local plain = { ["<?content-type?>"] = "ok" }
 ]], function (marks, uri)
+    ---@async
     local function definitions(i)
         return ls.feature.definition(uri, marks['?'][i][1] + 1)
     end

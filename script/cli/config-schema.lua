@@ -180,6 +180,8 @@ local function addSetting(root, sections, name, current, alias)
 end
 
 local rootOnly = {
+    ['Lua.workspace.addons'] = true,
+    ['Lua.workspace.addonOptions'] = true,
     ['Lua.workspace.dofileRoots'] = true,
     ['Lua.workspace.folders'] = true,
     ['Lua.workspace.library'] = true,

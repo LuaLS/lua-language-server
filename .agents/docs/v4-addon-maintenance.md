@@ -2,6 +2,15 @@
 
 2026-12-28。按[维护分工](v4-design.md#addon-声明包的维护分工)，迁移期由 LuaLS 团队负责全部 91 个声明包，后续逐包交还社区。以[首轮盘点](v4-addon-audit.md)的编号和锁定提交为准。保留原作者、上游、许可、面向的库版本和生成来源，变更只涉及声明及其配套配置。
 
+## 91 包的调用与返回值复查
+
+2026-12-29。服务端 `e4182e6e9`，LLS-Addons 的 `v4` 分支 `0ee3673`。在首轮基线上重新应用 83 份差异，8 包沿用原件。82 包涉及 Lua 文件，31 包涉及配置，有重叠。累计修改或新增 1,240 个 Lua 文件和 31 个配置。按包的[使用方复验](v4-meta-audit.md#91-包的正反例复验)覆盖正常调用和错误用法。
+
+- [LuaUnit 3.5](https://github.com/bluebird75/luaunit/blob/LUAUNIT_V3_5/luaunit.lua#L2319-L2327) 的运行器不提供原先列出的五个设置方法。改用模块的输出详细程度设置，其余开关见声明包的命令行示例。
+- [LuaSocket](https://github.com/lunarmodules/luasocket/blob/master/src/tcp.c) 的 TCP、UDP 构造结果允许切换状态。保留客户端、服务端及切换前后能使用的方法，调用顺序由运行库检查。快捷工厂沿用其明确的结果类型。
+- LÖVE 颜色转换的透明度有值和无值时分别检查。Garry’s Mod 的约束与射线求交等操作按成功和失败分组，实体句柄和 Lua 空值分开处理。各包的上游依据、历史类型缺口和用例保存在 LLS-Addons 仓库 `v4/README.zh-CN.md`、`v4/usage.json` 和 `v4/verification.json`。
+- 本轮的本地交付包 `LuaLS-v4-addons-91-0ee3673.zip` 只包含差异、清单、说明和核验工具。`manifest.json` 的 SHA-256 为 `0139cb2d61fba207fbaad1145f9b8cbf66106c6a53a1305c40ce6941089689c1`。首次交付包仍保留。原件中识别到的 89 份根目录说明、署名和许可类文件重建前后逐字节相同。这一核对不能代替逐包复核分发许可。完整声明的分发、生成源同步和宿主实机验证仍单独跟踪。
+
 ## 91 包的 V4 迁移副本
 
 2026-12-28。使用服务端 `80180b2fd`。下方各包的原始诊断和缺失来源保留作基线。此次在独立目录按锁定版本回放，65 包需要补丁，26 包可沿用原件。59 包涉及 Lua 文件，27 包涉及配置，二者有重叠。合计修改或新增 377 个 Lua 文件和 27 份配置。详见[使用方验收](v4-meta-audit.md#91-包的使用方回放)。
@@ -112,6 +121,14 @@ ESP8266 对照 [U8G2](https://github.com/nodemcu/nodemcu-firmware/blob/c8faff28e
 - 从锁定来源重建后，Penlight 的 39 个文件与暂存结果一致，语法、项目和标准库诊断均为零。91 包 92 组 LSP 回放通过，集合测试含 25 处错误调用或写入。未执行上游运行库。
 - 在服务端 `2d645f11a` 上，显式标注的字典数组之间仍可能漏报值类型不匹配。后续[同键字典的结构比较](../../openspec/specs/array-index-cast/spec.md#requirement-同键字典递归检查值类型)已补齐该检查。复验 `OrderedMap:update` 时，字符串键和整数值的接收者拒绝字符串值字典数组，接受整数值字典数组。开放表仍允许额外字段，未要求每个键值表恰好只有一个键。
 
+## LuaFileSystem 的属性与目录对象
+
+2026-12-29。以 [LuaCATS 的锁定声明](https://github.com/LuaCATS/luafilesystem/tree/9b5cfc15be744c829c66519cb11e49669ae7e39b) 为基线，按 [LuaFileSystem 1.9.0 的实现](https://github.com/lunarmodules/luafilesystem/blob/146ab458e821cd7617892099fe8e6e399b46185c/src/lfs.c#L1091-L1115) 核对 13 个模块函数、目录与锁的方法。模块返回值和全局 `lfs` 指向同一份声明，Penlight 的 `pl.path` 继续转发七个入口。
+
+- [文件属性](https://github.com/lunarmodules/luafilesystem/blob/146ab458e821cd7617892099fe8e6e399b46185c/src/lfs.c#L931-L990)按键返回整数、权限字符串或文件类别。整表读取与传入结果表都保留失败返回值。用 `Partial` 描述可能写入的字段，失败路径保留旧值。块信息只在部分平台可用，只有链接查询额外提供可选的 [target](https://github.com/lunarmodules/luafilesystem/blob/146ab458e821cd7617892099fe8e6e399b46185c/src/lfs.c#L1060-L1074)。
+- [目录迭代](https://github.com/lunarmodules/luafilesystem/blob/146ab458e821cd7617892099fe8e6e399b46185c/src/lfs.c#L665-L737)返回迭代函数和目录对象。Lua 5.4 起的第四个关闭值统一表示为可空。目录锁返回可释放的对象。文件锁和文本模式切换都接收打开的文件句柄。
+- LuaFileSystem 和 Penlight 共 40 个文件的独立语法、项目和标准库诊断均为零。使用方回放覆盖原表、按键读取、目录遍历、锁释放、错误实参和 Penlight 转发。Lua 5.1、5.4 和 LuaJIT 按语言服务配置复查，不执行宿主库。
+
 ## LuaLogging 的日志输出模块
 
 第 30 包按[上游源码](https://github.com/lunarmodules/lualogging/tree/828c906a97ef6157bbd377ef97e8a5b52bbe63a1/src/logging)在 `logging` 表声明 8 个日志输出模块，保持 `envconfig` 独立。补全不跟踪加载顺序，运行时访问同名字段前仍要加载子模块。为 `nginx` 绑定可调用类，把 `email` 和 `file` 的调用重载与 `new` 返回类型修正为 `logging.logger`。
@@ -132,6 +149,8 @@ LLS-Addons 的 `v4` 分支提交 `84caef4` 在 `v4/stdlib.json` 记录了 295 �
 - 其余四包禁用了基础库，在包内补足读写声明、泛型和重载。保留 PICO-8 和 Picotron 的绘制接口、StarfallEx 的协程和错误回溯约定，合并 TTSLua 重复的 `tostring` 声明。
 
 用服务端 `985364a9b` 从锁定原件重放五个补丁，逐文件核对结果。五包共 435 个文件，均无语法、项目和标准库诊断。LSP 回放中，原先缺签名的 Garry’s Mod 25 条和 TTSLua 1 条均已恢复，295 条路径都能取得签名、悬浮和定义。五包中向空表写入字符串再按同一个键读取，都能推断出写入的字符串字面量。91 包共 92 项回放通过。以上检查针对声明和语言服务，未运行宿主程序。
+
+2026-12-29，PICO-8、Picotron、StarfallEx 和 TTSLua 的 `rawget` 改用泛型键 `@reads table[K]`，`rawset` 改用等价的 `@writes table[K]: V`。Garry’s Mod 继承内置声明。重新从锁定原件生成 91 包并核对哈希，全部 92 项 API 回放通过。五个宿主都验证了可选字符串字段在 `rawget` 判断前后依次为 `string | nil` 和 `string`。
 
 ## PICO-8 和 Picotron 的数组函数
 

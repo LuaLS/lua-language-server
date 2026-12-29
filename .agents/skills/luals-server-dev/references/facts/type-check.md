@@ -2,6 +2,15 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 空值约束与单返回重载
+
+- 断言：显式 `nil` 槽位接收空值，传入数字、布尔假值或返回字符串分别报告参数或返回类型不匹配。其他签名可以接受合法输入。
+- 断言：关闭数字转整数时，整数、浮点和空值三条重载接受普通数字与可空数字。仅接受整数的签名仍拒绝普通数字及小数，含未覆盖字符串的联合也会报错。
+- 断言：实现的单个返回值可由多条固定单返回签名分别覆盖，含别名、空值、布尔和宽数值。缺少覆盖的分支、存在多返回重载或可变返回时仍报错。
+- 证据：`test/feature/diagnostic/nil-signature.lua`。标准库结果和收窄见 `test/feature/stdlib-text.lua`。
+- 代码：`script/feature/diagnostic/signature-info.lua`、`script/feature/diagnostic/providers/param-type-mismatch.lua`、`script/feature/diagnostic/providers/return-type-mismatch.lua`。
+- 状态：成立。
+
 ## 同键字典的值类型不匹配
 
 - 断言：显式声明的字符串值字典数组传给同键的整数值字典数组时，报告 `type-param-mismatch`。赋值和返回同样报告不匹配。两种字典注解、键别名、换序的联合键和外层字典不影响比较。

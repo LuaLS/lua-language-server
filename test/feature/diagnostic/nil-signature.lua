@@ -1,0 +1,166 @@
+TEST_FRAME([[
+---@param v nil
+local function onlyNil(v) end
+onlyNil(nil)
+onlyNil(42)
+onlyNil(false)
+
+---@overload fun(value: number, alpha?: nil): nil
+---@param value number
+---@param alpha number
+---@return number
+local function convert(value, alpha)
+    return alpha
+end
+convert(1)
+convert(1, nil)
+convert(1, 0)
+convert(1, 'wrong')
+
+---@param other false
+local function onlyFalse(other) end
+onlyFalse(false)
+onlyFalse(1)
+
+---@return nil
+local function good()
+    return nil
+end
+
+---@return nil
+local function bad()
+    return 'bad'
+end
+
+---@param x any
+---@param y unknown
+---@return any, unknown
+local function broad(x, y)
+    return x, y
+end
+broad(1, false)
+broad(nil, nil)
+
+---@overload fun(x: integer): 'i'
+---@overload fun(x: float): 'f'
+---@overload fun(x: nil): nil
+local function whichNumber(x) end
+---@type number
+local num
+---@type number?
+local maybe
+---@type number|string
+local mixed
+whichNumber(num)
+whichNumber(maybe)
+whichNumber(mixed)
+whichNumber(nil)
+whichNumber('bad')
+
+---@param x integer
+local function onlyInt(x) end
+onlyInt(num)
+onlyInt(2.5)
+onlyInt(3)
+
+---@overload fun(identityValue: string): string
+---@param identityValue number
+---@return number
+local function identity(identityValue)
+    return identityValue
+end
+identity('s')
+identity(1)
+identity(true)
+
+---@overload fun(switch: false): false
+---@param switch true
+---@return true
+local function flag(switch)
+    return switch
+end
+
+---@alias Choices string|number
+---@overload fun(): string
+---@return number
+local function covered()
+    ---@type Choices
+    local choice
+    return choice
+end
+
+---@overload fun(): string
+---@return number
+local function uncovered()
+    ---@type number|string|boolean
+    local missing
+    return missing
+end
+
+---@overload fun(pairValue: string): string, string
+---@param pairValue number
+---@return number, number
+local function pair(pairValue)
+    return pairValue, pairValue
+end
+
+---@overload fun(partialValue: string): string, string
+---@param partialValue number
+---@return number
+local function partial(partialValue)
+    return partialValue
+end
+
+---@overload fun(rest: string): string
+---@param rest number
+---@return ...number
+local function several(rest)
+    return rest
+end
+
+---@overload fun(): false
+---@return true
+local function either()
+    ---@type boolean
+    local condition
+    return condition
+end
+
+---@overload fun(): integer
+---@return float
+local function numeric()
+    return num
+end
+]], function (_, uri, scope)
+    local source = scope:getDocument(uri).text
+    local errors = {}
+    for _, issue in ipairs(ls.feature.diagnostic(uri)) do
+        if issue.code == 'type-param-mismatch' or issue.code == 'type-return-mismatch' then
+            errors[#errors+1] = issue.code .. ' ' .. source:sub(issue.start+1, issue.finish)
+        end
+    end
+    table.sort(errors)
+    lt.assertEquals(errors, {
+        "type-param-mismatch 'bad'",
+        "type-param-mismatch 'wrong'",
+        "type-param-mismatch 1",
+        "type-param-mismatch 2.5",
+        "type-param-mismatch 42",
+        "type-param-mismatch false",
+        "type-param-mismatch mixed",
+        "type-param-mismatch num",
+        "type-param-mismatch true",
+        "type-return-mismatch 'bad'",
+        "type-return-mismatch missing",
+        "type-return-mismatch pairValue",
+        "type-return-mismatch pairValue",
+        "type-return-mismatch partialValue",
+        "type-return-mismatch rest",
+    })
+end, {
+    ['Lua.type.castNumberToInteger'] = false,
+    ['Lua.diagnostics.neededFileStatus'] = {
+        ['type-param-mismatch'] = 'Any',
+        ['type-return-mismatch'] = 'Any',
+    },
+})

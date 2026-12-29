@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义帮助、版本、项目检查、文档与语法树导出的调用方式，以及后台查询的会话选择和文件刷新。配置生成见[配置继承](../configuration-inheritance/spec.md)。
+定义帮助、版本、项目检查、Addon 声明包管理、文档与语法树导出的调用方式，以及后台查询的会话选择和文件刷新。配置生成见[配置继承](../configuration-inheritance/spec.md)。
 
 ## Requirements
 
@@ -222,6 +222,196 @@ LSP 代理 SHALL 在客户端会话期间复用与后台服务的长连接，SHA
 #### Scenario: 共享文件被多个项目挂载
 - **WHEN** 两个项目对共享文件产生相同的诊断
 - **THEN** 命令 SHALL 只报告一次，并保留两个上下文各自独有的诊断
+
+### Requirement: 命令行管理项目声明包
+
+`luals addon` SHALL 在没有编辑器的环境中独立管理项目声明包。包的来源、启用与撤回遵循[项目的 Addon 配置](../configuration-inheritance/spec.md#requirement-luals-统一管理-addon)。
+
+#### Scenario: 搜索本机目录和查看项目来源
+- **WHEN** 用户在项目内外执行 `luals addon search` 或 `luals addon search penlight`
+- **THEN** 命令 SHALL 从本机有效目录列出全部或匹配名称的声明包及其兼容修订，不访问网络、不改写项目
+- **WHEN** 用户执行 `luals addon list`
+- **THEN** 命令 SHALL 列出当前项目的显式包和直接依赖，标明依赖来源、实际选中的共享修订或自管路径。缺失的包 SHALL 给出具体原因，不自动下载或启用未选择的包
+
+#### Scenario: 从项目子目录执行声明包命令
+- **GIVEN** 普通项目使用 `game/.luarc.jsonc`，下级目录没有其他项目配置
+- **WHEN** 用户在 `game/src/ui` 执行 `luals addon install penlight`
+- **THEN** 命令 SHALL 从当前目录向上查找项目配置，在 `game/.luarc.jsonc` 中启用 Penlight，不在子目录或同目录另建一份配置
+- **AND** 同一目录的配置选择 SHALL 与语言服务一致，优先 `.luarc.json`，缺少时使用 `.luarc.jsonc`。修改时 SHALL 保留与本次操作无关的配置和注释
+
+#### Scenario: 拆分项目中只修改所属子项目
+- **GIVEN** `game/.luarc.json` 通过 `workspace.folders` 列出 `client` 和 `server`，客户端尚无自己的配置文件
+- **WHEN** 用户在 `game/client/src` 执行 `luals addon install penlight`
+- **THEN** 命令 SHALL 识别所属项目为 `game/client`，在 `game/client/.luarc.json` 中启用 Penlight，不改根配置或服务端配置
+- **AND** 多个列出的项目嵌套时 SHALL 遵循[最内层项目归属规则](../workspace-context/spec.md#requirement-父工作区自动排除嵌套工作区)，不受列表顺序影响
+
+#### Scenario: 在不属于子项目的拆分根目录运行安装
+- **GIVEN** `game/.luarc.json` 只列出 `client` 和 `server` 两个项目，`game` 自身不属于任何一个项目
+- **WHEN** 用户在 `game` 执行 `luals addon install` 或 `luals addon install penlight`，未指定 `--project`
+- **THEN** 两种命令 SHALL 都提示使用 `--project` 选择目标并以非零状态退出，不安装或复制文件，不改动项目配置，不自动遍历全部子项目
+- **AND** 在该目录执行卸载或修改包选项时也 SHALL 要求显式选择项目
+- **WHEN** 用户分别执行 `luals addon install --project ./client` 和 `luals addon install --project ./server`
+- **THEN** 每次 SHALL 只按指定项目的有效清单补齐本机缺包，保留各项目的配置和用户维护的目录
+
+#### Scenario: 显式指定目标项目
+- **GIVEN** `game` 拆分为客户端和服务端
+- **WHEN** 用户在 `game` 执行 `luals addon install penlight --project ./client`
+- **THEN** 命令 SHALL 优先使用显式指定的项目目录。安装、卸载、查看和调整选项、更新及按清单补装 SHALL 对同一目标项目生效
+
+#### Scenario: 命令参数相对当前目录，配置路径相对配置文件
+- **GIVEN** 用户位于 `game/client/src`，目标项目为 `game/client`
+- **WHEN** 执行 `luals addon install penlight --path ./libs/penlight`
+- **THEN** 命令 SHALL 将声明包放入 `game/client/src/libs/penlight`，在客户端配置中将 `path` 保存为相对路径 `./src/libs/penlight` 或其等价形式
+- **WHEN** 用户从同一位置执行 `luals addon install TeamSDK --project .. --from ../../TeamSDK`
+- **THEN** 命令 SHALL 为 `game/client` 引用 `game/TeamSDK`，写入相对于客户端配置目录的 `../TeamSDK`
+- **AND** `--project`、`--from` 和 `--path` 的相对参数 SHALL 全部从调用时的工作目录解析。自动识别或显式选择项目 SHALL NOT 改变这些参数的起点
+
+#### Scenario: 点名安装和按清单补装
+- **WHEN** 用户执行 `luals addon install penlight`
+- **THEN** 命令 SHALL 按[各包的来源](../configuration-inheritance/spec.md#scenario-同一项目逐包选择声明来源)加载 Penlight 和直接声明依赖，补齐本机缺包并将 Penlight 记入当前项目的显式清单
+- **WHEN** 其他开发者在相同项目中执行 `luals addon install`
+- **THEN** 命令 SHALL 只补齐本机缺包，不更新已有副本、写入用户指定的包目录或改写项目清单
+
+#### Scenario: 默认安装先复用已解压副本，再查随附声明，最后下载
+- **GIVEN** 命令未通过 `--from` 指定来源，项目也没有需要沿用的用户维护路径
+- **WHEN** 用户点名安装或按项目清单补装
+- **THEN** 对每个所需的受管包，命令 SHALL 优先复用已经解压的兼容副本。缺少时再查找[当前 LuaLS 随附的声明](../configuration-inheritance/spec.md#scenario-全量离线版-luals-自带适配本版本的全部声明包)，按需解压构建时选定的修订。两处都没有兼容副本且允许联网时才按本机索引下载
+- **AND** 直接依赖 SHALL 分别按自己的来源处理。指定 `--path` 时，点名包的取得顺序不变，独立副本仍放入用户指定的目录
+- **AND** 用户显式指定的 `--from` 和配置中沿用的 `path` SHALL 继续使用对应的本地目录，路径缺失不得触发对同名官方包的替代安装
+
+#### Scenario: 安装沿用本机目录索引
+- **GIVEN** 允许联网，已解压副本和当前 LuaLS 随附的内容都不能提供兼容的 Penlight，当前本机索引指向包含旧版 Penlight 的官方发布批次，线上已有新批次
+- **WHEN** 用户执行 `luals addon install penlight` 或按项目清单补装
+- **THEN** 命令 SHALL 按本机索引从[对应发布批次](../configuration-inheritance/spec.md#scenario-独立发布官方声明包)取得缺少的包。没有已获取的索引时使用 LuaLS 随附的索引
+- **AND** 安装 SHALL NOT 自动刷新索引、改从最新批次下载同名包或升级已安装且兼容的副本
+- **WHEN** 用户打开项目、刷新项目配置或本机索引中查不到所需的新包
+- **THEN** LuaLS SHALL NOT 自动请求最新目录。允许联网但查不到默认来源的包时 SHALL 提示可先执行 `luals addon refresh`，不影响 `--from` 直接指定的来源
+
+#### Scenario: 在无法访问官方在线源时使用本地包
+- **GIVEN** 用户已将 TeamSDK 的完整声明包放在本地，所需直接依赖均可在本地取得
+- **WHEN** 用户执行 `luals addon install TeamSDK --from ../TeamSDK`
+- **THEN** 命令 SHALL 直接按本地包目录处理，无需请求官方索引或下载同名附件。带 `--path` 时仍可从该目录复制一份独立副本
+- **AND** 首版 SHALL NOT 提供自定义在线源或镜像切换。`--from` 用于指定本地声明包目录，不接收远程仓库或下载地址
+- **AND** 该包的直接依赖 SHALL 仍按各自的来源处理，不根据主包的 `--from` 自动推导或更改依赖来源
+
+#### Scenario: 安装来源和目的地分开指定
+- **WHEN** 用户点名安装新包，没有指定 `--from`
+- **THEN** 命令 SHALL 默认从 LuaLS 的包目录取得该包，优先复用本机已有的兼容副本，缺少时按[当前 LuaLS 的兼容要求](../configuration-inheritance/spec.md#scenario-官方索引保留各包的历史兼容版本)取得。未指定 `--path` 时使用本机共享副本
+- **AND** `--from` SHALL 指定声明包来源，`--path` SHALL 指定放置独立副本的目的地。两者均可与 `--option` 组合使用
+- **AND** 重新启用已配置路径的包或仅调整选项时，未传入 `--from` 和 `--path` SHALL 沿用该项目保留的来源
+
+#### Scenario: 直接引用团队维护的声明包
+- **GIVEN** `../TeamSDK` 包含团队维护的完整声明包，LuaLS 的包目录中没有该包
+- **WHEN** 用户执行 `luals addon install TeamSDK --from ../TeamSDK`
+- **THEN** 命令 SHALL 显式启用 TeamSDK，将引用目录记入 `workspace.addonOptions.TeamSDK.path`，无需复制包文件或另行安装本机副本
+- **AND** 多个项目 SHALL 能共用该目录，更新其中的声明后各项目可以直接使用变更，无需重新安装
+- **AND** 显式指定的来源无效时，命令 SHALL 指明来源并保留原配置，SHALL NOT 改从 LuaLS 的包目录取得同名包
+
+#### Scenario: 从团队库复制独立副本
+- **GIVEN** `../TeamSDK` 是已有声明包，项目内没有 `./libs/TeamSDK`
+- **WHEN** 用户执行 `luals addon install TeamSDK --from ../TeamSDK --path ./libs/TeamSDK`
+- **THEN** 命令 SHALL 从指定来源复制完整声明包到目的地。成功后显式启用并将目的地记为 `workspace.addonOptions.TeamSDK.path`，保留原目录及其文件
+- **AND** 项目 SHALL 只使用目的地的文件，不要求保留来源目录或持续同步来源的修改
+
+#### Scenario: 安装时指定路径和功能选项
+- **GIVEN** 项目中还没有 `./libs/penlight`，本机尚未安装 Penlight
+- **WHEN** 用户执行 `luals addon install penlight --path ./libs/penlight --option globals=true`
+- **THEN** 命令 SHALL 取得 Penlight 的完整声明包，按包清单校验选项，将其展开到指定目录。包清单位于 `./libs/penlight/config.json`，声明文件可直接纳入版本管理
+- **AND** 安装成功后 SHALL 将 `penlight` 加入 `workspace.addons`，在 `workspace.addonOptions.penlight` 中保存 `path` 和布尔值 `features.globals`。此后该目录遵循[用户维护的路径规则](../configuration-inheritance/spec.md#scenario-用户维护指定路径的包)
+- **AND** 未指定的选项 SHALL 保留，重复安装不重复添加包名。安装失败 SHALL NOT 改变项目配置
+
+#### Scenario: 安装目标不会自动成为来源
+- **GIVEN** `./libs/penlight` 内已有文件，即使该目录包含有效的声明包
+- **WHEN** 用户指定 `--path ./libs/penlight` 作为安装目的地
+- **THEN** 命令 SHALL NOT 覆盖已有文件或仅因目的地存在声明包就将它当成本次安装的来源
+- **AND** 无法放入完整声明包时 SHALL 指出冲突目录，保留原文件和项目配置
+
+#### Scenario: 将本机声明包安装到指定目录
+- **GIVEN** 项目正在使用本机共享的 Penlight，已配置部分 `features`，目标目录尚不存在
+- **WHEN** 用户执行 `luals addon install penlight --path ./libs/penlight`
+- **THEN** 命令 SHALL 将本机共享目录中该项目当前使用的兼容修订完整复制到指定目录，不升级版本，保留本机副本及该项目的功能选项
+- **AND** 命令 SHALL 在复制成功后切换该包的 `path`，其他项目继续使用原来源。此前仅作为依赖启用的包被点名安装时 SHALL 成为显式选择
+
+#### Scenario: 指定安装路径只针对点名的包
+- **GIVEN** Penlight 直接依赖 LuaFileSystem
+- **WHEN** 用户执行 `luals addon install penlight --path ./libs/penlight`
+- **THEN** 命令 SHALL 只将 Penlight 放到指定目录并列出其直接依赖 LuaFileSystem，依赖仍按[各自的来源安装和加载](../configuration-inheritance/spec.md#scenario-安装并加载直接声明依赖)
+- **AND** 命令 SHALL NOT 将依赖一起复制到项目、改写依赖的路径和选项或仅因依赖关系把它加入显式清单
+
+#### Scenario: 安装时一次设置多个选项
+- **GIVEN** `../TeamSDK` 的包清单将 `label` 和 `prefix` 声明为字符串
+- **WHEN** 用户执行 `luals addon install TeamSDK --from ../TeamSDK --option label=map=main --option prefix=001`
+- **THEN** 每个 `--option` SHALL 在第一个等号处分隔选项名和值，按[选项声明](#scenario-按声明类型解析-addon-选项值)分别保存字符串 `map=main` 和 `001`，将 `path` 指向 `../TeamSDK`
+- **AND** 任一选项无效时，命令 SHALL 指出包、选项和原因，保持项目原有的启用清单、路径和所有选项不变
+
+#### Scenario: 卸载声明包
+- **WHEN** 用户执行 `luals addon uninstall penlight`
+- **THEN** 命令 SHALL 移除当前项目对 Penlight 的显式选择，保留该包的 `path` 和 `features`，按[启用来源](../configuration-inheritance/spec.md#scenario-卸载时保留显式启用和多个包共用的依赖)保留仍需启用的依赖，不删除本机或用户维护的包文件
+
+#### Scenario: 卸载与共享副本的自动清理分开
+- **WHEN** 用户移除项目最后一个显式启用的包，或项目不再依赖某一包
+- **THEN** 命令 SHALL 保留本机安装，使其他项目仍可离线使用。首版不提供手动删除本机共享安装的命令
+- **AND** 更新后的旧修订只按[完整替代条件](../configuration-inheritance/spec.md#scenario-自动淘汰已被完全替代的本机修订)和[跨进程使用状态](../configuration-inheritance/spec.md#scenario-旧修订仍被其他进程使用)自动淘汰
+
+#### Scenario: 独立刷新本机声明包目录
+- **GIVEN** 用户处于项目外，或位于未选择子项目的拆分根目录
+- **WHEN** 用户执行 `luals addon refresh`
+- **THEN** 命令 SHALL 从官方发布渠道刷新本机索引，无需指定 `--project`，SHALL NOT 下载包附件、安装或更新已安装的声明包、修改项目配置
+- **AND** 后续使用默认来源的安装 SHALL 按刷新后的索引补齐缺包，已有副本仍然保留
+
+#### Scenario: 点名更新和按项目更新
+- **GIVEN** 当前项目使用 LuaLS 管理的 Penlight 和 LuaSocket，另一个项目独有的包也已安装，命令允许联网且官方在线源可用
+- **WHEN** 用户执行 `luals addon update penlight`
+- **THEN** 命令 SHALL 刷新本机目录并仅检查点名包的更新，其他包保持原样
+- **WHEN** 用户执行 `luals addon update`
+- **THEN** 命令 SHALL 刷新本机目录并检查当前项目使用的受管包，SHALL NOT 仅因其他包也已在本机安装就更新它们
+- **AND** 两种命令 SHALL 只取得所需的变更包，保留项目启用清单和选项。更新本机共享副本后，复用该副本的其他项目也会使用更新的声明，[需要其他兼容修订的 LuaLS](../configuration-inheritance/spec.md#scenario-两版-luals-共用本机安装目录) 仍可使用原有副本
+
+#### Scenario: 主动更新优先在线，连接失败时使用随附声明
+- **GIVEN** 本机已有兼容修订 1，当前全量离线版 LuaLS 自带修订 2，官方在线源提供修订 3，三者都兼容且依次更新
+- **WHEN** 用户执行 `luals addon install penlight`
+- **THEN** 命令 SHALL 复用修订 1，不为检查更新而联网
+- **WHEN** 用户允许联网，执行 `luals addon update penlight` 或按项目更新
+- **THEN** 命令 SHALL 优先在线刷新索引并取得修订 3。官方在线源无法连接时 SHALL 改用随附的修订 2，不要求用户重复执行
+- **AND** 随附内容没有更高且兼容的修订时 SHALL 保留已有副本，SHALL NOT 将其降级为较早的声明
+
+#### Scenario: 安装和更新时显式禁止联网
+- **WHEN** 用户为 `luals addon install` 或 `luals addon update` 指定 `--offline`，无论是否点名包
+- **THEN** 命令 SHALL 跳过在线目录刷新和下载，禁止为主包或任何直接依赖发起网络请求。使用全量版的随附声明无需此参数
+- **AND** 安装 SHALL 复用已解压的兼容副本或从当前 LuaLS 的随附内容补齐。更新 SHALL 使用随附内容中较新的兼容修订，并保留已有的相同或较新副本
+- **AND** 必需的声明或直接依赖在本地没有兼容副本时，命令 SHALL 指明缺失的包并以非零状态退出，不得改用在线来源
+
+#### Scenario: 禁止联网且本地缺少所需声明时提示全量离线版 LuaLS
+- **GIVEN** 用户使用轻量版 LuaLS，本机缺少 Penlight 的直接依赖 LuaFileSystem
+- **WHEN** 用户执行 `luals addon install penlight --offline`
+- **THEN** 命令 SHALL 指出缺少 `luafilesystem` 以及它是 `penlight` 的直接依赖，提示获取适用于当前平台的全量离线版 LuaLS 并用它重试。下载指引 SHALL 指向[扩展仓库的 GitHub Release](https://github.com/LuaLS/vscode-lua/releases)中包含服务器的完整发行物，SHALL NOT 要求另取或手动放置声明归档
+- **AND** 缺少主包时 SHALL 同样给出提示。当前已是全量离线版但不包含该包时 SHALL 指出该版本未提供所需声明，避免引导用户重复安装同一版本
+- **AND** 命令 SHALL NOT 建议在线刷新索引、发起网络请求或自动打开浏览器
+- **AND** 显式 `--from` 或项目自管 `path` 不可用时 SHALL 指出对应本地目录，不得改用随附的同名声明
+
+#### Scenario: 下载内容损坏时保留现有安装
+- **GIVEN** 本机已有可用修订或项目已有有效配置
+- **WHEN** 取得的索引不符合声明包格式，或待安装附件与索引记录不符、无法完整解压、包含越界路径
+- **THEN** 对应操作 SHALL 失败并报告原因，不用无效索引替换本机索引，不发布不完整的安装，不删除原有可用修订，不向目标目录外写入包内容
+- **AND** 安装失败 SHALL 保留原有项目选择和选项
+
+#### Scenario: 更新保留用户维护的声明
+- **GIVEN** 项目同时使用本机共享包和指定了 `path` 的声明包
+- **WHEN** 用户执行 `luals addon update` 或点名更新指定了 `path` 的包
+- **THEN** 命令 SHALL 只更新由 LuaLS 管理的本机包。用户维护的目录 SHALL 保持原样
+
+#### Scenario: 查看与修改当前项目的声明包选项
+- **WHEN** 用户执行 `luals addon option penlight` 或 `luals addon option penlight globals`
+- **THEN** 前者 SHALL 列出该包的选项，后者 SHALL 只展示指定选项。输出 SHALL 区分类型、默认值、显式设置和生效值
+- **WHEN** 用户执行 `luals addon option penlight globals true` 或 `luals addon option penlight globals --reset`
+- **THEN** 前者 SHALL 将布尔选项设为开启，后者 SHALL 清除该选项的显式值以恢复默认。两者 SHALL 只改变[当前项目的选项](../configuration-inheritance/spec.md#scenario-包清单与项目选项分别保存)，无需重新安装
+
+#### Scenario: 按声明类型解析 Addon 选项值
+- **GIVEN** 包声明了字符串、布尔、数字和枚举选项
+- **WHEN** 用户通过位置参数或 `--value=` 提供一个值
+- **THEN** 两种形式 SHALL 按选项声明使用相同的转换规则。字符串保留程序收到的原文，布尔值识别 `true` 和 `false`，数字按数值转换，枚举按候选的类型和取值校验
+- **AND** 对字符串选项，`true` 和 `001` SHALL 分别保留为文本 `true` 和 `001`。`--value=--reset` SHALL 保存字符串 `--reset`。`--value=` SHALL 表示显式空字符串
+- **AND** CLI SHALL NOT 要求终端将 Lua 字符串的引号作为参数内容传入，也不得执行输入的表达式
 
 ### Requirement: 生成和更新项目文档
 

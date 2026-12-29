@@ -105,6 +105,22 @@ local bind = gc:bindGC({})
 local host = gc()
 gc(1)
 
+---@class DirectWidget: BaseWidget
+---@field level integer
+local DirectWidget = Class 'DirectWidget'
+local direct = New(DirectWidget, {})
+local directLevel = direct.level
+local initialized = direct('direct-call')
+local seeded = New('DirectWidget', {})
+local missingClass = New('UnknownWidget')
+---@param name string
+local function byName(name)
+    local dynamic = New(name)
+    return dynamic
+end
+New(false)
+New('Widget', false)
+
 ---@generic T
 ---@param className `T`
 ---@return Lua.Constructor<T, '__init', fun(): T> & T
@@ -191,12 +207,18 @@ function Button:register(cb) end
     hover('item =', 'Widget')
     hover('made =', 'Widget')
     hover('host =', 'GCHost')
+    hover('direct =', 'DirectWidget')
+    hover('directLevel =', 'integer')
+    hover('initialized =', 'DirectWidget')
+    hover('seeded =', 'DirectWidget')
+    hover('missingClass =', 'any')
+    hover('dynamic =', 'any')
     hover('created =', 'Button')
     hover('primaryId =', 'integer')
     hover('secondaryId =', 'integer')
     hover('choice =', 'integer')
     hover('explicit =', 'test')
-    for _, token in ipairs { 'item.id', 'second.id', 'gc:bindGC' } do
+    for _, token in ipairs { 'item.id', 'second.id', 'direct.level', 'gc:bindGC' } do
         local name, key = token:match('(%w+)[.:](%w+)')
         local pos = at(token) + #name
         local labels = {}
@@ -224,6 +246,9 @@ function Button:register(cb) end
         lt.assertEquals(signature.parameters, { { label = 'name' } })
         assert(signature.label:find('-> Widget', 1, true), signature.label)
     end
+    local direct = help("'direct-call'")
+    lt.assertEquals(direct.parameters, { { label = 'name' } })
+    assert(direct.label:find('-> DirectWidget', 1, true), direct.label)
     lt.assertEquals(#help('1)').parameters, 0)
     local defaultHelp = help('()\nlocal explicit')
     assert(defaultHelp.label:find('-> integer', 1, true), defaultHelp.label)
@@ -244,7 +269,7 @@ function Button:register(cb) end
     file:removeByClient()
     lt.assertEquals(errors, {
         ['missing-parameter'] = 1,
-        ['type-param-mismatch'] = 1,
+        ['type-param-mismatch'] = 3,
         ['redundant-parameter'] = 1,
     })
     for _, path in ipairs(paths) do

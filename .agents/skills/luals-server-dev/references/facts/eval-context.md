@@ -2,12 +2,32 @@
 
 格式：断言 / 证据 / 代码 / 状态。
 
+## 普通别名、可见类与局部字段查询（2026-12-29）
+
+- 工厂候选：`test/vm/class-factory.lua` 以同一调用的两个字符串为例。声明在单个文件且类名模板位置一致时，首次查询非类名位置的字符串，独立调用与局部初始化都不求值被调函数。可复用非类名位置的空列表，也能通过实际类名读到声明。同文件和分文件的两个工厂位置不同时，两个位置都能找到各自声明。换位重发、撤回工厂，原结果随之失效。记录第一个字段解析工厂失败、第二个字段成功时，后续查询能重新得到两个字段的完整类声明。
+- 共享表：`test/vm/cache.lua` 在两个文件分别写入 1 和 2，交替读取仍保留各自结果。回到第一份计划时复用其完整缓存。释放后不再复用旧对象。额外的同名字段写入仍会阻止普通结果共享。70 个键的有序列表可以筛出 68 个键的子集，值来自当前表。相同数量的键替换一个后须重新排序。
+- 单个别名：`test/vm/cache.lua` 验证 `nil` 和 `false` 均完整返回。向一次展开得到的联合中添加成员，下一次仍只得到原有两个成员。
+- 代码：`script/vm/class-factory.lua`、`script/vm/signature.lua`、`script/vm/type-visibility.lua`、`script/vm/annotation.lua`、`script/vm/environment-field.lua`。
+
+- 断言：同代两个读点展开普通递归记录时共享直接声明体。释放求值结果后旧别名仍可重新展开，换成自引用时无法完整展开，改回另一种字段类型后按新声明读取。两个视图中的同一低优先级来源分别记录引用文件。
+- 反例：泛型记录的整数和字符串实例不混用。两个各有 18 个不同字段的子表能在同一局部查询中交替读取，普通全局表缓存没有收到局部投影。释放时清空局部查询、排序与可见类缓存。
+- 证据：`test/vm/cache.lua`、`test/vm/type-compatibility.lua`、`test/vm/class-factory.lua`。实现见 `script/vm/annotation.lua`、`script/vm/type-visibility.lua`、`script/vm/environment-field.lua`、`script/vm/vm.lua`。
+- 状态：已验证。
+
 ## 读取来源与返回类型
 
-- 断言：没有显式 `@return` 时，`@reads` 的形参键随实参变化，固定字符串键不受同名形参影响。已声明的接收者类型可以提供定义处的返回类型。交替读取整数、字符串和整数，调用悬浮与签名帮助的返回值依次对应三个读点。
-- 反例：无法绑定的键形参不能按同名字段收窄。原表没有目标字段时，普通读取会找到元表的后备字段，显式使用 `Lua.RawMember` 的 `rawget` 返回空值。显式多返回值仍保留第二个结果。
-- 证据：`test/vm/signature-writes.lua`、`test/vm/type-index-argument.lua`、`test/feature/partial-signature.lua`、`test/feature/diagnostic/nil-field.lua`。
+- 断言：没有显式 `@return` 时，`@reads` 的泛型键随本次调用的绑定变化，也可从嵌套记录推断。字符串、整数和布尔字面量可以指定固定键。同名类型别名优先于形参名。单键写入和记录写入均能按实际键读回值，联合键写入保留未写路径。已声明的接收者类型可以提供定义处的返回类型。交替读取整数、字符串和整数，调用悬浮与签名帮助的返回值依次对应三个读点。
+- 反例：未绑定的键类型不能按同名形参读取或收窄。联合键读取能合并对应字段的结果，但不能证明其中某个字段非空。原表没有目标字段时，普通读取会找到元表的后备字段，显式使用 `Lua.RawMember` 的 `rawget` 返回空值。显式多返回值仍保留第二个结果。
+- 证据：`test/vm/signature-keys.lua`、`test/vm/signature-writes.lua`、`test/vm/type-index-argument.lua`、`test/feature/partial-signature.lua`、`test/feature/diagnostic/nil-field.lua`。
 - 代码：`script/vm/signature-reads.lua`、`script/vm/annotation.lua`、`meta/template/basic.lua`。
+- 状态：已验证。
+
+## 重载调用的字段写入（2026-12-29）
+
+- 断言：调用处按表实参选中带 `@writes` 的主签名时，读点能观察到可选字段、泛型记录和别名写入。末尾的多组实参都选中该签名时同样生效。
+- 反例：无匹配的回退候选、选中另一重载、多个等价候选、实参分组选中不同签名、重绑和撤回声明均不证明本次写入。
+- 证据：`test/vm/signature-writes.lua`。
+- 代码：`script/vm/signature-writes.lua`、`script/vm/signature-overload.lua`。
 - 状态：已验证。
 
 ## 显式类型的签名写入

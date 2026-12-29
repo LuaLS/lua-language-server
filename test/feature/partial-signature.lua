@@ -37,16 +37,20 @@ return example(1)
     end)
 end
 TEST_FRAME([[
+---@generic T
 ---@param user { name: string }
+---@param extra T
 ---@reads user['name']
-local function readName(user) end
+local function readName(user, extra) end
 ]], function (_, uri, scope)
     local text = assert(scope:getDocument(uri)).text
     local hover = assert(ls.feature.hover(uri, assert(text:find('readName', 1, true))))
     assert(hover.value:find('-> string', 1, true), hover.value)
 end)
 TEST_FRAME([[
----@reads t[key]
+---@generic K
+---@param key K
+---@reads t[K]
 local function fetch(t, key) end
 ---@type { id: integer, name: string }
 local user

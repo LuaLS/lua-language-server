@@ -256,7 +256,7 @@ function rawequal(v1, v2) end
 ---@generic T: table, K
 ---@param (readonly) table T
 ---@param (readonly) index K
----@reads table[index]
+---@reads table[K]
 ---@return Lua.RawMember<T, K>
 ---@nodiscard
 function rawget(table, index) end
@@ -275,7 +275,7 @@ function rawlen(v) end
 ---@param (readonly) index K
 ---@param (readonly) value V
 ---@return T
----@writes table: { [K]: V }
+---@writes table[K]: V
 function rawset(table, index, value) end
 
 ---#DES 'select'

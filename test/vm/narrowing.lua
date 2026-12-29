@@ -2242,6 +2242,57 @@ check(nil, list[1])
     end
 end
 
+do
+    local declarations = [[
+---@type string | false | nil
+local value
+---@narrow argument
+local function witness(argument) end
+---@class Guard
+---@overload $witness
+local guard = {}
+]]
+    local original = 'string | false | nil'
+    expectReadTypes(declarations .. [[
+guard(value)
+return value
+]], { original, 'string' })
+    expectReadTypes(declarations .. [[
+local verify = guard
+verify(value ~= nil)
+return value
+]], { original, 'string | false' })
+    expectReadTypes(declarations .. [[
+if enabled then guard(value) end
+return value
+]], { original, original })
+    expectReadTypes(declarations .. [[
+guard = function () end
+guard(value)
+return value
+]], { original, original })
+    expectReadTypes(declarations .. [[
+---@class OtherGuard: Guard
+---@overload fun(argument: any)
+local other = {}
+other(value)
+return value
+]], { original, original })
+    expectFieldReturnType(declarations .. [[
+---@type { name?: string }
+local user
+guard(user.name)
+return user.name
+]], 'string')
+    expectFieldReturnType(declarations .. [[
+---@type { name?: string }
+local user
+guard(user.name)
+user.name = nil
+return user.name
+]], 'string | nil')
+end
+
 local maybeTruthy = [[
 ---@alias Maybe string
 ---@alias Maybe falsy
@@ -3538,7 +3589,9 @@ do
 ---@class ReaderState
 ---@field item? string
 State = {}
----@reads t[k]
+---@generic K
+---@param k K
+---@reads t[K]
 local function lookup(t, k) end
 ]]
     expectFieldReturnType(prefix .. [[

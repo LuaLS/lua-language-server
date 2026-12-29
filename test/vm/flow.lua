@@ -83,6 +83,19 @@ use(value)
 later(function () later(function () use(value) end) end)
 ]], { 'nil | 1', '1', '1' })
 
+-- 合流时只有来源的非空事实变化，后续复制仍须撤回目标的非空事实。
+expectReadViews([[
+---@param source integer?
+---@param value integer?
+local function copy(source, value)
+    if not source then return end
+    if flag then source = nil end
+    use(source)
+    value = source
+    use(value)
+end
+]], { 'integer | nil' })
+
 expectReadViews([[
 local value = nil
 local flag
@@ -287,6 +300,30 @@ do
     lt.assertEquals(backedge[1].write, later)
     lt.assertEquals(backedge[1].rank, 2)
     lt.assertEquals(backedge[1].conditional, true)
+
+    -- 先遇到尚未收到前驱结果的流点，环路仍须收敛到入口写入。
+    entry.events = { { kind = 'field-write', write = earlier } }
+    first.events = { { kind = 'read', node = 1 } }
+    loop.events = {}
+    exit.events = { { kind = 'field-write', write = later } }
+    local cycle = { [first] = { entry, loop }, [loop] = { exit }, [exit] = { first } }
+    ls.vm.readFieldWrites(build, entry, { entry, first, loop, exit }, cycle, {})
+    local reached = assert(graph.fieldReadWrites[1])
+    lt.assertEquals(#reached, 2)
+    lt.assertEquals(reached[1].write, earlier)
+    lt.assertEquals(reached[1].conditional, nil)
+    lt.assertEquals(reached[2].conditional, true)
+    lt.assertEquals(reached[2].rank, 2)
+
+    -- 前一个读点可以经回边看到后写入的值，当前读点不能读到同一点后方的写入。
+    loop.events = { { kind = 'read', node = 2 }, { kind = 'field-write', write = later } }
+    local back = { [first] = { entry, loop }, [loop] = { first } }
+    ls.vm.readFieldWrites(build, entry, { entry, first, loop }, back, {})
+    lt.assertEquals(#assert(graph.fieldReadWrites[1]), 2)
+    local current = assert(graph.fieldReadWrites[2])
+    lt.assertEquals(#current, 1)
+    lt.assertEquals(current[1].write, earlier)
+    lt.assertEquals(current[1].rank, 2)
 end
 
 -- 调用转移到顶层的固定字段仍然是不同的键，覆盖关系不应取决于遍历顺序。

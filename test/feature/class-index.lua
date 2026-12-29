@@ -188,6 +188,7 @@ local list = { [-1] = 'last', [0.5] = true }
 local a = list[-<?1?>]
 local b = list[<?0.5?>]
 ]], function (marks, uri)
+    ---@async
     local function hover(index)
         return assert(ls.feature.hover(uri, marks['?'][index][1])).value
     end

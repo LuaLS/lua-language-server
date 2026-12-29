@@ -235,6 +235,8 @@
 
 ## Custom 签名转发与接收者
 
+- 自举类库（2026-12-29）：`test/feature/constructor.lua` 直接加载 `script/class.lua`。已知类名和 `Class` 声明的类表都能携带可选初始表，实例保留字段补全、定义与继承的初始化签名。未声明的类名和动态字符串不猜实例。布尔值传给类名或初始表都报参数类型不匹配。
+
 - 断言：`Constructor<T, Method>` 通过通用成员查询和签名变换转发方法的参数，省略接收者，返回目标类型。冒号方法的隐式接收者不占参数槽，点号方法或函数类型可以显式提供首槽 `self`。未知方法或循环引用不生成签名。
 - 证据：`test/vm/forward-signature.lua` 验证可选参数、变参、重载、跨文件泛型约束及其替换和撤销。`test/feature/constructor.lua` 使用生成的内置库检查悬浮、签名帮助、参数数量和错误类型位置。
 - 代码：`script/vm/annotation.lua` 提供 `lua.member` 和 `lua.signature`。`script/vm/signature.lua` 重建独立返回槽，`script/vm/signature-overload.lua` 处理重载及可调用值。原始调用诊断直接拒绝包裹签名的别名，改为通过 VM 解析后，错误参数会被报告。

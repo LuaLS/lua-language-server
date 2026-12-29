@@ -1083,20 +1083,26 @@ end
 
 do
     local reads = [[
----@reads object[key]
+---@generic K
+---@param key K
+---@reads object[K]
 ---@return Item?
 local function get(object, key) end
 ---@reads object['item']
 local function find(object) end
----@reads object[key]
+---@generic K
+---@param key K
+---@reads object[K]
 local function reverse(key, object) end
 ]]
     check(reads .. [[
 ---@reads obj['item']
 local function fixed(obj, item) end
----@reads obj[item]
+---@generic K
+---@param item K
+---@reads obj[K]
 local function byKey(obj, item) end
----@reads obj[item]
+---@reads obj[MissingKey]
 local function missing(obj) end
 ---@param t Owner
 local function test(t)
@@ -1105,6 +1111,22 @@ local function test(t)
     if missing(t) then print(t.item.id) end
 end
 ]], { 't.item', 't.item' })
+    check(reads .. [[
+---@alias ItemKey 'item'
+---@reads t[ItemKey]
+local function byAlias(t) end
+---@generic K
+---@param options { key: K }
+---@reads t[K]
+local function nested(t, options) end
+---@param t Owner
+---@param key 'item' | 'run'
+local function test(t, key)
+    if byAlias(t) then print(t.item.id) end
+    if nested(t, { key = 'item' }) then print(t.item.id) end
+    if get(t, key) then print(t.item.id) end
+end
+]], { 't.item' })
     check(reads .. [[
 function Owner:fill()
     local fetch = get
@@ -1173,7 +1195,9 @@ end
 ]], {})
 
     check(reads .. [[
----@reads self[key]
+---@generic K
+---@param key K
+---@reads self[K]
 function Owner:query(key) end
 function Owner:read()
     if self:query('item') then return self.item.id end

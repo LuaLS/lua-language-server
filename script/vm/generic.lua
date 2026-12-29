@@ -263,7 +263,10 @@ end
 
 ---@alias VM.AliasMismatch { index: integer, expected?: VM.Value, actual?: VM.Value }
 
-local function unbound(value)
+--- 判断类型或联合成员是否仍含未绑定的类型名。
+---@param value? VM.Value
+---@return boolean
+function ls.vm.hasUnboundType(value)
     local t = ls.vm.asType(value)
     if t then
         return not t.classes and not t.aliases and not ls.vm.isBasicType(t.type)
@@ -271,7 +274,7 @@ local function unbound(value)
     local members = ls.vm.asUnion(value)
     if members then
         for _, member in members:each() do
-            if unbound(member) then return true end
+            if ls.vm.hasUnboundType(member) then return true end
         end
     end
     return false
@@ -280,9 +283,9 @@ end
 ---@async
 local function mismatchAt(index, actual, expected, seen)
     local source, known = ls.vm.expandAliases(actual, seen)
-    if not known or unbound(source) then return nil end
+    if not known or ls.vm.hasUnboundType(source) then return nil end
     local target, resolved = ls.vm.expandAliases(expected, seen)
-    if not resolved or unbound(target) then return nil end
+    if not resolved or ls.vm.hasUnboundType(target) then return nil end
     if ls.vm.canCast(source, target) == false then
         return { index = index, actual = actual, expected = expected }
     end

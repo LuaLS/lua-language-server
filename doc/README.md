@@ -240,5 +240,5 @@ V3 的 `LLS_*` 环境变量不再读取。改为显式传参。`LLS_FORCE_ACCEPT
 | 排除规则 | 排除项目文件请用 `workspace.ignoreDir`，不要依赖编辑器的 `files.exclude` |
 | 其他检查 | `spell-check`、`name-style-check`、`codestyle-check` 尚未执行。`spell.dict`、`nameStyle.config` 不会恢复它们。依赖这些检查的 CI 应保留原检查步骤 |
 | 类型推断 | [有明确签名的回调和重写方法](type-system.md#形参推断)可以推断形参。重载无法确定或缺少泛型实参时仍可能得到 `any`，可显式标注 |
-| 扩展 | 刷新客户端设置后临时启用的 Addon 可能失效。将声明目录写入项目配置。重载 FFI 入口仍在，但服务端不支持该命令 |
+| 扩展 | 扩展临时启用的 Addon 在刷新后可能失效。可用 [`luals addon install`](cli.md#管理声明包) 将选择保存到项目，也可以手填声明目录。重载 FFI 入口仍在，但服务端不支持该命令 |
 | 本地化 | 当前提供英语和简体中文。日语、繁体中文、拉美西班牙语和巴西葡萄牙语尚未迁移 |

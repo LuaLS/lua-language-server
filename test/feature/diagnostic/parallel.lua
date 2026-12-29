@@ -672,7 +672,7 @@ local function checkModules(name, alias, stale, mode) ---@async
 ---@generic K, V
 ---@param key K
 ---@param value V
----@writes target: { [K]: V }
+---@writes target[K]: V
 local function put(target, key, value) end
 local t = {}
 put(t, 'name', 1)

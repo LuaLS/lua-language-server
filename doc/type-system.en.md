@@ -884,7 +884,7 @@ V3 also used `runtime.special` for assertions, table access, metatables and prot
 
 ### Describing fields written by a function
 
-Use `@writes` to describe fields that a function writes when it returns normally. The name before the colon selects a parameter. The record after it describes the writes. Existing fields outside that record keep their types.
+Use `@writes` to describe fields that a function writes when it returns normally. Give a record type for multiple fields. For a single key, put the key type in brackets after the table parameter and the value type after the colon. Existing fields outside that record keep their types.
 
 ```lua
 ---@writes t: { x: number, y: number }
@@ -895,15 +895,15 @@ end
 ---@generic K, V
 ---@param key K
 ---@param value V
----@writes t: { [K]: V }
+---@writes t[K]: V
 local function put(t, key, value)
     t[key] = value
 end
 ```
 
-The first helper writes both fields. The second writes one key. If the key can be either `x` or `y`, each field can keep its old value. A previously missing field can still be `nil`. An optional field in the write record also allows the old value. Type aliases and metaprogramming can compute the record.
+The first helper writes both fields. The second writes one key. Its `@writes t[K]: V` is shorthand for `@writes t: { [K]: V }`. If the key can be either `x` or `y`, each field can keep its old value. A previously missing field can still be `nil`. An optional field in the write record also allows the old value. Type aliases and metaprogramming can compute the record.
 
-**Migrating from earlier previews** Replace `@writes t key value` with the explicit generic form above. For a constant field, name it directly in the record.
+**Migrating from earlier previews** Replace `@writes t key value` with the explicit generic form above. Use `@writes t['name']: string` for a fixed field. Array inserts still use `@writes list[]: T`.
 
 ### Inferring an array from inserts
 
@@ -960,10 +960,12 @@ local first = items[1] -- 1
 
 ### Checking a field through a function
 
-`@reads` identifies the field that supplies the first result. An identifier in brackets refers to a parameter. A quoted string names a fixed field. Without `@return`, LuaLS infers one result using ordinary field lookup. An explicit `@return` determines all result types.
+`@reads` identifies the field that supplies the first result. As with `@writes`, name the table parameter and put the key type in brackets. A generic `K` can be inferred from an argument. A string literal names a fixed field. Without `@return`, LuaLS infers one result using ordinary field lookup. An explicit `@return` determines all result types.
 
 ```lua
----@reads t[key]
+---@generic K
+---@param key K
+---@reads t[K]
 local function lookup(t, key)
     return t[key]
 end
@@ -981,9 +983,9 @@ local function show(t)
 end
 ```
 
-To migrate from `@reads t key`, use `@reads t[key]` for a parameter or `@reads t['key']` for a fixed field. An unbound identifier no longer denotes a fixed field.
+**Migrating from earlier previews** Replace `@reads t key` or `@reads t[key]` with `@reads t[K]` and bind `K` with `@generic K` and `@param key K` as shown above. Names in brackets refer to types even when a parameter has the same name. Fixed keys such as `@reads t['key']` need no changes. A union of keys can produce a union of results. Narrowing a field requires a single known key.
 
-The standard library declares `rawget` with `@reads table[index]` and an explicit `@return Lua.RawMember<T, K>` to skip fallback fields. A non-nil result rules out `nil` for the same field. When a raw read returns `nil`, an ordinary field access can still find a value through `__index`.
+The standard library declares `rawget` with `@reads table[K]` and an explicit `@return Lua.RawMember<T, K>` to skip fallback fields. A non-nil result rules out `nil` for the same field. When a raw read returns `nil`, an ordinary field access can still find a value through `__index`.
 
 ## Importing types
 

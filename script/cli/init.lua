@@ -8,6 +8,7 @@ For setup or migration from V3, ask your AI assistant to start with this guide.
   中文     https://github.com/LuaLS/lua-language-server/blob/main/doc/README.md
 
   help, version                  Show this help or the server version
+  addon <command>                Manage API declarations (addon --help)
   check <directory> [--json]     Check once from disk, without a session
   open <path> [--livetime 600] [--config file] [--new-session]
   status [path | '#id'] [--task id]
@@ -62,6 +63,8 @@ function M.run(args)
             args.HELP = true
         elseif command == 'version' then
             args.VERSION = true
+        elseif command == 'addon' then
+            return require 'cli.addon'.run(arg)
         elseif command == 'check' then
             return require 'cli.check'.runCommand()
         else

@@ -19,7 +19,7 @@ return {
     ['expected-cat-function-delimiter'] = 'Expected a comma or a closing delimiter in the function type.',
     ['expected-cat-generic-end'] = 'Expected `>` or `)` after type arguments.',
     ['expected-cat-index-type'] = 'Expected an index type.',
-    ['expected-cat-read-source'] = 'Expected a field source such as `t[key]` or `t["name"]`.',
+    ['expected-cat-read-source'] = 'Expected a field source such as `t[K]` or `t["name"]`.',
     ['expected-cat-integer'] = 'Expected an integer in the annotation.',
     ['expected-cat-type'] = 'Expected a type in the annotation.',
     ['expected-cat-type-delimiter'] = 'Expected `}` or `]` to close the type.',

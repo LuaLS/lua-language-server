@@ -1009,14 +1009,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         addChild(target)
         local opening = target and consume('[')
         local token = peek()
-        local key
-        if opening then
-            if token == '"' or token == "'" then
-                key = term()
-            else
-                key = parameter()
-            end
-        end
+        local key = opening and expression(1)
         if not key then
             report('expected-cat-read-source', token, opening or finish)
         else
@@ -1031,17 +1024,33 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
     elseif tag == 'writes' then
         addChild(identifier('cat-entry-name'))
-        local opening = consume('[')
-        if opening then
-            local closing = expect(']', 'expected-cat-close-bracket', opening)
-            addChild(add('cat-write-element', opening - 1, closing, '[]'))
-        end
-        local colon = consume(':')
-        local value = colon and expression(1)
-        if value then
-            addChild(value)
+        if peek() == '[' and tokens:peek(1) ~= ']' then
+            local errors = #ast.errors
+            local field = entry('cat-table-field', true)
+            if field and #ast.errors == errors then
+                local start, ending = guide.getRange(ast, field)
+                local value = ast.next[ast.first[field]]
+                if value and ast.kind[value] ~= 'cat-implicit-unknown' then
+                    local record = add('cat-table', start, ending)
+                    ast.first[record] = field
+                    addChild(record)
+                else
+                    report('expected-cat-type', nil, ending)
+                end
+            end
         else
-            report('expected-cat-type', nil, colon or finish)
+            local opening = consume('[')
+            if opening then
+                local closing = expect(']', 'expected-cat-close-bracket', opening)
+                addChild(add('cat-write-element', opening - 1, closing, '[]'))
+            end
+            local colon = consume(':')
+            local value = colon and expression(1)
+            if value then
+                addChild(value)
+            else
+                report('expected-cat-type', nil, colon or finish)
+            end
         end
     elseif tag == 'declareclass' then
         addChild(identifier('cat-entry-name'))

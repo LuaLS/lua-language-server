@@ -1,4 +1,65 @@
 TEST_DEF [[
+---@class Bag
+local bag = {}
+---@return integer[]
+function bag:<!list!>() return {} end
+local first = bag:<?list?>()[1]
+]]
+
+TEST_DEF [[
+---@class Store
+local store = {}
+---@return { price: integer }
+function store:<!item!>() return { price = 2 } end
+local price = store:<?item?>().price
+]]
+
+TEST_DEF [[
+---@class Shelf
+local shelf = {}
+---@return Shelf
+function shelf:<!next!>() return self end
+function shelf:price() return 2 end
+local price = shelf:<?next?>():price()
+]]
+
+TEST_DEF [[
+---@class Shelf
+local shelf = {}
+---@return Shelf
+function shelf:next() return self end
+function shelf:<!price!>() return 2 end
+local price = shelf:next():<?price?>()
+]]
+
+TEST_DEF [[
+---@class Bag
+local bag = {}
+---@return integer[]
+function bag:<!list!>() return {} end
+local first = bag?:<?list?>()?[1]
+]]
+
+TEST_DEF [[
+---@class Bag
+local bag = {}
+---@return integer[]
+function bag:list() return {} end
+local <!index!> = 1
+local first = bag:list()[<?index?>]
+]]
+
+TEST_DEF [[
+---@class StoreItem
+---@field <!price!> integer
+---@class Store
+local store = {}
+---@return StoreItem
+function store:item() end
+local price = store:item().<?price?>
+]]
+
+TEST_DEF [[
 function mt:<!a!>()
 end
 function mt:b()

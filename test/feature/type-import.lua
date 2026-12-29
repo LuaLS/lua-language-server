@@ -56,7 +56,8 @@ local n = pt.x
     local references = ls.feature.references(uri, assert(code:find('Pos<string>', 1, true)), true)
     lt.assertEquals(#references, 4, ls.inspect(references))
     local function rename(needle, name) ---@async
-        local target = assert(ls.feature.rename.target(scope, scope.vm.files[uri], code, assert(code:find(needle, 1, true))))
+        local ast = assert(scope.vm.files[uri])
+        local target = assert(ls.feature.rename.target(scope, ast, code, assert(code:find(needle, 1, true))))
         return ls.feature.rename.locations(scope, uri, target, name, ls.task.create())
     end
     local edits = assert(rename('Pos<string>', 'Position'))

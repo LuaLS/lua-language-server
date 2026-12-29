@@ -240,5 +240,5 @@ V4 no longer reads V3's `LLS_*` environment variables. Pass the options below. `
 | Exclusions | To skip project files use `workspace.ignoreDir`. Avoid relying on `files.exclude` |
 | Other checks | `spell-check`, `name-style-check` and `codestyle-check` do not run yet. `spell.dict` and `nameStyle.config` will not restore them. Keep your previous CI checks if you depend on them |
 | Inference | [Callbacks and overrides](type-system.en.md#parameter-inference) can use declared signatures. Ambiguous overloads and missing type arguments may still give `any`. Add explicit types when needed |
-| Extension | A config refresh can undo a temporary Addon selection. List the library folder in the project config. The FFI reload command remains in the UI but the server cannot run it |
+| Extension | Refreshing settings can undo a temporary extension selection. Persist it with [`luals addon install`](cli.en.md#manage-declaration-packages) or list the library folder in the project config. The FFI reload command remains in the UI but the server cannot run it |
 | Languages | English and Simplified Chinese are available. Japanese, Traditional Chinese, Latin American Spanish and Brazilian Portuguese are pending |

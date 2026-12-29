@@ -6,13 +6,30 @@
 
 ## 预览与默认分支安排
 
-- 扩展和服务端共用版本号。`4.0.0` 起的 `4.0.x` 用于预览，正式版从 `4.1.0` 开始。预览阶段向 Visual Studio Marketplace 预发布通道和扩展仓库的 GitHub Pre-release 提供相同的各平台 VSIX。GitHub Latest 和 Open VSX 保留正式版。服务端推送代码，不打版本标签、不发布 GitHub Release。
+- 扩展和服务端共用版本号。`4.0.0` 起的 `4.0.x` 用于预览，正式版从 `4.1.0` 开始。现行预览流程向 Visual Studio Marketplace 预发布通道和扩展仓库的 GitHub Pre-release 提供相同的各平台 VSIX。接入 Addon 后按[两种发行物的规则](#声明包接入后的发行物)验收。GitHub Latest 和 Open VSX 保留正式版。服务端推送代码，不打版本标签、不发布 GitHub Release。
 - [x] 两个仓库的默认分支已切到 `main`，保留 `master` 维护 V3。服务端保留 `4.0.0` 供已有手册链接访问，扩展从 `codex/v4-release` 原生改名并更新工作流和文档。切换时服务端 `main` 受保护，扩展 `main` 沿用原分支设置，未启用分支保护。
 - [x] [扩展 `a7c5ab2` 五平台构建](https://github.com/LuaLS/vscode-lua/actions/runs/50764184190)通过，锁定服务端 `ea9916fe0`。打包时生成 80 项窗口设置、英中各 124 条译文、两份目录 Schema 和 38 条语义着色映射。解包后重新生成并比对，缺项或不一致时停止发布。
 - [x] [`v4.0.0-preview` 标签任务](https://github.com/LuaLS/vscode-lua/actions/runs/50765146815)发布到 [Marketplace](https://marketplace.visualstudio.com/items?itemName=sumneko.lua)。首次从该任务提取五个 VSIX 发布到[扩展 GitHub Pre-release](https://github.com/LuaLS/vscode-lua/releases/tag/v4.0.0-preview)。逐个平台下载两个渠道的包，核对 SHA-256 一致，版本均为 `4.0.0` 且带有预发布标记。GitHub Latest 与 Open VSX 仍为 `3.19.4`。扩展 `235300b` 已接入后续预览标签自动发布到 GitHub 的步骤。
 - [x] [`v4.0.1-preview` 标签任务](https://github.com/LuaLS/vscode-lua/actions/runs/51078381658)使用扩展 `486a784` 和服务端 `415f2442b`。Windows x64、Linux x64 / ARM64、macOS Intel 通过包内测试并发布。从两个渠道下载四对 VSIX，逐一验证 SHA-256 相同、预发布标记正确、服务端版本与两份更新日志一致。GitHub 未能为 macOS ARM64 分配运行器，本次未发布该平台。标签推送后已在主分支恢复五个平台。
 - [x] 从下一个标签开始，预览版与正式版均由[扩展工作流](https://github.com/LuaLS/vscode-lua/blob/main/.github/workflows/build.yml)按平台独立构建、验包和发布。各平台共用一个 GitHub Release。一个平台排队或失败不阻塞其他平台，允许短时间存在版本差异。需要重跑时只重跑失败的平台，无需重推标签。操作见[扩展发布手册](https://github.com/LuaLS/vscode-lua/blob/main/package/README.md)。
 - 预览期间，macOS Intel 或 ARM64 的检查、构建或发布失败时，记录实际结果即可，不等候或重试，不阻塞其他平台。正式版仍按完整清单验收。
+
+## 声明包接入后的发行物
+
+2026-12-29 确认的[全量离线版方案](v4-design.md#全量离线版-luals-的使用)，本机 CLI 和[打包工具](../../tools/README.md#构建-addon-声明包)已接入。首次对外启用前核实官方 Release 存在，索引与每个不可变附件的批次、大小和摘要一致。运行 `node test/tools/addon.mjs` 与 `node test/tools/addon-lsp.mjs`，再从正式下载入口验证真实网络安装和刷新。
+
+- [ ] 每个平台都从同一目标版本构建。扩展市场只发布轻量版，核对其中含配套索引且未打入全部声明包。全量离线版放入[扩展仓库的 GitHub Release](https://github.com/LuaLS/vscode-lua/releases)，预览版继续使用对应的 Pre-release。
+- [ ] 全量离线版包含 LuaLS 和构建时各包最新的兼容修订，每包一份。按构建使用的官方索引逐包核对内容、直接依赖和许可材料。确认只需取得该发行物，不要求用户再下载声明归档。
+- [ ] 在干净的断网环境运行全量版，确认 `luals addon install bee --offline` 能安装指定包，其他包未展开或启用。用本地测试包验证自动安装直接依赖。轻量版缺包时核对提示指向对应平台的全量离线版，命令不访问网络。
+- [ ] 同一版本和平台分别核对两种发行物的服务端版本与预发布标记。只在两个渠道提供相同发行物时比对文件摘要，分别记录轻量版和全量版的体积。
+
+### 首批声明包验收
+
+2026-12-29 发布 [v4-addons-1](https://github.com/LuaLS/LLS-Addons/releases/tag/v4-addons-1)，标签指向 LLS-Addons 的 `5dad9cc`。对照[许可核对表](v4-addon-licenses.md)核实声明本体、文档来源、改动记录、随包授权文件和直接依赖。91 个候选中 22 包放行、69 包暂缓，适用于支持 `addon` 命令的构建。迁移补丁更新与发布分开，标签只新增放行包的可编辑源码、署名和重建材料。
+
+- 从 Git 树重建的 22 个 ZIP 和 `index.json` 与候选逐字节一致。通过 GitHub Latest 和逐包发布地址匿名下载 23 个附件，全部与本地原件一致。索引 8,081 字节，ZIP 共 497,977 字节，含 329 份 Lua 声明，解压共 413 个文件。
+- 首批无上一正式批次。Windows x64 使用同一宿主和固定的 22 包，5 轮交替测量，新缓存首次离线安装耗时中位数从 1.057 秒到 1.130 秒，峰值工作集中位数从 9.81 MiB 到 10.06 MiB。重复安装耗时从 69 毫秒到 72 毫秒。所有文件与 ZIP 一致。另验全量版单独安装 `bee`。
+- Windows x64 实测系统 curl 在 GitHub 附件域名的吊销状态检查返回 `0x80092012`。4.0.8 仅对该错误和退出码 35 用 Windows PowerShell 启用证书吊销检查后重试，仍只允许 HTTPS。干净缓存实测 `refresh`、22 包 `install` 和 `update` 成功，核对两次安装的 413 个文件与原始归档逐字节一致。
 
 ## 发布前的提交与性能检查
 
@@ -22,6 +39,19 @@
 2. 在同一台机器上用上一发布版和待发布版串行测同一份代表性工程。记录两端提交、宿主、目标快照、配置、文件数和预热条件。优先选择自举工程及能覆盖本轮改动的实际使用场景。仅对获准访问的项目进行测量。
 3. 用 `bin\luals.exe --test project.snapshot --test-project=<固定工程路径> --mem-limit=2` 核对加载与工作区首诊的墙钟时间、CPU 时间、诊断数量和 GC 后 Lua 堆。等待扫描结束，核对覆盖范围。结合改动检查编辑器交互、增量重诊和大范围失效，区分 CLI 结果、编辑器诊断进度与实际响应。具体步骤见[工作流](../skills/luals-server-dev/references/workflow-and-style.md)。
 4. 对异常差异换序复测，核对文件覆盖、缓存、诊断变化和后台负载。遇到明显性能回退、卡死或资源异常时停止发布，定位原因并在修复后用同一输入复验。验收未完成时说明缺口，不以打包成功或功能测试通过代替。
+
+### 4.0.8 预览验收（2026-12-29）
+
+Windows x64，4.0.7 的 `e1454af0a` → 本节所在的 4.0.8 发布提交。两端本地宿主 SHA-256 均为 `20dba060eeac3ad41838d8fc9fcc38cd4a2bcee7194034394d49ad15539591be`。相同机器、固定输入，各自启动新进程，按顺序测量，不清系统文件缓存。两项均传 `--num-threads=2 --mem-limit=2`，峰值为进程工作集。候选测量后只补了下载进程等待失败的错误处理和文档，未改诊断路径。
+
+| 场景 | 4.0.7 | 4.0.8 | 覆盖与诊断 |
+| --- | --- | --- | --- |
+| 快照加载 / 首诊（CPU、墙钟均为秒） | 6.417 / 84.721 | 3.095 / 46.255 | `project.snapshot` 对固定快照 `tmp/bootstrap-407/fixed`，635 份项目文件（7,240,948 字节）、16 份配置库、14 份标准库。两端项目 55 条、库 0 条。 |
+| 快照 GC 后 Lua 堆 / 峰值（MiB） | 123.49 / 422.30 | 119.95 / 363.75 | 加载与首诊均等待完成。 |
+| LSP 启动至首诊 / 重复诊断（秒） | 48.348 / 0.011 | 25.449 / 0.010 | 对同一 652 文件服务端源码副本发 `workspace/diagnostic`，含库 682 文件。两端均只有 55 条 Hint，位置、消息、级别和诊断名一致。重复请求 682 个文件全部 unchanged。 |
+| LSP 峰值（MiB） | 389.99 | 358.25 | 确认两端都使用两个工作线程。 |
+
+本地 Windows x64 轻量版 6,395,414 字节，全量版 6,869,782 字节。核对两包清单和除 `server/addons` 外的全部扩展文件一致，归档逐包验证大小与摘要。轻量版 `--offline` 缺包给出离线版提示，全量版离线安装 22 包通过。真实联网复验见上方首批声明包验收。扩展工作流在发布前逐平台复验两种 VSIX，只向市场提交轻量版。
 
 ### 4.0.7 预览验收（2026-12-29）
 
@@ -74,16 +104,16 @@ Windows x64，同机串行、新进程首诊，未清系统文件缓存。用 4.
 
 ### Addon 联调
 
-[后续方案](v4-design.md#addon-与库路径)已确定由 LuaLS 管理 Addon，暂缓实施。下表记录当前预览版的联调情况。
+[LuaLS 管理的声明包](v4-design.md#addon-cli-实现与交付边界)已接入 CLI 和项目加载。扩展界面仍待对接。下表同时记录旧版扩展路径的联调情况。
 
-现行[分工](../../openspec/specs/configuration-inheritance/spec.md#requirement-addon-通过库路径挂载)由扩展管理安装与启用，服务端按普通库目录加载声明。[旧版 Addon 指南](https://luals.github.io/wiki/addons/)中内置库、自动检测和插件部分不能照搬。已按扩展调用参数复现[库配置在刷新后失效](v4-feature-review.md#扩展和-addon)。未操作实际安装服务或用户的 Addon 数据。
+旧版[分工](../../openspec/specs/configuration-inheritance/spec.md#requirement-addon-通过库路径挂载)由扩展管理安装与启用，服务端按普通库目录加载声明。[旧版 Addon 指南](https://luals.github.io/wiki/addons/)中内置库、自动检测和插件部分不能照搬。已按扩展调用参数复现[库配置在刷新后失效](v4-feature-review.md#扩展和-addon)。未操作实际安装服务或用户的 Addon 数据。
 
 | 环节 | 目前证据 | 下一次验收 |
 | --- | --- | --- |
 | 路径 | [路径用例](../../test/project/addons.lua)覆盖两个根、移除根、旧存储路径与特殊字符。[挂载实现](../../script/scope/load.lua)依次检查 `addonsPath`、`Lua.addonRepositoryPath` 和 `storagePath` 兼容路径 | 真实扩展分别验证本地和远程工作区，根目录须能由服务端进程访问。多项目不得串目录 |
 | 启用 | [stdio 用例](../../test/lsp/stdio-restoration.mjs)中，初始化传入根目录，库路径中的 `${addons}` 展开后能跳转 | 从安装完成到显式启用，核对扩展写入的库目录及附加配置。启用单个项目不改变另一个项目 |
 | 首次缺目录 | [构建根列表](../../script/scope/load.lua#L644)跳过缺失目录。库在项目外且当时不存在时，没有对应的根监听 | 先打开带挂载配置的项目再安装，确认客户端触发配置重载或提供明确的重载操作。核对首次跳转和补全 |
-| 更新和卸载 | 现有声明跳转断言未覆盖完整管理生命周期 | 同路径升级、目录整体替换、停用和卸载后分别验证定义、补全、诊断撤回。保留用户手写的同名配置及其他库 |
+| 更新和卸载 | [CLI 回放](../../test/tools/addon.mjs)覆盖更新及多进程保留旧版。[stdio 用例](../../test/tools/addon-lsp.mjs)覆盖选项重置、卸载、再启用和跨项目跳转 | 同路径升级、目录整体替换、停用和卸载后分别验证定义、补全、诊断撤回。保留用户手写的同名配置及其他库 |
 | 版本和脚本 | `runtime.libraryVersions` 只控制版本诊断，旧插件在 V4 不执行 | 对纯声明、附带设置、依赖插件三类包给出不同说明。插件依赖需显式提示，避免安装成功却宣称全部能力可用 |
 
 ### AI 配置和迁移入口

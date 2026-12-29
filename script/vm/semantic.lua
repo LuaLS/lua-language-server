@@ -329,22 +329,25 @@ local function hasDeclaredInput(vm, uri, graph, node)
     return false
 end
 
+---@async
+---@param vm VM
 ---@param callee? VM.Value
 ---@param index integer
 ---@return boolean
-local function hasTruthAssertion(callee, index)
-    if ls.vm.isSignature(callee) then
-        return callee.narrowArguments?[index]?.truthy == true
+local function hasTruthAssertion(vm, callee, index)
+    local callable = ls.vm.resolveCallable(vm, callee)
+    if ls.vm.isSignature(callable) then
+        return callable.narrowArguments?[index]?.truthy == true
     end
-    if not ls.vm.isOverloadSet(callee) then
+    if not ls.vm.isOverloadSet(callable) then
         return false
     end
-    for _, signature in ipairs(callee.signatures) do
+    for _, signature in ipairs(callable.signatures) do
         if not signature.narrowArguments?[index]?.truthy then
             return false
         end
     end
-    return #callee.signatures > 0
+    return #callable.signatures > 0
 end
 
 ---@async
@@ -364,7 +367,7 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
     for _, fact in ipairs(comparisons) do
         if fact.assertion then
             local assertion, ready = vm:evaluate(uri, assert(ast.first[fact.assertion]))
-            if not ready or not fact.argument or not hasTruthAssertion(assertion, fact.argument) then goto continue end
+            if not ready or not fact.argument or not hasTruthAssertion(vm, assertion, fact.argument) then goto continue end
         end
         local callee, complete = vm:evaluate(uri, assert(ast.first[fact.call]))
         local _, selector = indexGuard.arguments(ast, fact.call)
@@ -592,7 +595,7 @@ local function narrowCallAssertions(vm, uri, graph, nodeId, value, changes)
             end
             if matches ~= nil and not (matches and rawequal(narrowed, value)) then
                 local callee, complete = vm:evaluate(uri, assert(ast.first[assertion.call]))
-                if complete and hasTruthAssertion(callee, assertion.index) then
+                if complete and hasTruthAssertion(vm, callee, assertion.index) then
                     if not matches then return ls.vm.typeValue('never') end
                     value = narrowed
                 end

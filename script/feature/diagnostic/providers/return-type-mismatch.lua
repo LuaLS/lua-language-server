@@ -101,7 +101,12 @@ local function returnTypeMismatchProvider(param, callback)
         beforeQuery()
         local value = vm:evaluate(uri, node)
         local signatures = {}
+        local singleResult = true
         info.each(value, function (signature)
+            local first = signature.returns[1]
+            if not first or signature.returns[2] or first.variadic or first.spread then
+                singleResult = false
+            end
             local entries = ls.vm.returnEntries(signature)
             if entries ~= signature.returns then
                 signature = ls.util.tableMerge({}, signature)
@@ -134,6 +139,18 @@ local function returnTypeMismatchProvider(param, callback)
                                     detail = ls.vm.mergeFieldMismatch(detail, mismatch)
                                     fieldView = fieldView or view
                                 end
+                            end
+                            if rejected and singleResult and #signatures > 1 and #slots == 1 then
+                                local covered = info.acceptsEach(slot.value, function (member) ---@async
+                                    for _, signature in ipairs(signatures) do
+                                        checkpoint()
+                                        if accepts(signature, index, member, vm, uri, slot.node, comparisons) then
+                                            return true
+                                        end
+                                    end
+                                    return false
+                                end)
+                                if covered then return end
                             end
                             if detail then expectedView = fieldView end
                             if rejected and expectedView then

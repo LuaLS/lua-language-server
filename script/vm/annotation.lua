@@ -1327,6 +1327,82 @@ local function hasAliasAttribute(vm, declarations, name)
     return true
 end
 
+local blockedBody = {}
+local staticKinds = {
+    ['cat-table'] = true, ['cat-table-field'] = true, ['cat-entry-name'] = true,
+    ['cat-union'] = true, ['cat-array'] = true, ['cat-optional'] = true,
+    ['cat-paren'] = true, ['cat-boolean'] = true, ['cat-string'] = true, ['cat-integer'] = true,
+}
+
+---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@return boolean
+local function staticBody(vm, uri, ast, node)
+    local kind = ast.kind[node]
+    if kind == 'cat-name' then
+        local name = ast.data[node]
+        if type(name) ~= 'string' then return false end
+        if ls.vm.isBasicType(name) then return true end
+        local declarations, class, pending = vm:getTypeDeclarations(uri, name)
+        if pending then return false end
+        if vm.declarations['factory-call:' .. name] then
+            local visible = vm.visibleClasses?[uri]?[name]
+            if not visible or class and declarations ~= visible then return false end
+        end
+        for _, declaration in ipairs(declarations) do
+            local source = assert(vm.files[declaration.uri])
+            if class then
+                if source.kind[generic.declarationBody(source, declaration.node)] == 'cat-generics' then return false end
+            elseif generic.genericAliasBody(source, declaration.node) then
+                return false
+            end
+        end
+        return true
+    end
+    if kind == 'cat-generic' then
+        if not ls.vm.indexTableNodes(ast, node, vm, uri) then return false end
+    elseif not staticKinds[kind] then
+        return false
+    end
+    local child = ast.first[node]
+    while child do
+        if not staticBody(vm, uri, ast, child) then return false end
+        child = ast.next[child]
+    end
+    return true
+end
+
+---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param seen table<Uri, table<integer, true?>>
+---@return VM.Value?
+---@return boolean
+local function evaluateAliasBody(vm, uri, ast, node, seen)
+    local cached = vm.aliasBodies?[uri]?[node]
+    if cached then
+        if cached == blockedBody then return ls.vm.evaluateType(vm, uri, node, seen) end
+        return cached, true
+    end
+    local generation = vm.generation
+    local incomplete = vm.incompleteFactories
+    local value, complete = ls.vm.evaluateType(vm, uri, node, seen)
+    if not complete or not value or incomplete ~= vm.incompleteFactories then return value, complete end
+    local reusable = staticBody(vm, uri, ast, node)
+    if vm.generation == generation and incomplete == vm.incompleteFactories then
+        vm.aliasBodies = vm.aliasBodies or {}
+        local entries = vm.aliasBodies[uri] or {}
+        entries[node] = reusable and value or blockedBody
+        vm.aliasBodies[uri] = entries
+    end
+    return value, complete
+end
+
 ---@param mode? 'display'|'navigation'|'sequence'
 ---@return VM.Value?
 ---@return boolean
@@ -1345,10 +1421,12 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 local function expandAliases(value, seen, mode, onSource)
+    if type(value) ~= 'table' then return value, true end
     local union = ls.vm.asUnion(value)
     if union then
         local result
-        for index, member in union:each() do
+        for index = 1, union.n do
+            local member = union[index]
             local expanded, complete = expandAliases(member, seen, mode, onSource)
             if not complete then
                 return nil, false
@@ -1388,7 +1466,7 @@ local function expandAliases(value, seen, mode, onSource)
         return value, true
     end
     seen = seen or {}
-    local members = ls.vm.createUnion()
+    local members
     for _, declaration in ipairs(declarations) do
         local targetUri, target = declaration.uri, declaration.node
         local targetAst = assert(vm.files[targetUri])
@@ -1439,7 +1517,11 @@ local function expandAliases(value, seen, mode, onSource)
             value, complete = evaluateCustomAlias(vm, targetUri, alias.callUri, body, arguments, parameters, seen, target)
         else
             if onSource and aliasedType then onSource(targetAst, aliasedType) end
-            value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings, alias.callUri)
+            if not generics and not alias.callUri and not onSource and aliasedType then
+                value, complete = evaluateAliasBody(vm, targetUri, targetAst, aliasedType, seen)
+            else
+                value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings, alias.callUri)
+            end
         end
         if complete then
             value, complete = expandAliases(value, seen, mode, onSource)
@@ -1448,9 +1530,11 @@ local function expandAliases(value, seen, mode, onSource)
         if not complete then
             return unresolvedAlias(mode)
         end
+        if not declarations[2] and not ls.vm.asUnion(value) then return value, true end
+        members = members or ls.vm.createUnion()
         members:add(value)
     end
-    return members:result(), true
+    return (members or ls.vm.createUnion()):result(), true
 end
 
 --- 查找普通别名直接引用的类型，保留下一层的声明身份。

@@ -362,6 +362,10 @@ local lexicalKinds = {
 }
 
 findLexicalNode = function (param)
+    local member = navigation.symbolNode(param, {})
+    if member and classMemberKinds[param.snapshot.kind[member]] then
+        return member
+    end
     local nodeId
     for _, kind in ipairs(lexicalKinds) do
         nodeId = param.document:findSnapshotNode(param.offset, kind)
@@ -720,6 +724,10 @@ local function expressionNode(param)
     if param.snapshot.kind[param.sources[1]] == 'string' then
         local node = navigation.symbolNode(param, {})
         if node and param.snapshot.kind[node] == 'table-index' then return node end
+    end
+    local member = param.lexicalNode
+    if member and classMemberKinds[param.snapshot.kind[member]] then
+        return member
     end
     for _, kind in ipairs(expressionKinds) do
         local node = param.document:findSnapshotNode(param.offset, kind)

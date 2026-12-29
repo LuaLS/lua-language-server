@@ -63,6 +63,19 @@ local function run(x)
     end
     local original = 'nil | string | table'
     after("check(nil, kind(x) == 'object')", 'table')
+    after([[
+---@class CallableCheck
+---@overload $check
+local verify = {}
+verify(nil, kind(x) == 'object')
+]], 'table')
+    after([[
+---@class MixedCheck
+---@overload $check
+---@overload $normal
+local verify = {}
+verify(nil, kind(x) == 'object')
+]], original)
     after("check(nil, 'text' == kind(x))", 'string')
     after("check(nil, kind(x) ~= 'empty')", 'string | table')
     after("check(nil, true and (kind(x) == 'object'))", 'table')

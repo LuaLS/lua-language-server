@@ -151,6 +151,8 @@ local function appendSignature(items, byLabel, item)
     return #items
 end
 
+---@alias(local) ParameterLabel string | integer[]
+
 --- 用渲染后的签名前缀和完整形参生成客户端的参数标签。
 ---@async
 ---@param scope Scope
@@ -158,7 +160,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param text string
 ---@param offset integer
----@param parameterLabels? fun(prefix: string, parts: string[]): (string | integer[])[]
+---@param parameterLabels? fun(prefix: string, parts: string[]): ParameterLabel[]
 ---@return table?
 function M.helpWithLabels(scope, uri, ast, text, offset, parameterLabels)
     local cursor = #text:sub(1, offset):gsub('%s+$', '')

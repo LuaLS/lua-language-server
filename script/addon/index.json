@@ -1,0 +1,253 @@
+{
+  "descriptions": {
+    "lapis": "Lapis",
+    "ncine": "nCine",
+    "nodemcu-esp32": "ESP32",
+    "nodemcu-esp8266": "ESP8266"
+  },
+  "format": 1,
+  "packages": {
+    "argparse": [
+      {
+        "content": "b616fe81937ec8881dbaf90d124451e7de3bb7aa95bcc238475f70b3dafe9c7c",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "402bd684d1d3dcbccceca1d5653e7e04bc74352012c0a937cdf6e8e3ee608011",
+        "size": 10147
+      }
+    ],
+    "bee": [
+      {
+        "content": "a4f5d54484ffb13e1a2b057bbc8cc83553aae17b7fd4d2c77eef236ddc958bf1",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "814a06f42395adb99b61659dd347af9fc3db02b3ade42a8162fd18360d4d99c5",
+        "size": 7066
+      }
+    ],
+    "devilspie2": [
+      {
+        "content": "4c3533c0f5bdb5110e95781697926b25321a45e426319f9c856152c48d033490",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "b5ba88219cac68d7cb904f28f167fbd319f8987cd73e9a303069877e4a2b504f",
+        "size": 19854
+      }
+    ],
+    "dkjson": [
+      {
+        "content": "24ce03dd0a10eae0cb2e2d41b072704b04f3a122a4b8e28c1478f7c2170dcf2c",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "fb3c87d361b10c05f54ff53a7942b0ca297393edb7ce3c3c76abcf0e1b0b8b71",
+        "size": 4824
+      }
+    ],
+    "fenster": [
+      {
+        "content": "ac086587c5fa2c97466d9280a7c74c1e3d9e45bc37e787cad7366fea24971d33",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "6c021fd8914cbd020df3259829a84952283069d9f95ddfe08d4bf21f86854b0f",
+        "size": 3142
+      }
+    ],
+    "lapis": [
+      {
+        "content": "6ae2fe32cfa81eb9a90151a699dc2febd6af4de38d9b8f1f406a6e339a0b40bc",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "598be6bdfe3a651bd11881ca9b40001ccd554ade0541625fbf0a30a8262f8ab8",
+        "size": 51318
+      }
+    ],
+    "lmathx": [
+      {
+        "content": "901b44c3d88def365b966d1e82ec48981d6260eee62034e7118f96a93eba374b",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "410de4c20c191caaa47442524b49ebda2c61e58532671f30bbe1affee7fe4be7",
+        "size": 5142
+      }
+    ],
+    "lpeg": [
+      {
+        "content": "876b7f4e77d860eff80a253d9bdd1ca7df07e996020b93f9633d7bd32e7be426",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "d2e7fe2b5eee03f3d4d379b808e54a4029dc2bb53784cff2af704fe8826bcbc6",
+        "size": 8986
+      }
+    ],
+    "lua-bint": [
+      {
+        "content": "15b493beda290a73647ee2b5fc4ca819a125ad63ba98000fbc7aeb6c4458ecb0",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "f6fbf8fc54c0af539786846fa6131f2ca2009be082b869861019985c88cb99ad",
+        "size": 5891
+      }
+    ],
+    "luaharfbuzz": [
+      {
+        "content": "0462b8ec9fdac1b4a18298406f05c14704e4dfea97e1487365edcd5b19154c3b",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "fadca13564d7c7b7d6f601ad4a5f0aa6d660cbfba191250416d575d60cb3b310",
+        "size": 7549
+      }
+    ],
+    "lualogging": [
+      {
+        "content": "5116643e6502211b0555e92a0b1fe89f375537efcb23c4706cca2d5dcd774d30",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "fbabf1b26d166bbe5191987091e7d71cd6c615ad00bb955248194b6c0f494e4e",
+        "size": 17398
+      }
+    ],
+    "luaposix": [
+      {
+        "content": "a78014aca84e28ec8a28b3c18d5a484d39ef092d1260ce24a00a8c601f877b05",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "984bfe7538fa62cd3983140297cc4bf86767fd0eee4e0fa0c43fdf6809720ca2",
+        "size": 22691
+      }
+    ],
+    "luasocket": [
+      {
+        "content": "9b7628a5f199c1fcc068e62101f1751526b26661ea0b84a22951508b1862e938",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "5805df544447de056ff005e19a723d1592ba2886dbecc194f9437c2b7c95b43e",
+        "size": 22545
+      }
+    ],
+    "luaunit": [
+      {
+        "content": "9d29f5c59adc29ddfd986c22c57a2d9a7758bb2f6191ec358a5e90aee33b45eb",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "574614d51b82aee40b0644eacb804c38a5e92e10434d80ff77bbcf6abd836533",
+        "size": 9128
+      }
+    ],
+    "luazip": [
+      {
+        "content": "b3ac0f1769f14a4d8129c17a370ff5e12bd8687835bd20ab3856faa120f82882",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "43ee75abfedf8c982e0396c6b7414ec90a693400a6512ec18174126e43ec1c06",
+        "size": 5521
+      }
+    ],
+    "lzlib": [
+      {
+        "content": "7ede18a9f0778962b3d4d18a4eca030ae54379211ecff4ac603192e6ef9099ec",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "273d48d0efd7ab748fad819924a5007d362b3022b1c8f10e9690330073d47776",
+        "size": 4104
+      }
+    ],
+    "md5": [
+      {
+        "content": "4429ff994a84ab0745217127fa9be352bb0d3ae6ba6f55b653dfc77eec67da8f",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "297a878ecaa24e23b52525f7cf80c49ac42a970f8f85b5cd593b76c84f12e3de",
+        "size": 4178
+      }
+    ],
+    "ncine": [
+      {
+        "content": "aead123d7e2c1d8918016b06119154faa4b06ede1b6c9cfb102c7c917b8ff096",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "25baad310def5fb67b868c06abb65c0a12fd23a8852160a5fdcc2300817585a5",
+        "size": 46468
+      }
+    ],
+    "nodemcu-esp32": [
+      {
+        "content": "26f6a8cc5d11dfed0b948e88be719a68da7d678d6846cd1ba3f22c2e28cd0426",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "ea3e04ceb7a12ba354621903e9df78f7419ea236811f8a859552a16b59d49125",
+        "size": 75084
+      }
+    ],
+    "nodemcu-esp8266": [
+      {
+        "content": "72fbca1660e8f1bc68d39fe8f2391352ff0a533fa523b4a9fd0f34da340e3119",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "d785d870a335f437cce96cff6838ddc4ee5cb015963a6d53f557dea14a484237",
+        "size": 106027
+      }
+    ],
+    "osm2pgsql": [
+      {
+        "content": "24a999066fbfd8e8b6c271eb5bdc017b80c92977ddcd59722c14dc662680fa5e",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "79645238e5bf38c8eebf3209922d07a9265464d301586417f891926c055bd589",
+        "size": 8972
+      }
+    ],
+    "scribunto": [
+      {
+        "content": "2b2092afdd0df55e4d2a40e3147de4e7a363054896378ab46ad965cf3e7f3119",
+        "dependencies": [],
+        "minimum": "4.0.7",
+        "release": "v4-addons-1",
+        "revision": 1,
+        "sha256": "42187ed6f67654b8485ec9ffad17ea5385800563d06ae4578e6d29f037490191",
+        "size": 51942
+      }
+    ]
+  }
+}

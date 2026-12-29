@@ -262,6 +262,60 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
     graph.callWrites = next(calls) and calls or nil
 end
 
+---@param signature VM.Signature
+---@param effect VM.WriteEffect
+---@return boolean
+local function hasWrite(signature, effect)
+    for _, item in ipairs(signature.effects or {}) do
+        if item.uri == effect.uri and item.node == effect.node then return true end
+    end
+    return false
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param write VM.FieldWrite
+---@return VM.Signature?
+local function writeSignature(context, uri, ast, write)
+    local effect = write.effect
+    if not effect then return nil end
+    local callee = ast.first[write.target]
+    local fn, ready = ls.vm.evaluateNode(context, uri, callee)
+    if not ready then return nil end
+    if ls.vm.isSignature(fn) then
+        if write.confirmedAt ~= context.vm.generation then
+            if not hasWrite(fn, effect) then return nil end
+            write.confirmedAt = context.vm.generation
+        end
+        return fn
+    end
+    if not ls.vm.isOverloadSet(fn) then return nil end
+    local candidate
+    for _, signature in ipairs(fn.signatures) do
+        if hasWrite(signature, effect) then
+            candidate = signature
+            break
+        end
+    end
+    if not candidate then return nil end
+    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+    if not complete or not call then return nil end
+    if call.arguments.alternatives and not call.arguments.alternatives[1] then return nil end
+    for _, arguments in ipairs(call.arguments.alternatives or { call.arguments }) do
+        local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, fn.signatures, {
+            arguments = arguments,
+            tableLiterals = call.tableLiterals,
+            literalBases = call.literalBases,
+            tableValueNodes = call.tableValueNodes,
+            requireMatch = true,
+        })
+        if not selected or #selected ~= 1 or selected[1] ~= candidate then return nil end
+    end
+    return candidate
+end
+
 --- 仅接受调用处实际函数签名声明的写入。
 ---@async
 ---@param vm VM
@@ -270,18 +324,8 @@ end
 ---@param write VM.FieldWrite
 ---@return boolean
 function ls.vm.confirmSignatureWrite(vm, uri, ast, write)
-    local effect = write.effect
-    if not effect then return false end
     if write.confirmedAt == vm.generation then return true end
-    local callee, complete = vm:evaluate(uri, ast.first[write.target])
-    if not complete or not callee or not ls.vm.isSignature(callee) then return false end
-    for _, item in ipairs(callee.effects or {}) do
-        if item.uri == effect.uri and item.node == effect.node then
-            write.confirmedAt = vm.generation
-            return true
-        end
-    end
-    return false
+    return vm:withEvaluation(writeSignature, uri, ast, write) ~= nil
 end
 
 ---@async
@@ -328,12 +372,11 @@ end
 ---@return boolean
 function ls.vm.expandSignatureWrite(context, uri, ast, write, emit)
     local effect = write.effect
-    if not effect or not ls.vm.confirmSignatureWrite(context.vm, uri, ast, write) then return true end
+    local signature = writeSignature(context, uri, ast, write)
+    if not effect or not signature then return true end
     local callee = assert(ast.first[write.target])
     ---@async
     local function resolve(expression)
-        local signature, ready = ls.vm.evaluateNode(context, uri, callee)
-        if not ready or not ls.vm.isSignature(signature) then return nil, false end
         return ls.vm.evaluateWriteType(context, uri, ast, callee, signature, effect, expression)
     end
     local value, complete

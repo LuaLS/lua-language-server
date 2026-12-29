@@ -886,7 +886,7 @@ V3 的 `runtime.special` 还能指定断言、读写表字段、设置元表和�
 
 ### 声明函数向实参写入的字段
 
-用 `@writes` 声明函数正常返回时向实参写入的字段。冒号前是目标形参名，后面是写入的记录类型。未涉及的字段保留原类型。
+用 `@writes` 声明函数正常返回时向实参写入的字段。写多个字段时直接给出记录类型。写一个键时，可以在表形参名后加方括号，括号里写键的类型，冒号后写值的类型。未涉及的字段保留原类型。
 
 ```lua
 ---@writes t: { x: number, y: number }
@@ -897,15 +897,15 @@ end
 ---@generic K, V
 ---@param key K
 ---@param value V
----@writes t: { [K]: V }
+---@writes t[K]: V
 local function put(t, key, value)
     t[key] = value
 end
 ```
 
-第一个函数写入两个字段，第二个函数只写一个键。如果键可能是 `x` 或 `y`，分别读取这两个字段时要保留各自的旧值。原本不存在的字段仍可能为 `nil`。记录里的可选字段也保留未写入时的值。写入记录可以由类型别名或元编程计算。
+第一个函数写入两个字段。第二个函数的 `@writes t[K]: V` 等价于 `@writes t: { [K]: V }`，只写入一个键。如果键可能是 `x` 或 `y`，分别读取这两个字段时要保留各自的旧值。原本不存在的字段仍可能为 `nil`。记录里的可选字段也保留未写入时的值。写入记录可以由类型别名或元编程计算。
 
-**从早期预览版迁移**　将 `@writes t key value` 改为上面的显式泛型写法。固定字段直接写在记录里。
+**从早期预览版迁移**　将 `@writes t key value` 改为上面的显式泛型写法。固定字段可以写成 `@writes t['name']: string`。数组追加仍用 `@writes list[]: T`。
 
 ### 从追加的元素推断数组
 
@@ -962,10 +962,12 @@ local first = items[1] -- 1
 
 ### 用函数检查字段
 
-用 `@reads` 说明函数的首个返回值来自哪个字段。方括号里的标识符引用形参，带引号的字符串指定固定键。省略 `@return` 时，LuaLS 按普通字段读取推断一个返回值。显式声明 `@return` 时，所有返回值都以声明为准。
+用 `@reads` 说明函数的首个返回值来自哪个字段。和 `@writes` 一样，表用形参名指定，方括号里写键的类型。泛型 `K` 可以从实参推断，字符串字面量指定固定键。省略 `@return` 时，LuaLS 按普通字段读取推断一个返回值。显式声明 `@return` 时，所有返回值都以声明为准。
 
 ```lua
----@reads t[key]
+---@generic K
+---@param key K
+---@reads t[K]
 local function lookup(t, key)
     return t[key]
 end
@@ -983,9 +985,9 @@ local function show(t)
 end
 ```
 
-从旧版迁移时，把 `@reads t key` 改成 `@reads t[key]`。如果原来指固定字段，则写成 `@reads t['key']`。找不到同名形参时，LuaLS 不会自动改按固定字段处理。
+**从早期预览版迁移**　把 `@reads t key` 或 `@reads t[key]` 改成上面的 `@reads t[K]`，用 `@generic K` 和 `@param key K` 绑定键类型。方括号里的名称按类型解析，即使存在同名形参也一样。固定键 `@reads t['key']` 无需修改。联合键可以推断出多个可能的返回类型，只有键唯一确定时才能收窄对应字段。
 
-标准库的 `rawget` 用 `@reads table[index]` 标明读取来源，并用 `@return Lua.RawMember<T, K>` 跳过元表的后备字段。检查结果非空后，LuaLS 可以排除同一字段的 `nil`。原始读取返回 `nil` 时，普通字段仍可能从 `__index` 取到值。
+标准库的 `rawget` 用 `@reads table[K]` 标明读取来源，并用 `@return Lua.RawMember<T, K>` 跳过元表的后备字段。检查结果非空后，LuaLS 可以排除同一字段的 `nil`。原始读取返回 `nil` 时，普通字段仍可能从 `__index` 取到值。
 
 ## 导入类型
 

@@ -1,6 +1,6 @@
 # 命令行与后台会话
 
-[English](cli.en.md) · [V4 手册](README.md) · [命令与参数速查](#命令与参数速查)
+[English](cli.en.md) · [V4 手册](README.md) · [命令与参数速查](#命令与参数速查) · [声明包](#管理声明包)
 
 直接运行 `luals` 会启动使用标准输入输出的 LSP 服务。用 `luals help` 查看命令，用 `luals version` 查看本次调用的服务端版本。
 
@@ -17,6 +17,62 @@
 `--socket` 只连接本机回环地址，端口范围为 1 至 65535。请传入客户端实际监听的端口。连接失败或超时会报错退出。`--listen-local` 的正整数是文件名，可用 `--log-path` 指定日志目录。两个参数不能同时传入。
 
 本地监听需要支持 Unix 域套接字的目录。如果 WSL 中的 Windows 挂载盘无法绑定套接字，请把 `--log-path` 指向 Linux 文件系统上的目录。已有同名文件时，换一个编号即可。
+
+## 管理声明包
+
+`luals addon` 只管理编辑器和项目检查使用的 API 声明。运行程序所需的 Lua 模块和原生依赖仍由项目安装。
+
+```sh
+luals addon search bee
+luals addon install bee
+luals addon list
+luals addon install
+```
+
+`search` 搜索本机索引，省略关键词可列出全部包。点名安装会在项目配置的 [`workspace.addons`](configuration.md#addon) 中启用该包，自动补齐直接依赖。`list` 显示显式选择、依赖来源及实际使用的共享修订或本地路径。队友和 CI 运行不带包名的 `install` 即可补齐缺包，不会升级已有副本或改写项目配置。打开项目时 LuaLS 只提示缺包。补装或更新未改变项目配置时，重新加载项目即可使用新文件。
+
+命令从当前目录向上找 `.luarc.json`，同级缺少时查找 `.luarc.jsonc`。没有配置时在当前目录创建。使用 `workspace.folders` 时选择包含当前目录的最内层项目。如果所在目录不属于任何子项目，请用 `--project ./client` 明确指定目标。所有命令行相对路径都从终端当前目录算起。保存时会换算成相对配置文件的路径。
+
+### 选择来源和安装位置
+
+```sh
+luals addon install bee --path ./libs/bee
+luals addon install TeamSDK --from ../TeamSDK --option globals=true
+luals addon install TeamSDK --from ../TeamSDK --path ./libs/TeamSDK
+```
+
+- 默认使用本机共享副本。`--path` 将完整声明包复制到新目录或空目录，适合把声明文本提交到版本库。只复制点名包，直接依赖各自选择来源。
+- `--from` 直接引用含 `config.json` 和 `library/` 的本地声明包目录，允许使用官方目录以外的团队库。同时指定 `--path` 时只保留对副本的引用。
+- 指定的路径由用户维护。原目录缺失时会报错，不会自动切换来源。`luals addon uninstall bee` 只撤回显式选择，保留文件、路径和选项。其他包仍依赖它时会继续加载。
+
+### 项目选项
+
+示例假定本地 TeamSDK 包声明了布尔选项 `globals`，默认关闭。
+
+```sh
+luals addon option TeamSDK
+luals addon option TeamSDK globals
+luals addon option TeamSDK globals true
+luals addon option TeamSDK globals --reset
+```
+
+选项只影响当前项目。选项按包声明解析为布尔值、枚举、数字或字符串。`--reset` 恢复包默认值。要保存字面文本 `--reset`，用 `--value=--reset`。`--value=` 表示空字符串。安装时可以重复传入 `--option key=value`，只有第一个等号用来分隔键和值。
+
+### 更新与离线使用
+
+```sh
+luals addon refresh
+luals addon update bee
+luals addon update
+luals addon install --offline
+luals addon update --offline
+```
+
+普通安装先查已解压的兼容副本，再查当前全量版 LuaLS 随附的声明，最后按本机索引从 [LLS-Addons Releases](https://github.com/LuaLS/LLS-Addons/releases) 下载所需单包。在线操作需要系统 `curl` 和对应的已发布附件。Windows 系统 `curl` 返回 `0x80092012` 时，LuaLS 会通过 Windows PowerShell 重试，保持 HTTPS 和证书吊销检查。`refresh` 只刷新索引，不改变已安装的包。
+
+`update` 优先刷新线上目录，点名时只更新该包，省略包名时更新当前项目使用的共享包。无法连接时尝试随附的新版，保留较新的本机副本。更新不会改写用户维护的目录。兼容性依据 LuaLS 版本，独立于项目的 Lua 版本。
+
+`install` 和 `update` 都可加 `--offline` 禁止联网，包括处理依赖时。离线机器可使用[扩展发布页](https://github.com/LuaLS/vscode-lua/releases)中适合当前平台的全量版 LuaLS，或通过 `--from` 引用本地声明包。
 
 ## 检查磁盘上的项目
 

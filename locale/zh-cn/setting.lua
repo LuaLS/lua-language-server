@@ -116,6 +116,8 @@ return {
     ["config.window.progressBar"] = "显示语言服务的任务进度。",
     ["config.window.statusBar"] = "在状态栏显示语言服务状态。",
     ["config.workspace.checkThirdParty"] = "（废弃）V4 不再自动检测第三方库。请通过 `workspace.library` 添加库目录。",
+    ["config.workspace.addons"] = "当前项目启用的声明包。使用 `luals addon install` 补齐缺少的包。",
+    ["config.workspace.addonOptions"] = "按包设置本地路径和功能选项。指定路径后由用户自行维护该目录。",
     ["config.workspace.folders"] = "相对根配置文件的项目目录。列表非空时只创建列出的工作区。",
     ["config.workspace.ignoreDir"] = "扫描时忽略的文件和目录，使用 `.gitignore` 语法。",
     ["config.workspace.ignoreSubmodules"] = "扫描时跳过 Git 子模块。",

@@ -60,6 +60,42 @@ local function mayDeclareClass(vm, uri, ast, graph, callee)
 end
 
 ---@param vm VM
+---@param declarations table<Uri, integer[]>
+---@return integer?
+local function commonPosition(vm, declarations)
+    local uri, markers = next(declarations)
+    if not uri or next(declarations, uri) then return nil end
+    local ast = assert(vm.files[uri])
+    local graph = assert(vm:getBindings(uri))
+    local functions = {}
+    for fn, annotation in pairs(graph.signatures) do
+        local group = ast.annotationGroups[annotation]
+        if group and ast.kind[fn] == 'function' then
+            functions[group] = functions[group] == nil and fn or false
+        end
+    end
+    local position
+    for _, marker in ipairs(markers) do
+        local fn = functions[ast.annotationGroups[marker]]
+        if not fn then return nil end
+        local name = ls.vm.factoryParameterName(ast, marker)
+        if not name then return nil end
+        local index = 0
+        local param = ast.first[ast.first[fn]]
+        while param do
+            if ast.kind[param] == 'param' then
+                index = index + 1
+                if ast.data[param] == name then break end
+            end
+            param = ast.next[param]
+        end
+        if not param or position and position ~= index then return nil end
+        position = index
+    end
+    return position
+end
+
+---@param vm VM
 ---@param source Uri
 ---@param node integer
 ---@param index integer
@@ -150,20 +186,22 @@ local function resolve(vm, uri, binding)
     }
 end
 
---- 按需验证局部初始化或独立调用的实际签名，发布快照时不求值。
+--- 区分已排除的类名和本轮仍无法确认的工厂候选。
 ---@async
 ---@param uri Uri
----@param binding integer 局部绑定或独立调用节点
----@param name? string # 按类名查找声明，省略时仅查询局部变量绑定的原型。
+---@param binding integer
+---@param name? string
 ---@return VM.TypeDeclaration?
 ---@return true? pending
-function VM:getFactoryClass(uri, binding, name)
-    if not self.declarations['factory:declaration'] then
+---@return true? unstable
+function VM:queryFactoryClass(uri, binding, name)
+    local declarations = self.declarations['factory:declaration']
+    if not declarations then
         return nil
     end
     if self.factoryGeneration ~= self.generation then
         self.factoryGeneration = self.generation
-        self.factoryPosition = nil ---@type integer|false|nil
+        self.factoryPosition = commonPosition(self, declarations) ---@type integer|false|nil
         self.factoryPositions = {} ---@type table<Uri, table<integer, integer>>
         self.factoryClasses = {} ---@type table<Uri, table<integer, VM.TypeDeclaration|boolean>>
     end
@@ -177,7 +215,9 @@ function VM:getFactoryClass(uri, binding, name)
         local position = self.factoryPosition
         if name and position then
             local ast = assert(self.files[uri])
-            local callee = ast.kind[binding] == 'call' and ast.first[binding]
+            local call = ast.kind[binding] == 'call' and binding
+                      or assert(self:getBindings(uri)).declaredInitializers[binding]
+            local callee = ast.kind[call] == 'call' and ast.first[call]
             if callee then
                 local literal = literalArgument(ast, callee, position)
                 if not literal or ast.data[literal] ~= name then return nil end
@@ -187,7 +227,7 @@ function VM:getFactoryClass(uri, binding, name)
         local pending
         declaration, pending = resolve(self, uri, binding)
         cache[binding] = declaration
-        if pending then return nil, true end
+        if declaration == nil then return nil, pending, true end
     end
     if declaration == true then
         return nil, true
@@ -198,6 +238,19 @@ function VM:getFactoryClass(uri, binding, name)
     elseif not declaration.binding then
         return nil
     end
+    return declaration
+end
+
+--- 按需验证局部初始化或独立调用的实际签名，发布快照时不求值。
+---@async
+---@param uri Uri
+---@param binding integer 局部绑定或独立调用节点
+---@param name? string # 按类名查找声明，省略时仅查询局部变量绑定的原型。
+---@return VM.TypeDeclaration?
+---@return true? pending
+function VM:getFactoryClass(uri, binding, name)
+    local declaration, pending = self:queryFactoryClass(uri, binding, name)
+    if pending then return nil, true end
     return declaration
 end
 

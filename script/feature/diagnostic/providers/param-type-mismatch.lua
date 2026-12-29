@@ -120,37 +120,9 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
         return false, view
     end
 
-    ---@async
-    ---@param member? VM.Value
-    ---@return boolean accepted
-    ---@return string? expectedView
-    local function acceptsMember(member)
-        if ls.vm.asType(member)?.type == 'boolean' then
-            local acceptsFalse, falseView = acceptsPart(false)
-            if not acceptsFalse then
-                return false, falseView
-            end
-            return acceptsPart(true)
-        end
-        return acceptsPart(member)
-    end
-
-    local expanded, complete = ls.vm.expandAliases(actual)
-    local members = complete and ls.vm.asUnion(expanded)
-    if not members then
-        if complete and ls.vm.asType(expanded)?.type == 'boolean' then
-            local ok, view = acceptsMember(expanded)
-            return ok and matched, view or expectedView
-        end
-        return false, expectedView, detail
-    end
-    for memberIndex = 1, members.n do
-        local memberAccepted, view = acceptsMember(members[memberIndex])
-        if not memberAccepted then
-            return false, view or expectedView
-        end
-    end
-    return matched, expectedView
+    local covered, view = info.acceptsEach(actual, acceptsPart)
+    if covered == nil then return false, expectedView, detail end
+    return covered and matched, view or expectedView
 end
 
 --- 收集实参求值后的槽位；末位调用按返回值展开。

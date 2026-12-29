@@ -28,7 +28,7 @@ local function check(code, expected)
         for _, item in ipairs(ls.feature.completion(uri, pos)) do
             if item.kind == ls.spec.CompletionItemKind.Property and item.label == 'name' then
                 count = count + 1
-                lt.assertEquals(item.textEdit.newText, 'name', code)
+                lt.assertEquals(assert(item.textEdit).newText, 'name', code)
             end
         end
         lt.assertEquals(count, expected and 1 or 0, code)

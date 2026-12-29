@@ -32,6 +32,8 @@ end
 
 ---@class Scope
 ---@field openMatcher? Scope.Root
+---@field addonStore? Addon.Store
+---@field addonIgnores? string[]
 ---@field typeLibraries? table<string, VM.TypeLibrary>
 local Scope = Class 'Scope'
 
@@ -67,6 +69,7 @@ function Root:initGlob(options)
     end
     local ignores = {}
     if self.kind == 'workspace' then
+        if self.scope.addonIgnores then ls.util.arrayMerge(ignores, self.scope.addonIgnores) end
         for _, child in ipairs(self.scope.excludedProjects) do
             local path = ls.uri.relativePath(child, self.uri)
             if path then
@@ -632,6 +635,7 @@ function Scope:buildRoots(options)
     self:stopWatchers()
     self.roots = {}
     self.includeUris = {}
+    local addons = require 'addon.workspace'.prepare(self)
 
     if self.uri and not self.standalone then
         self.roots[#self.roots+1] = New 'Scope.Root' (self, 'workspace', self.uri, self.fs, self.config)
@@ -660,7 +664,12 @@ function Scope:buildRoots(options)
         seen[root.uri] = true
     end
 
-    for _, group in ipairs { { 'shared', shared }, { 'library', libraries }, { 'library', fileRoots, search = true } } do
+    for _, group in ipairs {
+        { 'shared', shared },
+        { 'library', libraries },
+        { 'library', addons },
+        { 'library', fileRoots, search = true },
+    } do
         for _, path in ipairs(group[2] or {}) do
             local uri
             if group[1] == 'library' then

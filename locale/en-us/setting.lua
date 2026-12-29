@@ -116,6 +116,8 @@ return {
     ["config.window.progressBar"] = "Show progress for language server tasks.",
     ["config.window.statusBar"] = "Show the language server in the status bar.",
     ["config.workspace.checkThirdParty"] = "(Deprecated) V4 no longer detects third-party libraries automatically. Add library paths to `workspace.library`.",
+    ["config.workspace.addons"] = "Declaration packages enabled for this project. Use `luals addon install` to install missing packages.",
+    ["config.workspace.addonOptions"] = "Per-package local paths and feature options. A path points to the package directory maintained by the user.",
     ["config.workspace.folders"] = "Project directories relative to the root configuration. A nonempty list creates only the listed workspaces.",
     ["config.workspace.ignoreDir"] = "Files and directories to skip when scanning. Uses `.gitignore` patterns.",
     ["config.workspace.ignoreSubmodules"] = "Skip Git submodules when scanning.",

@@ -25,7 +25,7 @@ return {
     ["Expected a type in the annotation."] = "Expected a type in the annotation.",
     ["Expected an attribute name."] = "Expected an attribute name.",
     ["Expected an index type."] = "Expected an index type.",
-    ["Expected a field source such as `t[key]` or `t[\"name\"]`."] = "Expected a field source such as `t[key]` or `t[\"name\"]`.",
+    ["Expected a field source such as `t[K]` or `t[\"name\"]`."] = "Expected a field source such as `t[K]` or `t[\"name\"]`.",
     ["Expected an integer in the annotation."] = "Expected an integer in the annotation.",
     ["Expected arguments after the method name."] = "Expected arguments after the method name.",
     ["Invalid section in a custom type alias."] = "Invalid section in a custom type alias.",

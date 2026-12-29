@@ -270,6 +270,21 @@ local placeholder = 1
 
 ## Addon
 
+使用 [`luals addon`](cli.md#管理声明包) 可以只把包名和选项提交到项目。下面的项目使用本机共享的 `bee`，直接引用团队管理的 TeamSDK，并启用该包声明的 `globals` 选项。
+
+```json
+{
+  "workspace.addons": ["bee", "TeamSDK"],
+  "workspace.addonOptions": {
+    "TeamSDK": { "path": "../TeamSDK", "features": { "globals": true } }
+  }
+}
+```
+
+`workspace.addons` 只列显式启用的包。直接依赖自动加载，也可以单独设置选项。仅出现在 `workspace.addonOptions` 中的包不会自动启用。路径相对于声明它的配置文件，指向含 `config.json` 的包根。用户维护的目录不会被自动更新或删除。
+
+项目显式配置优先于声明包的设置。手工填写的选项无效时，LuaLS 提示具体选项并单独回退到包默认值。重置子项目从根继承的选项时，命令会写入 `null`，使该项恢复包默认值。旧的手动库路径仍可独立使用。
+
 **已经有声明文件时**，把含有声明的实际目录加入项目配置即可。下面的做法也适用于没有 Addon 管理器的编辑器和 CI。
 
 ```json
@@ -295,7 +310,7 @@ local placeholder = 1
 
 以上都没有时，该占位路径会被跳过。占位符应放在库路径开头，后缀不能包含父目录段。若第一次加载时目录尚不存在，安装完成后重载项目，再从代码跳转到库声明核对路径。
 
-`runtime.libraryVersions` 只参与版本检查，不会下载库或启用 Addon。服务端不按关键词扫描候选包，也不执行旧插件。Addon 附带的项目设置需要由编辑器或项目配置显式应用。
+`runtime.libraryVersions` 只参与版本检查，不会下载库或启用 Addon。服务端不按关键词扫描候选包，也不执行旧插件。通过 `workspace.addons` 启用的包会提供清单中的分析设置。只手工挂载库目录时，仍需自行配置这些设置。
 
 预览版中，客户端刷新设置可能撤销临时启用的 Addon。需要持久使用时，将声明目录写入项目配置。V3 的 `plugin.lua` 不会运行。迁移办法见[插件和第三方库](README.md#插件和第三方库)。
 
@@ -335,6 +350,8 @@ local placeholder = 1
 
 | 键名 | 类型或可选值 | 默认值 | 用途 |
 | --- | --- | --- | --- |
+| `workspace.addons` | 字符串数组 | `[]` | 当前项目显式启用的[声明包](#addon)。 |
+| `workspace.addonOptions` | 对象 | `{}` | 按包设置自管目录 `path` 和项目选项 `features`。 |
 | `workspace.dofileRoots` | 数组 | `[]` | 依次搜索 `dofile` 和 `loadfile` 的文件，最后搜索项目根。 |
 | `workspace.folders` | 数组 | `[]` | 仅最外层根配置可用。非空时只为列出的相对目录创建工作区。 |
 | `workspace.ignoreDir` | 数组 | `[".vscode"]` | 扫描时忽略的文件和目录，使用 `.gitignore` 语法。 |

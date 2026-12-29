@@ -321,7 +321,6 @@ end
 ---@field members? table<string|number|boolean, VM.SharedMember[]>
 ---@field conflicts table<string|number|boolean, VM.SharedMember[]>
 ---@field nestedConflict? true
----@field nameOrder? string[]
 
 ---@alias VM.ExternalFieldPlan { sources: table<Uri, integer>, count: integer, plan: VM.SharedFieldPlan }
 
@@ -793,14 +792,14 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
                 indexes[#indexes+1] = key
             end
         end
-        local order = node == tree and plan.nameOrder
-        if order and #order == #names then
+        local slot = #names // 64 % 16
+        local order = vm.fieldOrders?[slot]
+        if order and #order >= #names and #order <= #names * 2 then
+            local subset = {}
             for _, key in ipairs(order) do
-                if node[key] == nil then
-                    order = nil
-                    break
-                end
+                if node[key] ~= nil then subset[#subset+1] = key end
             end
+            order = #subset == #names and subset or nil
         else
             order = nil
         end
@@ -808,7 +807,10 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
             names = order
         else
             table.sort(names, ls.util.stringLess)
-            if node == tree and #names > 16 then plan.nameOrder = names end
+            if #names > 16 then
+                vm.fieldOrders = vm.fieldOrders or {}
+                vm.fieldOrders[slot] = names
+            end
         end
         table.sort(indexes)
         if node[false] then indexes[#indexes+1] = false end
@@ -935,6 +937,7 @@ end
 ---@field uri? Uri
 ---@field finish integer
 ---@field plan? VM.SharedFieldPlan
+---@field cache? VM.SharedFieldCache
 
 ---@class VM.SharedFieldCache
 ---@field entry VM.SharedFieldPlanEntry
@@ -1038,10 +1041,15 @@ local function sharedFieldCache(vm, uri, name, offset)
     table.insert(recent, 1, entry)
     if #recent > 8 then table.remove(recent) end
     if fields or effects then return entry, nil end
-    ---@type VM.SharedFieldCache
-    local fresh = { entry = entry, fields = {} }
-    vm.sharedFieldValues[name] = fresh
-    return entry, fresh
+    cache = entry.cache
+    if not cache then
+        ---@type VM.SharedFieldCache
+        local fresh = { entry = entry, fields = {} }
+        entry.cache = fresh
+        cache = fresh
+    end
+    vm.sharedFieldValues[name] = cache
+    return entry, cache
 end
 
 ---@async
@@ -1071,6 +1079,17 @@ local function evaluateLaterGlobalWrite(context, uri, target, fieldKey)
     return evaluateGlobalWrite(context, uri, target, fieldKey)
 end
 
+---@param cache VM.SharedFieldCache
+---@param fieldKey? string
+---@return VM.Value?
+local function cachedField(cache, fieldKey)
+    local value = cache.whole
+    if fieldKey and (not value or ls.vm.asType(value)?.classes) then
+        return cache.fields[fieldKey]
+    end
+    return value
+end
+
 --- 读取共享环境中在该位置可见的字段值。
 ---@async
 ---@param context VM.Evaluation
@@ -1093,13 +1112,26 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
     if later then return evaluateLaterGlobalWrite(context, uri, later, fieldKey) end
     local partialExport = context.fieldQuery?.uri == uri and context.fieldQuery?.globalRoot == nodeId
     local entry, cache = sharedFieldCache(vm, uri, name, offset)
+    local query = context.fieldQuery
+    local recursion = context.recursionCount
     if cache then
-        local cached = cache.whole
-        if fieldKey and (not cached or ls.vm.asType(cached)?.classes) then
-            cached = cache.fields[fieldKey]
-        end
-        if cached then
-            return cached, true
+        local cached = cachedField(cache, fieldKey)
+        if cached then return cached, true end
+        if query then
+            if query.globalRoot then
+                cache = nil
+            else
+                local current = cache.entry
+                query.shared = query.shared or {}
+                cache = query.shared[name]
+                if not cache or cache.entry ~= current then
+                    cache = { entry = current, fields = {} }
+                    query.shared[name] = cache
+                else
+                    cached = cachedField(cache, fieldKey)
+                    if cached then return cached, true end
+                end
+            end
         end
     end
     ---@async
@@ -1119,7 +1151,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
         else
             value, complete = evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExport)
         end
-        if cache and complete and value ~= nil and not context.fieldQuery then
+        if cache and complete and value ~= nil and (not query or recursion == context.recursionCount) then
             if fieldKey then
                 cache.fields[fieldKey] = value
             else

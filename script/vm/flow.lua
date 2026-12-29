@@ -108,6 +108,7 @@ local all      = truthy | falsy
 ---@field events? VM.FlowEvent[]
 ---@field assertions? table<VM.FlowSubject, integer>
 ---@field writeFacts? table<integer, true|integer> 非空字面量记为 true，直接复制局部变量时记录来源绑定。
+---@field pendingFact? VM.FlowSubject|true # 首次或多项变化时为 true
 ---@field firstCall? integer
 ---@field firstCapturedWrite? integer 首次调用可能改写捕获变量的函数
 ---@field firstWrite? integer 局部变量的首次写入
@@ -1480,6 +1481,10 @@ end
 ---@param fact? integer
 ---@return integer?
 local function factOnEdge(graph, point, edge, subject, fact)
+    if not edge.clear and not point.firstCall and not point.firstWrite and not point.firstFieldWrite
+    and not point.casts and not point.assertions and subject ~= edge.subject then
+        return fact
+    end
     local constraint = point.assertions?[subject]
     if constraint and point.firstFieldWrite and type(subject) == 'table'
     and mutatesBefore(point, subject, nil, true) then
@@ -1569,10 +1574,13 @@ local function solveFacts(graph, entry, exits, creation)
     while #pending > 0 do
         graph.flowCheckpoint?()
         local point = table.remove(pending)
+        local only = point.pendingFact
+        point.pendingFact = nil
         if exits?[point] then
             goto continuePoint
         end
         local facts = assert(point.facts)
+        if only == true or point.writeFacts or point.edges[2] then only = nil end
         for _, edge in ipairs(point.edges) do
             if not canFollow(graph, point, edge) then
                 goto continue
@@ -1580,16 +1588,28 @@ local function solveFacts(graph, entry, exits, creation)
             local target = edge.target
             local incoming = target.facts
             if incoming then
-                local changed = false
-                for subject, previous in pairs(incoming) do
-                    local outgoing = factOnEdge(graph, point, edge, subject, facts[subject])
+                local changed
+                if only and not edge.checkFacts and point ~= target then
+                    local previous = incoming[only]
+                    if not previous then goto continue end
+                    local outgoing = factOnEdge(graph, point, edge, only, facts[only])
                     local combined = mergeFacts(previous, outgoing)
                     if combined ~= previous then
-                        incoming[subject] = combined
-                        changed = true
+                        incoming[only] = combined
+                        changed = only
+                    end
+                else
+                    for subject, previous in pairs(incoming) do
+                        local outgoing = factOnEdge(graph, point, edge, subject, facts[subject])
+                        local combined = mergeFacts(previous, outgoing)
+                        if combined ~= previous then
+                            incoming[subject] = combined
+                            changed = changed and true or subject
+                        end
                     end
                 end
                 if changed then
+                    target.pendingFact = target.pendingFact and true or changed
                     pending[#pending+1] = target
                 end
             else
@@ -1614,6 +1634,7 @@ local function solveFacts(graph, entry, exits, creation)
                     end
                 end
                 target.facts = incoming
+                target.pendingFact = true
                 reached[#reached+1] = target
                 pending[#pending+1] = target
             end

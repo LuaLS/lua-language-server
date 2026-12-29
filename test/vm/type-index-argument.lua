@@ -4,7 +4,9 @@ local returnRead = require 'test.vm.return-read'
 local functions = [[
 ---@reads t['label']
 local function readLabel(t) end
----@reads t[key]
+---@generic K
+---@param key K
+---@reads t[K]
 local function readKey(t, key) end
 ---@generic T
 ---@param t T

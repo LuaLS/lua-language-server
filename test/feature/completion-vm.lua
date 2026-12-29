@@ -616,10 +616,11 @@ open("wr<??>")
         end
         local read = assert(options['"read"'])
         local write = assert(options['"write"'])
+        local append = assert(options['"append"'])
         lt.assertEquals(read.documentation, 'read access')
         lt.assertEquals(write.documentation, 'write access')
         lt.assertEquals(write.preselect or false, marker == '|>')
-        assert(not read.preselect and not options['"append"'].preselect)
+        assert(not read.preselect and not append.preselect)
 
         local matches = ls.feature.completion(uri, marks['?'][2][1])
         lt.assertEquals(#matches, 1)

@@ -370,6 +370,10 @@ LuaLS 作者最萌小汐维护的独立扩展 `lua-grammar` 位于 `D:\github\vs
 
 ## 早期验收与性能基线
 
+### 自举诊断线程数
+
+- [ ] 2026-12-29 确认，后续调优暂缓单线程路径，以双线程为对照，固定自举源码与 LSP 请求，比较首诊墙钟和进程峰值工作集，并单列空闲回收后的工作集。当前默认线程数保持不变。
+
 ### Lua 5.5 宿主加速
 
 - [x] 将 Windows 宿主改名为 `bin/luals.exe`，其他平台使用 `bin/luals`。同步构建、调试、测试和发布入口，移除失效的子模块引用和旧版配置文档生成脚本。
@@ -511,9 +515,30 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 支持[显式导入文件局部类型](../../openspec/specs/luacats-named-type-merging/spec.md#requirement-文件局部类型允许显式导入)，无需单独的 `export` 标记。先写来源，支持逐项和命名空间导入。验证来源确定后的类型名补全、点号补全、原声明绑定和其他文件的隔离。区分库名、模块名、库名加库内相对路径，验证同名文件的补全和跳转。局部类型只允许从选定文件按名导入，支持改名，星号和命名空间排除局部名称。星号只对导入文件生效。回归见 `test/project/type-import.lua`、`test/feature/type-import.lua` 和 `test/lsp/stdio-restoration.mjs`。
 - [x] [首批八包](v4-addon-maintenance.md#八包的宿主类型与旧注解迁移)的迁移副本独立诊断归零。验收局部宿主类型的跨文件导入、同名隔离、废弃接口和枚举的[正反例](v4-meta-audit.md#八包宿主类型的使用方回放)。补丁尚未合入来源仓或发布。
 - [x] 完成[91 包的 V4 迁移副本](v4-addon-maintenance.md#91-包的-v4-迁移副本)。按包核对来源、应用、独立诊断和[使用方回放](v4-meta-audit.md#91-包的使用方回放)，保留 LuaPlayerYT 的换源记录。
+- [x] 在锁定来源上[复验全部 91 包](v4-meta-audit.md#91-包的正反例复验)，保留逐包使用方正反例，核对 6,869 个文件、1,200 个悬浮类型和 322 条预期诊断，另查原有 API 与 X4 的 FFI 入口。回放限于语言服务。
+- [x] 按 [LuaFileSystem 1.9.0](v4-addon-maintenance.md#luafilesystem-的属性与目录对象) 复查属性、目录对象、文件句柄及 Penlight 转发。重载调用按[唯一匹配的写入签名](../../openspec/specs/luacats-function-signatures/spec.md#scenario-重载调用只应用唯一匹配签名的字段写入)更新传入的结果表。
 - [ ] 对照实际宿主核对[缺失成员和历史接口](v4-addon-maintenance.md#宿主类型和历史接口)，复核许可并将生成文件的修改同步到对应生成源。旧插件增强能力另议。
-- [ ] [LuaLS 统一管理 Addon](./v4-design.md#addon-与库路径)已确认，暂缓实施。 管理范围限于声明包。验收未安装实际库时的补全与跳转，并确认运行时依赖和模块搜索路径保持不变。提供独立 CLI，扩展只提供界面。接入 `workspace.addons` 和按包区分来源的配置层。验收无编辑器按项目补装、缺包提示、刷新与重启、虚拟工作区隔离、停用后保留用户及其他包的同名设置。
-- [ ] [Addon 可选功能](v4-design.md#addon-可选功能已确认cli-优先)先接入独立 CLI，再接编辑器。验收具名开关、默认值、附加声明目录和分析设置。用同一份 Penlight 在两个项目分别验证全局声明的启停、恢复默认、局部导入和独立环境，复查项目配置优先级及其他来源的保留。
+- [x] [LuaLS 统一管理 Addon](./v4-design.md#addon-与库路径)的 CLI 与项目加载已接入。管理范围限于声明包。验收未安装实际库时的补全与跳转，并确认运行时依赖和模块搜索路径保持不变。接入 `workspace.addons` 和按包区分来源的配置层。验收无编辑器按项目补装、缺包提示、刷新与重启、虚拟工作区隔离、停用后保留用户及其他包的同名设置。
+  - 2026-12-29 验收见[实现记录](v4-design.md#addon-cli-实现与交付边界)、[命令测试](../../test/tools/addon.mjs)、[stdio 测试](../../test/tools/addon-lsp.mjs)和[配置层测试](../../test/project/addon-manager.lua)。线上成功路径使用本地多批官方格式附件回放，实际公开发布另列。
+- [ ] 按[声明包交付方式](../../openspec/specs/configuration-inheritance/spec.md#scenario-只安装或更新一个包)随 LuaLS 提供目录索引，按需下载、缓存及独立更新单包，另发自带全部兼容声明的全量离线版 LuaLS。核对项目只记录包名和选项、多项目复用、断网安装和启用范围。分发前逐包复核许可。
+- [ ] [官方声明包独立发布](../../openspec/specs/configuration-inheritance/spec.md#scenario-独立发布官方声明包)。在 LLS-Addons 的 GitHub Releases 提供完整索引和逐包成品。核对每个索引条目的批次和对应附件、迁移后的声明、配套配置及许可文件，排除回放配置。验证只改 LuaLS 维护的声明也能识别更新，无变化的包免下载。 首批已按[逐包许可核对](v4-addon-licenses.md)发布 [22 包](https://github.com/LuaLS/LLS-Addons/releases/tag/v4-addons-1)，其余 69 包暂缓。23 个附件已匿名下载并逐字节复核。本机 Windows CLI 默认在线刷新及更新受证书吊销检查影响，见[验收记录](v4-release.md#首批声明包验收)。
+- [x] [按本机索引安装](../../openspec/specs/command-line/spec.md#scenario-安装沿用本机目录索引)。模拟本机索引落后于线上、已有本机副本、只缺一个依赖和本机未知的新包。打开项目和安装不刷新目录，缺包从索引所指批次取成品，不访问原始上游或拉取全部声明。
+- [x] [刷新目录与更新包](../../openspec/specs/command-line/spec.md#scenario-独立刷新本机声明包目录)。验证 `refresh` 在项目外和拆分根目录都只刷新索引。允许联网且官方源可用时，`update` 先刷新索引再检查点名包或当前项目使用的受管包。覆盖共享副本更新、其他项目独有包不变、用户维护的目录不改写。
+- [x] [历史兼容版本](../../openspec/specs/configuration-inheritance/spec.md#scenario-官方索引保留各包的历史兼容版本)。同一索引下用两版 LuaLS 验证各包独立选取最新兼容修订、全新机器能取得较早批次的包、完全不兼容时提示、不同修订在本机并存、交替更新不互相覆盖。项目运行时版本和库 API 版本不影响选择。
+- [x] [本机共享副本自动清理](./v4-design.md#addon-本机共享副本的清理)。验证同兼容范围的新修订可取代旧修订，缩窄兼容范围时保留旧版所需副本。索引刷新、未完成安装、更新失败、卸载、长期未用均不触发误删。多进程验证最后一位使用者退出前保留文件，后续清理重新核对，不与新使用者竞争。保护全量版随附文件及自管目录，首版不提供手动删除共享安装的命令。
+- [x] [无在线源时使用本地目录](../../openspec/specs/command-line/spec.md#scenario-在无法访问官方在线源时使用本地包)。首版不提供镜像或自定义在线源。验证主包及依赖均已在本地就绪时，`--from` 直接引用和配合 `--path` 复制均不请求官方目录或附件。
+- [ ] [全量离线版 LuaLS](./v4-design.md#全量离线版-luals-的使用)。按[发布清单](v4-release.md#声明包接入后的发行物)验收扩展市场只发轻量版、GitHub Release 提供对应平台的全量离线版。构建时按目标 LuaLS 版本为每个可用官方包选取当时最新的兼容修订，每包只带一份。验收完整发行物自带服务器、配套索引和声明，用户无需另取归档。只从当前安装目录发现随附内容。换工作目录和放置同名文件不影响选择。打开只提示，安装先查已解压副本，再按需解压随附声明，最后才下载。保留 `--from`、`path` 和独立依赖来源。 本地 Windows 全量版已通过离线验收。公开发行渠道和其他平台待验证。
+- [x] [断网安装和更新](../../openspec/specs/command-line/spec.md#scenario-安装和更新时显式禁止联网)。用三个兼容修订验证安装不升级、主动更新优先在线、连接失败使用全量版随附声明、不降级。对点名与按项目两种形式分别验证 `--offline` 无网络请求。核对[缺包提示](../../openspec/specs/command-line/spec.md#scenario-禁止联网且本地缺少所需声明时提示全量离线版-luals)包含包名、直接依赖关系、对应平台的全量离线版 LuaLS 和重试指引，区分全量版本身未收录及自管路径错误。
+- [x] [选择目标项目](../../openspec/specs/command-line/spec.md#scenario-从项目子目录执行声明包命令)。验收普通项目向上查找、拆分项目选所属子项目、嵌套时取最内层、`--project` 覆盖自动识别、子项目配置按需创建、原有 JSONC 的注释和无关设置保留。核对安装、查看和修改选项、卸载、更新及补装使用同一目标。
+- [x] [拆分根目录选择目标](../../openspec/specs/command-line/spec.md#scenario-在不属于子项目的拆分根目录运行安装)。在自身未列为项目的拆分根目录，验收无包名补装和修改项目配置都要求 `--project`，缺少目标时不写配置和包文件。CI 分别为客户端和服务端补装，核对两份清单的启用范围。
+- [x] [命令行路径换算](../../openspec/specs/command-line/spec.md#scenario-命令参数相对当前目录配置路径相对配置文件)。从子目录运行，验证 `--project`、`--from`、`--path` 都相对调用目录解析。核对写回的路径相对目标配置文件，切换工作目录后重新加载仍指向同一份声明。
+- [x] [安装和卸载](../../openspec/specs/configuration-inheritance/spec.md#scenario-带包名的安装和卸载同步修改项目清单)使用 `luals addon install <包名>` 和 `luals addon uninstall <包名>` 维护项目清单。无包名的 `install` 只补缺少的本机包。验证[点名安装](../../openspec/specs/command-line/spec.md#scenario-安装时指定路径和功能选项)单独或同时指定 `--path` 和 `--option`、重复安装和按清单补装。通过实际命令行验证[多选项安装](../../openspec/specs/command-line/spec.md#scenario-安装时一次设置多个选项)保留每个选项及字符串中的等号和前导零，任一无效时配置不变。卸载保留 `path`、`features` 和所有包文件，验证停用后不加载、仍被依赖时保持启用、再次安装沿用配置。
+- [x] [逐包选择来源](../../openspec/specs/configuration-inheritance/spec.md#scenario-同一项目逐包选择声明来源)。`workspace.addons` 存显式包名，`workspace.addonOptions` 按包名保存 `path` 和 `features`。混用本机共享包、项目副本和未收录的团队库，验证缺失路径不回退、只加载已启用的包、不重复扫描、[换目录检出后的离线跳转](../../openspec/specs/configuration-inheritance/spec.md#scenario-在另一台机器上离线使用项目声明)和多项目隔离。更新和卸载不写用户维护的目录。
+- [x] [区分安装来源和目的地](../../openspec/specs/command-line/spec.md#scenario-安装来源和目的地分开指定)。默认从 LuaLS 的包目录取得，`--from` 单独使用时直接引用团队包，带 `--path` 时将所选来源的声明放入指定目录。验收四种组合、显式来源缺失不回退、引用跟随原目录变化、复制后能脱离来源使用。
+- [x] [指定安装位置](../../openspec/specs/command-line/spec.md#scenario-将本机声明包安装到指定目录)。验证多版本并存时复制当前项目使用的修订、目录布局、显式启用、保留原有选项、[保护目的地已有内容](../../openspec/specs/command-line/spec.md#scenario-安装目标不会自动成为来源)、失败时配置不变及后续由用户维护。列出直接依赖并按各自来源补装，不随主包复制依赖或修改依赖的配置。
+- [x] [自动补齐直接声明依赖](../../openspec/specs/configuration-inheritance/spec.md#scenario-安装并加载直接声明依赖)。只把显式包写进项目清单，记录依赖来源，验证只缺依赖的补装、重复启用、共享依赖、最后一个来源撤回和显式保留。
+- [x] [Addon 可选功能](v4-design.md#addon-可选功能已确认cli-优先)先接入独立 CLI，再接编辑器。用 [`option`](../../openspec/specs/command-line/spec.md#scenario-查看与修改当前项目的声明包选项) 列举、查看、设置，用 `--reset` 恢复默认。位置参数和 `--value=` 都按声明解析，验证空字符串、前导零、布尔同名文本和字面量 `--reset`。`features` 覆盖直接依赖，重置选项时保留 `path`。验收布尔、枚举、字符串和数字的类型检查、默认值、附加声明目录和分析设置。只核对类型、枚举候选和目标设置已有规则。无效输入不落盘，手工配置错误只回退对应选项。字符串与数字仅映射到预先声明的设置，布尔和枚举可选择预置目录。用同一份 Penlight 在两个项目分别验证全局声明的启停、恢复默认、局部导入和独立环境，复查项目配置优先级及其他来源的保留。
+- [ ] 扩展的 Addon Manager 界面改用服务端的清单与选项规则。保留旧库路径兼容，验收首次补装、共享修订切换和远程工作区的重载。
 - [x] 接入 [Addon 路径](../../openspec/specs/configuration-inheritance/spec.md#requirement-addon-通过库路径挂载)。[路径测试](../../test/project/addons.lua)覆盖不同客户端的根目录、旧版路径和特殊字符，stdio 会话验证库声明跳转。
 - [ ] 第三方库识别备忘。关键词匹配暂维持未启用，避免仅因同名标识符提示应用配置。后续单独评估文件名识别、旧配置的兼容范围及[工作区信任](#第三方库配置的工作区信任)。
 
@@ -1111,7 +1136,8 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 支持[延迟回调形参](../../openspec/specs/luacats-function-signatures/spec.md#requirement-延迟执行属性绑定到形参)和默认内联回调的字段判空，保留异步传播约定。核对块注解、函数类型、两种方法调用、可选调用、重载与悬浮签名。复扫 DM44 固定副本的 9 处回调。
 - [x] 将[一级固定字段收窄](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-全局表的一级固定字段)扩展到默认环境的全局表。内联回调也可沿用调用前的非空赋值。核对整表替换、环境重绑、延迟形参和 DM44 拖拽回调的两个独立字段。
 - [x] 支持[读取来源声明](../../openspec/specs/luacats-function-signatures/spec.md#requirement-签名声明首个返回值的字段来源)。为 `rawget` 声明 `@reads`，验证同名遮蔽、别名、补值、连续判断、撤回声明和 DM44 自定义事件。
-- [x] 将 `@reads` 迁移到[方括号写法](../../openspec/specs/luacats-function-signatures/spec.md#scenario-区分形参键和同名固定键)。同步解析器、签名绑定、标准库 `rawget`、文档和测试。验证形参键、同名固定字符串键和找不到形参的情况。
+- [x] 将 `@reads` 迁移到[方括号写法](../../openspec/specs/luacats-function-signatures/spec.md#scenario-以泛型或字面量指定读取键)。同步解析器、签名绑定、标准库 `rawget`、文档和测试。验证形参键、同名固定字符串键和找不到形参的情况。
+- [x] 统一读取和写入的键类型，读取从形参键迁移到泛型键，单键写入兼容记录形式。同步标准库和四个独立声明基础库的 Addon。见[键类型测试](../../test/vm/signature-keys.lua)。
 - [x] 未写 `@return` 时，从 `@reads` 推断一个返回值。[签名测试](../../test/vm/signature-writes.lua)覆盖调用读点、后备字段和显式返回优先，[悬浮与签名帮助](../../test/feature/partial-signature.lua)验证连续调用独立。
 - [x] 核对 DM44 计时器与排行榜回调。闭包补值跨调用时核实所有重赋值来源，表构造器的非空性独立于成员求值。覆盖清空、可空工厂、未知值和第二返回槽。
 - [x] 核对[子类对可选方法的实现](../skills/luals-server-dev/references/facts/type-check.md#子类实现基类可选方法2026-12-19)。区分方法本身与其返回值的可空性，验证条件定义、主动清空、跨文件撤回及基类读点。

@@ -338,6 +338,11 @@ local template = {
     ['Lua.workspace.maxPreload']            = Type.Integer >> 5000,
     ['Lua.workspace.preloadFileSize']       = Type.Integer >> 500,
     ['Lua.workspace.library']               = Type.Array(Type.String),
+    ['Lua.workspace.addons']                = Type.Array(Type.String),
+    ['Lua.workspace.addonOptions']          = Type.Hash(Type.String, Type.Hash(Type.String, Type.Or(
+                                                Type.String,
+                                                Type.Hash(Type.String, Type.Or(Type.Boolean, Type.String, Type.Integer))
+                                            ))),
     ['Lua.workspace.imports']               = Type.Array(Type.String) >> { '*' },
     ['Lua.workspace.dofileRoots']           = Type.Array(Type.String),
     ['Lua.workspace.shared']                = Type.Array(Type.String),

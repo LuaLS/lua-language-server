@@ -52,11 +52,11 @@ jobs:
           fi
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG=${GITHUB_REF#refs/tags/}
-            if [[ "${TAG#v}" != "$VERSION" ]]; then
+            PKG_VERSION=${TAG#v}
+            if [[ "$PKG_VERSION" != "$VERSION" && "$PKG_VERSION" != "$VERSION-preview" ]]; then
               echo "::error::Tag $TAG does not match VERSION ($VERSION)"
               exit 1
             fi
-            PKG_VERSION=$VERSION
           else
             PKG_VERSION=${GITHUB_SHA:0:7}
           fi
@@ -82,6 +82,7 @@ jobs:
           echo PKG_BASENAME=${PKG_BASENAME}           >> $GITHUB_OUTPUT
           echo PKG_NAME=${PKG_NAME}                   >> $GITHUB_OUTPUT
           echo PKG_PATH="${PKG_STAGING}/${PKG_NAME}"  >> $GITHUB_OUTPUT
+          echo FULL_PKG_PATH="${PKG_STAGING}/${PKG_BASENAME}-full.${PKG_SUFFIX}" >> $GITHUB_OUTPUT
           echo PKG_STAGING=${PKG_STAGING}             >> $GITHUB_OUTPUT
 
       - uses: actboy168/setup-luamake@master
@@ -146,28 +147,35 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
+          set -eo pipefail
           STAGING=${{ steps.vars.outputs.PKG_STAGING }}
-          NAME=${{ steps.vars.outputs.PKG_NAME }}
+          ROOT="$STAGING/root"
+          mkdir -p "$ROOT" "$STAGING/cache" "$STAGING/offline"
+          git archive HEAD main.lua VERSION LICENSE changelog.md locale meta script | tar -x -C "$ROOT"
+          cp -r "${{ env.BIN_DIR }}" "$ROOT/"
 
-          # Making the staging area
-          mkdir -p ${STAGING}
+          package() {
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              (cd "$ROOT" && 7z -y a "../$1" * | tail -2)
+            else
+              test -x "$ROOT/bin/luals"
+              (cd "$ROOT" && tar czf "../$1" *)
+            fi
+          }
 
-          # Copying binary and runtime files to staging area
-          cp -r main.lua VERSION LICENSE changelog.md locale meta script ${{ env.BIN_DIR }} ${STAGING}
-
-          # Creating release assets
-          pushd "${STAGING}/" >/dev/null
-          if [[ "${{ matrix.target }}" = windows ]]; then
-            7z -y a ${NAME} * | tail -2
-          else
-            tar czf ${NAME} *
-          fi
-          popd >/dev/null
+          package "${{ steps.vars.outputs.PKG_NAME }}"
+          cp "$ROOT/script/addon/index.json" "$STAGING/cache/"
+          cp "$ROOT/VERSION" "$STAGING/offline/"
+          PYTHON=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then PYTHON=python; fi
+          "$PYTHON" tools/package-addons.py --output "$STAGING/cache" --bundle "$STAGING/offline" --download
+          cp -r "$STAGING/offline/addons" "$ROOT/"
+          package "$(basename "${{ steps.vars.outputs.FULL_PKG_PATH }}")"
 
       # Packaging submodules for homebrew distribution
       - name: Package submodules
         id: submodules
-        if: ${{ startsWith(github.ref, 'refs/tags/') && matrix.platform == 'darwin-x64' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && !endsWith(github.ref, '-preview') && matrix.platform == 'darwin-x64' }}
         run: |
           STAGING=${{ steps.vars.outputs.PKG_STAGING }}
           PKG_SUBMOD_NAME="${{ env.PROJECT }}-${{ steps.vars.outputs.PKG_VERSION }}-submodules.zip"
@@ -177,11 +185,31 @@ jobs:
 
           echo PKG_SUBMOD_PATH=${PKG_SUBMOD_PATH} >> $GITHUB_OUTPUT
 
+      - name: Publish preview assets
+        if: startsWith(github.ref, 'refs/tags/') && endsWith(github.ref, '-preview')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" --json tagName >/dev/null; then
+            gh release create "$TAG" --verify-tag --prerelease --latest=false --generate-notes || gh release view "$TAG" --json tagName
+          fi
+          state=$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isPrerelease and (.isDraft | not)' | tr -d '\r')
+          [[ "$state" == true ]]
+          for asset in "${{ steps.vars.outputs.PKG_PATH }}" "${{ steps.vars.outputs.FULL_PKG_PATH }}"; do
+            name=$(basename "$asset")
+            if ! gh release view "$TAG" --json assets --jq '.assets[].name' | tr -d '\r' | grep -Fxq "$name"; then
+              gh release upload "$TAG" "$asset"
+            fi
+          done
+
       - name: Publish release assets
         uses: softprops/action-gh-release@v1
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && !endsWith(github.ref, '-preview')
         with:
           generate_release_notes: true
           files: |
             ${{ steps.vars.outputs.PKG_PATH }}
+            ${{ steps.vars.outputs.FULL_PKG_PATH }}
             ${{ steps.submodules.outputs.PKG_SUBMOD_PATH }}

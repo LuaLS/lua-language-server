@@ -7,6 +7,8 @@ import json
 import re
 import shutil
 import stat
+import time
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -191,6 +193,24 @@ def search_entry(name, path, descriptions):
     return info
 
 
+def download_archive(name, record):
+    url = f"https://github.com/LuaLS/LLS-Addons/releases/download/{package_id(record['release'])}/{package_id(name)}.zip"
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                if not response.url.startswith("https://"):
+                    raise ValueError(f"Invalid download URL for {name}")
+                data = response.read(record["size"] + 1)
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+            continue
+        if len(data) != record["size"] or sha(data) != record["sha256"]:
+            raise ValueError(f"Invalid declaration archive for {name}")
+        return data
+
+
 def bundle(args, index):
     target = args.bundle
     current = version((target / "VERSION").read_text().strip().split("-")[0])
@@ -207,7 +227,11 @@ def bundle(args, index):
         if not path.is_file() or sha(path.read_bytes()) != record["sha256"]:
             path = args.output / package_id(record["release"]) / f"{name}.zip"
         if not path.is_file() or sha(path.read_bytes()) != record["sha256"]:
-            raise ValueError(f"Missing verified {name} from {record['release']} for target LuaLS")
+            if not args.download:
+                raise ValueError(f"Missing verified {name} from {record['release']} for target LuaLS")
+            data = download_archive(name, record)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         chosen[name] = path
     folder.mkdir(exist_ok=True)
     for name, path in chosen.items():
@@ -228,7 +252,10 @@ def main():
     parser.add_argument("--minimum", help="Minimum compatible LuaLS version for this set")
     parser.add_argument("--previous", type=Path, help="Previous release index with historical revisions")
     parser.add_argument("--bundle", type=Path, help="Staged LuaLS installation with a VERSION file")
+    parser.add_argument("--download", action="store_true", help="Fetch missing official archives when bundling")
     args = parser.parse_args()
+    if args.download and not args.bundle:
+        parser.error("--download requires --bundle")
     if args.source:
         if not args.release or not args.minimum:
             parser.error("--source requires --release and --minimum")

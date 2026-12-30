@@ -72,7 +72,7 @@ luals addon update --offline
 
 `update` 优先刷新线上目录，点名时只更新该包，省略包名时更新当前项目使用的共享包。无法连接时尝试随附的新版，保留较新的本机副本。更新不会改写用户维护的目录。兼容性依据 LuaLS 版本，独立于项目的 Lua 版本。
 
-`install` 和 `update` 都可加 `--offline` 禁止联网，包括处理依赖时。离线机器可使用[扩展发布页](https://github.com/LuaLS/vscode-lua/releases)中适合当前平台的全量版 LuaLS，或通过 `--from` 引用本地声明包。
+`install` 和 `update` 都可加 `--offline` 禁止联网，包括处理依赖时。离线机器可使用[服务端发布页](https://github.com/LuaLS/lua-language-server/releases)中适合当前平台的全量版 LuaLS（`-full.zip` 或 `-full.tar.gz`），或通过 `--from` 引用本地声明包。
 
 ## 检查磁盘上的项目
 

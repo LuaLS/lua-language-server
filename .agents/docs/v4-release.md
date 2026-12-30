@@ -6,7 +6,9 @@
 
 ## 预览与默认分支安排
 
-- 扩展和服务端共用版本号。`4.0.0` 起的 `4.0.x` 用于预览，正式版从 `4.1.0` 开始。现行预览流程向 Visual Studio Marketplace 预发布通道和扩展仓库的 GitHub Pre-release 提供相同的各平台 VSIX。接入 Addon 后按[两种发行物的规则](#声明包接入后的发行物)验收。GitHub Latest 和 Open VSX 保留正式版。服务端推送代码，不打版本标签、不发布 GitHub Release。
+- 扩展和服务端共用版本号。`4.0.0` 起的 `4.0.x` 用于预览，正式版从 `4.1.0` 开始。现行预览流程向 Visual Studio Marketplace 预发布通道和扩展仓库的 GitHub Pre-release 提供相同的各平台 VSIX。接入 Addon 后按[两种发行物的规则](#声明包接入后的发行物)验收。GitHub Latest 和 Open VSX 保留正式版。4.0.8 及以前的预览版只推送服务端代码。从 4.0.9 起，[服务端](https://github.com/LuaLS/lua-language-server/releases)也单独发布 GitHub Pre-release，保留正式版的 Latest 入口。
+- [服务端工作流](../../.github/workflows/build.yml)以 `4.0.9-preview` 形式的标签触发预览发布，扩展沿用 `v4.0.9-preview`。两边运行时均使用 `VERSION` 中的纯版本号。先核对版本、运行时文件、提交和性能，再推送到对应仓库。预览 Release 必须指定 `--prerelease --latest=false`，检查正式版入口不变。已发布的同名预览附件保持原样。
+- 服务端独立包按平台提供 Windows x86 / x64 ZIP、Linux x64 / ARM64 和 macOS Intel / ARM64 tar.gz。逐包核对运行时文件、目标架构、Unix 执行权限和摘要。先解压到干净目录再核对 CLI 版本、LSP 和离线安装。预览失败时记录未验收的平台。
 - [x] 两个仓库的默认分支已切到 `main`，保留 `master` 维护 V3。服务端保留 `4.0.0` 供已有手册链接访问，扩展从 `codex/v4-release` 原生改名并更新工作流和文档。切换时服务端 `main` 受保护，扩展 `main` 沿用原分支设置，未启用分支保护。
 - [x] [扩展 `a7c5ab2` 五平台构建](https://github.com/LuaLS/vscode-lua/actions/runs/50764184190)通过，锁定服务端 `ea9916fe0`。打包时生成 80 项窗口设置、英中各 124 条译文、两份目录 Schema 和 38 条语义着色映射。解包后重新生成并比对，缺项或不一致时停止发布。
 - [x] [`v4.0.0-preview` 标签任务](https://github.com/LuaLS/vscode-lua/actions/runs/50765146815)发布到 [Marketplace](https://marketplace.visualstudio.com/items?itemName=sumneko.lua)。首次从该任务提取五个 VSIX 发布到[扩展 GitHub Pre-release](https://github.com/LuaLS/vscode-lua/releases/tag/v4.0.0-preview)。逐个平台下载两个渠道的包，核对 SHA-256 一致，版本均为 `4.0.0` 且带有预发布标记。GitHub Latest 与 Open VSX 仍为 `3.19.4`。扩展 `235300b` 已接入后续预览标签自动发布到 GitHub 的步骤。
@@ -18,7 +20,7 @@
 
 2026-12-29 确认的[全量离线版方案](v4-design.md#全量离线版-luals-的使用)，本机 CLI 和[打包工具](../../tools/README.md#构建-addon-声明包)已接入。首次对外启用前核实官方 Release 存在，索引与每个不可变附件的批次、大小和摘要一致。运行 `node test/tools/addon.mjs` 与 `node test/tools/addon-lsp.mjs`，再从正式下载入口验证真实网络安装和刷新。
 
-- [ ] 每个平台都从同一目标版本构建。扩展市场只发布轻量版，核对其中含配套索引且未打入全部声明包。全量离线版放入[扩展仓库的 GitHub Release](https://github.com/LuaLS/vscode-lua/releases)，预览版继续使用对应的 Pre-release。
+- [ ] 每个平台都从同一目标版本构建。扩展市场只发布轻量版，核对其中含配套索引且未打入全部声明包。全量 VSIX 放入[扩展发布页](https://github.com/LuaLS/vscode-lua/releases)，独立全量压缩包放入[服务端发布页](https://github.com/LuaLS/lua-language-server/releases)，预览版使用各自的 Pre-release。
 - [ ] 全量离线版包含 LuaLS 和构建时各包最新的兼容修订，每包一份。按构建使用的官方索引逐包核对内容、直接依赖和许可材料。确认只需取得该发行物，不要求用户再下载声明归档。
 - [ ] 在干净的断网环境运行全量版，确认 `luals addon install bee --offline` 能安装指定包，其他包未展开或启用。用本地测试包验证自动安装直接依赖。轻量版缺包时核对提示指向对应平台的全量离线版，命令不访问网络。
 - [ ] 同一版本和平台分别核对两种发行物的服务端版本与预发布标记。只在两个渠道提供相同发行物时比对文件摘要，分别记录轻量版和全量版的体积。
@@ -72,6 +74,14 @@ Windows x64，4.0.8 的 `827170bf5` 对照本节所在发布提交的引擎。�
 固定旧源码保留原有 55 条 Hint，多出两处日志字段可见性、一处异步调用、一处回调索引判空和四处队列元素判空。当前源码已使用公开日志接口、声明异步、检查节点并标明队列元素类型。换序后首诊差距缩小，旧源码的峰值增幅仍需跟踪。
 
 候选验证覆盖活动测试、事实台账、严格规格、扩展客户端 17 项和 WebVue 10 项测试。Windows x64 轻量与全量 VSIX 均通过 stdio 启停与补全，核对了轻量版缺包提示、44 个归档及全量版离线安装。
+
+#### 4.0.9 首次独立预览包
+
+2026-12-31 使用服务端 `892e82d8a` 的运行时，与 4.0.8 的 `827170bf5` 对照。沿用上面的固定输入、线程数和内存参数。固定旧源码快照加载墙钟 3.053 → 2.851 秒，首诊 39.654 → 42.267 秒，回收后 Lua 堆 118.10 → 126.39 MiB。诊断数量和上表一致。本机宿主对当前源码两次换序首诊分别为 24.990 → 26.037 秒、25.681 → 26.448 秒。
+
+本次 GitHub 运行器持续排队。核对两个版本的原生源码、编译脚本、子模块和引导脚本相同后，使用[服务端官方构建](https://github.com/LuaLS/lua-language-server/actions/runs/52505461004)六份通过测试的 `bin/`。逐一核对 GitHub 的构建产物摘要、二进制架构和引导文件。其余运行时文件全部取自 4.0.9 的 Git 树。使用实际发布的 Windows x64 宿主对两版运行时复测，当前源码首诊 27.470 → 27.048 秒，峰值工作集 370.64 → 388.38 MiB，重复诊断 14 → 13 毫秒。56 条 Hint 逐项一致，重复请求的 734 份文件均未变化。
+
+12 份独立包逐项核对 480 份运行时文件、各自的宿主、Unix 执行权限和离线归档。两种 Windows 架构的轻量版和全量版均从干净目录启动，核对 CLI 与 LSP 版本、启动和退出、缺包提示、离线安装 Penlight 和 LuaFileSystem。Linux 和 macOS 仅做归档与架构检查，未在对应系统执行这一组合。
 
 ### 4.0.8 预览验收（2026-12-29）
 

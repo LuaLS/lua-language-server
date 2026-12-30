@@ -38,6 +38,8 @@ python tools/package-addons.py --source tmp/expanded --manifest tmp/approved/man
 python tools/package-addons.py --output tmp/release --bundle tmp/staging
 ```
 
+默认只使用本地缓存。服务端发布工作流把对应提交的 `script/addon/index.json` 复制到缓存根目录，再加 `--download` 补齐缺失的官方归档。下载地址由索引内的批次和包名确定，写入缓存前核对大小和 SHA-256。两份服务端压缩包共用提交中的目录和搜索数据，全量版额外包含 `addons/`。
+
 用户只需要 [`luals addon install`](../doc/cli.md#管理声明包)。构建时的 `--bundle` 是维护者工具参数。全量版随附的归档在安装目录的 `addons/` 下，按需展开。可用环境变量 `LUALS_ADDON_DIR` 为测试进程选择独立的共享安装目录。此变量不影响随附文件和官方下载地址。
 
 ### 声明包清单

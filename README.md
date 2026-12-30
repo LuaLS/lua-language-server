@@ -40,6 +40,12 @@ See [installation instructions on our website](https://luals.github.io/#install)
 [![Install for NeoVim](https://img.shields.io/badge/NeoVim-Install-blue?style=for-the-badge&logo=neovim "Install for NeoVim")](https://luals.github.io/#neovim-install)
 [![Other](https://img.shields.io/badge/Other-Install-blue?style=for-the-badge&logo=windowsterminal "Install for command line")](https://luals.github.io/#other-install)
 
+### Standalone previews
+
+Download a **Pre-release** from [LuaLS releases](https://github.com/LuaLS/lua-language-server/releases). Choose the ZIP for Windows or the tar.gz for Linux and macOS. The regular archive downloads declaration packages on demand. Choose the archive ending in `-full.zip` or `-full.tar.gz` to install declarations offline.
+
+Extract the entire archive into a new directory. Point your editor at `bin/luals.exe` on Windows or `bin/luals` on Linux and macOS. See the [V4 migration guide](doc/README.en.md) before switching projects. The [latest stable release](https://github.com/LuaLS/lua-language-server/releases/latest) remains available separately.
+
 ### Building the Lua host
 
 Run `luamake` from the repository root with submodules initialized. Release builds for x64 on Windows, Linux and macOS apply the [Lua 5.5 performance patch](make/lua55-perf.patch) to a build-local source copy. Windows x64 also uses a [small allocation pool](make/lua55-pool.patch). Run `luamake -noperf` to disable both optimizations. Debug builds, AddressSanitizer builds and other architectures skip them automatically.
@@ -48,7 +54,7 @@ For an optional profile-guided build on Windows x64 with MSVC, run `pwsh -File .
 
 ### Server version
 
-[VERSION](VERSION) contains the server version on a single line, without a leading `v`. Keep this file next to `main.lua` when packaging the server. For a release, commit the target version before tagging that commit. Both `4.0.0` and `v4.0.0` match a file containing `4.0.0`. CI checks the tag and the output of `luals --version` before uploading packages.
+[VERSION](VERSION) contains the server version on a single line, without a leading `v`. Keep this file next to `main.lua` when packaging the server. For a release, commit the target version before tagging that commit. Use a tag such as `4.0.9-preview` for a preview with `4.0.9` in `VERSION`. Use the plain version for a stable release. CI also accepts a leading `v`. CI checks the tag and the output of `luals --version` before uploading packages.
 
 ### Command line
 

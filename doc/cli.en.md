@@ -72,7 +72,7 @@ Installation first reuses a compatible local copy, then checks the current full 
 
 `update` checks online first. Give a name to update just that package, or omit it to update shared packages used by the current project. If the server is unreachable, LuaLS checks for a newer bundled revision. It keeps newer installed copies and leaves user-maintained directories alone. Compatibility depends on the LuaLS version, independently of the project's Lua version.
 
-Add `--offline` to `install` or `update` to prevent all network access, including dependency downloads. For disconnected machines, use a full LuaLS build for your platform from the [extension releases](https://github.com/LuaLS/vscode-lua/releases) or reference local packages with `--from`.
+Add `--offline` to `install` or `update` to prevent all network access, including dependency downloads. For disconnected machines, use a full LuaLS build for your platform from the [server releases](https://github.com/LuaLS/lua-language-server/releases) (`-full.zip` or `-full.tar.gz`) or reference local packages with `--from`.
 
 ## Check a folder on disk
 

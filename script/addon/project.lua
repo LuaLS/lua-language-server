@@ -33,11 +33,13 @@ end
 
 ---@param start string
 ---@param explicit boolean
+---@param workspace? string
 ---@return string?
 ---@return string?
-local function locate(start, explicit)
+---@return string[]?
+local function locate(start, explicit, workspace)
     local nearest
-    local dir = start
+    local dir = workspace or start
     local target = ls.uri.encode(start)
     while dir do
         local path = configFile(dir)
@@ -48,27 +50,36 @@ local function locate(start, explicit)
             local list = data and folders(dir, data) or {}
             if #list > 0 then
                 local selected
+                local projects = {}
+                local root = ls.uri.encode(dir)
                 for _, uri in ipairs(list) do
+                    if uri ~= root and not ls.uri.relativePath(uri, root) then goto continue end
+                    projects[#projects+1] = files.absolute(ls.uri.decode(uri))
                     if (uri == target or ls.uri.relativePath(target, uri))
                     and (not selected or #uri > #selected) then
                         selected = uri
                     end
+                    ::continue::
                 end
                 if selected then
                     if explicit and target ~= selected then
                         return nil, 'Use --project with a workspace folder: ' .. ls.uri.decode(selected)
                     end
-                    return files.absolute(ls.uri.decode(selected)), dir
+                    return files.absolute(ls.uri.decode(selected)), dir, projects
                 end
-                if not explicit or start == dir then
-                    return nil, 'Select a workspace folder with --project <directory> (' .. path .. ').'
+                if not explicit or target == root then
+                    return nil, 'Select a workspace folder with --project <directory> (' .. path .. ').', projects
                 end
                 break
             end
         end
+        if workspace then break end
         local parent = files.absolute(fs.path(dir):parent_path():string())
         if parent == dir then break end
         dir = parent
+    end
+    if workspace and target ~= ls.uri.encode(workspace) then
+        return nil, 'Not a project of this workspace: ' .. start
     end
     local root = explicit and start or nearest or start
     return root, root
@@ -76,13 +87,15 @@ end
 
 --- 确定目标项目，按语言服务的继承规则读取清单和选项。
 ---@param choice? string
+---@param workspace? string
 ---@return Addon.Project?
 ---@return string?
-function M.open(choice)
+---@return string[]?
+function M.open(choice, workspace)
     local start = files.absolute(choice or '.')
     if not fs.is_directory(start) then return nil, 'Not a project directory: ' .. start end
-    local dir, client = locate(start, choice ~= nil)
-    if not dir or not client then return nil, client end
+    local dir, client, projects = locate(start, choice ~= nil, workspace and files.absolute(workspace))
+    if not dir or not client then return nil, client, projects end
     local root = ls.uri.encode(dir)
     local config = ls.config.create(root)
     config:setRoots(ls.uri.encode(client), {})
@@ -113,7 +126,7 @@ function M.open(choice)
         inheritedOptions = inheritedOptions,
         names = config:get(root, 'Lua.workspace.addons'),
         options = config:get(root, 'Lua.workspace.addonOptions'),
-    }, Project)
+    }, Project), nil, client == start and projects or { dir }
 end
 
 local function keyPath(data, key)
@@ -137,6 +150,64 @@ local function keyPath(data, key)
     return '/workspace.' .. key
 end
 
+--- 只提取项目本层配置的声明包字段，保留相对路径和增减项。
+---@return table
+function Project:preview()
+    local data = ls.json.createEmptyObject()
+    for _, key in ipairs { 'addons', 'addonOptions' } do
+        local _, value = keyPath(self.data, key)
+        data['workspace.' .. key] = value
+    end
+    return data
+end
+
+--- 计算点名启停后的本层清单，写入时同步产生保留注释的逐项编辑。
+---@param name string
+---@param enabled boolean
+---@param patch? fun(op: string, path: string, value?: any)
+---@return string[]?
+---@return string?
+function Project:plan(name, enabled, patch)
+    local key, names = keyPath(self.data, 'addons')
+    if names ~= nil and (type(names) ~= 'table' or ls.json.isObject(names)) then
+        return nil, 'Expected a package name array at ' .. key
+    end
+    local result = names and table.move(names, 1, #names, 1, {}) or {}
+    local function remove(i)
+        table.remove(result, i)
+        patch?('remove', key .. '/' .. i)
+    end
+    local present, excluded, inheritLater = false, false, false
+    for i = #(names or {}), 1, -1 do
+        local item = names[i]
+        if item == '...' then
+            inheritLater = true
+        elseif item == '- ' .. name then
+            if enabled or inheritLater and self.inherited[name] then
+                remove(i)
+            else
+                excluded = true
+            end
+        elseif item == name or item == '+ ' .. name then
+            if not enabled or present then remove(i) end
+            present = true
+        end
+    end
+    if enabled and not present or not enabled and not excluded and self.inherited[name] then
+        local entry = enabled and name or '- ' .. name
+        result[#result+1] = entry
+        if names then
+            patch?('add', key .. '/-', entry)
+        else
+            patch?('add', key, { entry })
+        end
+    end
+    if not enabled and present and #result == 0 then
+        patch?('remove', key)
+    end
+    return result
+end
+
 ---@param project Addon.Project
 ---@param name string
 ---@param enabled? boolean
@@ -158,28 +229,8 @@ local function render(project, name, enabled, source, features, reset)
         text = ls.json.edit(text, { op = op, path = path, value = value }, format)
     end
     if enabled ~= nil then
-        local key, names = keyPath(project.data, 'addons')
-        if names ~= nil and (type(names) ~= 'table' or ls.json.isObject(names)) then
-            return nil, 'Expected a package name array at ' .. key
-        end
-        local present, excluded = false, false
-        for i = #(names or {}), 1, -1 do
-            local item = names[i]
-            if item == '- ' .. name then
-                if enabled then patch('remove', key .. '/' .. i) else excluded = true end
-            elseif item == name or item == '+ ' .. name then
-                if not enabled or present then patch('remove', key .. '/' .. i) end
-                present = true
-            end
-        end
-        if enabled and not present or not enabled and not excluded and project.inherited[name] then
-            local entry = enabled and name or '- ' .. name
-            if names then
-                patch('add', key .. '/-', entry)
-            else
-                patch('add', key, { entry })
-            end
-        end
+        local _, err = project:plan(name, enabled, patch)
+        if err then return nil, err end
     end
     local key = keyPath(project.data, 'addonOptions') .. '/' .. name
     if source then patch('add', key .. '/path', files.relative(source, project.dir)) end

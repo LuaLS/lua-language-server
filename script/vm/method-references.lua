@@ -238,6 +238,7 @@ end
 ---@return VM.Declarations?
 ---@return boolean? ambiguous
 local function memberMethods(vm, uri, node, receiver, key, value)
+    if ls.vm.isSpeculative(value) then return nil end
     local abstract = ls.vm.asType(value)
     if abstract?.exportClassFields?[key] then return nil end
     if abstract?.indexedMethods?[key] then return ls.vm.recordFieldSources(abstract, key) end
@@ -317,6 +318,7 @@ local function resolve(context, uri, node, key)
     end
     local value, complete = ls.vm.evaluateNode(context, uri, receiver)
     if not complete and not write?.methodVisibility then return nil end
+    if ls.vm.isSpeculative(value) then return nil end
     local expanded, ready = ls.vm.expandAliases(value)
     if not ready and not write?.methodVisibility then return nil end
     local union = ls.vm.asUnion(expanded)

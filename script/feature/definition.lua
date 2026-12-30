@@ -456,7 +456,15 @@ ls.feature.provider.definition(function (param, action) ---@async
         return
     end
     local declarations, implementations = param.vm:getClassFieldNavigation(param.uri, node)
-    if declarations and implementations then
+    if declarations and not implementations then
+        local ast = param.snapshot
+        local receiver = ast.first[node]
+        local graph = param.vm:getBindings(param.uri)
+        if receiver and graph and ls.vm.sharedGlobalName(graph, ast, receiver) then
+            local sources = param.vm:getDefinitions(param.uri, receiver)
+            if sources and next(sources, next(sources)) then param.classMemberWithImplementation = node end
+        end
+    elseif declarations and implementations then
         param.classMemberWithImplementation = node
     end
     ls.feature.helper.pushNavigationSources(param.vm, param.uri, node, declarations, action.push)
@@ -788,6 +796,11 @@ ls.feature.provider.definition(function (param, action) ---@async
     ---@type Range
     local originRange = { originStart, originFinish }
     local kind = param.snapshot.kind[nodeId]
+    local writes
+    if ls.vm.asUnion(value) and (classMemberKinds[kind] or kind == 'index' or kind == 'safe-index') then
+        local key = param.snapshot.data[param.snapshot.next[param.snapshot.first[nodeId]]]
+        if type(key) == 'string' then writes = param.vm:getDeclarations('field-write:' .. key) end
+    end
     eachValueSource(value, kind == 'read' or declarationKinds[kind] == true, function (uri, source)
         local ast = param.vm.files[uri]
         if not ast then
@@ -795,6 +808,19 @@ ls.feature.provider.definition(function (param, action) ---@async
         end
         if param.classMemberWithImplementation == nodeId and ast.kind[source] == 'cat-function' then
             return
+        end
+        if writes?[uri] and ast.kind[source] == 'function' then
+            local graph = param.vm:getGraph(uri)
+            for _, target in ipairs(writes[uri]) do
+                if graph?.globalFieldWritesByNode?[target]?.initializer == source then
+                    local name = ast.next[ast.first[target]]
+                    if not name then break end
+                    local left, right = guide.getRange(ast, name)
+                    if action.has(function (location)
+                        return location.uri == uri and location.range[1] == left and location.range[2] == right
+                    end) then return end
+                end
+            end
         end
         local start, finish = guide.getRange(ast, source)
         action.push {

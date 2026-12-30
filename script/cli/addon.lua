@@ -4,7 +4,8 @@ local M = {}
 local usage = [=[Usage: luals addon <command> [options]
 
   search [text]                   Search the local official index
-  list                            Show project packages and direct dependencies
+  list [--json]                   Show project packages and direct dependencies
+    --json                        Include catalog, projects and options for editors
   install [name] [--offline]      Enable a package or restore the project
     --from <directory>            Reference a local package
     --path <directory>            Copy it to a new or empty directory
@@ -15,8 +16,9 @@ local usage = [=[Usage: luals addon <command> [options]
   update [name] [--offline]       Update managed packages
   refresh                         Refresh only the official index
 
-Use --project <directory> to select a project. Paths on the command line
-are relative to the current directory. Installing without a name does not
+Use --project <directory> to select a project. Editors can also pass
+--workspace <root> to restrict the selection to that workspace's projects.
+Paths are relative to the current directory. Installing without a name does not
 edit the project. Omit --path to use a shared copy or reference --from.
 Only API declarations are installed, not runtime libraries.]=]
 
@@ -27,14 +29,16 @@ Only API declarations are installed, not runtime libraries.]=]
 ---@field value? string
 ---@field reset? boolean
 ---@field project? string
+---@field workspace? string
 ---@field from? string
 ---@field path? string
 ---@field offline? boolean
+---@field json? boolean
 ---@field options table<string, string>
 
 local commands = {
     search    = { 0, 1 },
-    list      = { 0, 0, project = true },
+    list      = { 0, 0, project = true, json = true },
     install   = { 0, 1, project = true, from = true, path = true, option = true, offline = true },
     uninstall = { 1, 1, project = true },
     option    = { 1, 3, project = true, reset = true, value = true },
@@ -50,6 +54,7 @@ local function parse(argv)
     local cmd = commands[action]
     if not cmd then return nil, 'Unknown addon command: ' .. action end
     local pos = {}
+    ---@type Addon.Command
     local args = { action = action, options = {} }
     local i = 3
     while i <= #argv do
@@ -59,8 +64,9 @@ local function parse(argv)
         else
             local key, value = token:match('^%-%-([^=]+)=(.*)$')
             key = key or token:sub(3)
-            if cmd[key] ~= true or args[key] ~= nil then return nil, 'Unexpected argument: ' .. token end
-            if key == 'reset' or key == 'offline' then
+            local allowed = cmd[key] or key == 'workspace' and cmd.project
+            if not allowed or args[key] ~= nil then return nil, 'Unexpected argument: ' .. token end
+            if key == 'reset' or key == 'offline' or key == 'json' then
                 if value then return nil, 'Unexpected value for --' .. key end
                 args[key] = true
             else
@@ -87,7 +93,8 @@ local function parse(argv)
     if not pos[1] and (args.from or args.path or next(args.options)) then
         return nil, '--from, --path and --option require a package name'
     end
-    for _, key in ipairs { 'from', 'path', 'project' } do
+    if args.workspace and not args.project then return nil, '--workspace requires --project.' end
+    for _, key in ipairs { 'from', 'path', 'project', 'workspace' } do
         if args[key] and args[key]:find('^%a[%w+%.%-]*://') then return nil, 'Expected a local directory for --' .. key end
     end
     if pos[2] and not files.name(pos[2]) then return nil, 'Invalid option name: ' .. pos[2] end

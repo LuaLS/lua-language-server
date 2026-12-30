@@ -77,6 +77,21 @@ function M.test(build, operator, left, right)
         operator = reverse[operator] or operator
     end
     if ast.kind[left] ~= 'unary' or ast.data[left] ~= '#' then return nil end
+    if ast.kind[right] == 'read' and (operator == '>' or operator == '>=') then
+        local binding = build.graph.definitions[right]
+        local operand = ast.first[left]
+        if not binding or not operand or not build.graph.reassignedLocals[binding]
+        or build.graph.parameters[binding] or build.graph.capturedWrites[binding]
+        or build.graph.castTargets[binding] then return nil end
+        local target = subjectOf(build, operand)
+        if not target then return nil end
+        return {
+            root = target.root,
+            key = target.key,
+            arrayKeys = target.arrayKeys,
+            arrayBound = { node = right, binding = binding, nextIndex = operator == '>' },
+        }, true
+    end
     if ast.kind[right] ~= 'integer' and ast.kind[right] ~= 'float' then return nil end
     local value = ast.data[right]
     local positive
@@ -94,6 +109,42 @@ function M.test(build, operator, left, right)
     return subjectOf(build, operand), positive
 end
 
+--- 仅对独立且稳定的长度比较保存从声明点开始的条件证据。
+---@param build VM.FlowBuild
+---@param flag integer
+---@param initial integer
+---@param truthy integer
+---@param falsy integer
+function M.link(build, flag, initial, truthy, falsy)
+    local ast, graph = build.ast, build.graph
+    if build.arrayFlags?[flag] or graph.reassignedLocals[flag]
+    or ast.next[flag] ~= initial or ast.next[initial] then return end
+    local node = unwrap(ast, initial)
+    local negated = false
+    while ast.kind[node] == 'unary' and (ast.data[node] == 'not' or ast.data[node] == '!') do
+        local operand = ast.first[node]
+        if not operand then return end
+        negated = not negated
+        node = unwrap(ast, operand)
+    end
+    if ast.kind[node] ~= 'binary' then return end
+    local left = ast.first[node]
+    if not left then return end
+    local right = ast.next[left]
+    if not right then return end
+    local subject, positive = M.test(build, ast.data[node], left, right)
+    if not subject or subject.arrayBound or graph.reassignedLocals[subject.root]
+    or graph.capturedWrites[subject.root] or graph.castTargets[subject.root] then return end
+    build.arrayFlags = build.arrayFlags or {}
+    build.arrayFlags[flag] = {
+        root = subject.root,
+        key = subject.key,
+        arrayKeys = subject.arrayKeys,
+        arrayFlag = flag,
+        arrayExclude = positive ~= negated and falsy or truthy,
+    }
+end
+
 --- 重绑、路径覆盖和可能经别名进行的下标写入使长度证明失效，形参属性在求值时确认。
 ---@param point VM.FlowPoint
 ---@param subject VM.FlowKeyedSubject
@@ -104,7 +155,8 @@ function M.invalidated(point, subject, limit)
     local events = assert(point.events)
     for index = 1, limit and limit - 1 or #events do
         local event = events[index]
-        if event.kind == 'write' and event.declaration == subject.root then return true end
+        if event.kind == 'write'
+        and (event.declaration == subject.root or event.declaration == subject.arrayBound?.binding) then return true end
         if event.kind == 'clear-fields' then return true end
         if event.kind == 'field-write' then
             if event.key == nil or type(event.key) == 'number' then return true end
@@ -116,12 +168,74 @@ function M.invalidated(point, subject, limit)
     return false
 end
 
+local function active(point, subject, order)
+    if type(subject) ~= 'table' or not subject.arrayKeys then return false end
+    if subject.arrayFlag then
+        local fact = point.facts?[subject.arrayFlag]
+        if not fact or fact & assert(subject.arrayExclude) ~= 0 then return false end
+    end
+    return not M.invalidated(point, subject, order)
+end
+
+local function preferredProof(previous, subject)
+    local flag = subject.arrayFlag
+    if flag and (type(previous) ~= 'number' or previous < flag) then return flag end
+    return previous or true
+end
+
+---@param build VM.FlowBuild
+---@param index integer
+---@param bound VM.ArrayBound
+---@return boolean
+local function matchesIndex(build, index, bound)
+    local ast = build.ast
+    index = unwrap(ast, index)
+    if bound.nextIndex then
+        if ast.kind[index] ~= 'binary' or ast.data[index] ~= '+' then return false end
+        local left = ast.first[index]
+        local right = left and ast.next[left]
+        if not left or not right then return false end
+        local step = unwrap(ast, right)
+        if ast.kind[step] ~= 'integer' or ast.data[step] ~= 1 or ast.numberSuffixes[step] then return false end
+        index = unwrap(ast, left)
+    end
+    return ast.kind[index] == 'read' and build.graph.definitions[index] == bound.binding
+end
+
+--- 按数组路径保留固定首项或循环当前下标的长度证明。
+---@param build VM.FlowBuild
+---@param point VM.FlowPoint
+---@param order integer
+---@param node integer
+---@return true|integer|nil
+---@return VM.ArrayBound?
+function M.element(build, point, order, node)
+    local ast = build.ast
+    local receiver = ast.first[node]
+    if not receiver then return nil end
+    local key = ls.vm.getFixedFieldKey(ast, receiver)
+    if key ~= nil and key ~= 1 then return nil end
+    local proof
+    for subject in pairs(point.facts or {}) do
+        if active(point, subject, order) and samePath(build, receiver, subject)
+        and not build.graph.reassignedLocals[subject.root] and not build.graph.capturedWrites[subject.root] then
+            local bound = subject.arrayBound
+            if bound then
+                local index = ast.next[receiver]
+                if index and matchesIndex(build, index, bound) then return nil, bound end
+            elseif key == 1 then
+                proof = preferredProof(proof, subject)
+            end
+        end
+    end
+    return proof
+end
+
 local function recordCall(build, point, order, call)
     local ast = build.ast
     local callee = ast.first[call]
     for subject in pairs(point.facts or {}) do
-        if type(subject) ~= 'table' or not subject.arrayKeys then goto continue end
-        if M.invalidated(point, subject, order) then goto continue end
+        if not active(point, subject, order) or subject.arrayBound then goto continue end
         local index = (ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method') and 2 or 1
         local argument = ast.next[callee]
         while argument do
@@ -129,7 +243,7 @@ local function recordCall(build, point, order, call)
                 local reads = build.graph.flowReads
                 local source = unwrap(ast, argument)
                 local read = reads[source] or {}
-                read.nonEmpty = true
+                read.nonEmpty = preferredProof(read.nonEmpty, subject)
                 reads[source] = read
                 local target = reads[callee] or {}
                 target.nonEmptyArguments = target.nonEmptyArguments or {}

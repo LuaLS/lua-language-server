@@ -61,6 +61,43 @@ function loadByName(mode, path) end
         end
     end
 
+    local function codes(items)
+        local result = {}
+        for _, item in ipairs(items) do
+            assert(not item.moduleTarget)
+            result[#result+1] = item.code
+        end
+        table.sort(result)
+        return result
+    end
+
+    ---@async
+    local function document(text, pending, final)
+        otherFile:setServerText(text)
+        assert(scope:awaitSnapshot(other))
+        scope.vm:resetValues()
+        local previews = {}
+        local result = require 'feature.diagnostic'.collectDocument(scope, other, function (item)
+            assert(not item.moduleTarget and item.code ~= 'different-requires')
+        end, function (items)
+            previews[#previews+1] = codes(items)
+        end)
+        lt.assertEquals(previews, pending, text)
+        lt.assertEquals(codes(assert(result)), final, text)
+        lt.assertEquals(result, ls.feature.diagnostic(other))
+    end
+
+    document([[
+local lib = require 'sample.init'
+---@type integer
+local count = 'invalid'
+return count, lib
+]], { { 'type-assign-mismatch' } }, { 'different-requires', 'type-assign-mismatch' })
+    document("return require 'sample'", { {} }, {})
+    document("require 'sample'\nreturn require 'sample.init'", {}, { 'different-requires', 'different-requires' })
+    document("---@diagnostic disable-next-line: different-requires\nreturn require 'sample.init'", {}, {})
+    check(uri, { marks['!'][1] })
+
     stage("return require 'sample.init'", true, 1, 1)
     stage("return require 'sample'", true, 0, 0)
     stage("---@diagnostic disable-next-line: different-requires\nreturn require 'sample.init'", true, 1, 0)
@@ -151,6 +188,36 @@ local function access(mode, name) end
     stage(forwarding .. overloaded .. "invoke(access, 'find', 'sample.init')", true, 0, 0)
     stage(forwarding .. overloaded .. "invoke(access, 'load', 'sample.init')", true, 1, 1)
     stage(forwarding .. overloaded .. "invoke(access, 'load', 'sample.init')\n", false, 1)
+    local caller, positions = test.catch([[
+---@type CatalogLoader
+local reader
+reader:open(<!'sample.init'!>)
+]], '!')
+    otherFile:setServerText(caller)
+    assert(scope:awaitSnapshot(other))
+    local function setMethod(name)
+        loaderFile:setServerText([[
+---@class CatalogLoader
+local Reader = {}
+]] .. [[
+---@param path {}
+function Reader:open(path) end
+return Reader
+]] % { name })
+        assert(scope:awaitSnapshot(loader))
+    end
+    setMethod('Lua.ModName')
+    check(uri, {})
+    local previous = scope.vm:diagnosticRevision(module)
+    setMethod('Lua.RequireName')
+    check(uri, { marks['!'][1] })
+    check(other, { positions['!'][1] })
+    lt.assertEquals(scope.vm:diagnosticRevision(module), previous)
+    setMethod('Lua.ModName')
+    check(uri, {})
+    check(other, {})
+    lt.assertEquals(scope.vm:diagnosticRevision(module), previous)
+
     scope.vm:publish(other, nil)
     check(uri, {})
     for _, source in ipairs { module, loader, packageUri } do

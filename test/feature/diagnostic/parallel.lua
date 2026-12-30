@@ -350,9 +350,22 @@ local function recheckModules(scope, alias) ---@async
     local previous = assert(file:ensureRefresh():await())
     local other = assert(scope:getDocument(scope.uris[2]))
     local conflict = alias == 'sample'
-    -- 同时修改字段写入，必须重新检查普通语义，不能只更新引用冲突。
     local revision = scope.vm:diagnosticRevision(uri)
-    other.file:setServerText("local t = {}\nt.ok = true\nrequire '" .. (conflict and 'sample.init' or 'sample') .. "'")
+    local changed = conflict and 'sample.init' or 'sample'
+    for _, path in ipairs { changed, alias } do
+        other.file:setServerText("local t = {}\nt.ok = true\nrequire '" .. path .. "'")
+        assert(scope:awaitSnapshot(scope.uris[2]))
+        lt.assertEquals(scope.vm:diagnosticRevision(uri), revision)
+        assert(file:matchesDocument(doc) and not file:isCurrent(doc))
+        previous = assert(file:ensureRefresh():await())
+        local found = false
+        for _, item in ipairs(previous) do
+            if item.code == 'different-requires' then found = true end
+        end
+        lt.assertEquals(found, path ~= 'sample')
+    end
+    -- 未知接收者的写入必须重新检查普通语义，不能只更新引用冲突。
+    other.file:setServerText("local t = ...\nt.ok = true\nrequire '" .. changed .. "'")
     assert(scope:awaitSnapshot(scope.uris[2]))
     assert(scope.vm:diagnosticRevision(uri) ~= revision)
     assert(not file:isCurrent(doc) and not file:canDelegate())

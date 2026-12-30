@@ -1,5 +1,13 @@
 # 事实台账：注解诊断
 
+## 直接函数字面量实参的签名归属（2026-12-30）
+
+- 断言：紧贴函数字面量实参的独立形参注解优先于上下文，包括显式 `any`。缺省位置仍从上下文推断。形参与返回注解交错时，多个返回槽仍按声明顺序检查。外层包装已声明返回值时，只补充内层形参不会丢失该返回值。
+- 反例：行尾、隔空行或后接其他实参的注解不附着，内层同名形参不共享外层声明。
+- 证据：`test/feature/argument-signature.lua`、`test/feature/diagnostic/class-return.lua`。DM44 服务端抽取的 198 处显式形参声明，修正后悬浮均显示注解类型。
+- 代码：`script/parser/expression.lua`、`script/vm/ast.lua`、`script/vm/signature-body.lua`、`script/vm/signature.lua`。
+- 状态：定向测试通过。
+
 ## 类型导入与文件局部名称
 
 - 断言：库内路径与模块名可以选定文件。按名导入局部类型时保留原始泛型和声明。只写库名、使用命名空间或星号时，不列出文件局部类型。缺失的逐项名称和命名空间成员报告 `cats-undefined-name`。

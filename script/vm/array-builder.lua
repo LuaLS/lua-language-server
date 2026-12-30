@@ -178,11 +178,12 @@ end
 ---@param graph VM.Graph
 ---@param node integer
 ---@param base? table
+---@param indexed? true
 ---@return VM.Type?
-function ls.vm.arrayAtRead(context, uri, graph, node, base)
+local function arrayAtRead(context, uri, graph, node, base, indexed)
     local binding = graph.definitions[node] or node
     local plan = graph.arrayPlans?[binding]
-    if not plan then return nil end
+    if not plan or plan.indexed ~= indexed or indexed and context.diagnostic then return nil end
     local mask = node == binding and -1 or plan.masks[node] or 0
     local owner = graph.readOwners[node]
     if owner and owner ~= graph.localOwners[binding] then
@@ -197,10 +198,20 @@ function ls.vm.arrayAtRead(context, uri, graph, node, base)
             if ls.vm.confirmSignatureWrite(context.vm, uri, ast, write) then return nil end
         end
     end
+    if indexed and ls.vm.mayInvalidateElements(context, uri, ast, node, 1) then return nil end
     local elements = ls.vm.createUnion()
     local items = { n = 0 }
     for index, step in ipairs(plan.steps) do
         if mask & (1 << (index-1)) == 0 then goto continue end
+        if step.index then
+            local key, ready = ls.vm.evaluateNode(context, uri, step.index)
+            if not ready or ls.vm.isSpeculative(key) then return nil end
+            if type(key) == 'number' then
+                if math.type(key) ~= 'integer' or key < 1 then return nil end
+            elseif ls.vm.asType(key)?.type ~= 'integer' then
+                return nil
+            end
+        end
         local value, element = step.node, nil
         if step.slot then
             value, element = selectedValue(context, uri, ast, step)
@@ -225,7 +236,56 @@ function ls.vm.arrayAtRead(context, uri, graph, node, base)
         ::continue::
     end
     if elements.n == 0 then return nil end
+    if indexed then
+        for _, value in elements:each() do
+            local name = ls.vm.asType(value)?.type
+            if name == 'any' or name == 'unknown' or name == 'never' then return nil end
+        end
+        return ls.vm.createArray(ls.vm.speculate(elements:result()))
+    end
     local array = ls.vm.createArray(elements:result())
     array.appended = items
     return array
+end
+
+--- 合并当前读点可达的普通数组追加。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param graph VM.Graph
+---@param node integer
+---@param base? table
+---@return VM.Type?
+function ls.vm.arrayAtRead(context, uri, graph, node, base)
+    return arrayAtRead(context, uri, graph, node, base)
+end
+
+--- 从稳定的局部空表按整数循环变量写入的元素推测数组输入。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param node integer
+---@param base table
+---@return VM.Type?
+function ls.vm.loopArray(context, uri, node, base)
+    local graph = context.vm.graphs[uri]
+    if not graph?.arrayPlans then return nil end
+    local binding = graph.definitions[node] or node
+    local plan = graph.arrayPlans[binding]
+    if not plan?.indexed then return nil end
+    local source = context.vm.tableSources[base]
+    if not source or source.uri ~= uri or graph.declaredInitializers[binding] ~= source.node
+    or node ~= binding and graph.readOwners[node] ~= graph.localOwners[binding] then return nil end
+    local active = context.loopArrays or {}
+    if active[plan] ~= nil then
+        active[plan] = false
+        return nil
+    end
+    context.loopArrays = active
+    active[plan] = true
+    local array = arrayAtRead(context, uri, graph, node, base, true)
+    local complete = active[plan]
+    active[plan] = nil
+    if complete then return array end
+    return nil
 end

@@ -99,3 +99,36 @@ local candidate
 if maybe then item = candidate end
 ]], 'string | nil')
 end
+
+-- 同一读点可见多个批次的实参，循环回边只影响传入的表。
+do
+    local vm = ls.vm.create()
+    local ast = snapshot.parse([[
+local a, b = {}, {}
+local before = a.x
+while more do
+    local previous = a.x
+    fill(a)
+end
+local after = a.x
+local other = b.x
+]] .. ('fill(b)\n'):rep(65) .. 'return b.x')
+    lt.assertEquals(#ast.errors, 0)
+    vm:publish('arguments.lua', ast)
+    local graph = assert(vm:getGraph('arguments.lua'))
+    local counts = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' then
+            local batch = graph.tableArguments?[ast.first[node]]
+            local count = 0
+            while batch do
+                for i = 1, #batch.steps do
+                    if batch.mask & (1 << (i - 1)) ~= 0 then count = count + 1 end
+                end
+                batch = batch.previous
+            end
+            counts[#counts+1] = count
+        end
+    end
+    lt.assertEquals(counts, { 0, 1, 1, 0, 65 })
+end

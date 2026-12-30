@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local generic = require 'vm.generic'
+local callableClass = require 'vm.callable-class'
 
 --- 当紧凑差集含未定义的操作数时，尝试查找同名的旧式连字符类型。
 ---@async
@@ -179,16 +180,54 @@ local function intersectBySubtype(left, right, never)
     return never, true
 end
 
+--- 合并同名别名时，只采用所有声明共有的属性。
+---@param vm VM
+---@param declarations VM.TypeDeclaration[]
+---@param name string
+---@return boolean
+local function hasAliasAttribute(vm, declarations, name)
+    for _, declaration in ipairs(declarations) do
+        local ast = assert(vm.files[declaration.uri])
+        local attributes = ast.first[declaration.node]
+        local attribute = ast.kind[attributes] == 'cat-attributes' and ast.first[attributes]
+        while attribute and ast.data[attribute] ~= name do
+            attribute = ast.next[attribute]
+        end
+        if not attribute then
+            return false
+        end
+    end
+    return true
+end
+
+---@param value? VM.Value
+---@return VM.Type?
+local function transparentSource(value)
+    local source = ls.vm.asType(value)
+    if source?.aliases and source.owner and hasAliasAttribute(source.owner, source.aliases, 'transparent') then
+        return source
+    end
+    return nil
+end
+
 ---@async
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param never VM.Type
 ---@param seen? table<Uri, table<integer, true?>>
 ---@param active { left: VM.Value?, right: VM.Value? }[]
+---@param leftSource? VM.Value
+---@param rightSource? VM.Value
 ---@return VM.Value? value
 ---@return boolean complete
-local function intersectTypeMember(left, right, never, seen, active)
+local function intersectTypeMember(left, right, never, seen, active, leftSource, rightSource)
     local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
+    if leftType?.classOrigin?.classes and ls.vm.isFunctionSignature(right) then
+        return callableClass(leftType.classOrigin, right, leftType, transparentSource(leftSource)), true
+    end
+    if rightType?.classOrigin?.classes and ls.vm.isFunctionSignature(left) then
+        return callableClass(rightType.classOrigin, left, rightType, transparentSource(rightSource)), true
+    end
     local leftClasses, rightClasses = leftType?.classes, rightType?.classes
     if leftClasses or rightClasses then
         if not leftClasses or not rightClasses then
@@ -204,16 +243,7 @@ local function intersectTypeMember(left, right, never, seen, active)
                 if kind == 'table' or kind == 'function' or not ls.vm.isBasicType(kind) then return nil, false end
                 return intersectBySubtype(left, right, never)
             end
-            local result = ls.vm.createType(class.type)
-            for key, field in pairs(class) do
-                result[key] = field
-            end
-            if ls.vm.isSignature(member) then
-                result.callSignatures = ls.vm.createOverloadSet({ member })
-            else
-                result.callSignatures = member
-            end
-            return result, true
+            return callableClass(class, member), true
         end
         if ls.vm.sameTypeMember(left, right) then return left, true end
         local classes = {}
@@ -317,6 +347,7 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 local function intersectTypeValues(left, right, seen, active)
+    local leftSource, rightSource = left, right
     local leftComplete, rightComplete
     left, leftComplete = ls.vm.expandAliases(left, seen)
     right, rightComplete = ls.vm.expandAliases(right, seen)
@@ -325,11 +356,15 @@ local function intersectTypeValues(left, right, seen, active)
     end
     local leftMembers = ls.vm.asUnion(left) or { left, n = 1 }
     local rightMembers = ls.vm.asUnion(right) or { right, n = 1 }
+    if leftMembers.n ~= 1 then leftSource = nil end
+    if rightMembers.n ~= 1 then rightSource = nil end
     local never = ls.vm.createType('never')
     local members = ls.vm.createUnion()
     for i = 1, leftMembers.n do
         for j = 1, rightMembers.n do
-            local member, complete = intersectTypeMember(leftMembers[i], rightMembers[j], never, seen, active)
+            local member, complete = intersectTypeMember(
+                leftMembers[i], rightMembers[j], never, seen, active, leftSource, rightSource
+            )
             if not complete then
                 return nil, false
             end
@@ -1305,26 +1340,6 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
         return nil, false
     end
     return ls.vm.commitCustomNode(result)
-end
-
---- 合并同名别名时，只采用所有声明共有的属性。
----@param vm VM
----@param declarations VM.TypeDeclaration[]
----@param name string
----@return boolean
-local function hasAliasAttribute(vm, declarations, name)
-    for _, declaration in ipairs(declarations) do
-        local ast = assert(vm.files[declaration.uri])
-        local attributes = ast.first[declaration.node]
-        local attribute = ast.kind[attributes] == 'cat-attributes' and ast.first[attributes]
-        while attribute and ast.data[attribute] ~= name do
-            attribute = ast.next[attribute]
-        end
-        if not attribute then
-            return false
-        end
-    end
-    return true
 end
 
 local blockedBody = {}

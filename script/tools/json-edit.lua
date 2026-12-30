@@ -589,8 +589,8 @@ local function apply_object_insert(str, option, value, t, k)
     end
 end
 
-local function apply_remove(str, s, f, siblings)
-    local start_text = str:sub(1, s - 1)
+local function apply_remove(str, s, f, siblings, retained)
+    local start_text = str:sub(1, s - 1) .. (retained or '')
     local finish_text = str:sub(f)
     statusPos = f
     if next_byte() == 44 then
@@ -688,7 +688,13 @@ function OP.remove(str, _, path)
             --warning: path does not exist
             return str
         end
-        return apply_remove(str, t.v[k].key_s, t.v[k].f, t.v)
+        local member = t.v[k]
+        local retained
+        if str:sub(member.s, member.s) == '[' and not next(member.v) then
+            local inside = str:sub(member.s + 1, member.f - 2)
+            if inside:find('/', 1, true) then retained = inside end
+        end
+        return apply_remove(str, member.key_s, member.f, t.v, retained)
     end
 end
 

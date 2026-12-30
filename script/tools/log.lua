@@ -219,8 +219,17 @@ function M:applyPrint(timeStamp, level, sourceStr, message)
     end
 end
 
+--- 判断指定的日志级别是否达到当前实例的输出阈值。
+---@param level Log.Level
+---@return boolean
+function M:allowsLevel(level)
+    local rank = self.logLevel[level]
+    local threshold = self.logLevel[self.level]
+    return rank ~= nil and threshold ~= nil and rank >= threshold
+end
+
 ---@private
----@param level string
+---@param level Log.Level
 ---@param exStack integer
 ---@param ... any
 ---@return string message
@@ -242,7 +251,7 @@ function M:build(level, exStack, ...)
 
     local timeStamp = self:getTimeStamp()
 
-    if self.logLevel[level] < self.logLevel[self.level] then
+    if not self:allowsLevel(level) then
         return message, timeStamp
     end
 

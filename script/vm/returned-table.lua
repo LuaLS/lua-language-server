@@ -171,7 +171,8 @@ local function copyTable(vm, instance, value, points)
     source.returns = points
     source.returnedBase = value
     source.instance = instance
-    local copy = ls.util.tableMerge({}, value)
+    local record = ls.vm.asType(value)
+    local copy = ls.util.tableMerge(record and ls.vm.createType(record.type) or {}, value)
     instance.copies[value] = copy
     vm.tableSources[copy] = source
     return copy

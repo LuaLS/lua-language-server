@@ -31,6 +31,65 @@ local function check(text, expected, hideDead)
 end
 
 check([[
+---@class ActivePage
+local Active = {}
+function Active:open() end
+---@class StaticPage
+local Static = {}
+---@type (ActivePage | StaticPage)~
+local guessed
+---@type ActivePage | StaticPage
+local certain
+---@type ActivePage | StaticPage~
+local mixed
+---@type Owner
+local owner
+guessed:open()
+certain:open()
+mixed:open()
+owner.run()
+]], { 'certain:open', 'owner.run' })
+
+check([[
+---@class ActivePanel
+local Active = {}
+function Active:open() end
+---@class StaticPanel
+local Static = {}
+---@class PanelList
+local List = {}
+function List:init()
+    self.items = {}
+end
+---@param a ActivePanel
+---@param b StaticPanel
+function List:fill(a, b)
+    self.items[#self.items + 1] = a
+    self.items[#self.items + 1] = b
+end
+---@param i integer
+function List:show(i)
+    local page = self.items[i]
+    page:open()
+end
+]], {})
+
+check([[
+---@class Worker
+---@field item? Item
+local Worker = factory()
+Worker.depth = 0
+function Worker:enter()
+    if self.depth ~= 0 then return end
+    local item = self.item
+    local first = item.id
+    if not item then return end
+    self.depth = self.depth + 1
+    return first, item.id
+end
+]], { 'item' })
+
+check([[
 local mail
 local function get()
     if not mail then
@@ -1399,3 +1458,47 @@ function api.tryFind() end
         scope.vm:publish(file, nil)
     end
 end)
+
+local returnedList = [[
+local function build(flag)
+    if flag then return {} end
+    local list = {}
+    list[#list+1] = { id = 1 }
+    return list
+end
+---@param (mutable) values any[]
+local function change(values) end
+local items = build(unknown)
+]]
+
+check(returnedList .. [[
+local ready = #items > 0
+if not ready then return end
+local first = items[1].id
+local second = items[2].id
+change(items)
+return items[1].id
+]], { 'items[1]', 'items[2]' })
+
+check(returnedList .. [[
+local alias = items
+local ready = 1 <= #items
+if unknown then change(alias) end
+if ready then return items[1].id end
+]], { 'items[1]' })
+
+check(returnedList .. [[
+local ready = #items > 0
+ready = true
+if ready then return items[1].id end
+]], { 'items[1]' })
+
+check(returnedList .. [[
+local ready = #items > 0
+if ready or unknown then return items[1].id end
+]], { 'items[1]' })
+
+check(returnedList .. [[
+if #items == 0 then return end
+return items[1].id
+]], {})

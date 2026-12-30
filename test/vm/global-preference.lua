@@ -20,6 +20,57 @@ local function read(vm, expression)
     return nil
 end
 
+do
+    local vm = ls.vm.create()
+    publish(vm, 'types.lua', [[
+_G = _ENV
+---@class Registry
+---@field count integer
+local Registry = {}
+---@return Registry
+function createRegistry() end
+]])
+    local startup = '_G.manager = _G.manager or createRegistry()'
+    local reload = [[
+local function reload()
+    _G.manager = createRegistry()
+    manager = _G.manager
+end
+]]
+    publish(vm, 'startup.lua', startup)
+    lt.assertEquals(read(vm, 'manager.count'), 'integer')
+    publish(vm, 'reload.lua', reload)
+    lt.assertEquals(read(vm, 'manager'), 'Registry')
+    lt.assertEquals(read(vm, 'manager.count'), 'integer')
+    lt.assertEquals(read(vm, '_G.manager.count'), 'integer')
+    for _, other in ipairs {
+        'manager = unknown()',
+        'manager = false',
+        '---@class Another\n---@type Another\nlocal other\nmanager = other',
+        '---@class(local) Registry\n---@type Registry\nlocal other\nmanager = other',
+    } do
+        publish(vm, 'conflict.lua', other)
+        assert(read(vm, 'manager') ~= 'Registry', other)
+        vm:publish('conflict.lua', nil)
+        lt.assertEquals(read(vm, 'manager.count'), 'integer')
+    end
+    vm:publish('startup.lua', nil)
+    lt.assertEquals(read(vm, 'manager.count'), 'integer')
+    publish(vm, 'startup.lua', startup)
+    lt.assertEquals(read(vm, 'manager.count'), 'integer')
+end
+
+do
+    local vm = ls.vm.create()
+    publish(vm, 'box-type.lua', '---@class Box<T>\n---@field value T\nlocal Box = {}')
+    publish(vm, 'first.lua', '---@type Box<integer>\nlocal a\na.extra = 1\nbox = a')
+    publish(vm, 'second.lua', '---@type Box<integer>\nlocal b\nbox = b')
+    lt.assertEquals(read(vm, 'box.value'), 'integer')
+    assert(read(vm, 'box.extra') ~= '1')
+    publish(vm, 'second.lua', '---@type Box<string>\nlocal b\nbox = b')
+    lt.assertEquals(read(vm, 'box'), nil)
+end
+
 for _, order in ipairs { { 'a.lua', 'b.lua' }, { 'b.lua', 'a.lua' } } do
     local vm = ls.vm.create()
     publish(vm, order[1], '---@class Logger\nlogger = { error = print }')

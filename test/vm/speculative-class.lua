@@ -96,6 +96,34 @@ reader(single, [[
 local Unit = {}
 Unit.getAbility = 1
 ]])('any')
+reader(single, [[
+---@class Codec
+local Codec = {}
+---@param bytes string
+function Codec.getAbility(bytes) end
+]])('any')
+reader(single, [[
+---@class Util
+local Util = {}
+function Util.getAbility() end
+]])('any')
+reader(single, [[
+---@class Codec
+local Codec = {}
+---@param bytes string
+function Codec.getAbility(bytes) end
+---@class Unit
+local Unit = {}
+---@param receiver Unit
+function Unit.getAbility(receiver) end
+]])('Unit~')
+reader(single, [[
+---@class Unit
+local Unit = {}
+---@overload fun(receiver: Unit)
+---@param bytes string
+function Unit.getAbility(bytes) end
+]])('Unit~')
 
 local outside = reader(single)
 local inside = reader(single, (unit:gsub('class Unit', 'class(local) Unit')), nil, 'local')
@@ -181,6 +209,177 @@ local function crowded(n, commonOnly)
         end
     end
     publish('other', table.concat(writes, '\n'))
+end
+do
+    local factory = unit .. [[
+---@return any, any
+local function lookup() end
+]]
+    local inferred = reader([[
+local obj = lookup()
+obj:getAbility()
+]], factory)
+    inferred('Unit~')
+    publish('rival', [[
+---@class Player
+local Player = {}
+function Player:getAbility() end
+]])
+    inferred('any')
+    vm:publish('rival', nil)
+    inferred('Unit~')
+    reader([[
+local obj = resolve()
+obj:getOwner()
+]], unit .. [[
+---@generic T
+---@param name? T
+---@return T
+local function resolve(name) end
+]])('any')
+    reader([[
+local _, obj = resolve()
+obj:getOwner()
+]], unit .. [[
+---@generic T
+---@param name? T
+---@return T, any
+local function resolve(name) end
+]])('Unit~')
+    reader([[
+local obj = lookup()
+if not obj then return end
+obj:getOwner()
+]], factory)('Unit~')
+    reader([[
+local obj = lookup()
+if obj and obj:getOwner() then
+    obj:getAbility()
+end
+]], factory .. [[
+---@class Rival
+local Rival = {}
+function Rival:getOwner() end
+]])('Unit~')
+    reader([[
+local obj = lookup()
+obj:getOwner()
+]], unit .. [[
+---@return any | nil
+local function lookup() end
+]])('Unit~ | nil')
+    reader([[
+local obj = lookup()
+obj:getOwner()
+]], unit .. [[
+---@return any | false
+local function lookup() end
+]])('Unit~ | false')
+    reader([[
+local obj = lookup()
+obj:getOwner()
+]], unit .. [[
+---@return any | string
+local function lookup() end
+]])('any | string')
+    reader([[
+local _, obj = lookup()
+local function use()
+    obj:getOwner()
+end
+]], factory)('Unit~')
+    reader([[
+local obj = lookup()
+obj:getAbility()
+obj:unknown()
+]], factory)('any')
+    reader([[
+---@type any
+local obj = lookup()
+obj:getOwner()
+]], factory)('any')
+    reader([=[
+local obj = lookup() --[[@as any]]
+obj:getOwner()
+]=], factory)('any')
+    reader([[
+local obj = lookup()
+local function change()
+    obj = lookup()
+end
+obj:getAbility()
+]], factory)('any')
+    reader([[
+local obj = lookup()
+obj:getAbility()
+obj = lookup()
+]], factory)('any')
+    reader([[
+local obj = lookup()
+do
+    local obj = lookup()
+    obj:getAbility()
+end
+]], factory)('any')
+    reader([[
+local obj = 42
+obj:getAbility()
+]], factory)('42')
+    reader([[
+local obj = lookup()
+---@cast obj any
+obj:getAbility()
+]], factory)('any')
+    reader([[
+local obj = lookup()
+obj:getOwner()
+]], unit .. [[
+---@return unknown
+local function lookup() end
+]])('unknown')
+    local ast = publish('iterator', unit .. [[
+---@return any
+local function nextItem() end
+for item in nextItem do
+    item:getAbility()
+    return item
+end
+]])
+    local checked = false
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'return' then
+            local target = assert(ast.first[node])
+            local value, complete = vm:evaluate('iterator', target)
+            assert(complete)
+            lt.assertEquals(ls.vm.viewValue(value), 'Unit~')
+            local binding = assert(vm:getBindings('iterator')).definitions[target]
+            local declared = vm:evaluateDeclaration('iterator', assert(binding))
+            lt.assertEquals(ls.vm.viewValue(declared), 'Unit~')
+            checked = true
+        end
+    end
+    assert(checked)
+    vm:publish('iterator', nil)
+end
+do
+    local pack = { n = 2, alternatives = { { n = 2, 1, 'ok' }, { n = 1, false } } }
+    local weak = ls.vm.speculatePack(pack)
+    lt.assertEquals(ls.vm.viewValue(ls.vm.selectPackValue(weak, 2)), '("ok"?)~')
+    lt.assertEquals(ls.vm.viewValue(ls.vm.selectPackValue(weak, 3)), 'nil~')
+    lt.assertEquals(ls.vm.viewValue(ls.vm.selectPackValue(pack, 3)), 'nil')
+    lt.assertEquals(ls.vm.viewValue(ls.vm.selectPackValue(pack, 2)), '"ok" | nil')
+end
+
+do
+    local tuple = ls.vm.createTuple { n = 2, 1, false }
+    local known = assert(ls.vm.expandSequence(tuple, true))
+    local weak = assert(ls.vm.expandSequence(ls.vm.speculate(tuple), true))
+    lt.assertEquals(ls.vm.viewValue(known[2]), 'false')
+    lt.assertEquals(ls.vm.viewValue(weak[2]), 'false~')
+    lt.assertEquals(ls.vm.viewValue(ls.vm.selectPackValue(weak, 3)), 'nil~')
+    local names = ls.vm.createArray(ls.vm.typeValue('string'))
+    local array = assert(ls.vm.expandSequence(ls.vm.speculate(names), true))
+    lt.assertEquals(ls.vm.viewValue(ls.vm.selectPackValue(array, 3)), 'string~')
 end
 publish('unit', unit)
 local after = reader(calls)

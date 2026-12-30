@@ -4,6 +4,19 @@ ls.capability.registerCapability.workspace = {
     workspaceFolders = { supported = true, changeNotifications = true },
 }
 
+ls.capability.register('$/addons/changed', function (server, params)
+    if type(params) ~= 'table' or type(params.revisions) ~= 'table' then return end
+    for _, scope in ipairs(server.scopes) do
+        for name, previous in pairs(scope.addonRevisions or {}) do
+            local revision = params.revisions[name]
+            if math.type(revision) == 'integer' and revision > 0 and revision ~= previous then
+                scope:reload({})
+                break
+            end
+        end
+    end
+end)
+
 ls.capability.register('workspace/didChangeWorkspaceFolders', function (server, params)
     for _, folder in ipairs(params.event.removed) do
         for i = #server.scopes, 1, -1 do

@@ -19,6 +19,14 @@ local shared = dir / 'workspace-log-start.test.log'
 local alternate = dir / 'workspace-log-start.test.2.log'
 local destination = dir / 'workspace-log-target.test.log'
 local other = dir / 'workspace-log-target.test.2.log'
+local threshold = New 'Log' { level = 'info' }
+assert(not threshold:allowsLevel('debug'))
+assert(threshold:allowsLevel('info'))
+assert(threshold:allowsLevel('warn'))
+local custom = New 'Log' { level = 'warn', logLevel = { info = 5 } }
+assert(custom:allowsLevel('info'))
+assert(not custom:allowsLevel('debug'))
+
 local first = New 'Log' { path = shared, captureStartup = true }
 first:write('first startup\n')
 local second = New 'Log' { path = shared, captureStartup = true }

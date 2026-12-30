@@ -156,6 +156,9 @@ end
 ---@return string?
 function M.run(args, output, report)
     local action = args.action
+    if action == 'list' and args.json then
+        return require 'addon.snapshot'.list(args, output)
+    end
     if action == 'search' or action == 'refresh' then
         local catalog = require 'addon.catalog'
         if action == 'search' then return catalog.search(args.name, output) end
@@ -164,7 +167,7 @@ function M.run(args, output, report)
         output('Updated the local addon index.')
         return true
     end
-    local project, err = require 'addon.project'.open(args.project)
+    local project, err = require 'addon.project'.open(args.project, args.workspace)
     if not project then return false, err end
     if action == 'uninstall' then
         if not args.name then return false, 'Missing package name.' end

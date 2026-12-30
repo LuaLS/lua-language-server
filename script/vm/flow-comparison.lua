@@ -455,6 +455,9 @@ function ls.vm.narrowFieldComparisons(vm, graph, nodeId, value)
             if fieldStatus == 'missing' then
                 return nil, true
             end
+            if fieldStatus == 'found' and not fieldComplete then
+                return nil, nil
+            end
             return fieldValue, fieldComplete
         end
         return nil, nil
@@ -465,7 +468,7 @@ function ls.vm.narrowFieldComparisons(vm, graph, nodeId, value)
         for _, comparison in ipairs(comparisons or {}) do
             local fieldValue, fieldComplete = fieldValueOf(member, comparison.key)
             if fieldComplete == nil then
-                break
+                goto continue
             end
             if not fieldComplete then
                 return nil, false
@@ -483,13 +486,14 @@ function ls.vm.narrowFieldComparisons(vm, graph, nodeId, value)
                 keep = false
                 break
             end
+            ::continue::
         end
         if keep then
             for _, fact in ipairs(facts or {}) do
                 if fact.directRead and not members then goto continue end
                 local fieldValue, fieldComplete = fieldValueOf(member, fact.key)
                 if fieldComplete == nil then
-                    break
+                    goto continue
                 end
                 if not fieldComplete then
                     return nil, false

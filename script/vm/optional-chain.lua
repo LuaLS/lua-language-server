@@ -1,3 +1,4 @@
+local valueCache = require 'vm.value-cache'
 ---@alias VM.OptionalStep { value?: VM.Value, skipped?: VM.Value, hasValue: boolean }
 ---@alias VM.OptionalSteps table<Uri, table<integer, VM.OptionalStep>>
 
@@ -9,7 +10,7 @@
 ---@param hasValue boolean
 ---@param skipped? VM.Value
 function ls.vm.recordOptionalStep(context, uri, node, value, hasValue, skipped)
-    local owner = context.fieldQuery or context.vm
+    local owner = context.fieldQuery or context.cache
     owner.optionalSteps = owner.optionalSteps or {}
     local steps = owner.optionalSteps[uri]
     if not steps then
@@ -63,7 +64,7 @@ function ls.vm.splitChain(vm, uri, receiver, value, guarded, query)
     if not vm.files[uri]?.optionalChainFalsy then
         return ls.vm.splitOptional(value)
     end
-    local owner = query or vm
+    local owner = query or valueCache.current(vm)
     local previous = owner.optionalSteps?[uri]?[receiver]
     if previous then
         if not previous.hasValue then

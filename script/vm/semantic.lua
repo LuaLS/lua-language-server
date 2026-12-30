@@ -1,5 +1,8 @@
+local valueCache = require 'vm.value-cache'
 local guide = require 'parser.guide'
 local indexGuard = require 'vm.index-guard'
+local integerCounter = require 'vm.integer-counter'
+local recordDefault = require 'vm.speculative-default'
 local returnFields = require 'vm.return-fields'
 local classInitializer = require 'vm.class-initializer'
 local classCall = require 'vm.generic-class-call'
@@ -9,6 +12,7 @@ local classExport = require 'vm.class-export'
 ---@alias VM.ValuePack {
 ---    n: integer,
 ---    variadic?: true,
+---    speculative?: true,
 ---    signature?: VM.Signature,
 ---    genericPack?: VM.ValuePack,
 ---    parameters?: VM.SignatureEntry[],
@@ -18,7 +22,6 @@ local classExport = require 'vm.class-export'
 ---}
 
 ---@class VM
----@field values table<Uri, table<integer, VM.Value?>?>
 local M = Class 'VM'
 
 ---@param ast LuaParser.Ast
@@ -180,10 +183,8 @@ end
 ---@return boolean complete
 function M:getModuleReturn(uri)
     -- 即使暂时取不到返回值，调用方也可能缓存了回退结果。
-    local observed = self.observedModules[uri]
-    if not observed then
-        self.observedModules[uri] = true
-    end
+    self.observedModules[uri] = self.observedModules[uri] or true
+    local observed = valueCache.current(self).observedModules[uri]
     local ast = self:getCurrentSnapshot(uri)
     if not ast or ast.binary then
         return nil, false
@@ -641,9 +642,12 @@ end
 ---@param uri Uri
 ---@param read VM.FlowRead
 ---@return boolean
+---@return true? guardedTruthy
 local function nonNilWrite(vm, uri, read)
     if read.fieldSource and nonNilSource(vm, uri, read.fieldSource) then return true end
-    if read.nonNilDefaults and nonNilDefaults(vm, uri, read.nonNilDefaults, read.nonNilEffects) then return true end
+    if read.nonNilDefaults and nonNilDefaults(vm, uri, read.nonNilDefaults, read.nonNilEffects) then
+        return true, read.guardedTruthy
+    end
     local proof = read.reader
     return proof ~= nil and ls.vm.confirmFieldReads(vm, uri, proof)
        and nonNilDefaults(vm, uri, proof.nonNilDefaults, proof.nonNilEffects)
@@ -672,18 +676,26 @@ local function narrowRead(vm, uri, graph, nodeId, value)
         end
     end
     if read and (read.callback or read.fieldSource or read.nonNilDefaults or read.reader)
-    and (ls.vm.asUnion(value) or ls.vm.asType(value)?.aliases) then
+    and (ls.vm.asUnion(value) or ls.vm.asType(value)?.aliases or read.guardedTruthy) then
         local callback = read.callback
         if callback and ls.vm.isDeferredCallback(vm, uri, callback) then callback = nil end
         local guarded = callback and not callback.write
-        local stored = not guarded and (nonNilWrite(vm, uri, read)
-                    or callback?.write and nonNilWrite(vm, uri, callback.write))
+        local stored, truthy
+        if not guarded then
+            stored, truthy = nonNilWrite(vm, uri, read)
+            if not stored and callback?.write then stored = nonNilWrite(vm, uri, callback.write) end
+        end
         if stored and not graph.definitions[nodeId] then
             local _, _, direction = ls.vm.getFieldExpectedValue(vm, uri, nodeId)
             stored = direction ~= 'set' and direction ~= 'readonly'
         end
         if guarded or stored then
-            local present, matches = ls.vm.filterNil(value, false)
+            local present, matches
+            if truthy then
+                present, matches = ls.vm.filterTruth(value, true)
+            else
+                present, matches = ls.vm.filterNil(value, false)
+            end
             if matches then narrowed = present end
         end
     end
@@ -1182,6 +1194,10 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
         end
     end
     if sources then
+        if declaration and not slot and not graph.assumedReads?[nodeId]
+        and integerCounter(ast, graph, declaration, sources) then
+            return ls.vm.typeValue('integer'), true
+        end
         local members = ls.vm.createUnion()
         local sourceFacts = graph.flowReads[nodeId]?.sourceFacts
         for _, source in ipairs(sources) do
@@ -1468,6 +1484,7 @@ end
 ---@return VM.Value?
 ---@return boolean
 local function evaluateRead(context, uri, nodeId, fieldKey)
+    local recursion = context.recursionCount
     local value, complete, skip = evaluateWrittenRecord(context, uri, nodeId, fieldKey)
     local vm = context.vm
     local graph = vm.graphs[uri]
@@ -1477,13 +1494,28 @@ local function evaluateRead(context, uri, nodeId, fieldKey)
             value, complete = classInitializer.factoryValue(vm, uri, class, value, complete)
         end
     end
-    if not complete then return value, false end
+    if not complete then
+        local binding = graph?.definitions[nodeId]
+        if not context.diagnostic and not skip and graph and binding and value == nil and recursion == context.recursionCount then
+            local hint = ls.vm.speculateLocalReceiver(vm, uri, graph, binding)
+            if hint and recursion == context.recursionCount then
+                return narrowRead(vm, uri, graph, nodeId, hint)
+            end
+        end
+        return value, false
+    end
     if graph?.implicitMethodReads[nodeId] then
         local class = ls.vm.asType(value)
         if class then value = ls.vm.instanceView(class) end
     end
     if skip then return value, true end
-    return narrowRead(vm, uri, assert(vm:getGraph(uri)), nodeId, value)
+    graph = assert(vm:getGraph(uri))
+    local narrowed, ready = narrowRead(vm, uri, graph, nodeId, value)
+    local binding = graph.definitions[nodeId]
+    if not context.diagnostic and ready and binding and type(narrowed) == 'table' then
+        narrowed = ls.vm.speculateLocalReceiver(vm, uri, graph, binding, narrowed)
+    end
+    return narrowed, ready
 end
 
 ---@async
@@ -1494,10 +1526,35 @@ end
 ---@return VM.Value?
 ---@return boolean
 local function evaluateFieldRead(context, uri, ast, nodeId)
-    local value, complete, _, skip = ls.vm.evaluateField(context, uri, ast, nodeId)
-    if not complete or skip then return value, complete end
+    local recursion = context.recursionCount
+    local value, complete, status, skip = ls.vm.evaluateField(context, uri, ast, nodeId)
+    if skip then return value, complete end
     local vm = context.vm
-    return narrowRead(vm, uri, assert(vm:getGraph(uri)), nodeId, value)
+    if not complete then
+        if not context.diagnostic and value == nil and ast.kind[nodeId] == 'field' and recursion == context.recursionCount then
+            local receiver = ast.first[nodeId]
+            if status == 'found' or status == 'unknown' and ast.kind[ast.next[receiver]] == 'read' then
+                local graph = assert(vm:getGraph(uri))
+                local hint
+                if status == 'unknown' then
+                    hint = recordDefault.infer(context, uri, ast, graph, nodeId)
+                elseif graph.implicitMethodReads[receiver] then
+                    hint = ls.vm.speculateInstanceField(vm, uri, ast, graph, nodeId)
+                end
+                if hint and recursion == context.recursionCount then
+                    return narrowRead(vm, uri, graph, nodeId, hint)
+                end
+            end
+        end
+        return value, false
+    end
+    local graph = assert(vm:getGraph(uri))
+    local narrowed, ready = narrowRead(vm, uri, graph, nodeId, value)
+    if not context.diagnostic and ready and type(narrowed) == 'table' and ast.kind[nodeId] == 'field'
+    and graph.implicitMethodReads[ast.first[nodeId]] then
+        narrowed = ls.vm.speculateInstanceField(vm, uri, ast, graph, nodeId, narrowed)
+    end
+    return narrowed, ready
 end
 
 --- 在当前上下文中求指定节点的值，可选取指定返回槽位。
@@ -1522,7 +1579,8 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     if kind == 'unpack-source' then
         return ls.vm.evaluateNode(context, uri, ast.data[nodeId], 1, fieldKey)
     end
-    local cache = context.fieldQuery?.values or self.values
+    local store = context.cache
+    local cache = context.fieldQuery?.values or store.values
     if ls.vm.isCall(kind) and returnIndex ~= 0 then
         local results, complete = ls.vm.evaluateNode(context, uri, nodeId, 0)
         if not complete or type(results) ~= 'table' then
@@ -1559,12 +1617,15 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
         end
         context.active[uri] = active
         active[nodeId] = true
+        local deferred = context.deferredWriteCount
         local ok, value, complete = pcall(evaluateFieldRead, context, uri, ast, nodeId)
         active[nodeId] = nil
         if not ok then
             error(value, 0)
         end
-        if complete and value ~= nil then
+        local projection = context.fieldProjection
+        if complete and value ~= nil and deferred == context.deferredWriteCount
+        and not (projection and projection.uri == uri and projection.receivers?[nodeId]) then
             local values = cache[uri] or {}
             values[nodeId] = value
             cache[uri] = values
@@ -1589,7 +1650,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     local values = cache[uri]
     local cached = values?[nodeId]
     if kind == 'function' and context.fieldQuery and cached == nil then
-        local signature = self.values[uri]?[nodeId]
+        local signature = store.values[uri]?[nodeId]
         if ls.vm.isSignature(signature) and not signature.canInferReturns then
             return signature, true
         end
@@ -1604,13 +1665,14 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     end
     context.active[uri] = active
     active[nodeId] = true
+    local deferred = context.deferredWriteCount
     local evaluate = kind == 'read' and evaluateRead or evaluateInitializer
     local ok, value, complete = pcall(evaluate, context, uri, nodeId, fieldKey)
     active[nodeId] = nil
     if not ok then
         error(value, 0)
     end
-    if complete and value ~= nil and not fieldKey then
+    if complete and value ~= nil and not fieldKey and deferred == context.deferredWriteCount then
         values = cache[uri] or {}
         values[nodeId] = value
         cache[uri] = values
@@ -1672,7 +1734,7 @@ end
 ---@param nodeId integer
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateDeclaration(context, uri, nodeId)
+local function declarationValue(context, uri, nodeId)
     local vm = context.vm
     local ast = assert(vm.files[uri])
     local graph = assert(vm:getBindings(uri))
@@ -1713,6 +1775,28 @@ function ls.vm.evaluateDeclaration(context, uri, nodeId)
         return nil, true
     end
     return ls.vm.evaluateNode(context, uri, initializer)
+end
+
+--- 求声明处的值，保留稳定局部变量从方法调用得到的推测。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Value?
+---@return boolean
+function ls.vm.evaluateDeclaration(context, uri, nodeId)
+    local recursion = context.recursionCount
+    local value, complete = declarationValue(context, uri, nodeId)
+    if context.diagnostic then return value, complete end
+    if complete and type(value) == 'table'
+    or not complete and value == nil and recursion == context.recursionCount then
+        local graph = assert(context.vm:getBindings(uri))
+        if graph.localOwners[nodeId] then
+            local hint = ls.vm.speculateLocalReceiver(context.vm, uri, graph, nodeId, value)
+            if complete or hint and recursion == context.recursionCount then return hint, true end
+        end
+    end
+    return value, complete
 end
 
 --- 对声明节点求值，并区分结果为 nil 与未能完成求值。

@@ -157,6 +157,40 @@ def build(args):
     return index
 
 
+def search_entry(name, path, descriptions):
+    info = descriptions.get(name, {}).copy()
+    symbols = set(info.pop("aliases", "").split())
+    info["sha256"] = sha(path.read_bytes())
+    with zipfile.ZipFile(path) as package:
+        config = json.loads(package.read("config.json").decode("utf-8-sig"))
+        info["features"] = config.get("features", {})
+        if isinstance(config.get("description"), str):
+            info["en"] = config["description"]
+        if isinstance(config.get("tags"), list):
+            info["tags"] = [tag for tag in config["tags"] if isinstance(tag, str)]
+        for filename in package.namelist():
+            if not filename.endswith(".lua"):
+                continue
+            source = package.read(filename).decode("utf-8-sig")
+            module = filename.removeprefix("library/").removesuffix(".lua").removesuffix("/init").replace("/", ".")
+            meta = re.search(r"^---@meta[ \t]+([\w.]+)[ \t]*\r?$", source, re.M)
+            if meta:
+                module = meta[1]
+            export = re.search(r"^return[ \t]+([\w.]+)[ \t]*\r?$", source, re.M)
+            if export or meta:
+                symbols.add(module)
+            for symbol in re.findall(r"^[ \t]*function[ \t]+([\w.:]+)\s*\(", source, re.M):
+                if export and symbol.startswith(export[1] + ".") and not module.startswith("features."):
+                    symbols.add(module + symbol[len(export[1]):])
+                if not symbol.startswith(("m.", "M.")):
+                    symbols.add(symbol)
+            symbols.update(re.findall(r"^---@class[ \t]+([\w.]+)", source, re.M))
+            for field in re.findall(r"^---@field[ \t]+(\w+)\??[ \t]+(?:async )?fun[(<]", source, re.M):
+                symbols.add(module + "." + field if module == name else field)
+    info["apis"] = " ".join(sorted(symbols, key=lambda symbol: (len(symbol), symbol)))
+    return info
+
+
 def bundle(args, index):
     target = args.bundle
     current = version((target / "VERSION").read_text().strip().split("-")[0])
@@ -180,6 +214,9 @@ def bundle(args, index):
         shutil.copyfile(path, folder / f"{name}.zip")
     (target / "script/addon").mkdir(parents=True, exist_ok=True)
     (target / "script/addon/index.json").write_bytes(json_bytes(index))
+    descriptions = load(Path(__file__).with_name("addon-descriptions.json"))
+    details = {name: search_entry(name, path, descriptions) for name, path in chosen.items()}
+    (target / "script/addon/search.json").write_bytes(json_bytes(details))
 
 
 def main():

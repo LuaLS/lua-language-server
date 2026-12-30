@@ -69,8 +69,16 @@ local function replace(text, from, to)
 end
 
 local restored, node = reader('return Hub.add')
+publish('b.lua', replace(second, 'meta', 'ordinary'))
+local alternatives, known = vm:evaluate('use.lua', node)
+local functions = known and ls.vm.asUnion(alternatives)
+assert(functions and functions.n == 2)
+for _, member in functions:each() do
+    assert(ls.vm.isOverloadSet(member) and #member.signatures == 2)
+end
+publish('b.lua', second)
+restored(3)
 for _, change in ipairs {
-    { 'meta', 'ordinary' },
     { 'overload', 'example' },
     { 'param name string', 'param name number' },
     { 'param name string', 'param name? string' },

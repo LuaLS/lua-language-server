@@ -1,12 +1,12 @@
----@alias VM.ArrayStep { node: integer, slot?: integer }
----@alias VM.ArrayPlan { steps: VM.ArrayStep[], masks: table<integer, integer>, ownerMasks?: table<integer, integer>, checks?: VM.FieldWrite[] }
+---@alias VM.ArrayStep { node: integer, slot?: integer, index?: integer }
+---@alias VM.ArrayPlan { indexed?: true, steps: VM.ArrayStep[], masks: table<integer, integer>, ownerMasks?: table<integer, integer>, checks?: VM.FieldWrite[] }
 ---@class VM.Graph
 ---@field arrayPlans? table<integer, VM.ArrayPlan>
 ---@field capturedArrayWriters? table<integer, true>
 ---@field tableArguments? table<integer, VM.ReachedTableArguments>
 
 ---@alias VM.TableArgument { callee: integer, position: integer, depth?: integer }
----@alias VM.TableArgumentBuild { steps: VM.TableArgument[], bits: table<VM.FlowEvent, integer>, bindings: table<integer, integer> }
+---@alias VM.TableArgumentBuild { steps: VM.TableArgument[], points: VM.FlowPoint[], bits: table<VM.FlowEvent, integer>, bindings: table<integer, integer> }
 ---@alias VM.ReachedTableArguments { steps: VM.TableArgument[], mask: integer, previous?: VM.ReachedTableArguments }
 
 local M = {}
@@ -35,6 +35,30 @@ local function stableLocal(graph, binding)
     return not graph.reassignedLocals[binding]
        and not graph.declaredTypes[binding] and not graph.classTypes[binding]
        and not graph.capturedWrites[binding] and not graph.castTargets[binding]
+end
+
+--- 识别由同作用域稳定循环变量直接索引的局部空表。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param receiver integer
+---@param binding integer
+---@return integer?
+function M.loopIndex(ast, graph, receiver, binding)
+    local key = ast.next[receiver]
+    if ast.kind[key] ~= 'read' then return nil end
+    local variable = graph.definitions[key]
+    local loop = variable and graph.loopVariables[variable]
+    if not loop or loop.index ~= 1 or not stableLocal(graph, variable) or not stableLocal(graph, binding)
+    or graph.readOwners[receiver] ~= graph.localOwners[binding] then return nil end
+    local initial = graph.declaredInitializers[binding]
+    if ast.kind[initial] ~= 'table' or ast.first[initial] then return nil end
+    local first = loop.numericControls
+    if first then
+        if ast.kind[first] ~= 'integer' or ast.data[first] < 1 then return nil end
+        local step = ast.next[ast.next[first]]
+        if ast.kind[step] ~= 'block' and (ast.kind[step] ~= 'integer' or ast.data[step] < 1) then return nil end
+    end
+    return key
 end
 
 --- 取回调捕获的未注解局部空表绑定。
@@ -92,7 +116,7 @@ local function argumentRead(ast, graph, node)
             local binding, depth = argumentBinding(ast, graph, graph.readOwners[node], node)
             if binding and not depth then return node, binding end
         end
-        if ast.first[init] then return node end
+        if ast.first[init] or graph.arrayPlans?[graph.definitions[node]]?.indexed then return node end
     elseif kind == 'field' or kind == 'safe-field' or kind == 'method' or kind == 'safe-method' then
         local receiver = ast.first[node]
         return receiver
@@ -100,20 +124,20 @@ local function argumentRead(ast, graph, node)
 end
 
 ---@param graph VM.Graph
----@param entry VM.FlowPoint
+---@param points VM.FlowPoint[]
 ---@param bindings table<integer, integer>
 ---@param bits table<VM.FlowEvent, integer>
 ---@param fields? LuaParser.Ast
 ---@return table<integer, integer>
-local function propagate(graph, entry, bindings, bits, fields)
-    local queue = { entry }
-    local incoming = { [entry] = 0 }
+local function propagate(graph, points, bindings, bits, fields)
+    local queue = { table.unpack(points) }
+    local incoming = {}
     local masks = {}
     local index = 1
     while queue[index] do
         local point = queue[index]
         index = index + 1
-        local mask = incoming[point]
+        local mask = incoming[point] or 0
         for _, event in ipairs(point.events or {}) do
             if bits[event] then
                 mask = mask | bits[event]
@@ -129,12 +153,14 @@ local function propagate(graph, entry, bindings, bits, fields)
                 if visible ~= 0 then masks[node] = visible end
             end
         end
-        for _, edge in ipairs(point.edges) do
-            local nextPoint = edge.target
-            local old = incoming[nextPoint]
-            if nextPoint.facts and (not old or old | mask ~= old) then
-                incoming[nextPoint] = (old or 0) | mask
-                queue[#queue+1] = nextPoint
+        if mask ~= 0 then
+            for _, edge in ipairs(point.edges) do
+                local nextPoint = edge.target
+                local old = incoming[nextPoint] or 0
+                if nextPoint.facts and old | mask ~= old then
+                    incoming[nextPoint] = old | mask
+                    queue[#queue+1] = nextPoint
+                end
             end
         end
     end
@@ -194,9 +220,12 @@ function M.recordArguments(build, owner, point, tableReads)
                 local batches = build.tableArguments or {}
                 local batch = batches[#batches]
                 if not batch or #batch.steps == 64 then
-                    batch = { steps = {}, bits = {}, bindings = {} }
+                    batch = { steps = {}, points = {}, bits = {}, bindings = {} }
                     batches[#batches+1] = batch
                     build.tableArguments = batches
+                end
+                if batch.points[#batch.points] ~= point then
+                    batch.points[#batch.points+1] = point
                 end
                 local bit = 1 << #batch.steps
                 batch.steps[#batch.steps+1] = { callee = callee, position = slot, depth = depth }
@@ -211,11 +240,10 @@ end
 
 --- 记录各读点之前可达的传参位置，调用签名留到缺失字段查询时核实。
 ---@param build VM.FlowBuild
----@param entry VM.FlowPoint
-function M.collectArguments(build, entry)
+function M.collectArguments(build)
     local graph = build.graph
     for _, batch in ipairs(build.tableArguments or {}) do
-        local masks = propagate(graph, entry, batch.bindings, batch.bits, build.ast)
+        local masks = propagate(graph, batch.points, batch.bindings, batch.bits, build.ast)
         for receiver, mask in pairs(masks) do
             local reads = graph.tableArguments or {}
             reads[receiver] = { steps = batch.steps, mask = mask, previous = reads[receiver] }
@@ -242,12 +270,11 @@ end
 --- 为未注解的局部列表记录追加点，按可达路径合并读点之前的写入。
 ---@param build VM.FlowBuild
 ---@param owner integer
----@param entry VM.FlowPoint
 ---@param reached VM.FlowPoint[]
-function M.collect(build, owner, entry, reached)
+function M.collect(build, owner, reached)
     local ast, graph = build.ast, build.graph
     local plans = {}
-    local function record(binding, event, node, slot)
+    local function record(binding, point, event, node, slot, index)
         if plans[binding] == false then return end
         if not node or graph.declaredTypes[binding] or graph.classTypes[binding] or graph.castTargets[binding] then
             plans[binding] = false
@@ -260,12 +287,16 @@ function M.collect(build, owner, entry, reached)
                 return
             end
             local existing = graph.arrayPlans?[binding]
-            plan = { steps = existing?.steps or {}, bits = {}, offset = existing and #existing.steps or 0 }
+            plan = { steps = existing?.steps or {}, points = {}, bits = {}, offset = existing and #existing.steps or 0 }
             plans[binding] = plan
         end
         local count = #plan.steps
         if count > 32 then return end
-        plan.steps[count+1] = { node = node, slot = slot }
+        plan.steps[count+1] = { node = node, slot = slot, index = index }
+        if index then plan.indexed = true end
+        if plan.points[#plan.points] ~= point then
+            plan.points[#plan.points+1] = point
+        end
         plan.bits[event] = 1 << count
     end
     for _, point in ipairs(reached) do
@@ -276,13 +307,14 @@ function M.collect(build, owner, entry, reached)
                 local binding = ast.kind[receiver] == 'read' and graph.definitions[receiver]
                 if binding and not deletesElement(ast, event.key, write.initializer) then
                     local value = write.initializer
+                    local index = M.loopIndex(ast, graph, receiver, binding)
                     local append = type(value) == 'number' and (write.returnIndex or 1) == 1
-                               and M.isAppendIndex(ast, receiver)
-                    record(binding, event, append and value or nil)
+                               and (index or M.isAppendIndex(ast, receiver))
+                    record(binding, point, event, append and value or nil, nil, index)
                 end
             elseif event.kind == 'call' and graph.arrayCalls?[event.node] then
                 for slot, binding in pairs(graph.arrayCalls[event.node]) do
-                    record(binding, event, event.node, slot)
+                    record(binding, point, event, event.node, slot)
                 end
             end
         end
@@ -291,7 +323,7 @@ function M.collect(build, owner, entry, reached)
         if plan then
             local arrays = graph.arrayPlans or {}
             graph.arrayPlans = arrays
-            local masks = propagate(graph, entry, { [binding] = -1 }, plan.bits)
+            local masks = propagate(graph, plan.points, { [binding] = -1 }, plan.bits)
             local combined = arrays[binding]
             if combined then
                 for node, mask in pairs(masks) do combined.masks[node] = mask end
@@ -299,6 +331,7 @@ function M.collect(build, owner, entry, reached)
                 combined = { steps = plan.steps, masks = masks }
                 arrays[binding] = combined
             end
+            if plan.indexed then combined.indexed = true end
             if owner ~= graph.localOwners[binding] then
                 graph.capturedArrayWriters = graph.capturedArrayWriters or {}
                 graph.capturedArrayWriters[owner] = true
@@ -323,7 +356,7 @@ function M.checkWrites(ast, graph)
     local plans = graph.arrayPlans
     if not plans then return end
     for binding, plan in pairs(plans) do
-        if #plan.steps > 32 then plans[binding] = nil end
+        if #plan.steps > 32 or plan.indexed and plan.ownerMasks then plans[binding] = nil end
     end
     for target in pairs(graph.localWriteTargets) do
         local binding = graph.definitions[target]
@@ -335,7 +368,8 @@ function M.checkWrites(ast, graph)
         local receiver = ast.first[write.target]
         if not receiver or ast.kind[receiver] ~= 'read' then goto continue end
         local binding = graph.definitions[receiver]
-        if plans[binding] and not M.isAppendIndex(ast, receiver)
+        if binding and plans[binding] and not M.isAppendIndex(ast, receiver)
+        and not (plans[binding].indexed and M.loopIndex(ast, graph, receiver, binding))
         and not deletesElement(ast, ls.vm.getFixedFieldKey(ast, receiver), write.initializer) then
             plans[binding] = nil
         end

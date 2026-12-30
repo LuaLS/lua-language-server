@@ -132,3 +132,32 @@ local removed = a.rows[1].lookup
     root.uriSet[uri] = nil
     scope.vm:publish(source, nil)
 end)
+
+TEST_FRAME([[
+local function pick(active)
+    local rows = {}
+    rows[#rows + 1] = { threshold = 1, title = 'first' }
+    local selected
+    if active then selected = rows[1] end
+    return true, selected
+end
+local ok, item = pick(enabled)
+local count = item and item.threshold
+]], function (_, uri, scope)
+    local code = assert(scope:getDocument(uri)).text
+    local offset = assert(code:find('threshold\n', 1, true))
+    local definition = ls.feature.definition(uri, offset)
+    lt.assertEquals(#definition, 1)
+    lt.assertEquals(definition[1].range[1], code:find('threshold =', 1, true) - 1)
+    local names = {}
+    for _, item in ipairs(ls.feature.completion(uri, offset)) do
+        names[item.label:match('^[%w_]+')] = true
+    end
+    assert(names.threshold and names.title)
+    assert(not names.__class__ and not names.fields and not names.inferredFields)
+    local hover = assert(ls.feature.hover(uri, offset)).value
+    assert(hover:find('threshold: integer', 1, true), hover)
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        assert(diag.code ~= 'type-undefined-field')
+    end
+end)

@@ -212,6 +212,112 @@ return M
     end
 end
 
+do
+    local classes = [[
+---@class First
+---@field id integer
+local First = {}
+---@class Second
+---@field title string
+local Second = {}
+---@class Third
+---@field id integer
+local Third = {}
+---@generic T: table
+---@param t T
+---@return T & fun(n: integer): (T, string)
+local function make(t) end
+---@generic T: table
+---@param t T
+---@return (fun(n: integer): T?) & T
+local function reverse(t) end
+]]
+    local factory = assert(ls.vm.asType(evaluate(classes .. 'return make(First)')))
+    lt.assertEquals(factory.type, 'First')
+    local signature = assert(factory.callSignatures).signatures[1]
+    lt.assertEquals(signature.parameters[1].type, 'integer')
+    lt.assertEquals(signature.returns[1].type, 'First')
+    lt.assertEquals(signature.returns[2].type, 'string')
+    local instance = assert(ls.vm.asType(signature.returns[1].value))
+    assert(instance.classes and not instance.callSignatures)
+    local second = evaluate(classes .. [[
+local one = make(First)
+local another = make(Second)
+return another(2).title
+]])
+    lt.assertEquals(ls.vm.viewValue(second), 'string')
+    local twins = evaluate(classes .. [[
+---@generic T: table, U: table
+---@param original T
+---@param target U
+---@return T & fun(): (T, U)
+local function both(original, target) end
+local a, b = both(First, Third)()
+return b
+]])
+    local target = assert(ls.vm.asType(twins))
+    assert(target.classOrigin and not target.callSignatures)
+    lt.assertEquals(target.classOrigin.type, 'Third')
+    local reverse = evaluate(classes .. 'return reverse(First)(3)')
+    lt.assertEquals(ls.vm.viewValue(reverse), 'First | nil')
+    local namedFactory = assert(ls.vm.asType(evaluate(classes .. [[
+---@alias NamedTable<T> T
+---@alias(transparent) Factory<T> T & fun(): T
+---@generic T: table
+---@param t T
+---@return Factory<NamedTable<T>>
+local function named(t) end
+return named(First)
+]])))
+    local namedSignature = assert(namedFactory.callSignatures).signatures[1]
+    local aliased = assert(ls.vm.asType(namedSignature.returns[1].value))
+    assert(aliased.aliases)
+    lt.assertEquals(aliased.type, 'NamedTable')
+    local mixed = evaluate(classes .. [[
+---@generic T: table
+---@param t T
+---@return T & fun(): (T | false | nil)
+local function try(t) end
+return try(First)()
+]])
+    lt.assertEquals(ls.vm.viewValue(mixed), 'First | false | nil')
+    local plain = evaluate(classes .. 'return make({})')
+    lt.assertEquals(ls.vm.viewValue(plain), 'never')
+    local other = evaluate(classes .. [[
+---@generic T: table
+---@param original T
+---@return T & fun(): Second
+local function factory(original) end
+return factory(First)()
+]])
+    lt.assertEquals(ls.vm.viewValue(other), 'Second')
+end
+
+do
+    local factory = evaluate([[
+---@class Widget
+local Widget = {}
+---@overload fun(self: Widget, count: integer)
+---@param text string
+function Widget:__init(text) end
+---@generic T: table
+---@param t T
+---@return T & Lua.Constructor<T, '__init'>
+local function wrap(t) end
+return wrap(Widget)
+]])
+    local class = assert(ls.vm.asType(factory))
+    lt.assertEquals(class.type, 'Widget')
+    local signatures = assert(class.callSignatures).signatures
+    lt.assertEquals(#signatures, 2)
+    local parameters = {}
+    for _, fn in ipairs(signatures) do
+        parameters[fn.parameters[1].type] = true
+        lt.assertEquals(fn.returns[1].type, 'Widget')
+    end
+    assert(parameters.integer and parameters.string)
+end
+
 local empty = '---@class Empty'
 local fallback, ready = constructor(empty, "Empty, 'init', fun(): Empty")
 assert(ready and ls.vm.isSignature(fallback))

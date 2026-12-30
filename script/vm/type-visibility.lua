@@ -168,6 +168,19 @@ local function globalClasses(vm, name, view)
     return classes, pending
 end
 
+--- 核对两个按可见性排序的类型声明集合是否绑定到相同的节点。
+---@param left VM.TypeDeclaration[]
+---@param right VM.TypeDeclaration[]
+---@return boolean
+function ls.vm.sameTypeDeclarations(left, right)
+    if left == right then return true end
+    if #left ~= #right then return false end
+    for i, declaration in ipairs(left) do
+        if right[i].uri ~= declaration.uri or right[i].node ~= declaration.node then return false end
+    end
+    return true
+end
+
 --- 按已绑定的类节点查成员，读取处的同名别名或局部类不能改变原绑定。
 ---@async
 ---@param uri Uri

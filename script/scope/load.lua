@@ -33,6 +33,7 @@ end
 ---@class Scope
 ---@field openMatcher? Scope.Root
 ---@field addonStore? Addon.Store
+---@field addonRevisions? table<string, integer|false>
 ---@field addonIgnores? string[]
 ---@field typeLibraries? table<string, VM.TypeLibrary>
 local Scope = Class 'Scope'

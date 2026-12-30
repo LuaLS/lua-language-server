@@ -155,7 +155,7 @@ end
 ---@param subject VM.FlowKeyedSubject
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param entry VM.FlowPoint
----@param guardedPath fun(graph: VM.Graph, from: VM.FlowPoint, target: VM.FlowPoint, subject: VM.FlowValueSubject): boolean
+---@param guardedPath fun(graph: VM.Graph, from: VM.FlowPoint, target: VM.FlowPoint, subject: VM.FlowValueSubject): boolean, boolean?
 ---@param order integer
 ---@param readers table<VM.FlowPoint, VM.FlowReader>
 ---@return VM.ReadProof?

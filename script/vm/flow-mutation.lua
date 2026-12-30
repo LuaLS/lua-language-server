@@ -62,6 +62,8 @@ end
 local function checked(build, paths, subject, path, key, array)
     if type(subject) ~= 'table' then return false end
     if subject.arrayKeys then
+        if subject.arrayBound and subject.arrayBound.node ~= array then return false end
+        if subject.arrayFlag and subject.arrayFlag ~= array then return false end
         return (array or key == 1) and pathOf(build, paths, subject.key) == path
     end
     subject = subject.subject or subject.assertedField or subject
@@ -92,7 +94,7 @@ end
 ---@param order integer
 ---@param path VM.MutationPath
 ---@param key? VM.FlowKey
----@param array? boolean
+---@param array? true|integer
 ---@return VM.TableArgument[]?
 local function previousCalls(build, paths, predecessors, point, order, path, key, array)
     local calls = path.calls
@@ -201,7 +203,7 @@ local function collect(build, reached, predecessors, returned)
             if read and read.nonEmpty then
                 local path = pathOf(build, paths, node)
                 if path then
-                    read.arrayMutations = previousCalls(build, paths, predecessors, point, order, path, nil, true)
+                    read.arrayMutations = previousCalls(build, paths, predecessors, point, order, path, nil, read.nonEmpty)
                 end
             end
             if ast.kind[node] ~= 'field' and ast.kind[node] ~= 'safe-field' then goto continue end
@@ -212,7 +214,8 @@ local function collect(build, reached, predecessors, returned)
             if target and target.calls then
                 if not read and type(key) == 'string'
                 and not ls.vm.callResultOrigin(ast, build.graph, receiver) then goto continue end
-                local changes = previousCalls(build, paths, predecessors, point, order, target, key)
+                local proof = read?.firstElement or read?.arrayBound?.node
+                local changes = previousCalls(build, paths, predecessors, point, order, target, key, proof)
                 if changes then
                     read = read or {}
                     read.mutations = changes

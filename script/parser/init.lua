@@ -56,6 +56,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field tableAnnotations table<integer, integer[]?>
 ---@field tableFieldAnnotations table<integer, integer[]?>
 ---@field argumentReturns table<integer, integer?>
+---@field argumentSignatures? table<integer, integer>
 ---@field asyncFunctions table<integer, integer?>
 ---@field customSections table<integer, table<string, string?>?>
 

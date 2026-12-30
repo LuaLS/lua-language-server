@@ -332,7 +332,7 @@ local function create(context)
     local function expressionList(previous, finish, inCall)
         local first
         local pendingAsync
-        local returnAnnotations, annotationGroup, annotationRow
+        local signature, annotationGroup, annotationRow
         while true do
             ::continue::
             local token, kind, position = expressionPeek()
@@ -353,11 +353,12 @@ local function create(context)
                         local group = ast.annotationGroups[annotation]
                         if group ~= annotationGroup then
                             annotationGroup = group
-                            returnAnnotations = nil
+                            signature = nil
                         end
-                        if ast.kind[annotation] == 'cat-return' then
-                            returnAnnotations = returnAnnotations or {}
-                            returnAnnotations[#returnAnnotations+1] = annotation
+                        local tag = ast.kind[annotation]
+                        if tag == 'cat-return' or tag == 'cat-param' or tag == 'cat-generic' or tag == 'cat-vararg' then
+                            signature = signature or {}
+                            signature[#signature+1] = annotation
                         end
                         local _, annotationFinish = guide.getRange(ast, annotation)
                         annotationRow = tokens:rowcol(annotationFinish)
@@ -369,14 +370,18 @@ local function create(context)
             if not item then
                 return first, finish
             end
-            if  returnAnnotations and ast.kind[item] == 'function' and position and annotationRow
+            if  signature and ast.kind[item] == 'function' and position and annotationRow
             and tokens:rowcol(position) == annotationRow + 1 then
-                for index = 2, #returnAnnotations do
-                    ast.next[returnAnnotations[index-1]] = returnAnnotations[index]
+                for index, annotation in ipairs(signature) do
+                    if index > 1 then ast.next[signature[index-1]] = annotation end
+                    if ast.kind[annotation] == 'cat-return' and not ast.argumentReturns[item] then
+                        ast.argumentReturns[item] = annotation
+                    end
                 end
-                ast.argumentReturns[item] = returnAnnotations[1]
+                ast.argumentSignatures = ast.argumentSignatures or {}
+                ast.argumentSignatures[item] = signature[1]
             end
-            returnAnnotations, annotationGroup, annotationRow = nil, nil, nil
+            signature, annotationGroup, annotationRow = nil, nil, nil
             if pendingAsync then
                 local functionNode = item
                 while functionNode do

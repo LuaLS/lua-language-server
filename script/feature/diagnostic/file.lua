@@ -1,6 +1,7 @@
 local converter = require 'feature.diagnostic.converter'
 local reports = require 'feature.diagnostic.reports'
 local track = require 'feature.diagnostic.generation'
+local pushDelay = 0.2
 
 ---@class Feature.Diagnostic.File: Class.Base
 ---@field uri Uri
@@ -200,17 +201,29 @@ function M:refreshNow(callback)
             local workspace = scope.diagnostic?.task
             local progress <close> = opened and ls.server and (not workspace or workspace.resolved)
                 and ls.progress.slow(task, uri, '正在诊断 ' .. (uri:match('[^/]+$') or uri))
-            local results = ls.feature.diagnostic(uri, function (item)
+            local results = require 'feature.diagnostic'.collectDocument(scope, uri, function (item)
                 self:contribute(item)
+            end, function (items)
+                if not opened then return end
+                self:stop()
+                self.pushTimer = ls.timer.wait(pushDelay, function ()
+                    self.pushTimer = nil
+                    if self.refreshTask == task and document.version == version and scope.vm.metaEpoch == epoch then
+                        self:publish(items)
+                    end
+                end)
             end)
 
-            if epoch ~= scope.vm.metaEpoch then
+            if not results or epoch ~= scope.vm.metaEpoch then
                 task.context.diagnosticInvalidated = true
                 ls.task.wake(function ()
                     if IsValid(self) then self:scheduleRefresh() end
                 end)
                 task:cancel()
                 return
+            end
+            if #self.contributions ~= #results then
+                table.move(results, 1, #results, 1, self.contributions)
             end
             self.metaEpoch = epoch
             self.fullResults = results
@@ -232,7 +245,7 @@ function M:schedulePush()
     if self.pushTimer then
         return
     end
-    self.pushTimer = ls.timer.wait(0.2, function ()
+    self.pushTimer = ls.timer.wait(pushDelay, function ()
         self.pushTimer = nil
         self:pushPartial()
     end)

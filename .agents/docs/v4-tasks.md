@@ -38,6 +38,33 @@
 - [x] [可选调用在执行分支使用已知签名](../../openspec/specs/luacats-function-signatures/spec.md#scenario-可选调用在执行分支使用已知签名)。覆盖签名、悬浮、参数名、实参诊断、回调输入和短路结果，保留未判空的普通调用与多目标限制。
 - [x] [函数签名按槽容忍已确认的泛型实参数量错误](../../openspec/specs/luacats-function-signatures/spec.md#scenario-函数签名按槽容忍已确认的泛型实参数量错误)。保留其余参数、返回值、有效重载和数量诊断，覆盖未闭合注解、嵌套回调、跨文件默认值变化和撤销编辑。
 - [x] [泛型类型索引和记录形参按目标键读取实参](../../openspec/specs/ast-snapshot/spec.md#scenario-泛型类型索引和记录形参按目标键读取实参)。覆盖动态键相交性、稀疏键、重载筛选和多个类型槽之间的隔离。
+- [x] [共享全局表的同值常量](../../openspec/specs/ast-snapshot/spec.md#scenario-共享全局表的同值常量)。核对枚举反查、布尔假值、跨文件跳转、别名、动态冲突和增量撤回。
+- [x] [大文件的遍历写入预算](../../openspec/specs/dynamic-key-read/spec.md#scenario-大文件中遍历字典或独立局部表)按作用域和独立表来源排除无关写入，验证别名、条件覆盖、跨文件撤回与超限回退。
+- [x] [排除无关签名写入后的字段真值](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-排除未命中的签名写入后保留字段真值) 已覆盖循环前后读取、只判空、动态写入和分支改写。
+- [x] [同名方法的共同返回类](../../openspec/specs/luacats-function-signatures/spec.md#scenario-同名方法的共同返回类) 已覆盖宽泛接收者、显式类与宽泛分支合流、参数冲突、候选变化、补全、跳转与引用边界。
+- [x] [实例悬浮按层级取值](../../openspec/specs/snapshot-hover/spec.md) 在显示上限外只核对成员可见性，覆盖私有成员、收起、展开和无限预览。
+- [x] [按服务端版本隔离标准库](../../openspec/specs/localization/spec.md) 不同版本共用生成根目录时分别保留自己的声明，同一版本和配置仍复用。
+- [x] [循环计数与数组读取](../../openspec/specs/snapshot-local-nil-narrowing/spec.md) 恢复闭合整数循环的下标和元素类型，在长度约束内排除空表兜底，保留可空元素和失效边界。
+- [x] [通过局部别名登记实例记录](../../openspec/specs/dynamic-key-read/spec.md#scenario-通过局部别名登记实例字典)：覆盖同文件与跨文件读取、追加、条件字段、来源冲突、补全、跳转、遍历和撤回。
+- [x] [工厂接收原类表时保留实例身份](../../openspec/specs/ast-snapshot/spec.md#scenario-类表原值与调用签名相交)（2026-12-30）。覆盖交集顺序、默认构造、重载、透明别名、返回联合、签名帮助、补全与跳转。
+- [x] [按整数循环变量写入局部空表后推测元素](../../openspec/specs/ast-snapshot/spec.md#scenario-按整数循环变量写入局部空表后推测元素)（2026-12-30）。覆盖排序回调、字典传参、泛型遍历、字段补全与跳转，保留显式类型和可变实参边界。
+- [x] [通过共享全局表的静态字段取得自定义加载的模块](../../openspec/specs/ast-snapshot/spec.md#scenario-通过共享全局表的静态字段取得自定义加载的模块)（2026-12-30）。覆盖跨文件公开函数、回调、局部别名、定义跳转、来源变化、父表改写和不同使用文件之间的隔离。
+- [x] [宽泛接收者的未决成员初始化局部变量](../../openspec/specs/luacats-function-signatures/spec.md#scenario-宽泛接收者的未决成员初始化局部变量)（2026-12-30）。覆盖调用及字段调用、别名写入、声明竞争、递归、分支收窄和同名方法返回冲突。
+- [x] [同键初始化后的缓存记录推测](../../openspec/specs/ast-snapshot/spec.md#scenario-同键初始化后的缓存记录推测)（2026-12-30）。覆盖默认值、父表初始化、局部绑定、读点隔离、跨文件编辑、补全、跳转和冲突写入。
+- [x] [从接收者上已声明的字段推测形参](../../openspec/specs/luacats-function-signatures/spec.md#scenario-从接收者上已声明的字段推测形参)（2026-12-30）。覆盖父类声明、别名、子类覆盖、同级字段、跨文件更新、跳转、补全和实参诊断隔离。
+- [x] [数字键与构造点的写入筛选](../../openspec/specs/vm-field-lookup/spec.md#scenario-数字键与构造点的写入筛选)（2026-12-30）。核对数字与同文字符串键、混合键域、嵌套旧表、签名写入和无关接收者求值。
+- [x] [跨文件子表默认值](../../openspec/specs/vm-field-lookup/spec.md#scenario-多个文件分别为同一全局表的不同子表补默认值)（2026-12-30）。核对子表原值和写入、父表缓存、共同祖先、补全、定义、编辑及撤回。同步核对[字面量联合与基础类型派生类的显式转换](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-联合成员与基础类型派生类)。
+- [x] [自动推测不改变诊断](../../openspec/specs/luacats-function-signatures/spec.md#scenario-自动推测不改变诊断)（2026-12-30）。覆盖诊断与编辑器先后查询、模块导出、协程交错与取消、缓存释放、编辑与撤回。
+- [x] [局部表方法编辑与模块冲突](../../openspec/specs/workspace-context/spec.md#scenario-局部表方法编辑与模块冲突)（2026-12-30）。覆盖继承与间接导入、冲突出现和撤回、未知接收者回退。隔离全局签名写入与相容工厂的查询结果，缩减局部函数和共享表的重复求值。
+- [x] [文件报告先展示已确定的结果](../../openspec/specs/workspace-context/spec.md#scenario-文件报告先展示已确定的结果)（2026-12-30）。核对错误出现和撤回、冲突候选隔离、同文件已确认冲突、跨文件补报、行内抑制和取消。
+- [x] [诊断与编辑器的缓存生命周期](../../openspec/specs/luacats-function-signatures/spec.md#scenario-诊断与编辑器的缓存生命周期)（2026-12-30）。统一求值缓存的选择与清理，验证协程交错、嵌套求值、假值短路、增量保留、内存回收和资源失效通知顺序。
+- [x] [按表身份枚举写入和按路径读取共享成员](../../openspec/specs/vm-field-lookup/spec.md#scenario-按表身份枚举写入和按路径读取共享成员)（2026-12-30）。覆盖读点前缀、未确认的接收者、别名、父表展开、定义位置、冲突与来源撤回。
+- [x] [重复的局部字面量比较与短路可达性](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-重复的局部字面量比较与短路可达性)（2026-12-30）。验证前序比较、分支限制、数组追加、循环回边、清空重绑、动态键别名和多批次实参。
+- [x] [统一实参分支和转发来源](v4-design.md#同一调用中的实参和重载查询)，拆分重载匹配与编辑器回退、泛型绑定与参数检查，验证[同一调用的查询顺序](../../openspec/specs/luacats-function-signatures/spec.md#scenario-回调筛选与完整调用检查相互独立)。
+- [x] [统一字段查询的接收者和返回表来源](../../openspec/specs/vm-field-lookup/spec.md#scenario-嵌套子表与转发工厂的返回来源)（2026-12-30）。核对跨文件两层工厂和调用方各自的写入、查询顺序、清缓存和重发来源文件，保持 VM 对外接口。
+- [x] [递归填充的类字段不受查询顺序影响](../../openspec/specs/vm-field-lookup/spec.md#scenario-递归填充的类字段不受查询顺序影响)（2026-12-30）。验证局部别名、回调数组、跨文件共享表、签名预热、协程交错和取消。
+- [x] [共享全局表函数的跨文件重写](../../openspec/specs/ast-snapshot/spec.md#scenario-共享全局表函数的跨文件重写)。覆盖标准库包装、稳定别名、嵌套字段、逐实现重载、定义去重和撤回写入。
+- [x] 验证[无注解重写的相容签名](../../openspec/specs/luacats-function-signatures/spec.md#scenario-无注解重写沿用相容的显式签名)与[多处写入同一公开类的实例](../../openspec/specs/ast-snapshot/spec.md#scenario-多处写入同一公开类的实例)。覆盖未知返回、明确冲突、共同类实参、定义保留和局部同名类。
 - [x] [显式元数据函数与内置库同路径时的来源选择](../../openspec/specs/luacats-named-type-merging/spec.md#scenario-显式元数据函数与内置库同路径时的来源选择)。核对工作区与声明库、稳定别名、类契约、重载边界、来源撤销和跨文件导航。
 - [x] [类表函数字段的跨实例引用与重命名](../../openspec/specs/ast-snapshot/spec.md#scenario-类表函数字段的跨实例引用与重命名)。覆盖直接函数赋值、带引号的构造器键、继承覆盖、仅写入的冲突和大包改名开销。
 - [x] [子类构造器键遮挡父类写入](../../openspec/specs/class-fields/spec.md#scenario-子类构造器键遮挡父类写入)。核对多层继承、字符串下标、补全与导航、同层后续赋值、索引和增量撤销。
@@ -69,6 +96,7 @@
 - [x] [全局表导出成员的定义和子表类声明](../../openspec/specs/vm-field-lookup/spec.md#scenario-全局表导出成员的定义和子表类声明)。核对全局表及别名、跨文件追加、静态下标、末次覆盖、类继承、方法可见时机、重新发布和大表内存。
 - [x] [表构造式中部分具名字段无法求值](../../openspec/specs/vm-field-lookup/spec.md#scenario-表构造式中部分具名字段无法求值)。核对局部表、模块方法、子表别名、后续覆盖与删除、泛型调用和跨文件刷新。
 - [x] [嵌套子表与转发工厂的返回来源](../../openspec/specs/vm-field-lookup/spec.md#scenario-嵌套子表与转发工厂的返回来源)。核对固定子表、循环引用、局部调用、不同返回槽、跨文件导航、增量复用和重复分支的查询开销。
+- [x] 验证[返回从数组选出的推断记录](../../openspec/specs/vm-field-lookup/spec.md#scenario-返回从数组选出的推断记录)，核对可空结果、同名字段、实例身份、补全与定义位置。
 - [x] [工厂返回表的成员与每次调用的独立写入](../../openspec/specs/vm-field-lookup/spec.md#scenario-工厂返回表的成员与每次调用的独立写入)。核对返回点与读点的可达写入、跨文件方法、分支合流、共享表和增量更新。
 - [x] [条件赋值合流时按来源保留真假判断](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-条件赋值合流时按来源保留真假判断)。核对入口值、分支回写、循环回边、推测空值和标记失效。
 - [x] [宽泛表声明的已知成员与返回值](../../openspec/specs/vm-field-lookup/spec.md#scenario-宽泛表声明的已知成员与返回值)。复核 [ao 的模块返回与成员签名](v4-meta-audit.md#宽泛表声明的已知成员与返回值)。
@@ -521,7 +549,9 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] [LuaLS 统一管理 Addon](./v4-design.md#addon-与库路径)的 CLI 与项目加载已接入。管理范围限于声明包。验收未安装实际库时的补全与跳转，并确认运行时依赖和模块搜索路径保持不变。接入 `workspace.addons` 和按包区分来源的配置层。验收无编辑器按项目补装、缺包提示、刷新与重启、虚拟工作区隔离、停用后保留用户及其他包的同名设置。
   - 2026-12-29 验收见[实现记录](v4-design.md#addon-cli-实现与交付边界)、[命令测试](../../test/tools/addon.mjs)、[stdio 测试](../../test/tools/addon-lsp.mjs)和[配置层测试](../../test/project/addon-manager.lua)。线上成功路径使用本地多批官方格式附件回放，实际公开发布另列。
 - [ ] 按[声明包交付方式](../../openspec/specs/configuration-inheritance/spec.md#scenario-只安装或更新一个包)随 LuaLS 提供目录索引，按需下载、缓存及独立更新单包，另发自带全部兼容声明的全量离线版 LuaLS。核对项目只记录包名和选项、多项目复用、断网安装和启用范围。分发前逐包复核许可。
-- [ ] [官方声明包独立发布](../../openspec/specs/configuration-inheritance/spec.md#scenario-独立发布官方声明包)。在 LLS-Addons 的 GitHub Releases 提供完整索引和逐包成品。核对每个索引条目的批次和对应附件、迁移后的声明、配套配置及许可文件，排除回放配置。验证只改 LuaLS 维护的声明也能识别更新，无变化的包免下载。 首批已按[逐包许可核对](v4-addon-licenses.md)发布 [22 包](https://github.com/LuaLS/LLS-Addons/releases/tag/v4-addons-1)，其余 69 包暂缓。23 个附件已匿名下载并逐字节复核。本机 Windows CLI 默认在线刷新及更新受证书吊销检查影响，见[验收记录](v4-release.md#首批声明包验收)。
+- [x] [官方声明包独立发布](../../openspec/specs/configuration-inheritance/spec.md#scenario-独立发布官方声明包)。在 LLS-Addons 的 GitHub Releases 提供完整索引和逐包成品。核对每个索引条目的批次和对应附件、迁移后的声明、配套配置及许可文件，排除回放配置。验证只改 LuaLS 维护的声明也能识别更新，无变化的包免下载。
+  - 首批已按[逐包许可核对](v4-addon-licenses.md)发布 [22 包](https://github.com/LuaLS/LLS-Addons/releases/tag/v4-addons-1)，其余 69 包暂缓。23 个附件已匿名下载并逐字节复核。当时本机 Windows CLI 默认在线刷新及更新受证书吊销检查影响，4.0.8 已处理，见[验收记录](v4-release.md#首批声明包验收)。
+  - 2026-12-29 [第二批](v4-release.md#第二批声明包验收)新增 22 个 LuaLS 维护的包，首批 22 包保持原修订，共 44 包可用。其余 47 项暂缓。4.0.8 已通过真实网络刷新、安装和更新验证。[CLI 回归](../../test/tools/addon.mjs)另验证只调整声明时产生新修订、无变化时不下载 ZIP。
 - [x] [按本机索引安装](../../openspec/specs/command-line/spec.md#scenario-安装沿用本机目录索引)。模拟本机索引落后于线上、已有本机副本、只缺一个依赖和本机未知的新包。打开项目和安装不刷新目录，缺包从索引所指批次取成品，不访问原始上游或拉取全部声明。
 - [x] [刷新目录与更新包](../../openspec/specs/command-line/spec.md#scenario-独立刷新本机声明包目录)。验证 `refresh` 在项目外和拆分根目录都只刷新索引。允许联网且官方源可用时，`update` 先刷新索引再检查点名包或当前项目使用的受管包。覆盖共享副本更新、其他项目独有包不变、用户维护的目录不改写。
 - [x] [历史兼容版本](../../openspec/specs/configuration-inheritance/spec.md#scenario-官方索引保留各包的历史兼容版本)。同一索引下用两版 LuaLS 验证各包独立选取最新兼容修订、全新机器能取得较早批次的包、完全不兼容时提示、不同修订在本机并存、交替更新不互相覆盖。项目运行时版本和库 API 版本不影响选择。
@@ -538,7 +568,9 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] [指定安装位置](../../openspec/specs/command-line/spec.md#scenario-将本机声明包安装到指定目录)。验证多版本并存时复制当前项目使用的修订、目录布局、显式启用、保留原有选项、[保护目的地已有内容](../../openspec/specs/command-line/spec.md#scenario-安装目标不会自动成为来源)、失败时配置不变及后续由用户维护。列出直接依赖并按各自来源补装，不随主包复制依赖或修改依赖的配置。
 - [x] [自动补齐直接声明依赖](../../openspec/specs/configuration-inheritance/spec.md#scenario-安装并加载直接声明依赖)。只把显式包写进项目清单，记录依赖来源，验证只缺依赖的补装、重复启用、共享依赖、最后一个来源撤回和显式保留。
 - [x] [Addon 可选功能](v4-design.md#addon-可选功能已确认cli-优先)先接入独立 CLI，再接编辑器。用 [`option`](../../openspec/specs/command-line/spec.md#scenario-查看与修改当前项目的声明包选项) 列举、查看、设置，用 `--reset` 恢复默认。位置参数和 `--value=` 都按声明解析，验证空字符串、前导零、布尔同名文本和字面量 `--reset`。`features` 覆盖直接依赖，重置选项时保留 `path`。验收布尔、枚举、字符串和数字的类型检查、默认值、附加声明目录和分析设置。只核对类型、枚举候选和目标设置已有规则。无效输入不落盘，手工配置错误只回退对应选项。字符串与数字仅映射到预先声明的设置，布尔和枚举可选择预置目录。用同一份 Penlight 在两个项目分别验证全局声明的启停、恢复默认、局部导入和独立环境，复查项目配置优先级及其他来源的保留。
-- [ ] 扩展的 Addon Manager 界面改用服务端的清单与选项规则。保留旧库路径兼容，验收首次补装、共享修订切换和远程工作区的重载。
+- [x] 验证[声明包搜索和预览](../../openspec/specs/command-line/spec.md#scenario-浏览和检索声明包)，覆盖连续滚动、选择非空父目录并自动追加包名、同名目录冲突、安装选项、兼容更新和[清理空清单](../../openspec/specs/configuration-inheritance/spec.md#scenario-清理空声明包清单并继承根配置)，保留工作区根继承。
+- [x] [VS Code 声明包管理器](v4-design.md#vs-code-声明包管理器)复用服务端清单与选项，保留旧库路径。用 [CLI 用例](../../test/tools/addon.mjs)验证项目边界、配置预览和修订，用 [stdio 用例](../../test/tools/addon-lsp.mjs)验证首次补装、共享修订切换及项目隔离。扩展侧用 `client/test/addon-manager.test.cjs` 联调编译后的 Webview 和 CLI。
+- [ ] 在实际远程工作区复核声明包面板的安装位置、配置跳转和共享修订重载。
 - [x] 接入 [Addon 路径](../../openspec/specs/configuration-inheritance/spec.md#requirement-addon-通过库路径挂载)。[路径测试](../../test/project/addons.lua)覆盖不同客户端的根目录、旧版路径和特殊字符，stdio 会话验证库声明跳转。
 - [ ] 第三方库识别备忘。关键词匹配暂维持未启用，避免仅因同名标识符提示应用配置。后续单独评估文件名识别、旧配置的兼容范围及[工作区信任](#第三方库配置的工作区信任)。
 
@@ -732,6 +764,16 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 验证只读形参的直接写入、别名、重绑定、方法、变参、重载及 `@writes`。默认隐藏只读和延迟属性，展开悬浮再显示。
 - [x] 验证[模块闭包中的外部回调](./v4-design.md#模块闭包中的外部回调)。覆盖未注解的导出表、加载期读取、同名遮蔽、已知写入和外部通过 `require` 写入回调与读取缺失字段。
 - [x] 将[接收者推测](./v4-design.md#推测类型与可空性)扩展到用户类。验证单方法唯一匹配、多方法消歧、继承、跨文件可见性、查询顺序和声明撤回，覆盖 32 个写入点的边界。验证悬浮、补全和参数提示，保留显式注解的检查。
+- [x] 验证[外层对象推测](../../openspec/specs/luacats-function-signatures/spec.md#scenario-从公开字段的方法调用推测外层对象)。[回归](../../test/feature/speculative-member.lua)覆盖字段与方法组合、私有成员、别名写入、独立读取、候选上限和跨文件声明变化。
+- [x] 验证[实例字典的推测键值](../../openspec/specs/dynamic-key-read/spec.md#scenario-推测实例字典的键值对)和[容器悬浮](../../openspec/specs/snapshot-hover/spec.md#scenario-预览动态登记的实例字典)。[实例测试](../../test/feature/instance-index.lua)覆盖跨文件别名、联合键、部分记录、读点、泛型输入、成员跳转和回退，[标准库测试](../../test/feature/stdlib.lua)覆盖直接遍历和别名遍历。
+- [x] 验证[局部变量的字段与方法组合](../../openspec/specs/luacats-function-signatures/spec.md#scenario-局部变量的公开字段与方法组合)。[用途回归](../../test/feature/speculative-member.lua)覆盖继承、同名冲突、保护、别名写入、显式标注与增量更新，[线程测试](../../test/vm/worker.lua)核对跨线程推测和压缩节点对。
+- [x] 验证[稳定局部变量的接收者推测](../../openspec/specs/luacats-function-signatures/spec.md#scenario-稳定局部变量根据直接方法调用推测接收者)。覆盖迭代变量、多返回、闭包、同名遮蔽、重赋值、声明撤回、显式转换、分支收窄和字段写入，核对悬浮、补全、跳转和诊断。
+- [x] 验证[模块加载结果推测](../../openspec/specs/ast-snapshot/spec.md#scenario-通过自定义函数取得模块的稳定局部变量)。覆盖导出修改、同名冲突、别名调用、子表动态写入、回调形参、序列展开和判假分支。
+- [x] 验证[按字面量键调用工厂表](../../openspec/specs/ast-snapshot/spec.md#scenario-通过字面量键调用工厂表)。覆盖直调与缺值填充、局部表与类字段、不同键的独立结果、补全与定义跳转、显式声明、动态改写和跨文件撤回。
+- [x] 验证[回调与实参用途的形参推测](../../openspec/specs/luacats-function-signatures/spec.md#scenario-从回调用法与成员调用的实参位置推测形参)，覆盖外层宽泛回调、显式类型、点号与冒号对齐、跨文件失效和冲突回退。
+- [x] 验证[推测表的索引和序列展开](../../openspec/specs/luacats-function-signatures/spec.md#scenario-推测返回表的索引与解包)。[回归](../../test/feature/diagnostic/speculative.lua)覆盖分支返回、别名写入、调用隔离、泛型字段、切片及独立的实参错误。
+- [x] 验证[实例字段的方法推测](../../openspec/specs/luacats-function-signatures/spec.md#scenario-按隐式接收者上的固定字段推测方法所属类)。覆盖宽泛初始化、未决调用、递归、闭包、遮蔽、判型、重写、继承覆盖、声明可见性和增删同名方法。
+- [x] 验证[直接函数实参的形参注解](../../openspec/specs/luacats-function-signatures/spec.md#scenario-直接函数实参的独立形参注解)。覆盖未标注位置、显式 `any`、行内记录、变参、泛型、嵌套回调、返回检查和包装函数。
 - [x] 实现并验证[推测类型与可空性](./v4-design.md#推测类型与可空性)。验证 `string?~` 等价于 `string | nil~`，区别于 `string~?` 和 `(string?)~`。覆盖闭包前置声明、跨方法实例字段的推测空值及悬浮展示，验证 `nil~` 单例复用、基础类型查询、与普通 `nil` 的双向合流、判空、真假分支和显式写入 `nil`。确保缓存与元编程能区分推测空值、确定空值和缺失结果。对照未注解接收者的方法参数提示、回调形参及连续调用结果的推测传播、同名方法和显式注解。核对查询顺序、推测撤回、普通类型查询耗时和内存。
 - [x] 对照 3.2b 的旧预期，验证原样返回、交换顺序、重复返回同一形参和可证明的局部转发。覆盖独立调用、显式注解、重赋值、不同分支来源和正常退出时缺值。验证读取字段不会自动生成泛型约束。
 - [x] [唯一读点](../../test/vm/function-context.lua#L43)已验证唯一直接调用、局部回调、增加第二处使用再撤销。展示签名不会改写通用签名。[函数声明悬浮](../../test/feature/hover.lua#L591)已展示具体参数和返回类型。
@@ -766,6 +808,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 ## 数组非空收窄与取队首
 
 - [x] 实现[非空事实](../../openspec/specs/snapshot-local-nil-narrowing/spec.md)与[泛型数组首项返回值](../../openspec/specs/luacats-function-signatures/spec.md)。[数组回归](../../test/vm/nonempty-array.lua)覆盖局部、固定字段、循环、早退、合流、可空元素、连续移除、别名写入、同类型实参、元组与用户泛型函数。[诊断回归](../../test/feature/diagnostic-vm.lua)核对未判长也可传参，数组元素仍须相容。
+- [x] 保留独立局部布尔标记的[非空事实](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-通过局部布尔标记判断数组非空)，用于连续数组首项与直接实参。[回归](../../test/vm/nonempty-array.lua)覆盖取走首项、重绑、别名改写、明确的可空元素和其他下标。[诊断测试](../../test/feature/diagnostic/nil-field.lua)覆盖合流与改写。
 - [x] [复查 DM44](diagnostic-history.md#2026-12-18-dm44-非空数组与取队首)。10 处直接取队首中 7 处消除 24 条警告，另 3 处有调用、回调或等待，保留 6 条。两个编号分配器的 3 条间接警告一并消除。已对比全量诊断耗时与内存。
 
 ## 签名声明的字段写入
@@ -1100,6 +1143,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] [单参数守卫和类联合](../../test/vm/type-guard.lua)使用同一套布尔索引映射。三个签名判断函数采用 `Is`，移除 81 处强转，分别验证单签名和重载集合。
 - [x] [局部变量成对赋值](v4-design.md#局部变量成对赋值2026-12-25)验证循环退出、提前返回、多重赋值、嵌套闭包、右侧可空和假值，以及分支、重写和循环内重新声明的反例。
 - [x] [实例表对外开放](v4-design.md#实例表对外开放2026-12-25)覆盖直接和局部挂接、跨文件索引、显式约束、读点覆盖清空、撤回与缓存释放。
+- [x] [从实例表的动态写入推测元素类型](v4-design.md#从实例表的动态写入推测元素类型2026-12-29)覆盖回调捕获、跨方法写入、多个类型合流、键与绑定隔离、清空、撤回、补全、悬浮、跳转和显式类型的诊断对照。
 - [x] [真值键的动态索引](v4-design.md#真值键的动态索引2026-12-25)已核对同键读写、固定假值键和嵌套表迭代，DM44 的 `FindAbility` 保留可空技能类型。
 - [x] [跨方法写入与固定下标读取](v4-design.md#跨方法写入与固定下标读取2026-12-25)覆盖整数和字符串下标、不同接收者、可空声明、清空、覆盖与编辑撤回。
 - [x] [闭包用形参读取外层空表](v4-design.md#闭包用形参读取外层空表2026-12-25)覆盖唯一直接调用、条件初始化、显式空值、不同键、不可达写入、别名清空和编辑撤回。
@@ -1131,6 +1175,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 ## 一层固定字段和下标的判空诊断
 
 - [x] 按[判空范围](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#requirement-判空诊断覆盖一层固定字段和下标)补齐[连续访问漏报](../skills/luals-server-dev/references/facts/type-check.md#连续访问中的可空接收者2026-12-19)。核对直接访问与局部中转、隐式 self、固定字符串及数字下标、可空函数调用、判空与失效、可选链及未完成求值。多层字段、动态键和调用结果暂不扩大检查。复扫 DM44 清理副本，按来源检查新增警告，对比诊断耗时和内存。
+- [x] 验证[字段值未决时保留接收者](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-已找到但尚未求出值的字段不排除接收者)，覆盖计数器递归写入、其他标签、可空字段和增量更新。
 - [x] [普通调用后保留固定字段非空性](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-普通调用后连续读取字段)。覆盖同一表达式、显式传入接收者、字段补值、可选调用、写入签名、闭包重绑和稳定局部函数的直接写入。单独验证子类与字面量的失效，复查 DM44 控件的连续读取。
 - [x] 复查 [DM44 固定字段和回调](../skills/luals-server-dev/references/facts/narrowing.md#dm44-固定字段和回调的判空复核2026-12-19)中同一函数内的 15 处判空。核实真实写入签名，区分父表和子项写入，覆盖分支补值、循环入口和回边。同步回调的 9 处见下一项。
 - [x] 支持[延迟回调形参](../../openspec/specs/luacats-function-signatures/spec.md#requirement-延迟执行属性绑定到形参)和默认内联回调的字段判空，保留异步传播约定。核对块注解、函数类型、两种方法调用、可选调用、重载与悬浮签名。复扫 DM44 固定副本的 9 处回调。

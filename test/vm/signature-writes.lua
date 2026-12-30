@@ -41,6 +41,39 @@ local function expect(code, expected, checkEffects)
     lt.assertEquals(ready, true, code)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
+do
+    local store = ls.vm.create()
+    store:publish('effects', parse(declarations))
+    store:publish('alias', parse('notify = put'))
+    store:publish('caller', parse([[
+local function put(t, key, value) end
+local function notify(t, key, value) end
+local forward = notify
+local t = { child = {} }
+put(t.child, 'name', 1)
+notify(t.child, 'name', 2)
+forward(t.child, 'name', 3)
+return t.child.name
+]]))
+    lt.assertEquals(ls.vm.signatureGlobals(store, 'name', 'use'), nil)
+    lt.assertEquals(store.graphs.caller?.flowReady == true, false)
+    local graph = assert(store:getGraph('caller'))
+    lt.assertEquals(graph.callWrites, nil)
+    local value, ready = store:getMainReturn('caller')
+    assert(ready and value == nil)
+
+    store:publish('caller', parse([[
+local function notify(t, key, value) end
+notify = put
+local t = {}
+notify(t, 'name', 42)
+return t.name
+]]))
+    value, ready = store:getMainReturn('caller')
+    assert(ready)
+    lt.assertEquals(value, 42)
+end
+
 publish('lib', declarations)
 do
     local getters = [[

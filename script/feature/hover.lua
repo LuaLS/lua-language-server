@@ -11,9 +11,9 @@ local generic = require 'vm.generic'
 ---@field scope Scope
 ---@field vm VM
 ---@field preview Feature.Hover.Preview
+---@field uri Uri
 
 ---@class Feature.Hover.Param: Feature.Hover.Context
----@field uri Uri
 ---@field configUri Uri
 ---@field offset integer
 ---@field snapshot LuaParser.Ast

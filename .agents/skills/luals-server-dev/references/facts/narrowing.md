@@ -3,6 +3,68 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 大函数中的比较与可达写入（2026-12-30）
+
+- 断言：外层分支已经确定局部变量等于字面量，短路条件再次判断不等时，不可达的赋值不参与合流。其他分支仍可取各自的字面量。
+- 反例：若仅在短路条件出现的位置记录真假，忽略较早的同一比较，原本固定为 0 的读取会多出 1。
+- 断言：循环内先读后追加，回边保留可达元素。重新绑定空表后只保留新追加。动态写入无关表保留别名的字段收窄，写入原表撤回收窄。两个局部表分别传参，读取处可见的调用位置依次为 0、1、1、0 和 65 个。
+- 证据：`test/vm/flow.lua`、`test/vm/flow-sources.lua`、`test/vm/field-narrow.lua`、`test/vm/nonempty-array.lua`。
+- 代码：`script/vm/flow.lua`、`script/vm/flow-append.lua`、`script/vm/flow-read.lua`。
+- 状态：成立。
+
+
+## 排除签名写入候选后的字段真值（2026-12-30）
+
+- 断言：存在动态键写入声明时，同形状的普通调用不撤销先前对固定字段的真值判断。循环内本次调用之前和之后的读取都受保护。
+- 反例：只排除空值仍保留假值，真正的动态键写入仍可引入空值，条件分支写入假值后不得沿用原守卫。
+- 证据：`test/vm/field-narrow.lua` 的 `guard-loop` 在修改前两处均得到 `Tab~ | false`，修改后均为 `Tab~`。DM44 客户端 `EnterSceneFormUI.lua` 创建页签的父控件读取从 `false | UI~` 恢复到 `UI~`。
+- 代码：`script/vm/flow.lua`、`script/vm/flow-sources.lua`、`script/vm/semantic.lua`。
+- 状态：成立。
+
+## 整数计数器与局部空表兜底（2026-12-30）
+
+- 断言：局部递增、递减和整数重置只在可达写入闭合时保留整数类型。比较限制了当前下标时，连续数组与空表的联合可以排除空表。其他表的写入不改变原数组。
+- 反例：阴影绑定、负起点、未经证明的偏移、循环中重绑、不同数组、捕获改写、明确可空的元素、可写形参及别名写入均不得引入无依据的非空判断。无回边的分支仍可得到字面量联合。
+- 证据：`test/vm/integer-counter.lua`、`test/vm/nonempty-array.lua`、`test/feature/integer-counter.lua`、`test/feature/diagnostic/nil-field.lua`。DM44 客户端 `TalentContainerUI.lua` 中零起点循环内的元素由 `any` 恢复为 `UI~`。
+- 代码：`script/vm/integer-counter.lua`、`script/vm/semantic.lua`、`script/vm/flow-array.lua`、`script/vm/flow-mutation.lua`、`script/vm/field.lua`。
+- 状态：成立。
+
+## 先存长度比较再读返回数组的首项（2026-12-30）
+
+- 断言：函数返回空表或连续数组，直接判断长度或通过稳定布尔标记判断非空后，首项读取保留数组元素类型。可写调用后的新判断可以重新建立证明。
+- 反例：仅计算比较而未验证、检查反方向、在标记和读取之间改写、经别名传给可写形参、不确定的合流均不能排除空值。第二项及声明可空的元素不受保护。写入首项的其他类型不能因排除空表而丢失。
+- 证据：`test/vm/nonempty-array.lua`、`test/feature/diagnostic/nil-field.lua`。DM44 客户端 `MonsterManualFormUI.lua` 的两个首项字段均恢复为 `number`。
+- 代码：`script/vm/flow-array.lua`、`script/vm/flow.lua`、`script/vm/flow-mutation.lua`、`script/vm/field.lua`。
+- 状态：成立。
+
+## 与字段值未决的接收者保持独立（2026-12-30）
+
+- 断言：固定字段能找到但暂时求不出值时，字段比较和真值筛选仍保留接收者，其他字段的声明与判空生效。
+- 反例：已知不符合条件的成员仍被排除。替换判断字段的写入后，真假两侧的候选需重新计算。可空字段的首次未保护访问仍须报告判空诊断。
+- 证据：`test/vm/field-narrow.lua`、`test/feature/diagnostic/nil-field.lua`。DM44 与 ZL1 四份事件管理器的队列读取在检查前保留 `LinkedTable | nil`，检查后为 `LinkedTable`。ZL1 客户端的 `getSize`、`getHead` 和 `pop` 均可跳到方法声明。
+- 代码：`script/vm/flow-comparison.lua`。
+- 状态：成立。
+
+## 宽泛的推测结果在判假时保留来源（2026-12-30）
+
+- 断言：仅由推测得到的 `any` 在判假分支中收窄为 `(false?)~`。推测的返回序列逐项保留来源。计算别名用推测实参展开的变长 `any` 同样保留来源，明确声明的可空布尔值仍有类型检查。
+- 证据：`test/feature/diagnostic/speculative.lua`、`test/vm/speculative-class.lua`。DM44 服务端 `HeroManager.lua:267` 的返回检查在上述修正前因解包后判假而多出一条不匹配，修正后恢复原结果。
+- 代码：`script/vm/speculative.lua`、`script/vm/signature-pack.lua`、`script/vm/value.lua`。
+- 状态：定向测试通过。
+
+## 缓存命中的未确认类型（2026-12-30）
+
+- 断言：下条记录中的缺失字段报告依赖缓存分支的类型。只有显式声明缓存分支也返回同类时，合流结果才能据此确认相应字段缺失。
+- 反例：缓存写入由其他方法登记且没有显式读取契约时，只改登记值为另一种记录或移除有效登记，旧版的缺失字段报告就消失。三种情况下诊断都应保留未知路径，编辑器仍可显示推测。
+- 证据：`test/feature/class-index.lua` 的登记和显式缓存对照。代码见 `script/vm/field.lua`、`script/vm/value-cache.lua`。
+
+## 逻辑短路与推测假值（2026-12-29）
+
+- 断言：推测字符串与整数 1 做逻辑与，原结果为 `false | nil | 1`，修正后为 `(false~ | 1)?~`。左侧为 `(string?)~` 时结果为 `1?~`。左侧明确含有布尔假值或空值时，该成员保持确定。
+- 证据：`test/vm/speculative.lua` 对照分支内的判空、判假与逻辑短路。`test/feature/class-index.lua` 中，短路返回的推测假值不触发 `type-not-indexable`，显式假值仍有一条。缓存读取与明确返回实例合流时，访问缺失字段仍有一条 `type-undefined-field`。
+- 代码：`script/vm/flow.lua`。
+- 状态：定向测试通过。
+
 ## 合流时的单项变化和相邻读点的写入距离（2026-12-29）
 
 - 断言：来源在一个分支变空，后续复制到可空形参时必须撤回目标的非空事实。对回边前后的两个读点，共用写入距离不能让后一读点读到同一流点后方的写入。

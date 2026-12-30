@@ -1,0 +1,405 @@
+{
+  "argparse": {
+    "description": "定义命令行参数、子命令和帮助信息。",
+    "tags": [
+      "命令行",
+      "参数",
+      "解析器",
+      "CLI"
+    ],
+    "en": "Command line arguments, options and subcommands"
+  },
+  "bee": {
+    "description": "bee.lua 的文件系统、线程、进程和网络接口。",
+    "tags": [
+      "系统",
+      "线程",
+      "文件系统"
+    ],
+    "en": "File systems, processes, threads and networking"
+  },
+  "busted": {
+    "description": "组织测试套件、用例和生命周期钩子。",
+    "tags": [
+      "测试",
+      "单元测试",
+      "BDD",
+      "testing"
+    ],
+    "en": "Behavior-driven test suites, test cases and hooks"
+  },
+  "cc-tweaked": {
+    "description": "Minecraft 电脑、机器人与外围设备接口。",
+    "tags": [
+      "游戏",
+      "Minecraft",
+      "沙盒"
+    ],
+    "en": "Minecraft computers, turtles and peripherals"
+  },
+  "darkrp": {
+    "description": "Garry’s Mod 的职业、实体与 DarkRP 事件。",
+    "tags": [
+      "游戏",
+      "GMod",
+      "角色扮演"
+    ],
+    "en": "Roleplay jobs and events for Garry’s Mod"
+  },
+  "devilspie2": {
+    "description": "在 Linux 桌面按规则定位和调整窗口。",
+    "tags": [
+      "桌面",
+      "窗口",
+      "Linux"
+    ],
+    "en": "Linux desktop window rules and positioning"
+  },
+  "dkjson": {
+    "description": "在 Lua 值和 JSON 文本之间转换。",
+    "tags": [
+      "JSON",
+      "编解码"
+    ],
+    "en": "JSON encoding and decoding in Lua"
+  },
+  "fenster": {
+    "description": "创建轻量像素窗口，处理绘制和输入。",
+    "tags": [
+      "图形",
+      "窗口",
+      "游戏"
+    ],
+    "en": "Pixel windows, drawing and input"
+  },
+  "fivem": {
+    "description": "FiveM 原生函数、客户端和服务端脚本接口。",
+    "tags": [
+      "游戏",
+      "GTA",
+      "事件"
+    ],
+    "en": "FiveM native functions and multiplayer events"
+  },
+  "garrysmod": {
+    "description": "Garry’s Mod 的渲染、实体、玩家和事件。",
+    "tags": [
+      "游戏",
+      "GMod",
+      "模组"
+    ],
+    "en": "Game entities, players, rendering and hooks"
+  },
+  "lapis": {
+    "description": "Web 应用路由、请求处理和数据模型。",
+    "tags": [
+      "Web",
+      "HTTP",
+      "后端"
+    ],
+    "en": "Web application routes, requests and database models"
+  },
+  "lmathx": {
+    "description": "扩展数学运算、特殊函数与浮点运算。",
+    "tags": [
+      "数学",
+      "函数"
+    ],
+    "en": "Extended mathematical functions"
+  },
+  "love2d": {
+    "description": "LÖVE 的游戏回调、图形、音频和输入接口。",
+    "tags": [
+      "游戏",
+      "2D",
+      "图形",
+      "音频",
+      "games"
+    ],
+    "en": "2D game callbacks, graphics, audio and input"
+  },
+  "lovr": {
+    "description": "LÖVR 的图形、头显、物理与数学接口。",
+    "tags": [
+      "游戏",
+      "VR",
+      "3D",
+      "图形",
+      "games"
+    ],
+    "en": "VR headsets, 3D rendering, physics and math"
+  },
+  "lpeg": {
+    "description": "组合解析表达式，匹配并捕获文本。",
+    "tags": [
+      "解析",
+      "模式匹配",
+      "PEG"
+    ],
+    "en": "Parsing expression grammars and captures"
+  },
+  "lsqlite3": {
+    "description": "打开 SQLite 数据库，执行查询与预处理语句。",
+    "tags": [
+      "数据库",
+      "SQL",
+      "SQLite"
+    ],
+    "en": "SQLite connections, queries and prepared statements"
+  },
+  "lua-bint": {
+    "description": "创建和操作任意精度整数。",
+    "tags": [
+      "数学",
+      "大整数"
+    ],
+    "en": "Multiple precision integer arithmetic"
+  },
+  "lua-cjson": {
+    "description": "原生 JSON 编解码与安全调用接口。",
+    "tags": [
+      "JSON",
+      "编解码"
+    ],
+    "en": "Native JSON encoding and decoding"
+  },
+  "lua-enet": {
+    "description": "管理 ENet 主机、对等连接和数据包。",
+    "tags": [
+      "网络",
+      "UDP",
+      "游戏"
+    ],
+    "en": "Reliable UDP networking with ENet"
+  },
+  "luafilesystem": {
+    "description": "读取文件属性，遍历、创建和切换目录。",
+    "tags": [
+      "文件系统",
+      "目录",
+      "IO",
+      "filesystem"
+    ],
+    "en": "File attributes and directory traversal"
+  },
+  "luaharfbuzz": {
+    "description": "使用 HarfBuzz 进行文字塑形和字形布局。",
+    "tags": [
+      "字体",
+      "排版",
+      "文本"
+    ],
+    "en": "Text shaping, fonts and glyphs"
+  },
+  "lualogging": {
+    "description": "按级别记录日志，输出到文件、控制台等目标。",
+    "tags": [
+      "日志",
+      "调试"
+    ],
+    "en": "Logging to files, the console and other destinations"
+  },
+  "luanti": {
+    "description": "Luanti 服务端模组、节点和世界操作接口。",
+    "tags": [
+      "游戏",
+      "模组",
+      "Minetest"
+    ],
+    "en": "Server mods, nodes and world editing"
+  },
+  "luaposix": {
+    "description": "调用 POSIX 文件、进程、信号和系统接口。",
+    "tags": [
+      "系统",
+      "Linux",
+      "POSIX"
+    ],
+    "en": "POSIX files, processes, signals and system calls"
+  },
+  "luasocket": {
+    "description": "创建 TCP 和 UDP 套接字，发送 HTTP 和邮件请求。",
+    "tags": [
+      "网络",
+      "TCP",
+      "UDP",
+      "HTTP",
+      "network"
+    ],
+    "en": "TCP and UDP sockets, HTTP and email"
+  },
+  "luasql": {
+    "description": "数据库驱动、连接和查询游标。",
+    "tags": [
+      "数据库",
+      "SQL",
+      "database"
+    ],
+    "en": "SQL database drivers, connections and cursors"
+  },
+  "luassert": {
+    "description": "比较预期值与实际值，模拟对象并验证函数调用。",
+    "tags": [
+      "测试",
+      "断言",
+      "Mock",
+      "单元测试",
+      "testing",
+      "assertions"
+    ],
+    "en": "Assertions, mocks and spies for tests",
+    "aliases": "assert.are.same assert.are.equal assert.are_not.equal assert.same assert.equals assert.is_true assert.is_false assert.has_error assert.spy spy.new mock stub luassert.same luassert.equal"
+  },
+  "luaunit": {
+    "description": "编写断言并运行 Lua 单元测试。",
+    "tags": [
+      "测试",
+      "单元测试",
+      "testing"
+    ],
+    "en": "Unit tests, assertions and test runners"
+  },
+  "luazip": {
+    "description": "访问 ZIP 归档中的文件和目录。",
+    "tags": [
+      "压缩",
+      "ZIP",
+      "文件"
+    ],
+    "en": "ZIP archives and file access"
+  },
+  "luvit": {
+    "description": "使用事件循环、流和异步网络接口。",
+    "tags": [
+      "网络",
+      "异步",
+      "事件"
+    ],
+    "en": "Event loops, streams and asynchronous networking"
+  },
+  "lzlib": {
+    "description": "使用 zlib 压缩或解压数据流。",
+    "tags": [
+      "压缩",
+      "zlib"
+    ],
+    "en": "Data compression and decompression with zlib"
+  },
+  "md5": {
+    "description": "提供 MD5 摘要接口的类型声明。",
+    "tags": [
+      "摘要",
+      "编码"
+    ],
+    "en": "MD5 digest functions"
+  },
+  "ncine": {
+    "description": "nCine 的精灵、渲染和输入事件接口。",
+    "tags": [
+      "游戏",
+      "2D",
+      "图形"
+    ],
+    "en": "Sprites, rendering and input for games"
+  },
+  "nodemcu-esp32": {
+    "description": "NodeMCU ESP32 的 GPIO、定时器和无线网络。",
+    "tags": [
+      "硬件",
+      "IoT",
+      "ESP32"
+    ],
+    "en": "GPIO, timers and wireless networking on ESP32"
+  },
+  "nodemcu-esp8266": {
+    "description": "NodeMCU ESP8266 的 GPIO、定时器和无线网络。",
+    "tags": [
+      "硬件",
+      "IoT",
+      "ESP8266"
+    ],
+    "en": "GPIO, timers and wireless networking on ESP8266"
+  },
+  "openresty": {
+    "description": "OpenResty 的请求、响应与共享字典接口。",
+    "tags": [
+      "Web",
+      "HTTP",
+      "Nginx"
+    ],
+    "en": "Nginx requests, responses and shared dictionaries"
+  },
+  "osm2pgsql": {
+    "description": "将 OpenStreetMap 地理数据映射到 PostgreSQL 表。",
+    "tags": [
+      "地图",
+      "GIS",
+      "数据库"
+    ],
+    "en": "OpenStreetMap data import into PostgreSQL"
+  },
+  "penlight": {
+    "description": "列表、字典、路径和字符串等常用工具模块。",
+    "tags": [
+      "工具集合",
+      "容器",
+      "文件系统",
+      "utilities"
+    ],
+    "en": "Lists, maps, paths and string utilities",
+    "aliases": "pl.List:append pl.path.join"
+  },
+  "pico8": {
+    "description": "PICO-8 的绘图、声音和输入函数。",
+    "tags": [
+      "游戏",
+      "像素",
+      "2D"
+    ],
+    "en": "Fantasy console graphics, sound and input"
+  },
+  "rapidjson": {
+    "description": "序列化数据并操作 JSON 文档。",
+    "tags": [
+      "JSON",
+      "编解码"
+    ],
+    "en": "JSON serialization and document manipulation"
+  },
+  "scribunto": {
+    "description": "在 MediaWiki 模板中处理页面、文本与语言。",
+    "tags": [
+      "Wiki",
+      "MediaWiki",
+      "模板"
+    ],
+    "en": "MediaWiki templates, page titles and text"
+  },
+  "skynet": {
+    "description": "Skynet 的服务、消息、网络和数据库接口。",
+    "tags": [
+      "网络",
+      "服务端",
+      "消息"
+    ],
+    "en": "Services, message passing, networking and databases"
+  },
+  "starfallex": {
+    "description": "为 StarfallEx 脚本沙盒提供函数与类型。",
+    "tags": [
+      "游戏",
+      "GMod",
+      "沙盒"
+    ],
+    "en": "StarfallEx sandbox scripting for Garry’s Mod"
+  },
+  "xmake": {
+    "description": "编写构建目标、编译规则和依赖配置。",
+    "tags": [
+      "构建",
+      "工具",
+      "C++"
+    ],
+    "en": "Build targets, compiler rules and dependencies"
+  }
+}

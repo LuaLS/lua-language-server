@@ -26,7 +26,20 @@ const addon = (cwd, ...args) => {
     assert.ifError(p.error)
     assert.equal(p.status, 0, p.stderr)
 }
-const text = 'print(TeamName, OptionalName)\n'
+const text = 'print(TeamName, OptionalName, SharedName)\n'
+function installShared(revision) {
+    const sha256 = String(revision).repeat(64)
+    const dir = join(cache, 'packages', 'MissingForTest', 'r' + revision + '-' + sha256)
+    mkdirSync(join(dir, 'leases'), { recursive: true })
+    save(join(dir, 'installed.json'), {
+        name: 'MissingForTest', revision, sha256, minimum: '4.0.7', size: 1, release: 'test', dependencies: [],
+    })
+    save(join(dir, 'content/config.json'), {})
+    const target = join(dir, 'content/library/type.lua')
+    save(target, '---@meta\nSharedName = ' + revision + '\n')
+    send('$/addons/changed', { revisions: { MissingForTest: revision } })
+    return target
+}
 save(join(root, '.luarc.json'), { 'workspace.folders': ['client', 'server'] })
 for (const dir of [client, server]) save(join(dir, 'test.lua'), text)
 save(join(source, 'config.json'), {
@@ -103,6 +116,10 @@ try {
     await definition(server, 'OptionalName', null)
     assert.ok(warnings.some(message => /MissingForTest.*addon install/.test(message)), JSON.stringify(warnings))
     assert.ok(!existsSync(cache))
+    await definition(server, 'SharedName', null)
+    await definition(server, 'SharedName', installShared(1))
+    await definition(server, 'SharedName', installShared(2))
+    await definition(client, 'SharedName', null)
     addon(client, 'option', 'TeamSDK', 'globals', '--reset')
     await definition(client, 'OptionalName', null)
     await definition(client, 'TeamName', 'library/types.lua')

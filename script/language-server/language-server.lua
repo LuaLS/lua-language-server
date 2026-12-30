@@ -197,7 +197,7 @@ end
 function M:initializing(params)
     assert(self.status == 'starting', 'Invalid server state when initializing: ' .. self.status)
     if self == ls.server and log.path and not ls.args.TEST and not ls.args.LOGFILE
-    and log.logLevel[log.level] <= log.logLevel.info then
+    and log:allowsLevel('info') then
         local path = log.path .. '.watch'
         if ls.watch.start(self, path) then
             log.info('Watchdog log: ', path)

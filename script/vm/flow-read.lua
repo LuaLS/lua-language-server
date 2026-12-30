@@ -845,6 +845,7 @@ end
 function ls.vm.restrictUnescapedFieldWrites(build, entry, owner, proofs)
     local graph, ast = build.graph, build.ast
     local points, seen = { entry }, { [entry] = true }
+    ---@type table<integer, VM.FlowPoint[]>
     local candidates = {}
     local index = 1
     while points[index] do
@@ -854,7 +855,7 @@ function ls.vm.restrictUnescapedFieldWrites(build, entry, owner, proofs)
             local root = event.isolatedRoot
             if root then
                 if graph.localOwners[root] == owner then
-                    candidates[root] = true
+                    candidates[root] = candidates[root] or {}
                 else
                     event.isolatedRoot = nil
                 end
@@ -872,21 +873,20 @@ function ls.vm.restrictUnescapedFieldWrites(build, entry, owner, proofs)
     end
     local uses = proofs.tableUses or collectTableUses(ast, graph)
     proofs.tableUses = uses
-    for root in pairs(candidates) do
-        local pending = uses.captured[root] and { entry } or {}
-        local reached = uses.captured[root] and { [entry] = true } or {}
-        for _, point in ipairs(points) do
-            for _, event in ipairs(point.events or {}) do
-                local read = event.kind == 'read' and event.node
-                if read and graph.definitions[read] == root and not uses.safeReads[read] then
-                    if not reached[point] then
-                        pending[#pending+1] = point
-                        reached[point] = true
-                    end
-                    break
-                end
+    for _, point in ipairs(points) do
+        for _, read in ls.vm.nextFlowRead, point, 0 do
+            local root = graph.definitions[read]
+            local pending = candidates[root]
+            if pending and not uses.captured[root] and not uses.safeReads[read] and pending[#pending] ~= point then
+                pending[#pending+1] = point
             end
         end
+    end
+    for root, pending in pairs(candidates) do
+        candidates[root] = nil
+        if uses.captured[root] then pending[1] = entry end
+        local reached = {}
+        for _, point in ipairs(pending) do reached[point] = true end
         local cursor = 1
         while pending[cursor] do
             local point = pending[cursor]

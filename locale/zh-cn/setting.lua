@@ -1,7 +1,7 @@
 return {
-    ["config.addonManager.enable"] = "启用扩展库管理器。",
-    ["config.addonManager.repositoryBranch"] = "扩展库管理器使用的 Git 分支。",
-    ["config.addonManager.repositoryPath"] = "扩展库管理器使用的仓库。",
+    ["config.addonManager.enable"] = "启用声明包管理器。",
+    ["config.addonManager.repositoryBranch"] = "旧版管理器使用的 Git 分支。新版使用 LuaLS 声明包目录，忽略此项。",
+    ["config.addonManager.repositoryPath"] = "旧版管理器使用的 Git 仓库。新版通过 `workspace.addonOptions` 引用本地声明包。",
     ["config.addonRepositoryPath"] = "扩展库仓库路径。",
     ["config.codeLens.enable"] = "启用 CodeLens。",
     ["config.codeLens.metaprogram"] = "在 CodeLens 中显示元编程的执行次数、CPU 耗时和真实时间。",

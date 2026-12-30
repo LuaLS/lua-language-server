@@ -1,4 +1,6 @@
+local callArguments = require 'vm.call-arguments'
 local guide = require 'parser.guide'
+local valueCache = require 'vm.value-cache'
 
 ---@alias VM.WriteEffect { uri: Uri, node: integer, name?: string, receiver: integer, key?: integer, fixed?: string, keyExpression?: integer, record?: true, optional?: true, element?: true, value?: integer, expression: integer }
 ---@class VM.Signature
@@ -179,14 +181,23 @@ local function argument(ast, call, index)
     return node
 end
 
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param callee? integer
+---@return string|false|nil # false 表示确定没有写入签名，nil 表示名称不确定。
 local function candidateName(ast, graph, callee)
+    local plain = true
     for _ = 1, 12 do
         if ast.kind[callee] ~= 'read' then return nil end
         local binding = graph.definitions[callee]
         if not binding then return ast.data[callee] end
         if graph.reassignedLocals[binding] or graph.capturedWrites[binding] then return nil end
+        if graph.declaredTypes[binding] or graph.classTypes[binding] or graph.castTargets[binding] then
+            plain = false
+        end
         local init = graph.declaredInitializers[binding]
         if ast.kind[init] == 'function' then
+            if plain and not graph.signatures[init] and not graph.metaOverloads?[init] then return false end
             return graph.functionNames[init]
         end
         callee = init
@@ -195,10 +206,11 @@ local function candidateName(ast, graph, callee)
 end
 
 ---@param vm VM
----@param name? string
+---@param name string|false|nil
 ---@param effect VM.WriteEffect
 ---@return boolean
 local function matchesName(vm, name, effect)
+    if name == false then return false end
     return not name or not effect.name or effect.name == name
         or vm:getDeclarations('write-alias:' .. name) ~= nil
 end
@@ -229,6 +241,7 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
     local calls = {}
     for call in guide.eachKind(ast, 'call', 'safe-call') do
         local name = candidateName(ast, graph, ast.first[call])
+        if name == false then goto nextCall end
         for _, effect in ipairs(candidates) do
             if not matchesName(vm, name, effect) then goto continue end
             if effect.element then
@@ -258,6 +271,7 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
             end
             ::continue::
         end
+        ::nextCall::
     end
     graph.callWrites = next(calls) and calls or nil
 end
@@ -270,6 +284,15 @@ local function hasWrite(signature, effect)
         if item.uri == effect.uri and item.node == effect.node then return true end
     end
     return false
+end
+
+---@param vm VM
+---@param write VM.FieldWrite
+---@param diagnostic? VM.DiagnosticCache
+---@return boolean
+local function confirmed(vm, write, diagnostic)
+    if diagnostic then return diagnostic.confirmedWrites[write] == true end
+    return write.confirmedAt == vm.generation
 end
 
 ---@async
@@ -285,9 +308,14 @@ local function writeSignature(context, uri, ast, write)
     local fn, ready = ls.vm.evaluateNode(context, uri, callee)
     if not ready then return nil end
     if ls.vm.isSignature(fn) then
-        if write.confirmedAt ~= context.vm.generation then
+        local diagnostic = context.diagnostic
+        if not confirmed(context.vm, write, diagnostic) then
             if not hasWrite(fn, effect) then return nil end
-            write.confirmedAt = context.vm.generation
+            if diagnostic then
+                diagnostic.confirmedWrites[write] = true
+            else
+                write.confirmedAt = context.vm.generation
+            end
         end
         return fn
     end
@@ -304,13 +332,9 @@ local function writeSignature(context, uri, ast, write)
     if not complete or not call then return nil end
     if call.arguments.alternatives and not call.arguments.alternatives[1] then return nil end
     for _, arguments in ipairs(call.arguments.alternatives or { call.arguments }) do
-        local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, fn.signatures, {
-            arguments = arguments,
-            tableLiterals = call.tableLiterals,
-            literalBases = call.literalBases,
-            tableValueNodes = call.tableValueNodes,
-            requireMatch = true,
-        })
+        local input = callArguments.branch(call, arguments)
+        input.requireMatch = true
+        local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, fn.signatures, input)
         if not selected or #selected ~= 1 or selected[1] ~= candidate then return nil end
     end
     return candidate
@@ -324,7 +348,7 @@ end
 ---@param write VM.FieldWrite
 ---@return boolean
 function ls.vm.confirmSignatureWrite(vm, uri, ast, write)
-    if write.confirmedAt == vm.generation then return true end
+    if confirmed(vm, write, valueCache.diagnostic(vm)) then return true end
     return vm:withEvaluation(writeSignature, uri, ast, write) ~= nil
 end
 

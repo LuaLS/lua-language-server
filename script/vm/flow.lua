@@ -14,11 +14,12 @@ local returnedTable = require 'vm.returned-table'
 ---@alias VM.FlowKey string|number|boolean
 ---@alias VM.FlowFieldEffects true|{ keys?: table<VM.FlowKey, true|'private'>, numeric?: true, nonNil?: true }
 ---@alias VM.FlowCallback { callee: integer, position: integer, write?: VM.FlowRead }
----@alias VM.FlowKeyedSubject { root: integer, global?: string, key: VM.FlowKey, captured?: true, hasFieldTests?: true, hasFieldAssertions?: true, assertedField?: VM.FlowKeyedSubject, callback?: VM.FlowCallback, inherited?: VM.FlowKeyedSubject, fieldCall?: integer, booleanTest?: true, shortCircuit?: true, arrayKeys?: VM.FlowKey[], typeNode?: integer, call?: integer, argument?: integer, noReturn?: true, wrapper?: true, guardedComparison?: VM.FlowCallComparison }
+---@alias VM.ArrayBound { node: integer, binding: integer, nextIndex: boolean }
+---@alias VM.FlowKeyedSubject { root: integer, global?: string, key: VM.FlowKey, captured?: true, hasFieldTests?: true, hasFieldAssertions?: true, assertedField?: VM.FlowKeyedSubject, callback?: VM.FlowCallback, inherited?: VM.FlowKeyedSubject, fieldCall?: integer, booleanTest?: true, shortCircuit?: true, arrayKeys?: VM.FlowKey[], arrayBound?: VM.ArrayBound, arrayFlag?: integer, arrayExclude?: integer, typeNode?: integer, call?: integer, argument?: integer, noReturn?: true, wrapper?: true, guardedComparison?: VM.FlowCallComparison }
 ---@alias VM.FlowFields table<integer|string, table<VM.FlowKey, VM.FlowKeyedSubject>>
 ---@alias VM.FlowTypes table<integer, table<string, VM.FlowKeyedSubject>>
 ---@alias VM.FlowValueSubject integer|VM.FlowKeyedSubject
----@alias VM.FlowComparison { root: integer, subject: VM.FlowValueSubject, value: VM.FlowKey, order: integer }
+---@alias VM.FlowComparison { root: integer, subject: VM.FlowValueSubject, value: VM.FlowKey, order: integer, checkFacts?: true }
 ---@alias VM.FlowComparisons table<VM.FlowValueSubject, VM.FlowComparison[]>
 ---@alias VM.FlowSubject VM.FlowValueSubject|VM.FlowComparison
 ---@alias VM.FlowFieldComparison { key: VM.FlowKey, value: VM.FlowKey, equal: boolean }
@@ -27,7 +28,7 @@ local returnedTable = require 'vm.returned-table'
 ---@alias VM.FlowTerminalFact { call: integer, fact: integer }
 ---@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean, directRead?: boolean }
 ---@alias VM.PackCondition { fact?: integer, restriction?: VM.FlowComparisonRestriction, terminalFacts?: VM.FlowTerminalFact[] }
----@alias VM.FlowRead { reader?: VM.ReadProof, root?: integer, nonEmpty?: true, nonEmptyArguments?: table<integer, integer>, mutations?: VM.TableArgument[], receiverMutations?: VM.TableArgument[], arrayMutations?: VM.TableArgument[], fieldSource?: integer, nonNilDefaults?: integer[], nonNilEffects?: VM.FieldWrite[], callback?: VM.FlowCallback, fieldTest?: true, fact?: integer, implies?: integer[], impliedBy?: integer, tagTest?: VM.FlowCallComparison, sourceFacts?: table<integer, integer>, initialCallComparisons?: VM.FlowCallComparison[], comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], callComparisons?: VM.FlowCallComparison[], callAssertions?: VM.FlowCallAssertion[], terminalFacts?: VM.FlowTerminalFact[], fieldFacts?: VM.FlowFieldFact[], returnFacts?: table<integer, VM.PackCondition> }
+---@alias VM.FlowRead { reader?: VM.ReadProof, root?: integer, nonEmpty?: true|integer, firstElement?: true|integer, arrayBound?: VM.ArrayBound, nonEmptyArguments?: table<integer, integer>, mutations?: VM.TableArgument[], receiverMutations?: VM.TableArgument[], arrayMutations?: VM.TableArgument[], fieldSource?: integer, nonNilDefaults?: integer[], nonNilEffects?: VM.FieldWrite[], guardedTruthy?: true, callback?: VM.FlowCallback, fieldTest?: true, fact?: integer, implies?: integer[], impliedBy?: integer, tagTest?: VM.FlowCallComparison, sourceFacts?: table<integer, integer>, initialCallComparisons?: VM.FlowCallComparison[], comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], callComparisons?: VM.FlowCallComparison[], callAssertions?: VM.FlowCallAssertion[], terminalFacts?: VM.FlowTerminalFact[], fieldFacts?: VM.FlowFieldFact[], returnFacts?: table<integer, VM.PackCondition> }
 ---@alias VM.FlowSourceGuards { all: integer, edges: table<VM.FlowEdge, integer> }
 ---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean, comparisonEqual?: boolean }
 ---@alias VM.FlowCastAction { node: integer, key: string, mode: 'replace'|'add'|'remove' }
@@ -54,6 +55,7 @@ local returnedTable = require 'vm.returned-table'
 ---    ast: LuaParser.Ast,
 ---    graph: VM.Graph,
 ---    arrays?: VM.FlowKeyedSubject[],
+---    arrayFlags?: table<integer, VM.FlowKeyedSubject>,
 ---    fields: VM.FlowFields,
 ---    lastFieldReads?: table<VM.FlowKey, integer>,
 ---    writtenKeys?: table<VM.FlowKey, true>,
@@ -575,7 +577,9 @@ local function addTargetWrite(build, point, target, sequence)
                     root = localId
                     build.hasIsolatedWrites = true
                 end
-                if appendFlow.isAppendIndex(ast, receiver) then build.hasAppends = true end
+                if appendFlow.isAppendIndex(ast, receiver) or appendFlow.loopIndex(ast, graph, receiver, localId) then
+                    build.hasAppends = true
+                end
             end
         end
         if write and key ~= nil
@@ -1037,6 +1041,7 @@ function branch(build, point, condition, onTrue, onFalse, checkFacts)
             if  (initialKind == 'binary' or initialKind == 'unary' or initialKind == 'paren')
             and graph.localOwners[subject] == graph.readOwners[condition]
             and not graph.capturedWrites[subject] and not graph.castTargets[subject] then
+                arrayFlow.link(build, subject, initial, truthy, falsy)
                 onTrue  = conditionTarget(build, point, subject, initial, onTrue, true, 0)
                 onFalse = conditionTarget(build, point, subject, initial, onFalse, false, 0)
             end
@@ -1092,6 +1097,7 @@ function branch(build, point, condition, onTrue, onFalse, checkFacts)
                 connect(point, onFalse, subject, equal and nonNil or nilBit, nil, checkFacts)
             else
                 local comparison = comparisonOf(build.comparisons, subject, value, assert(literalNode))
+                if checkFacts then comparison.checkFacts = true end
                 if type(subject) == 'number' and tested and not build.unreachable then
                     linkedFlow.tag(build, subject, tested, value, equal)
                 end
@@ -1289,6 +1295,8 @@ local function buildFlow(build, root, jumps, exit, terminates)
                             addFieldWrite(after, ast.data[child], write)
                         else
                             addWrite(after, child)
+                            local array = build.arrayFlags?[child]
+                            if array then after.assertions = { [array] = truthy } end
                             local write = build.linkedWrites?[child]
                             if write then write.scope = block end
                         end
@@ -1619,9 +1627,9 @@ local function solveFacts(graph, entry, exits, creation)
                 end
                 if edge.subject and not facts[edge.subject] then
                     local subject = edge.subject
-                    if not (point.firstCall and type(subject) == 'number' and graph.capturedWrites[subject]) then
-                        incoming[subject] = edge.fact
-                    end
+                    local captured = point.firstCall and type(subject) == 'number' and graph.capturedWrites[subject]
+                    local comparisonOnly = type(subject) == 'table' and type(subject.subject) == 'number' and not subject.checkFacts
+                    if not captured and not comparisonOnly then incoming[subject] = edge.fact end
                 end
                 for subject in pairs(point.assertions or {}) do
                     if not facts[subject] then
@@ -1730,16 +1738,18 @@ end
 ---@param target VM.FlowPoint
 ---@param subject VM.FlowValueSubject
 ---@return boolean
+---@return boolean? alwaysTruthy
 local function guardedPath(graph, from, target, subject)
-    local guarded = false
+    local guarded, alwaysTruthy = false, true
     for _, edge in ipairs(from.edges) do
         if edge.target == target then
             local fact = factOnEdge(graph, from, edge, subject, from.facts?[subject])
             if not fact or fact & nilBit ~= 0 or fact & nonNil == 0 then return false end
             guarded = true
+            if fact & falseBit ~= 0 then alwaysTruthy = false end
         end
     end
-    return guarded
+    return guarded, alwaysTruthy
 end
 
 ---@param read VM.FlowRead
@@ -1793,6 +1803,9 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
             end
             local ordered = subject == nil or not mutatesBefore(point, subject, order)
             local flowRead = graph.flowReads[read] or {}
+            if build.arrays and (ast.kind[read] == 'field' or ast.kind[read] == 'safe-field') then
+                flowRead.firstElement, flowRead.arrayBound = arrayFlow.element(build, point, order, read)
+            end
             local retained = not ordered and subject and retainsField(graph, point, subject, order)
             if type(subject) == 'table' and subject.inherited and (ordered or retained)
             and point.facts?[subject.inherited] and not point.facts?[subject] then
@@ -1804,7 +1817,7 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
             if type(subject) == 'table' and ast.kind[read] ~= 'read' and (assigned or build.hasWriteCandidates
             and (not ordered or not point.facts?[subject])) then
                 local prefix = not ordered and order or nil
-                flowRead.fieldSource, flowRead.nonNilDefaults, flowRead.nonNilEffects =
+                flowRead.fieldSource, flowRead.nonNilDefaults, flowRead.nonNilEffects, flowRead.guardedTruthy =
                     sourceFlow.writeSources(build, point, subject, predecessors, reached[1], guardedPath, prefix)
             elseif ordered and type(subject) == 'number' and graph.capturedWrites[subject]
             and graph.localOwners[subject] ~= graph.readOwners[read]
@@ -2802,8 +2815,8 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proofs,
         not clearsFacts and sourceGuards or {}, not clearsFacts and callGuards or {}, creationFacts)
     collectMutations(build, reached, predecessors, nonNilFields or nil)
-    if build.hasAppends then appendFlow.collect(build, owner, entry, reached) end
-    if build.tableArguments then appendFlow.collectArguments(build, entry) end
+    if build.hasAppends then appendFlow.collect(build, owner, reached) end
+    if build.tableArguments then appendFlow.collectArguments(build) end
     if owner ~= ast.root then
         local hasReturnedTable = false
         for _, statement in ipairs(returns) do
@@ -2993,16 +3006,17 @@ end
 
 ---@param value? VM.Value
 ---@param fact integer
+---@param keepSpeculative? boolean
 ---@return VM.Value? value
 ---@return boolean matches
-local function narrowMember(value, fact)
+local function narrowMember(value, fact, keepSpeculative)
     local allowed = fact & all
     if ls.vm.isSpeculative(value) then
         local base = ls.vm.speculativeBase(value)
         local narrowed, matches = narrowMember(base, fact)
         if not matches then return value, false end
-        if allowed == nilBit or allowed == falseBit
-        or allowed == falsy and (base == nil or base == false) then
+        if not keepSpeculative and (allowed == nilBit or allowed == falseBit
+        or allowed == falsy and (base == nil or base == false)) then
             return narrowed, true
         end
         if narrowed ~= base then return ls.vm.speculate(narrowed), true end
@@ -3045,21 +3059,23 @@ end
 
 ---@param value? VM.Value
 ---@param fact integer
+---@param keepSpeculative? boolean
 ---@return VM.Value? narrowed
 ---@return boolean matches
-local function filterExpandedValue(value, fact)
+local function filterExpandedValue(value, fact, keepSpeculative)
     local members = ls.vm.asUnion(value)
     if not members then
-        local result, matches = narrowMember(value, fact)
+        local result, matches = narrowMember(value, fact, keepSpeculative)
         if not matches and ls.vm.isSpeculative(value) then
-            return narrowMember(ls.vm.typeValue('any'), fact)
+            result, matches = narrowMember(ls.vm.typeValue('any'), fact)
+            if keepSpeculative then result = ls.vm.speculate(result) end
         end
         return result, matches
     end
     local retained = ls.vm.createUnion()
     local changed = false
     for _, member in members:each() do
-        local narrowed, matches = narrowMember(member, fact)
+        local narrowed, matches = narrowMember(member, fact, keepSpeculative)
         if matches then
             retained:add(narrowed)
         end
@@ -3077,14 +3093,15 @@ end
 ---@async
 ---@param value? VM.Value
 ---@param fact integer
+---@param keepSpeculative? boolean
 ---@return VM.Value? narrowed
 ---@return boolean? matches # nil 表示展开未完成
-local function filterValue(value, fact)
+local function filterValue(value, fact, keepSpeculative)
     local expanded, complete = ls.vm.expandAliases(value)
     if not complete then
         return nil, nil
     end
-    local narrowed, matches = filterExpandedValue(expanded, fact)
+    local narrowed, matches = filterExpandedValue(expanded, fact, keepSpeculative)
     if rawequal(narrowed, expanded) then
         return value, matches
     end
@@ -3156,7 +3173,7 @@ end
 ---@return VM.Value? narrowed
 ---@return boolean? matches
 function ls.vm.filterTruth(value, wantTruthy)
-    return filterValue(value, wantTruthy and (truthy | openRead) or falsy)
+    return filterValue(value, wantTruthy and (truthy | openRead) or falsy, true)
 end
 
 --- 按是否为 nil 筛选空值合并表达式的左值。

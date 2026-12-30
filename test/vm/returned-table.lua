@@ -631,3 +631,31 @@ end
 return make().n
 ]], { '1' })
 end
+
+local picked = [[
+local function pick()
+    local rows = {}
+    rows[#rows+1] = { type = 7, fields = false, title = 'title' }
+    local first = rows[1]
+    return first, first
+end
+]]
+check(picked .. [[
+local a, b = pick()
+return a.type, b.fields, a.title
+]], { 'integer', 'boolean', 'string' })
+
+do
+    local vm = ls.vm.create()
+    local ast = publish(vm, 'pick', picked .. [[
+local a, b = pick()
+local c = pick()
+return a, b, c
+]])
+    local first = returnRead(ast)
+    local second = ast.next[first]
+    local a = assert(vm:evaluate('pick', first))
+    local b = assert(vm:evaluate('pick', second))
+    local c = assert(vm:evaluate('pick', ast.next[second]))
+    assert(ls.vm.asType(a) and rawequal(a, b) and not rawequal(a, c))
+end

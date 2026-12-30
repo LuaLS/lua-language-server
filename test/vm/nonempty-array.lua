@@ -378,3 +378,271 @@ local function test(a, b)
     end
 end
 ]], { 'integer?~', 'integer?~', 'integer' }, true)
+
+check([[
+---@param a string[]
+---@param (mutable) a2 string[]
+local function change(a, a2) end
+---@param a string[]
+local function test(a)
+    local saved = #a > 0
+    if not saved then return end
+    change(a, {})
+    table.remove(a, 1)
+    table.remove(a, 1)
+    local empty = #a == 0
+    if empty then return end
+    table.remove(a, 1)
+end
+]], { 'string', 'string?', 'string' })
+
+check([[
+---@param (mutable) a string[]
+local function change(a) end
+---@param a string[]
+local function test(a)
+    local alias = a
+    local yes = #a > 0
+    change(alias)
+    if yes then table.remove(a, 1) end
+    local again = #a > 0
+    alias[1] = nil
+    if again then table.remove(a, 1) end
+end
+---@param a string[]
+local function rebind(a)
+    local old = #a > 0
+    a = {}
+    if old then table.remove(a, 1) end
+end
+]], { 'string?', 'string?', 'string?' })
+
+---@async
+local function elements(source, expected)
+    local ast = publish('main', source)
+    local actual = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'return' then
+            local child = ast.first[node]
+            while child do
+                if ast.kind[child] == 'field' then
+                    local value, complete = vm:evaluate('main', child)
+                    lt.assertEquals(complete, true, source)
+                    actual[#actual+1] = ls.vm.viewValue(value)
+                end
+                child = ast.next[child]
+            end
+        end
+    end
+    lt.assertEquals(actual, expected, source)
+end
+
+local build = [[
+local function build(flag)
+    if flag then return {} end
+    local values = {}
+    values[#values+1] = 42
+    return values
+end
+local list = build(unknown)
+]]
+
+local fallback = [[
+---@type integer[]?
+local items
+local list = items or {}
+]]
+
+elements(fallback .. [[
+local i = 0
+while i < #list do
+    if done then return list[i + 1], list[i + 2] end
+    i = i + 1
+end
+]], { 'integer', 'integer | nil' })
+
+elements(fallback .. [[
+local i = 1
+while #list >= i do
+    if done then return list[i] end
+    i = i + 1
+end
+return list[i]
+]], { 'integer', 'integer | nil' })
+
+elements(build .. [[
+local i = 0
+while i < #list do
+    if done then return list[i + 1] end
+    i = i + 1
+end
+]], { 'integer' })
+
+elements([[
+---@type integer?[]?
+local items
+local list = items or {}
+local i = 0
+while i < #list do
+    if done then return list[i + 1] end
+    i = i + 1
+end
+]], { 'integer | nil' })
+
+elements(fallback .. [[
+local other = {}
+local i = 1
+while i <= #list do
+    if done then return list[i] end
+    other[i] = i
+    i = i + 1
+end
+]], { 'integer' })
+
+elements(fallback .. [[
+local alias = list
+local i = 1
+while i <= #list do
+    alias[2] = nil
+    if done then return list[i] end
+    i = i + 1
+end
+]], { 'integer | nil' })
+
+elements(fallback .. [[
+---@param (mutable) a integer[]
+local function change(a) end
+local i = 1
+while i <= #list do
+    change(list)
+    if done then return list[i] end
+    i = i + 1
+end
+]], { 'integer | nil' })
+
+elements(fallback .. [[
+local j = 4
+local i = 1
+while i <= #list do
+    if done then return list[j] end
+    i = i + 1
+end
+]], { 'integer | nil' })
+
+elements(fallback .. [[
+local i = 1
+while i <= #list do
+    if done then return list[i] end
+    i = i - 1
+end
+]], { 'integer | nil' })
+
+elements(fallback .. [[
+local i = 1
+while i <= #list do
+    list = items or {}
+    if done then return list[i] end
+    i = i + 1
+end
+]], { 'integer | nil' })
+
+elements(fallback .. [[
+local alias = list
+---@param (mutable) a integer[]
+local function change(a) end
+local i = 1
+while i <= #list do
+    change(alias)
+    if done then return list[i] end
+    i = i + 1
+end
+]], { 'integer | nil' })
+
+elements(fallback .. [[
+local i = 1
+while i <= #list do
+    local left = i
+    if done then return list[left] end
+    i = i + 1
+end
+]], { 'integer | nil' })
+
+elements(fallback .. [[
+if #list > 0 then return list[1], list[2] end
+]], { 'integer', 'integer | nil' })
+
+for _, prefix in ipairs {
+    'local i = -1\nwhile i < #list do',
+    'local i = 0\nwhile i <= #list do',
+    'local i = 0\nwhile i < #list do\ni = i + 1',
+    'local i = 0\nwhile i < #list do\nif reset then i = -1 end',
+    'local i = 0\nwhile i < #list do\nlocal list = items or {}',
+    'local i = 0\nwhile i < #list do\nlocal i2 = i\ni = 10',
+} do
+    elements(fallback .. prefix .. [[
+
+    if done then return list[i + 1] end
+    i = i + 1
+end
+]], { 'integer | nil' })
+end
+
+elements(build .. [[
+if #list == 0 then return end
+return list[1], list[2]
+]], { 'integer', 'nil | integer' })
+
+elements(build .. [[
+local hasItems = not (0 == #list)
+if not hasItems then return end
+return list[1], list[2]
+]], { 'integer', 'nil | integer' })
+
+elements(build .. [[
+local hasItems = #list >= 1
+if hasItems then return end
+return list[1]
+]], { 'nil | integer' })
+
+elements(build .. [[
+list[1] = false
+if #list > 0 then return list[1] end
+]], { 'false | integer' })
+
+elements(build .. [[
+list[2] = 2
+if #list > 0 then return list[1] end
+]], { 'nil | integer' })
+
+elements([[
+---@param list integer?[]
+local function test(list)
+    local yes = #list > 0
+    if yes then return list[1] end
+end
+]], { 'integer | nil' })
+
+check([[
+---@param (mutable) a string[]
+local function change(a) end
+---@param a string[]
+local function test(a)
+    local alias = a
+    local ready = #a > 0
+    change(alias)
+    if ready then table.remove(a, 1) end
+    a = {}
+end
+]], { 'string?' })
+
+check([[
+---@param (mutable) a string[]
+local function change(a) end
+---@param a string[]
+local function test(a)
+    local before = #a > 0
+    change(a)
+    local after = #a > 0
+    if before and after then table.remove(a, 1) end
+end
+]], { 'string' })

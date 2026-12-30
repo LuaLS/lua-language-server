@@ -12,6 +12,233 @@ end
 do
     local vm = newVM()
     local source = [[
+---@class Mode
+Mode = Mode or ({})
+Mode.READ = 1
+Mode[Mode.READ] = 'READ'
+Mode.WRITE = 2
+Mode[Mode.WRITE] = 'WRITE'
+Mode.ready = false
+Mode.title = 'open'
+Mode.delta = -1
+]]
+    publishCode(vm, 'base.lua', source)
+    publishCode(vm, 'copy.lua', source)
+    local blocked = require 'vm.shared-literal'.dynamicKeys(vm, 'Mode')
+    lt.assertEquals(blocked, { [1] = true, [2] = true })
+    local ast = publishCode(vm, 'use.lua', [[
+local alias = Mode
+return Mode.WRITE, alias.WRITE, Mode.ready, Mode.title, Mode.delta
+]])
+    local field = returnRead(ast)
+    local function check() ---@async
+        local node = field
+        for i, expected in ipairs { 2, 2, false, 'open', -1 } do
+            local value, complete = vm:evaluate('use.lua', node)
+            lt.assertEquals(complete, true, i)
+            lt.assertEquals(value, expected, i)
+            local definitions = assert(vm:getFieldDefinitions('use.lua', node), i)
+            assert(definitions['base.lua'] and definitions['copy.lua'], i)
+            node = ast.next[node]
+        end
+    end
+    check()
+    publishCode(vm, 'more.lua', "local Mode = {}\nMode[key] = 3")
+    check()
+    publishCode(vm, 'more.lua', 'Mode.WRITE = 2')
+    check()
+    for _, conflict in ipairs {
+        'Mode.WRITE = 3',
+        'Mode.WRITE = 2.0',
+        'Mode.WRITE = other()',
+        'Mode.WRITE = {}',
+        'Mode[key] = 3',
+        "Mode.target = 'WRITE'\nMode[Mode.target] = 3",
+        'if flag then Mode.WRITE = 2 end',
+    } do
+        publishCode(vm, 'more.lua', conflict)
+        local value, complete = vm:evaluate('use.lua', field)
+        assert(not complete or value ~= 2, conflict)
+        local alias, resolved = vm:evaluate('use.lua', assert(ast.next[field]))
+        assert(not resolved or alias ~= 2, conflict .. ' via alias')
+    end
+    vm:publish('more.lua', nil)
+    check()
+    publishCode(vm, 'copy.lua', source .. 'Mode.WRITE = 9')
+    local _, complete = vm:evaluate('use.lua', field)
+    assert(not complete)
+    publishCode(vm, 'copy.lua', source)
+    check()
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'base.lua', 'Options = {}\nOptions.debug = false\nOptions.mode = 1')
+    publishCode(vm, 'extra.lua', 'Options.debug = false\nOptions.mode = 2')
+    local ast = publishCode(vm, 'use.lua', 'return Options.debug, Options.mode')
+    local field = returnRead(ast)
+    local value, complete = vm:evaluate('use.lua', field)
+    assert(complete and value == false)
+    local _, conflict = vm:evaluate('use.lua', assert(ast.next[field]))
+    assert(not conflict)
+    publishCode(vm, 'third.lua', 'Options = { debug = true }')
+    local _, changed = vm:evaluate('use.lua', field)
+    assert(not changed)
+end
+
+for _, init in ipairs { '{}', 'Flags or {}', 'Flags or ({})' } do
+    local vm = newVM()
+    local declaration = 'Flags = ' .. init .. '\nFlags.active = true\n'
+    publishCode(vm, 'one.lua', declaration)
+    publishCode(vm, 'two.lua', declaration)
+    local ast = publishCode(vm, 'read.lua', [[
+local flags = Flags
+return Flags.active, flags.active
+]])
+    local field = returnRead(ast)
+    for i = 1, 2 do
+        local value, complete = vm:evaluate('read.lua', field)
+        assert(complete and value == true, init .. i)
+        local definitions = assert(vm:getDefinitions('read.lua', field))
+        assert(definitions['one.lua'] and definitions['two.lua'], init .. i)
+        field = ast.next[field]
+    end
+end
+
+do
+    local vm = newVM()
+    local declaration = [[
+---@class Flags
+---@field value number
+Flags = {}
+Flags.value = 42
+]]
+    publishCode(vm, 'one.lua', declaration)
+    publishCode(vm, 'two.lua', declaration)
+    local ast = publishCode(vm, 'read.lua', 'local alias = Flags\nreturn Flags.value, alias.value')
+    local field = returnRead(ast)
+    for i = 1, 2 do
+        local value, complete = vm:evaluate('read.lua', field)
+        assert(complete and ls.vm.viewValue(value) == 'number', i)
+        field = ast.next[field]
+    end
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'base.lua', [[
+Clock = {}
+---@param date? string
+function Clock.set(date) end
+---@param date string
+---@return integer
+---@nodiscard
+function Clock.convert(date) end
+]])
+    local ast = publishCode(vm, 'caller.lua', [[
+local alias = Clock
+return Clock.set, alias.set, Clock.convert, alias.convert
+]])
+    publishCode(vm, 'wrapper.lua', [[
+function Clock.set(date) end
+function Clock.convert(...) return backend(...) end
+]])
+    local field = returnRead(ast)
+    for i = 1, 4 do
+        local value, ready = vm:evaluate('caller.lua', field)
+        assert(ready and ls.vm.isSignature(value) and value.uri == 'base.lua', i)
+        if i <= 2 then
+            assert(value.parameters[1].optional)
+        else
+            assert(value.nodiscard)
+        end
+        field = ast.next[field]
+    end
+    publishCode(vm, 'wrapper.lua', [[
+function Clock.set(date) return true end
+function Clock.convert(date) return date end
+]])
+    field = returnRead(ast)
+    for i = 1, 4 do
+        local value, ready = vm:evaluate('caller.lua', field)
+        assert(ready and ls.vm.asUnion(value)?.n == 2, i)
+        field = ast.next[field]
+    end
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'base.lua', [[
+Clock = {}
+function Clock.read() return 1 end
+Clock.sub = {}
+function Clock.sub.read() return 1 end
+]])
+    local ast = publishCode(vm, 'use.lua', [[
+local alias = Clock
+return Clock.read(), alias['read'](), Clock.sub.read(), alias.sub.read()
+]])
+    ---@async
+    local function check(expected)
+        local call = returnRead(ast)
+        for i = 1, 4 do
+            local value, complete = vm:evaluate('use.lua', call)
+            lt.assertEquals(complete and ls.vm.viewValue(value) or 'unknown', expected, i)
+            call = ast.next[call]
+        end
+    end
+    check('1')
+    publishCode(vm, 'override.lua', [[
+local function replacement() return 2 end
+Clock.read = replacement
+Clock.sub.read = replacement
+]])
+    check('1 | 2')
+    publishCode(vm, 'third.lua', [[
+function Clock.read() return 3 end
+function Clock.sub.read() return 3 end
+]])
+    check('1 | 2 | 3')
+    vm:publish('third.lua', nil)
+    check('1 | 2')
+    publishCode(vm, 'override.lua', [[
+local other = { read = function() return 2 end }
+Clock.read = other.read
+Clock.sub.read = other.read
+]])
+    check('1 | 2')
+    publishCode(vm, 'override.lua', [[
+---@type (fun(): 2) | (fun(): 3)
+local callback
+Clock.read = callback
+Clock.sub.read = callback
+]])
+    check('1 | 2 | 3')
+    publishCode(vm, 'override.lua', [[
+---@type (fun(): 2) | false
+local callback
+Clock.read = callback
+Clock.sub.read = callback
+]])
+    check('unknown')
+    publishCode(vm, 'override.lua', 'Clock.read = missing()\nClock.sub.read = missing()')
+    check('unknown')
+    local own = publishCode(vm, 'override.lua', [[
+Clock.read = function() return 4 end
+local before = Clock.read()
+Clock.read = function() return 5 end
+return before, Clock.read()
+]])
+    local before = returnRead(own)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('override.lua', before)), '4')
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('override.lua', assert(own.next[before]))), '5')
+    vm:publish('override.lua', nil)
+    check('1')
+end
+
+do
+    local vm = newVM()
+    local source = [[
 Core = {}
 Legacy = Core
 ---@return integer
@@ -483,6 +710,26 @@ put(env, 'API', false)
     end
     lt.assertEquals(count, 2)
     assert(starts.API)
+    ---@async
+    local function checkStart(text, expected)
+        vm:publish('more.lua', snapshot.parse(text))
+        local starts = {}
+        for node, kind in ipairs(api.kind) do
+            if kind == 'field' then namespace(vm, 'api.lua', node, starts) end
+        end
+        lt.assertEquals(not not starts.API, expected, text)
+    end
+    checkStart('API.extra = false', true)
+    checkStart('API = {}\nAPI.extra = {}\nAPI.extra.value = false', true)
+    checkStart('local env = _ENV\nenv.API = { run = false }', true)
+    checkStart('local env = _ENV\nenv.API = false', false)
+    checkStart('local env = _ENV\n---@type number\nenv.API = {}', false)
+    checkStart('if condition then API = {} end', false)
+    checkStart('API = {}\nAPI = false', false)
+    checkStart('API = {}\n_ENV.API = false', false)
+    checkStart('API = {}\n---@cast API boolean', false)
+    checkStart('local API = {}\nAPI.extra = {}', false)
+    vm:publish('more.lua', nil)
     vm:publish('install.lua', snapshot.parse("put(_ENV, 'API', false)"))
     local replaced = {}
     for node, kind in ipairs(api.kind) do
@@ -496,4 +743,46 @@ put(env, 'API', false)
             assert(not namespace(vm, 'api.lua', node, {}))
         end
     end
+end
+
+-- 两级固定读取不能把只含目标成员的结果留给父表。整表读取和重新发布分别重建完整记录。
+do
+    local vm = newVM()
+    local uri = 'use.lua'
+    local code = { 'Catalog = {}', 'Catalog.tools = { seed = false }' }
+    for i = 1, 40 do
+        code[#code+1] = 'Catalog.tools.k{} = {}' % { i, i }
+    end
+    local body = table.concat(code, '\n')
+    vm:publish('lib.lua', snapshot.parse(body))
+    local ast = publishCode(vm, uri, 'return Catalog.tools.k1, Catalog.tools["k40"], Catalog.tools.seed')
+    local first = returnRead(ast)
+    local last = ast.next[first]
+    local parent = assert(ast.first[first])
+    lt.assertEquals((vm:evaluate(uri, first)), 1)
+    lt.assertEquals(vm.values[uri]?[parent], nil)
+    assert(not vm.fieldOrders)
+    lt.assertEquals((vm:evaluate(uri, last)), 40)
+    lt.assertEquals((vm:evaluate(uri, ast.next[last])), false)
+    local full = assert(vm:evaluate(uri, parent))
+    lt.assertEquals(#assert(ls.vm.asType(full)?.fields), 41)
+    lt.assertEquals((ls.vm.evaluateTypeField(vm, full, 'k40')), 40)
+    local definitions = assert(vm:getFieldDefinitions(uri, first))
+    lt.assertEquals(#assert(definitions['lib.lua']), 1)
+    vm:publish('lib.lua', snapshot.parse(body .. '\nCatalog.tools.k1 = 42'))
+    lt.assertEquals((vm:evaluate(uri, first)), 42)
+    vm:publish('other.lua', snapshot.parse('Catalog.tools.k40 = 7'))
+    lt.assertEquals((vm:evaluate(uri, first)), 42)
+    local _, ready = vm:evaluate(uri, last)
+    assert(not ready)
+    vm:publish('other.lua', nil)
+    lt.assertEquals((vm:evaluate(uri, last)), 40)
+    vm:publish('lib.lua', snapshot.parse(body .. '\nCatalog.tools.k2.extra = {}'))
+    lt.assertEquals(vm:getFieldStatus(uri, first), 'unknown')
+    vm:publish('lib.lua', snapshot.parse(body))
+    local same = publishCode(vm, uri, 'Catalog.tools.other = 7\nreturn Catalog.tools.k1')
+    local read = returnRead(same)
+    lt.assertEquals((vm:evaluate(uri, read)), 1)
+    local tools = assert(vm.values[uri]?[same.first[read]])
+    lt.assertEquals((ls.vm.evaluateTypeField(vm, tools, 'other')), 7)
 end

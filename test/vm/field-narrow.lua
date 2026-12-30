@@ -49,6 +49,53 @@ end
 
 do
     local vm = ls.vm.create()
+    publish(vm, 'effects', [[
+---@generic K, V
+---@param key K
+---@param value V
+---@writes t[K]: V
+function store(t, key, value) end
+]])
+    local ast = publish(vm, 'guard-loop', [[
+---@class Screen
+---@field tab Tab~ | false | nil
+---@class Tab
+local Factory = {}
+function Factory.make(owner, key, parent) end
+---@param screen Screen
+local function build(screen, key)
+    if not screen.tab then return end
+    for i = 1, 3 do
+        local before = screen.tab
+        Factory.make(PLAYER, key, screen.tab)
+        if i == 2 then return before, screen.tab end
+    end
+end
+---@param screen Screen
+local function present(screen, key)
+    if screen.tab == nil then return end
+    Factory.make(PLAYER, key, screen.tab)
+    return screen.tab
+end
+---@param screen Screen
+local function changed(screen, key)
+    if not screen.tab then return end
+    store(screen, key, false)
+    return screen.tab
+end
+---@param screen Screen
+local function joined(screen, key, flag)
+    if not screen.tab then return end
+    if flag then screen.tab = false end
+    Factory.make(PLAYER, key, screen.tab)
+    return screen.tab
+end
+]])
+    check(vm, 'guard-loop', ast, { 'Tab~', 'Tab~', 'Tab~ | false', 'Tab~ | false | nil', 'Tab~ | false' })
+end
+
+do
+    local vm = ls.vm.create()
     local ast = publish(vm, 'local', types .. [[
 ---@param a Box
 ---@param b Box
@@ -527,4 +574,54 @@ end
     check(vm, 'reader', cleared, { 'boolean | nil' })
     publish(vm, 'prototype', source:gsub("Class%('Settings'%)", '{}'))
     check(vm, 'reader', cleared, { 'nil' })
+end
+
+do
+    local vm = ls.vm.create()
+    local reader = publish(vm, 'reader', [[
+---@class Queue
+---@class Worker
+---@field queue? Queue
+local Worker = factory()
+Worker.depth = 0
+function Worker:drain()
+    if self.depth ~= 0 then return end
+    local pending = self.queue
+    if not pending then return end
+    self.depth = self.depth + 1
+    return self, pending
+end
+]])
+    check(vm, 'reader', reader, { 'Worker', 'Queue' })
+end
+
+do
+    local vm = ls.vm.create()
+    local function define(value)
+        publish(vm, 'worker', [[
+---@class Worker
+---@field kind 'worker'
+local Worker = factory()
+Worker.live = ]] .. value)
+    end
+    define('unknown()')
+    local reader = publish(vm, 'reader', [[
+---@class Dormant
+---@field live false
+---@class Running
+---@field live true
+---@field kind 'running'
+---@type Worker | Dormant | Running
+local item
+if item.live then
+    if item.kind == 'worker' then return item end
+    return item
+end
+return item
+]])
+    check(vm, 'reader', reader, { 'Worker', 'Running', 'Dormant | Worker' })
+    define('true')
+    check(vm, 'reader', reader, { 'Worker', 'Running', 'Dormant' })
+    define('false')
+    check(vm, 'reader', reader, { 'never', 'Running', 'Dormant | Worker' })
 end

@@ -168,9 +168,10 @@ function ls.vm.partialTable(context, uri, ast, node, exporting)
     end
     local vm = context.vm
     local generation = vm.generation
-    local query = vm.partialQuery
+    local store = context.cache
+    local query = store.partialQuery
     if not globalRoot and query and query.uri == uri then
-        vm.partialQuery = nil
+        store.partialQuery = nil
     else
         query = { uri = uri, globalRoot = globalRoot, values = {}, literals = {} }
     end
@@ -178,7 +179,7 @@ function ls.vm.partialTable(context, uri, ast, node, exporting)
     local fields = setmetatable({ fieldQuery = query }, { __index = context })
     local value, complete = ls.vm.evaluateNode(fields, uri, node)
     if not globalRoot and fields.recursionCount == recursion and vm.generation == generation then
-        vm.partialQuery = query
+        store.partialQuery = query
     end
     if not complete or type(value) ~= 'table' then return nil, false end
     if globalRoot then
@@ -337,8 +338,17 @@ function ls.vm.iterationTable(context, uri, ast, node, base, iterator)
     if list then
         read = listRead(ast, assert(context.vm:getGraph(uri)), node, source.node)
     end
+    if source.uri == uri and not next(base) and context.vm.graphs[uri]?.arrayPlans then
+        local cursor = listRead(ast, assert(context.vm:getGraph(uri)), node, source.node)
+        local projected = cursor and ls.vm.loopArray(context, uri, cursor, base)
+        if projected then return projected end
+    end
     local changes, complete = ls.vm.iterationWrites(context, uri, ast, read or node, base)
     if not complete and not read then return nil end
+    if not array and not changes and not next(base) then
+        local index = ls.vm.instanceIndex(context, uri, node, base, 'iteration')
+        if index then return index end
+    end
     local cache = array and 'iterationArray' or 'iterationIndex'
     local stable = complete and not changes and source.uri == uri
                and (not list or read and not ls.vm.mayChangeList(context, uri, ast, read))

@@ -1,7 +1,9 @@
+local callArguments = require 'vm.call-arguments'
 local guide = require 'parser.guide'
 local docs = require 'feature.documentation'
 local navigation = require 'feature.navigation'
 local generic = require 'vm.generic'
+local classField = require 'vm.class-field'
 local linkedDescription = require 'feature.hover.linked'
 
 ---@type table<string, true>
@@ -87,12 +89,8 @@ local function callSignatures(param, callee, signatures, overload)
         local matches = {}
         if overload then
             for _, arguments in ipairs(call.arguments.alternatives or { call.arguments }) do
-                local candidates = ls.vm.selectCallOverloadSignatures(context, param.uri, ast, callee, signatures, {
-                    arguments = arguments,
-                    tableLiterals = call.tableLiterals,
-                    literalBases = call.literalBases,
-                    tableValueNodes = call.tableValueNodes,
-                })
+                local input = callArguments.branch(call, arguments)
+                local candidates = ls.vm.selectCallOverloadSignatures(context, param.uri, ast, callee, signatures, input)
                 if not candidates then
                     return nil
                 end
@@ -403,9 +401,9 @@ local function pushClassView(items, param, value, instance, title)
     end
     local fields
     if instance then
-        fields = vm:getInstanceFieldValues(abstract)
+        fields = classField.previewInstance(vm, abstract, param.preview:fieldLimit())
     else
-        fields = vm:getClassFieldValues(classes, abstract.arguments)
+        fields = vm:getHoverClassFields(param.uri, classes, abstract.arguments)
     end
     appendClass(items, param.preview, name, fields or {})
 end
@@ -429,9 +427,8 @@ local function pushDeclaredClassView(items, param, uri, source, classNode, value
     end
     local declarations = vm:getBoundClasses(uri, source, classNode)
     local writes = includeGlobalWrites and 'global-and-methods' or 'methods'
-    local views = vm:getClassFieldValues(declarations, nil, writes, classBinding) or {}
+    local views, existing = vm:getHoverClassFields(param.uri, declarations, nil, writes, classBinding)
     if type(value) == 'table' and getmetatable(value) == nil then
-        local existing = {}
         for _, field in ipairs(views) do
             existing[field.name] = true
         end
@@ -513,7 +510,7 @@ function ls.feature.helper.completionHover(scope, uri, info, description)
     local value = info.preview
     local preview = require 'feature.hover.preview'.create(scope, uri)
     ---@type Feature.Hover.Context
-    local param = { scope = scope, vm = scope.vm, preview = preview }
+    local param = { scope = scope, vm = scope.vm, preview = preview, uri = uri }
     ---@type Feature.Hover.Item[]
     local items = { { label = assert(info.symbol) .. ': ' .. preview:view(value, true) } }
     local declaration = info.classDeclaration
@@ -897,6 +894,9 @@ local function nameItems(param, nodeId)
     local classNode = not localWrite and graph.classTypes?[declaration or nodeId]
     if kind == 'name' and graph.arrayPlans?[nodeId] then
         value = vm:withEvaluation(ls.vm.arrayAtRead, uri, graph, nodeId) or value
+    elseif kind == 'name' and complete and not classNode
+    and type(value) == 'table' and vm.tableSources[value] and not next(value) then
+        value = vm:withEvaluation(ls.vm.instanceIndex, uri, nodeId, value) or value
     end
     value = ls.vm.displayValue(value)
     if classNode and complete and graph.implicitMethodReads[nodeId] then

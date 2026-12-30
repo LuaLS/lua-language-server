@@ -1,4 +1,5 @@
 local declarationIndex = require 'vm.declarations'
+local valueCache = require 'vm.value-cache'
 local indexMetaOverloads = require 'vm.meta-overload'
 local mergeVisibility = require 'parser.visibility'
 local guide = require 'parser.guide'
@@ -482,6 +483,15 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
         end
         annotation = ast.next[annotation]
     end
+    if ast.argumentSignatures then
+        local entries, rest = ls.vm.argumentParameterEntries(ast, nodeId, signature)
+        if entries then
+            for name, entry in pairs(entries) do
+                parameterTypes[name] = ast.next[ast.first[entry]]
+            end
+            varargType = rest or parameterTypes['...'] or varargType
+        end
+    end
     bindings.varargTypeSources[nodeId] = varargType
     local parameter = ast.first[parameters]
     local parameterIndex = 0
@@ -615,7 +625,7 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf, guard)
         return
     end
     if ast.kind[nodeId] == 'function' then
-        graph.signatures[nodeId] = graph.signatures[nodeId] or ast.argumentReturns[nodeId]
+        graph.signatures[nodeId] = graph.signatures[nodeId] or ast.argumentSignatures?[nodeId] or ast.argumentReturns[nodeId]
         bindFunction(ast, nodeId, locals, graph, implicitSelf)
         return
     end
@@ -2985,7 +2995,8 @@ end
 ---@return table<Uri, integer>?
 function VM:getSharedEnvironmentWrites(uri, nodeId, name, offset)
     -- 仅静态写入可跨文件复用。来源文件自身还要按读点过滤后续写入。
-    local cached = self.latestGlobalWrites[name]
+    local store = valueCache.current(self)
+    local cached = store.latestGlobalWrites[name]
     if cached and (offset or self.files[uri]) and not self:getDeclarations('global:' .. name)?[uri]
     and not self:getDeclarations('global-member:' .. name)?[uri] then
         return cached
@@ -3009,7 +3020,7 @@ function VM:getSharedEnvironmentWrites(uri, nodeId, name, offset)
         end
     end
     if reusable then
-        self.latestGlobalWrites[name] = writes
+        store.latestGlobalWrites[name] = writes
     end
     return writes
 end

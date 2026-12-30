@@ -2,8 +2,8 @@ local parse = require 'parser'.parse
 local vm = ls.vm.create()
 
 ---@async
-local function check(source, expected)
-    local ast = parse(source)
+local function check(source, expected, options)
+    local ast = parse(source, options)
     lt.assertEquals(ast.errors, {}, source)
     vm:publish('hint', ast)
     local target
@@ -11,6 +11,10 @@ local function check(source, expected)
         if kind == 'return' and ast.first[node] then target = ast.first[node] end
     end
     local value, complete = vm:evaluate('hint', assert(target))
+    if expected == false then
+        lt.assertEquals(complete, false, source)
+        return
+    end
     lt.assertEquals(complete, true, source)
     lt.assertEquals(ls.vm.viewValue(value), expected, source)
     return value
@@ -148,6 +152,26 @@ local v
 if v then return end
 return v
 ]], 'false')
+check([[
+---@type string~
+local v
+return v and 1
+]], '(false~ | 1)?~')
+check([[
+---@type (string?)~
+local v
+return v and 1
+]], '1?~')
+check([[
+---@type string~ | false
+local v
+return v and 1
+]], 'false | 1')
+check([[
+---@type string~ | nil
+local v
+return v and 1
+]], 'nil | 1')
 check([[
 ---@alias Result integer | nil
 ---@type Result~
@@ -426,6 +450,76 @@ if t.state ~= 'on' then return end
 reset(t)
 if t.state == 'off' then return t.value end
 ]], 'integer')
+
+do
+    local children = [[
+---@class Widget
+local Widget = {}
+---@param name string
+---@return Widget
+function Widget:child(name) end
+---@class Panel
+local Panel = {}
+---@param name? string
+---@return Widget?
+function Panel:child(name) end
+]]
+    local read = [[
+local function lookup(root)
+    local child = root:child('title')
+    return child
+end
+]]
+    check(children .. read, '(Widget?)~')
+    check(children .. read:gsub('return child', 'return root'), 'any')
+    check(children .. read:gsub("'title'", '123'), false)
+    check(children .. read:gsub("'title'", ''), false)
+    check(children .. read:gsub("'title'", "'title', false"), false)
+    check(children .. read:gsub('root:child', 'root?:child'), false, { nonstandardSymbols = { '?:' } })
+    check(children .. read:gsub("'title'", 'missing()'), false)
+    check(children .. read:gsub('root:child', 'missing:child'), false)
+    check(children .. read:gsub('root:child', 'lookup(root):child'), false)
+    check(children:gsub('Widget%?', 'Widget | false') .. read, false)
+    check(children:gsub('Widget%?', 'Widget, ...string') .. read, false)
+    check(children:gsub('Widget%?', 'Panel') .. read, false)
+    check(children:gsub('Widget%?', 'string') .. read, false)
+    check(children:gsub('Widget%?', 'any') .. read, false)
+    check(children:gsub('Widget%?', 'Widget, string') .. read, false)
+    check(children:gsub('Widget%?', 'Widget') .. read, 'Widget~')
+    check(children:gsub('return Widget%?', 'generic T\n---@return T') .. read, false)
+    check(children:gsub('return Widget%?', 'overload fun(name: integer): Panel\n---@return Widget?') .. read, false)
+    check(children:gsub('%-%-%-@return Widget%?\n', '') .. read, false)
+    check(children .. 'local other = {}\nfunction other:child(s) end\n' .. read, false)
+    check(children .. '---@param root unknown\n' .. read, false)
+    check(children .. read:gsub('root:child', 'root.child'), false)
+    local crowd = children
+    for i = 1, 31 do
+        crowd = crowd .. ([[
+---@class ViewINDEX
+local ViewINDEX = {}
+---@param name string
+---@return Widget
+function ViewINDEX:child(name) end
+]]):gsub('INDEX', tostring(i))
+    end
+    check(crowd .. read, false)
+    local fallback = [[
+---@param default Widget
+local function lookup(input, default)
+    local root = input or default
+    local child = root:child('title')
+    return child
+end
+]]
+    check(children .. fallback, '(Widget?)~')
+    check(children .. fallback:gsub('return child', 'return root'), 'truly | Widget')
+    check(children .. fallback:gsub('default Widget', 'default number'), false)
+    check(children .. '---@class Unrelated\nlocal Unrelated = {}\n' .. fallback:gsub('default Widget', 'default Unrelated'), false)
+    check(children .. '---@param input unknown\n' .. fallback, false)
+    check(children .. fallback:gsub("'title'", 'false'), false)
+    check(children .. '---@param root Widget\n' .. read, 'Widget')
+    check(children .. '---@param root Panel\n' .. read, 'Widget | nil')
+end
 
 local target = [[
 ---@type { kind: 'point', handle: integer } | { kind: 'unit', handle: string }

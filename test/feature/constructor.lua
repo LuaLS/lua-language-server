@@ -79,7 +79,7 @@ return item.id
     scope.roots = {}
 end)
 
-TEST_FRAME([[
+TEST_FRAME([=[
 ---@class BaseWidget
 local BaseWidget = {}
 ---@param name string
@@ -111,6 +111,41 @@ local DirectWidget = Class 'DirectWidget'
 local direct = New(DirectWidget, {})
 local directLevel = direct.level
 local initialized = direct('direct-call')
+
+---@class PlainWidget
+---@field title string
+local PlainWidget = { version = 17 }
+---@param size integer
+function PlainWidget:__init(size) end
+local plain = New(PlainWidget)
+local built = plain(12)
+local plainTitle = built.title
+local plainVersion = built.version
+local chained = New(PlainWidget)(13)
+local invalidPlain = New(PlainWidget)('wrong size')
+
+--[[@@@ alias(transparent) SelectWidget<T: string | table>
+    local kind = T:valueType()
+    if kind == 'string' then return lua.type(T) end
+    if kind == 'table' then return T end
+    return lua.type(kind) or T
+]]
+---@alias(transparent) WidgetFactory<T: table> T & Lua.Constructor<T, '__init', fun(): T>
+---@generic T: string | table
+---@param name T
+---@return WidgetFactory<SelectWidget<T>>
+local function create(name) end
+local viaAlias = create(PlainWidget)
+local viaAliasValue = viaAlias(14)
+local viaAliasChained = create(PlainWidget)(15)
+
+---@class BareWidget
+---@field title string
+local BareWidget = { version = 17 }
+local bare = New(BareWidget)
+local defaultBuilt = bare()
+local defaultTitle = defaultBuilt.title
+
 local seeded = New('DirectWidget', {})
 local missingClass = New('UnknownWidget')
 ---@param name string
@@ -155,7 +190,7 @@ function Window:__init(root)
     end
 end
 return made.id
-]], function (_, uri, scope)
+]=], function (_, uri, scope)
     scope:buildRoots({})
     local root = scope.roots[1]
     local builtin = scope.roots[2].uri / 'tools-lua.lua'
@@ -210,6 +245,18 @@ function Button:register(cb) end
     hover('direct =', 'DirectWidget')
     hover('directLevel =', 'integer')
     hover('initialized =', 'DirectWidget')
+    hover('plain =', 'local plain: PlainWidget')
+    hover('plain =', 'function (size: integer)')
+    hover('built =', 'local built: PlainWidget')
+    hover('plainTitle =', 'string')
+    hover('plainVersion =', '17')
+    hover('chained =', 'local chained: PlainWidget')
+    hover('viaAlias =', 'local viaAlias: PlainWidget')
+    hover('viaAliasValue =', 'local viaAliasValue: PlainWidget')
+    hover('viaAliasChained =', 'local viaAliasChained: PlainWidget')
+    hover('bare =', 'local bare: BareWidget')
+    hover('defaultBuilt =', 'local defaultBuilt: BareWidget')
+    hover('defaultTitle =', 'string')
     hover('seeded =', 'DirectWidget')
     hover('missingClass =', 'any')
     hover('dynamic =', 'any')
@@ -218,7 +265,7 @@ function Button:register(cb) end
     hover('secondaryId =', 'integer')
     hover('choice =', 'integer')
     hover('explicit =', 'test')
-    for _, token in ipairs { 'item.id', 'second.id', 'direct.level', 'gc:bindGC' } do
+    for _, token in ipairs { 'item.id', 'second.id', 'direct.level', 'built.title', 'defaultBuilt.title', 'gc:bindGC' } do
         local name, key = token:match('(%w+)[.:](%w+)')
         local pos = at(token) + #name
         local labels = {}
@@ -246,6 +293,9 @@ function Button:register(cb) end
         lt.assertEquals(signature.parameters, { { label = 'name' } })
         assert(signature.label:find('-> Widget', 1, true), signature.label)
     end
+    local plain = help('12)')
+    lt.assertEquals(plain.parameters, { { label = 'size' } })
+    assert(plain.label:find('-> PlainWidget', 1, true), plain.label)
     local direct = help("'direct-call'")
     lt.assertEquals(direct.parameters, { { label = 'name' } })
     assert(direct.label:find('-> DirectWidget', 1, true), direct.label)
@@ -259,7 +309,11 @@ function Button:register(cb) end
     local file = document.file
     ls.file.setClientText(uri, text, file.clientVersion + 1)
     local errors = {}
+    local wrongSize = false
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-param-mismatch' and diag.start == at("'wrong size'") - 1 then
+            wrongSize = true
+        end
         assert(diag.code ~= 'type-need-check-nil', text:sub(diag.start+1, diag.finish))
         if diag.code == 'missing-parameter' or diag.code == 'type-param-mismatch'
         or diag.code == 'redundant-parameter' then
@@ -267,9 +321,10 @@ function Button:register(cb) end
         end
     end
     file:removeByClient()
+    assert(wrongSize)
     lt.assertEquals(errors, {
         ['missing-parameter'] = 1,
-        ['type-param-mismatch'] = 3,
+        ['type-param-mismatch'] = 4,
         ['redundant-parameter'] = 1,
     })
     for _, path in ipairs(paths) do

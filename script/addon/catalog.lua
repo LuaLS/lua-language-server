@@ -191,7 +191,21 @@ function M.download(name, item)
     return M.fetch(releases .. 'download/' .. item.release .. '/' .. name .. '.zip', item.size)
 end
 
---- 在本地索引中按包名及显示名称检索声明包。
+---@class Addon.SearchInfo
+---@field sha256 string
+---@field description? string
+---@field en? string
+---@field tags? string[]
+---@field apis string
+---@field features table<string, Addon.Feature>
+
+--- 读取随发行物提供的可选检索信息，仅在声明包摘要一致时使用。
+---@return table<string, Addon.SearchInfo>
+function M.searchIndex()
+    return files.json(ls.env.ROOT_PATH .. '/script/addon/search.json') or {}
+end
+
+--- 在本地索引中按包名、描述、标签和 API 检索声明包。
 ---@param text? string
 ---@param output fun(message: string)
 ---@return boolean
@@ -200,11 +214,19 @@ function M.search(text, output)
     local data, err = M.read()
     if not data then return false, err end
     local query = (text or ''):lower()
+    local details = M.searchIndex()
     local found = false
     for _, name in ipairs(ls.util.getTableKeys(data.packages, true)) do
         local description = data.descriptions?[name] or ''
-        if (name .. ' ' .. description):lower():find(query, 1, true) then
-            local item = M.select(data.packages[name])
+        local item = M.select(data.packages[name])
+        local info = details[name]
+        local keywords = name .. ' ' .. description
+        if info and info.sha256 == item?.sha256 then
+            description = info.en or description
+            local tags = table.concat(info.tags or {}, ' #')
+            keywords = table.concat({ keywords, description, info.description or '', '#' .. tags, info.apis }, ' ')
+        end
+        if keywords:lower():find(query, 1, true) then
             local state = item and 'r' .. item.revision or 'incompatible with LuaLS ' .. ls.env.version
             local line = '{} [{}] {}' % { name, state, description }
             output((line:gsub(' +$', '')))

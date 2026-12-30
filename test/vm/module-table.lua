@@ -49,6 +49,27 @@ return shapes
     end
 end
 
+do
+    local code = [[
+local api = {}
+api.slots = {}
+api.alias = api.slots
+for i = 1, 4 do
+    api.slots[i] = i + 1
+end
+function api.lookup(id) return api.slots[id] end
+]]
+    local partial, complete = loadModule(code .. 'return api')
+    assert(complete)
+    checkField(partial, 'slots', 'any')
+    checkField(partial, 'alias', 'any')
+    local lookup, resolved = ls.vm.evaluateTypeField(vm, partial, 'lookup', 'use.lua')
+    assert(resolved and ls.vm.isFunctionSignature(lookup))
+    assert(not rawequal(vm:getModuleReturn(uri), partial))
+    local overwritten, ready = loadModule(code .. 'local key = ...\napi[key] = nil\nreturn api')
+    assert(not ready or not ls.vm.isFunctionSignature(ls.vm.evaluateTypeField(vm, overwritten, 'lookup', 'use.lua')))
+end
+
 local body = [[
 local api = { good = 42, bad = unavailable(), overwritten = 0 }
 local alias = api

@@ -6,7 +6,7 @@ import {
     copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
     renameSync, writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, normalize, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 
 const windows = process.platform === 'win32'
@@ -43,9 +43,10 @@ const run = (args, status = 0, cwd = project, exe = host, extra = {}) => {
     assert.ifError(p.error)
     assert.equal(p.status, status, JSON.stringify({ args, cwd, stdout: p.stdout, stderr: p.stderr }))
     assert.doesNotMatch(p.stderr, /stack traceback|attempt to (?:index|call)|\.lua:\d+:/)
-    return p.stdout + p.stderr
+    return args[0] === 'addon' && args.includes('--json') && status === 0 ? p.stdout : p.stdout + p.stderr
 }
 const addon = (args, ...opts) => run(['addon', ...args], ...opts)
+const listJson = (...args) => JSON.parse(addon(['list', '--json', ...args]))
 const check = (cwd, errors) => {
     const result = JSON.parse(run(['check', '.', '--json'], errors ? 1 : 0, cwd, binary))
     assert.equal(result.count, errors)
@@ -109,6 +110,7 @@ function prepare() {
     clear()
     const config = {
         name: 'Alpha SDK',
+        description: 'Example command interface', tags: ['commands'],
         dependencies: ['dep'],
         features: {
             globals: { type: 'boolean', default: false, library: ['features/globals'] },
@@ -119,7 +121,7 @@ function prepare() {
             mode: { type: 'string', default: 'nil', setting: 'runtime.optionalChainMode' },
         },
     }
-    const alpha = (rev, source) => files('alpha', config, '---@type integer\nApiLevel = ' + rev, source)
+    const alpha = (rev, source) => files('alpha', config, '---@type integer\nApiLevel = ' + rev + '\nfunction AlphaCommand() end', source)
     alpha(1)
     write(join(src, 'alpha/features/globals/global.lua'), '---@meta\n---@type integer\nOptionalAccess = 1\n')
     write(join(src, 'alpha/LICENSE'), 'fixture\n')
@@ -144,6 +146,30 @@ function prepare() {
 function localSources() {
     assert.match(addon(['--help']), /--option/)
     assert.match(addon(['search', 'sdk']), /alpha \[r1\]/)
+    assert.match(addon(['search', 'sdk', '--json'], 2), /--json/)
+    const split = listJson('--project', game)
+    assert.equal(split.format, 1)
+    assert.deepEqual(split.projects.map(normalize).sort(), [project, join(game, 'server')].sort())
+    assert.equal(split.project, undefined)
+    assert.deepEqual(split.packages, [])
+    assert.deepEqual(listJson().config, {})
+    const splitRoot = join(tmp, 'split')
+    const nested = join(splitRoot, 'nested')
+    const nestedConfig = join(nested, '.luarc.json')
+    write(join(splitRoot, '.luarc.json'), { 'workspace.folders': ['nested', '../game'], 'workspace.addons': ['alpha'] })
+    write(nestedConfig, { 'workspace.folders': ['inner'], 'workspace.addons': ['- alpha', '...'], unrelated: 'private' })
+    const scope = ['--workspace', splitRoot, '--project', nested]
+    assert.deepEqual(listJson('--project', splitRoot).projects.map(normalize), [nested])
+    const inherited = listJson(...scope)
+    assert.equal(normalize(inherited.project), nested)
+    assert.deepEqual(inherited.config, { 'workspace.addons': ['- alpha', '...'] })
+    assert.equal(inherited.packages.find(p => p.name === 'alpha').explicit, true)
+    assert.deepEqual(inherited.packages.find(p => p.name === 'alpha').afterToggle, ['...', '- alpha'])
+    addon(['uninstall', 'alpha', ...scope])
+    assert.equal(listJson(...scope).packages.find(p => p.name === 'alpha').explicit, false)
+    assert.equal(json(nestedConfig).unrelated, 'private')
+    assert.match(addon(['uninstall', 'alpha', '--workspace', splitRoot, '--project', game], 1), /Not a project/)
+    assert.match(addon(['list', '--workspace', splitRoot], 2), /requires --project/)
     for (const args of [['install'], ['install', 'alpha'], ['uninstall', 'alpha'], ['option', 'alpha', 'globals', 'true']]) {
         assert.match(addon(args, 1, game), /--project/)
     }
@@ -247,6 +273,31 @@ function onlineInstall() {
     addon(['option', 'dep', 'shared', 'false'])
     assert.equal(selections().dep.features.shared, false)
     assert.deepEqual(json(rc)['workspace.addons'], ['alpha'])
+    const report = listJson()
+    assert.equal(report.format, 1)
+    assert.deepEqual(report.projects.map(normalize), [project])
+    assert.equal(normalize(report.project), project)
+    assert.equal(normalize(report.path), rc)
+    assert.deepEqual(report.config, json(rc))
+    assert.deepEqual(report.warnings, [])
+    const alpha = report.packages.find(pkg => pkg.name === 'alpha')
+    assert.equal(alpha.explicit, true)
+    assert.deepEqual(alpha.parents, [])
+    assert.deepEqual(alpha.dependencies, ['dep'])
+    assert.equal(alpha.installed, true)
+    assert.equal(alpha.path, undefined)
+    assert.equal(alpha.revision, 1)
+    const realm = alpha.features.find(feature => feature.key === 'realm')
+    assert.equal(realm.type, 'enum')
+    assert.deepEqual(realm.values, ['client', 'server'])
+    assert.equal(realm.effective, 'client')
+    assert.equal(alpha.features.find(feature => feature.key === 'limit').effective, 0)
+    const dep = report.packages.find(pkg => pkg.name === 'dep')
+    assert.equal(dep.explicit, false)
+    assert.deepEqual(dep.parents, ['alpha'])
+    assert.deepEqual(dep.features, [
+        { key: 'shared', type: 'boolean', default: true, explicit: false, effective: false },
+    ])
     addon(['install', 'second'])
     addon(['install', 'dep'])
     addon(['uninstall', 'dep'])
@@ -262,6 +313,9 @@ async function revisions() {
     const indexPath = join(cache, 'index.json')
     addon(['refresh'], 0, game)
     assert.deepEqual(requested(), ['latest/download/index.json'])
+    const alpha = listJson().packages.find(pkg => pkg.name === 'alpha')
+    assert.equal(alpha.revision, 1)
+    assert.equal(alpha.available, 2)
     assert.deepEqual(installed('alpha'), [1])
     assert.equal(read(rc), prior)
     const good = read(indexPath)
@@ -320,7 +374,7 @@ async function revisions() {
     assert.equal(read(join(project, 'libs/alpha/library/types.lua')), modified)
     assert.deepEqual(requested(), [])
     addon(['uninstall', 'alpha'])
-    assert.deepEqual(json(rc)['workspace.addons'], [])
+    assert.ok(!Object.hasOwn(json(rc), 'workspace.addons'))
     assert.equal(json(rc)['workspace.addonOptions'].alpha.path, './libs/alpha')
     assert.equal(json(rc)['workspace.addonOptions'].dep.features.shared, false)
     assert.equal(check(project, 4).files, 1)
@@ -342,6 +396,16 @@ function historicInstall() {
     const initial = read(conf)
     const exec = args => addon(args, 0, fresh, host, isolated)
     clear()
+    const report = JSON.parse(exec(['list', '--json']))
+    assert.deepEqual(report.config, { 'workspace.addons': ['alpha'] })
+    const alpha = report.packages.find(pkg => pkg.name === 'alpha')
+    assert.equal(alpha.explicit, true)
+    assert.equal(alpha.installed, false)
+    assert.equal(alpha.available, 1)
+    assert.ok(alpha.error)
+    assert.equal(read(conf), initial)
+    assert.equal(existsSync(isolated.LUALS_ADDON_DIR), false)
+    assert.deepEqual(requested(), [])
     exec(['refresh'])
     exec(['install'])
     assert.equal(read(conf), initial)
@@ -377,6 +441,16 @@ function offline() {
     write(join(other, '.luarc.json'), { 'workspace.addons': ['alpha'] })
     clear()
     bundle('first')
+    const uninstalled = listJson('--project', other).packages.find(p => p.name === 'alpha')
+    assert.equal(uninstalled.installed, false)
+    assert.equal(uninstalled.description, 'Example command interface')
+    assert.deepEqual(uninstalled.tags, ['commands'])
+    assert.match(uninstalled.apis, /AlphaCommand/)
+    assert.equal(uninstalled.features.find(f => f.key === 'globals').effective, false)
+    for (const term of ['#commands', 'alphacommand', 'command interface']) {
+        assert.match(addon(['search', term]), /alpha \[r1\]/)
+    }
+    assert.deepEqual(requested(), [])
     const root = join(stage, 'addons')
     const source = join(root, 'alpha.zip')
     mkdirSync(join(other, 'addons'), { recursive: true })
@@ -432,14 +506,22 @@ function editing() {
     assert.match(read(conf), /\/\* keep here \*\//)
     assert.match(read(conf), /"diagnostics.enable": false\r\n} \/\/ tail\r\n$/)
     assert.match(read(conf), /"path": "\.\.\/Team SDK"/)
+    const preview = listJson('--project', dir).packages.find(p => p.name === 'TeamSDK')
+    assert.deepEqual(preview.afterToggle, [])
     addon(['uninstall', 'TeamSDK'], 0, sub)
+    assert.doesNotMatch(read(conf), /"addons"/)
+    assert.match(read(conf), /"path": "\.\.\/Team SDK"/)
     assert.match(read(conf), /\/\* keep here \*\//)
     const strict = join(dir, '.luarc.json')
     write(strict, '{"workspace.addons":["a","b","c"]}')
     for (const name of ['b', 'c', 'a']) {
         addon(['uninstall', name], 0, sub)
-        assert.ok(!json(strict)['workspace.addons'].includes(name))
+        assert.ok(!json(strict)['workspace.addons']?.includes(name))
     }
+    assert.deepEqual(json(strict), {})
+    write(strict, { Lua: { workspace: { addons: ['+ alpha', 'alpha'], maxPreload: 42 } } })
+    addon(['uninstall', 'alpha'], 0, sub)
+    assert.deepEqual(json(strict), { Lua: { workspace: { maxPreload: 42 } } })
     const nested = join(game, 'client/nested')
     mkdirSync(nested)
     write(join(game, '.luarc.jsonc'), { 'workspace.folders': ['client/nested', 'client', 'server'] })

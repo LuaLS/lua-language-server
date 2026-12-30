@@ -307,18 +307,19 @@ function API.compile(version, language, encoding, builtin)
         end
         key = key .. ' ' .. tostring(hash)
     end
-    local targetDir = ls.uri.normalize(ls.env.META_URI / key)
+    local version = ls.env.version == '<Unknown>' and 'unversioned' or ls.env.version
+    local targetDir = ls.uri.normalize(ls.env.META_URI / version / key)
 
-    if API.compiled[key] then
+    if API.compiled[targetDir] then
         return targetDir
     end
-    local task = generating[key]
+    local task = generating[targetDir]
     if not task then
         task = ls.task.create()
-        generating[key] = task
+        generating[targetDir] = task
         task:executeSync(function ()
-            local release <close> = ls.gc.node(function () generating[key] = nil end)
-            API.compiled[key] = builder:generate(targetDir)
+            local release <close> = ls.gc.node(function () generating[targetDir] = nil end)
+            API.compiled[targetDir] = builder:generate(targetDir)
         end)
     end
     task:await()

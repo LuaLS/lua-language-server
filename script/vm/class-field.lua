@@ -1,3 +1,4 @@
+local valueCache = require 'vm.value-cache'
 local guide = require 'parser.guide'
 local memberNames = require 'vm.member-names'
 ---@type VM.AnnotationHelpers
@@ -1224,7 +1225,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                         if resolved and write then
                             local read = source == readUri and readNode or nil
                             value = initializer.inferredWrite(ast, graph, write, value, read)
-                            value = classTable.external(vm, source, ast, graph, write, value, read)
+                            value, resolved = classTable.external(vm, source, ast, graph, write, value, read)
                         end
                     end
                     if not resolved then
@@ -1241,6 +1242,10 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             if inferred.n > 0 then
                 local value = inferred:result()
                 if not annotated and readUri and readNode and not options?.writing then
+                    if not options?.prototype and value and ls.vm.asType(value)?.type == 'any'
+                    and not valueCache.diagnostic(vm) then
+                        value = ls.vm.speculateFieldSource(vm, selectedWrites, readUri, readNode, value)
+                    end
                     value = initializer.applyClear(vm, readUri, readNode, key, value, default)
                 end
                 return value, true, 'found'
@@ -1511,8 +1516,10 @@ end
 ---@param classBinding? 'local'|'global'
 ---@param hideNonPublic? boolean
 ---@param instance? VM.Type
+---@param viewer? { uri: Uri, hidden: table<string, true> }
+---@param limit? integer
 ---@return { name: string, value?: VM.Value, view?: string }[]?
-local function getClassFieldValues(context, classes, arguments, includeWrites, classBinding, hideNonPublic, instance)
+local function getClassFieldValues(context, classes, arguments, includeWrites, classBinding, hideNonPublic, instance, viewer, limit)
     local vm = context.vm
     local inheritedView = classBinding == 'global'
     if classBinding == 'local' then
@@ -1535,6 +1542,7 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
     if not names then
         return nil
     end
+    if limit and #names > limit then table.sort(names, ls.util.stringLess) end
     local views = {}
     local own = instanceOverrides(instance)
     local private = not inheritedView and privateFieldNames(vm, classes) or nil
@@ -1545,6 +1553,12 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
         viewWrites = includeWrites,
         completion = {},
     }
+    if viewer then
+        local uri = viewer.uri
+        options.canAccess = function (_, source, permission)
+            return source == uri or permission ~= 'package'
+        end
+    end
     for _, name in ipairs(names) do
         local override
         if own then
@@ -1553,8 +1567,10 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
         if private?[name] then
             goto NEXT_CLASS_FIELD_VIEW
         end
-        local value, complete, status, hidden = evaluateClassField(vm, classes, name, false, arguments, options)
+        local statusOnly = limit ~= nil and #views >= limit
+        local value, complete, status, hidden = evaluateClassField(vm, classes, name, statusOnly, arguments, options)
         if hidden or includeWrites and status == 'missing' then
+            if hidden and viewer then viewer.hidden[name] = true end
             goto NEXT_CLASS_FIELD_VIEW
         end
         if override then
@@ -1574,6 +1590,17 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
         end
     end
     return views
+end
+
+--- 按悬浮上限读取实例字段，截断后的成员只查询可见性以保留计数。
+---@async
+---@param vm VM
+---@param instance VM.Type
+---@param limit integer
+---@return { name: string, value?: VM.Value, view?: string }[]?
+local function previewInstance(vm, instance, limit)
+    if not instance.classes then return nil end
+    return vm:withEvaluation(getClassFieldValues, instance.classes, instance.arguments, 'all', nil, true, instance, nil, limit)
 end
 
 --- 记录字段的可选性单独保留，避免把可选标记直接并入字段值。
@@ -1750,4 +1777,5 @@ return {
     classFieldNames    = classFieldNames,
     evaluateClassField = evaluateClassField,
     getClassFieldValues = getClassFieldValues,
+    previewInstance = previewInstance,
 }

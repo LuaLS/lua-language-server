@@ -1,6 +1,8 @@
 ---@class VM.FieldWriteIndex
 ---@field fixed table<VM.FlowKey, integer|integer[]>
 ---@field other integer[]
+---@field nonString? integer[]
+---@field allFields? { fields: integer[], other: integer[] }
 
 ---@type table<table, VM.FieldWriteIndex|false>
 local indexes = ls.util.weakKTable()
@@ -18,6 +20,11 @@ local function build(ast, history)
             key = ls.vm.getFixedFieldKey(ast, write.receiver or ast.first[write.target])
         end
         if key ~= nil then
+            if type(key) ~= 'string' then
+                local nonString = index.nonString or {}
+                nonString[#nonString+1] = i
+                index.nonString = nonString
+            end
             local positions = index.fixed[key]
             if not positions then
                 index.fixed[key] = i
@@ -84,6 +91,29 @@ local function sameReceiver(ast, history, positions, limit, values, base)
     return subset
 end
 
+---@param ast LuaParser.Ast
+---@param history VM.FieldWrite[]|VM.FlowReadWrite[]
+---@param index VM.FieldWriteIndex
+---@return integer[] fields
+---@return integer[] other
+local function receiverPositions(ast, history, index)
+    local all = index.allFields
+    if not all then
+        all = { fields = {}, other = {} }
+        for i, entry in ipairs(history) do
+            local write = entry.write or entry
+            local receiver = write.receiver or ast.first[write.target]
+            local kind = ast.kind[write.target]
+            local field = not write.effect and not write.receiverSite and kind ~= 'read' and kind ~= 'name'
+                      and ast.kind[receiver] == 'field'
+            local list = field and all.fields or all.other
+            list[#list+1] = i
+        end
+        index.allFields = all
+    end
+    return all.fields, all.other
+end
+
 --- 在复用的写入序列中按读点上限合并同名写入和无法静态排除的写入。
 ---@generic T
 ---@param ast LuaParser.Ast
@@ -91,9 +121,11 @@ end
 ---@param key? VM.Value
 ---@param values? table<integer, VM.Value>
 ---@param base table
+---@param numeric boolean
 ---@return T[]
-local function selectWrites(ast, writes, key, values, base)
-    if key == nil or type(key) == 'table' or #writes < 32 then return writes end
+local function selectWrites(ast, writes, key, values, base, numeric)
+    local typed = type(key) == 'table'
+    if #writes < 32 or typed and not numeric or key == nil and not values then return writes end
     if type(key) ~= 'string' and next(ast.numberSuffixes) then return writes end
     local history = rawget(writes, 'history') or writes
     local index = indexes[history]
@@ -106,8 +138,11 @@ local function selectWrites(ast, writes, key, values, base)
         indexes[history] = index
     end
     local limit = #writes
-    local positions = index.fixed[key]
+    local positions = typed and index.nonString or index.fixed[key]
     local other = index.other
+    if key == nil then
+        positions, other = receiverPositions(ast, history, index)
+    end
     local fixed
     if type(positions) == 'number' then
         if not other[1] then
@@ -115,7 +150,7 @@ local function selectWrites(ast, writes, key, values, base)
             return { history[positions] }
         end
         fixed = { positions }
-    elseif positions and #positions >= 32 and values then
+    elseif not typed and positions and #positions >= 32 and values then
         fixed = sameReceiver(ast, history, positions, limit, values, base) or positions
     else
         fixed = positions

@@ -9,7 +9,7 @@ os = {}
 ---@nodiscard
 function os.clock() end
 
----@class Lua.OsDate
+---@class Lua.OsDate: Lua.OsDateParam
 ---#DES 'osdate.year'
 ---@field year  integer
 ---#DES 'osdate.month'

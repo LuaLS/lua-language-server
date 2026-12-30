@@ -1,3 +1,6 @@
+local callArguments = require 'vm.call-arguments'
+local packTail = callArguments.packTail
+
 ---@alias VM.Forwarding { callback: integer, first: integer, pack: string, node: integer, returns?: integer, fallback?: string, acceptsAsync?: boolean }
 
 ---@class VM.ForwardedInput
@@ -231,27 +234,6 @@ function ls.vm.forwardingOf(ast, signature, vm, seen)
     return nil
 end
 
----@async
----@param pack VM.ValuePack
----@param first integer
----@return VM.ValuePack
-local function packTail(pack, first)
-    if first == 1 then return pack end
-    if pack.alternatives then
-        local tails = {}
-        for index, alternative in ipairs(pack.alternatives) do
-            tails[index] = packTail(alternative, first)
-        end
-        return ls.vm.mergeReturnPacks(tails)
-    end
-    if pack.variadic and first > pack.n then
-        return { pack[pack.n], n = 1, variadic = true }
-    end
-    local tail = { n = math.max(0, pack.n - first + 1), variadic = pack.variadic }
-    table.move(pack, first, pack.n, 1, tail)
-    return tail
-end
-
 ---@class VM.SignatureInference
 local Inference = Class 'VM.SignatureInference'
 
@@ -280,39 +262,6 @@ function Inference:bindForwarded(source)
         index, entry = index + 1, ast.next[entry]
     end
     return true
-end
-
---- 截取转发给内层调用的实参，保留字面量和表值的来源。
----@async
----@param call VM.CallArguments
----@param first integer
----@return VM.CallArguments
-function ls.vm.forwardedCall(call, first)
-    local values = call.arguments
-    local tail = packTail(values, first)
-    ---@type VM.ParameterQuery?
-    local query = call.parameterQuery
-    if query and values.alternatives and tail.alternatives and #values.alternatives ~= #tail.alternatives then
-        query = {}
-    end
-    local literals = {}
-    if call.tableLiterals then
-        table.move(call.tableLiterals, first, values.n, 1, literals)
-    end
-    local bases = call.literalBases and table.move(call.literalBases, first, values.n, 1, {})
-    local position = call.editingArgument
-    return {
-        arguments = tail,
-        ambiguousCallbacks = call.ambiguousCallbacks and table.move(call.ambiguousCallbacks, first, values.n, 1, {}),
-        incompleteTail = call.incompleteTail,
-        signatureHelp = call.signatureHelp,
-        editingArgument = position and position >= first and position - first + 1 or nil,
-        tableLiterals = literals,
-        literalBases = bases,
-        tableValueNodes = call.tableValueNodes,
-        deferredCallbacks = call.deferredCallbacks,
-        parameterQuery = query,
-    }
 end
 
 ---@async
@@ -527,8 +476,8 @@ local function specialize(context, uri, ast, callee, signature, call, forwarding
     copyParameters(instance, selected, forwarding.first)
     local inputs = call.arguments
     if call.signatureHelp and inputs.alternatives then
-        local view = ls.util.tableMerge({}, call)
-        view.arguments = table.move(inputs, 1, inputs.n, 1, { n = inputs.n, variadic = inputs.variadic })
+        local arguments = table.move(inputs, 1, inputs.n, 1, { n = inputs.n, variadic = inputs.variadic })
+        local view = callArguments.withArguments(call, arguments)
         local projected = ls.vm.evaluateSignatureCall(context, uri, ast, callee, instance, view)
         return projected?.signature or instance
     end
@@ -691,7 +640,7 @@ function ls.vm.forwardedOverride(context, uri, ast, callee, signatures, active, 
         end
     end
     if not position or not openCallback(vm, base, position) then return nil end
-    local matches = ls.vm.selectCallbackOverloads(context, uri, ast, callee, signatures, ls.util.tableMerge({}, call), position)
+    local matches = ls.vm.selectCallbackOverloads(context, uri, ast, callee, signatures, call, position)
     if not matches then return nil end
     local first = commonFirst(vm, matches, position, true)
     if not first then return nil end

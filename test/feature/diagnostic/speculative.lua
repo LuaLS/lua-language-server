@@ -8,6 +8,7 @@ local function check(text, expected, views, config)
         local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
         local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
         local strings <close> = test.openBuiltin(scope, dir / 'string.lua')
+        local tables <close> = test.openBuiltin(scope, dir / 'table.lua')
         local found = {}
         local source = scope:getDocument(uri).text
         for _, d in ipairs(ls.feature.diagnostic(uri)) do
@@ -124,6 +125,52 @@ end
 end)
 
 TEST_FRAME([[
+---@class Record
+local Record = {}
+---@param version integer
+---@return boolean
+function Record:<!isCurrent!>(version) end
+function Record:refresh() end
+
+---@return any
+local function lookup() end
+local <?item?> = lookup()
+if item then
+    local <?ok?> = <?item?>:<?isCurrent?>(false)
+end
+local <?unrelated?> = lookup()
+]], function (marks, uri, scope)
+    for i, expected in pairs {
+        [1] = 'local item: Record~',
+        [2] = 'local ok: boolean~',
+        [3] = 'local item: Record~',
+        [5] = 'local unrelated: any',
+    } do
+        local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
+        lt.assertEquals(hover.items[1].label, expected)
+    end
+    local method = marks['?'][4][1]
+    local definitions = ls.feature.definition(uri, method)
+    lt.assertEquals(#definitions, 1)
+    lt.assertEquals(definitions[1].range, marks['!'][1])
+    local declaration = marks['!'][1][1]
+    lt.assertEquals(#ls.feature.references(uri, declaration, false), 0)
+    local doc = assert(scope:getDocument(uri))
+    local target = assert(ls.feature.rename.target(scope, assert(doc.ast), doc.text, declaration))
+    local edits = assert(ls.feature.rename.locations(scope, uri, target, 'changed', ls.task.create()))
+    lt.assertEquals(#edits, 1)
+    lt.assertEquals(edits[1].range, marks['!'][1])
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, method)) do
+        if item.label == 'refresh' or item.label:match('^refresh%(') then found = true end
+    end
+    assert(found, 'refresh completion')
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        assert(not diag.code:find('^type%-'), diag.code)
+    end
+end)
+
+TEST_FRAME([[
 local function hex(s)
     return s:gsub('%x%x', function (b)
         local n = tonumber(b, 16)
@@ -225,6 +272,21 @@ end
 ]], { 'type-assumed-initialized/text' }, { inside = 'string | nil', outside = 'string?~', soft = 'string?~' }, initialization)
 
 local optional = { ['Lua.runtime.nonstandardSymbol'] = { '?.', '?:', '?(', '?[' } }
+
+check([[
+---@class Owner
+local Owner = {}
+function Owner:init(text)
+    self.value = text
+end
+function Owner:use()
+    if type(self.value) == 'string' then
+        self.value:sub(1)
+    end
+    local outside = self.value
+    return outside
+end
+]], {}, { outside = 'any' })
 
 check([[
 ---@alias Slots table<string, integer[]>
@@ -337,6 +399,91 @@ end
 ]], {}, { narrowed = 'table' })
 
 check([[
+---@return any
+local function lookup() end
+local value = lookup()
+value:sub(1)
+if type(value) == 'table' then
+    local known = value
+    return known
+end
+]], {}, { known = 'table' })
+
+check([[
+---@class Item
+local Item = {}
+---@param amount integer
+function Item:add(amount) end
+---@class Owner
+---@field count integer
+local Owner = {}
+---@return Item
+function Owner:item() end
+---@return any
+local function lookup() end
+local obj = lookup()
+obj:item():add(false)
+obj.count = false
+obj.extra = true
+---@type Owner
+local known
+known:item():add('bad')
+known.count = 'bad'
+known.other = true
+]], { "type-param-mismatch/'bad'", "type-assign-mismatch/'bad'", 'type-inject-field/other' })
+
+check([[
+---@param values table<integer, any>
+local function parse(values)
+    local payload = values[1]
+    if type(payload) ~= 'string' then return end
+    local text = payload
+    return text, payload:match('abc')
+end
+]], {}, { text = 'string' })
+
+check([[
+---@class Data
+---@field entries table<integer, any>
+---@param name string
+local function accept(name) end
+---@param data Data
+---@param i integer
+local function read(data, i)
+    local name = data.entries[i]
+    local match = type(name) == 'string' and name:match('^abc$')
+    if match then
+        local narrowed = name
+        return narrowed
+    end
+    accept(name)
+end
+]], {}, { narrowed = 'string' })
+
+check([[
+---@return any | nil
+local function input() end
+local value = input()
+if type(value) == 'string' then
+    value:match('abc')
+end
+local outside = value
+return outside
+]], {}, { outside = 'any | nil' })
+
+check([[
+---@return any
+local function lookup() end
+---@param s string
+local function accept(s) end
+local key = lookup()
+local kind, name = key:match('^([^:]+):(.+)$')
+if kind == 'class' then
+    accept(name)
+end
+]], {})
+
+check([[
 ---@param x string | number
 local function format(x)
     x = tostring(x)
@@ -365,3 +512,137 @@ local function send(id)
     consume(normalized)
 end
 ]], {}, { normalized = 'integer' })
+
+check([[
+---@class Store
+local Store = {}
+function Store:entries()
+    return { first = { id = 1 }, second = { id = 2 }, enabled = false }
+end
+---@return any
+local function lookup() end
+---@param key 'first' | 'second'
+local function read(key)
+    local store = lookup()
+    local entries = store:entries()
+    local enabled = entries.enabled
+    local id = entries.first.id
+    local selected = entries[key].id
+    return enabled, id, selected, entries.absent
+end
+]], {}, { enabled = 'false~', id = '1~', selected = '1~ | 2~' })
+
+check([[
+---@class Reader
+local Reader = {}
+---@return table
+function Reader:readState() end
+---@return any
+function Reader:readStatus() end
+---@param ok boolean
+local function accept(ok) end
+---@return any
+local function lookup() end
+local reader = lookup()
+local raw = reader:readStatus()
+local before = raw
+accept(before)
+if not raw then
+    local first = raw
+    accept(first)
+end
+local flag = table.unpack(reader:readState())
+if not flag then
+    local second = flag
+    accept(second)
+end
+---@type boolean?
+local confirmed
+if not confirmed then
+    accept(confirmed)
+end
+]], { 'type-param-mismatch/confirmed' }, { before = 'any', first = '(false?)~', second = '(false?)~' })
+
+check([[
+---@class Reader
+local Reader = {}
+function Reader:fetch()
+    if absent then return { false, 1 } end
+    return { true, 2 }
+end
+---@return [boolean, {message: integer}, string[]?]
+local function use(reader)
+    local ok, message = table.unpack(reader:fetch() or { false, 3 })
+    local first = ok
+    if first then return {first, {message = message}, {}} end
+    return {first, {message = message}}
+end
+]], {}, { ok = 'false~ | true~', message = '1~ | 2~' })
+
+check([[
+---@class Reader
+local Reader = {}
+function Reader:load()
+    return { true, 12, state = 1 }
+end
+---@return [boolean, integer]
+function Reader:typed() end
+---@generic T: table
+---@param values T
+---@return T[1], T['state']
+local function parts(values) end
+---@param value string
+local function take(value) end
+local function read(reader)
+    local source = reader:load()
+    local alias = source
+    local first, state = parts(source)
+    alias[1] = 42
+    local updated = table.unpack(source)
+    local untouched = table.unpack(reader:load())
+    local slice = table.unpack(source, 2, 2)
+    local declared = table.unpack(reader:typed(), 2, 2)
+    take(first)
+    take(state)
+    take(updated)
+    take(untouched)
+    take(slice)
+    take(declared)
+    take(12)
+end
+]], { 'type-param-mismatch/12' }, {
+    first = 'true~', state = '1~', updated = '42~',
+    untouched = 'true~', slice = '12~', declared = 'integer~',
+})
+
+check([[
+---@class Source
+local Source = {}
+function Source:query()
+    if alt then return { 1, 5 } end
+    return { 2, 6 }
+end
+local function test(reader)
+    local pair = reader:query()
+    pair[1] = 42
+    local code, msg = table.unpack(pair)
+    return code, msg
+end
+]], {}, { code = '42~', msg = '5~ | 6~' })
+
+check([[
+---@class Service
+local Service = {}
+function Service:serve() end
+local function inspect(data)
+    local item = data.user
+    item:serve()
+    if type(item) == 'string' then
+        local named = item
+        local n = item:len()
+        return named, n
+    end
+    local still = item
+    return still
+end
+]], {}, { named = 'string', n = 'integer', still = 'Service~' })

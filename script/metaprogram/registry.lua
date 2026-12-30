@@ -283,6 +283,7 @@ function M.lookup(vm, uri, name)
 end
 
 --- 按需建立与项目 VM 隔离的元编程语义环境。
+---@async
 ---@param vm VM
 ---@return table
 function M.editor(vm)

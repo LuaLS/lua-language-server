@@ -30,7 +30,13 @@
 - `script/vm/graph-cache.lua`、`script/language-server/idle.lua` 负责限制空闲保留的绑定图以及归档关闭文件的正文和快照。活跃求值及被依赖的图有独立的保护条件。
 - `script/vm/ast.lua`、`script/vm/semantic.lua`、`script/vm/flow.lua`、`script/vm/type.lua`：分别负责 AST 绑定、求值、流收窄和抽象类型。
 - `script/vm/flow-read.lua`：按流图的可达前驱收集读点可见的局部与字段写入；`flow.lua` 构建流图与读取事件，本模块只消费。
-- `script/vm/field.lua`：查询普通表和类的已知键与定义来源；`VM:getClassFieldDefinitions` 按类声明和继承链查询具名成员来源，`VM:getFieldStatus` 独立于求值完成状态返回 `found`、`missing` 或 `unknown`。
+- `script/vm/call-arguments.lua` 负责实参求值、分支、上下文位置和转发截取。`argument-effects.lua` 按匹配的签名判断写入、可变性和延迟回调。`signature-forward.lua` 绑定转发形参并投影内层签名。
+- `script/vm/signature-overload.lua` 识别可调用值并查询参数候选。`signature-compatibility.lua` 检查签名和返回序列的兼容性。`overload-match.lua` 匹配和比较重载，`overload-selection.lua` 处理接收者、严格要求和编辑时的回退，`overload-call.lua` 执行候选求值与结果合并。
+- `script/vm/signature.lua` 定义签名身份、类型节点查询和展示。`signature-declaration.lua` 构建声明，`signature-function.lua` 分析函数实现。`signature-binding.lua` 收集泛型输入，`signature-instance.lua` 实例化并求值，`signature-check.lua` 按参数选择诊断证据。
+- `script/vm/field.lua` 负责按读点求值和检查写入。`VM:getFieldStatus` 独立于求值完成状态返回 `found`、`missing` 或 `unknown`。
+- `script/vm/field-receiver.lua` 统一确定接收者的绑定、类、导航回退和返回表来源。`field-key.lua` 求出键，处理联合、动态键、静态路径和按键限制的查询。
+- `script/vm/raw-field.lua` 按原表身份筛选写入并求出字段值与定义，沿返回链访问每个返回点。`instance-field.lua` 处理实例、捕获和跨方法写入。`table-fields.lua` 用同一批读点规则处理表预览、迭代、实参和模块导出。
+- `script/vm/field-type.lua` 负责记录、数组、元组、索引、写入期望类型和类字段展示。`field-navigation.lua` 处理定义与实现来源。`field-completion.lua` 收集候选并按权限过滤。
 
 - `script/vm/class-factory.lua` 按实际函数签名确认类名候选。`script/vm/type-visibility.lua` 统一处理 Root 优先级、局部声明和类扩展。
 - `script/vm/class-field.lua`：按快照索引类声明，处理继承、泛型实参、可见性和重载。查找来源可选声明、写入或默认顺序。字段记录单独保存可选性与定义来源。

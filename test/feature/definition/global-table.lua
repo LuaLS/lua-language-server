@@ -107,6 +107,44 @@ return api.version, alias.current, api.env.ready, api.env.path, api.children.val
     part:setServerText(extra)
     assert(scope:awaitSnapshot(extension))
     check('alias.extra.valid', extension, 'valid =', 'valid')
+    text = [[
+Timer = {}
+---@param date? table
+---@return integer
+---@nodiscard
+function Timer.now(date) end
+]]
+    extra = [[
+local original = Timer.now
+local function update()
+    Timer.now = function(date) return original(date) end
+end
+]]
+    code = 'local clock = Timer\nreturn Timer.now(), clock.now()'
+    file:setServerText(text)
+    part:setServerText(extra)
+    user:setServerText(code)
+    for _, path in ipairs { source, extension, uri } do assert(scope:awaitSnapshot(path)) end
+    for _, read in ipairs { 'Timer.now', 'clock.now' } do
+        local at = assert(code:find(read, 1, true)) + #read - 2
+        local locations = ls.feature.definition(uri, at)
+        lt.assertEquals(#locations, 2, read)
+        local hover = assert(ls.feature.hover(uri, at))
+        local signature = false
+        for _, item in ipairs(hover.items) do
+            if item.label and item.label:find('date?: table', 1, true) then signature = true end
+        end
+        assert(signature, read)
+        local targets = {
+            [source] = assert(text:find('now', 1, true)) - 1,
+            [extension] = assert(extra:find('now =', 1, true)) - 1,
+        }
+        for _, location in ipairs(locations) do
+            local offset = assert(targets[location.uri])
+            lt.assertEquals(location.range, { offset, offset + 3 }, read)
+            targets[location.uri] = nil
+        end
+    end
     for _, path in ipairs { uri, source, extension } do root.uriSet[path] = nil end
     for _, path in ipairs { packageUri, source, extension } do scope.vm:publish(path, nil) end
 end)

@@ -487,3 +487,59 @@ return y.first, external.item.first, a.first, b.first, a.extra, b.extra, a.missi
     end
     lt.assertEquals(vm:getFieldStatus('use', node), 'unknown')
 end
+
+-- 先查定义、先补全或先读值，跨两层工厂的字段都保留各自的写入来源。
+do
+    local vm = ls.vm.create()
+    local ast = publish(vm, 'caller', [[
+local obj = wrap()
+obj.last = 3
+return obj.first, obj.middle, obj.last
+]])
+    publish(vm, 'wrapper', [[
+function wrap()
+    local value = make()
+    value.middle = 2
+    return value
+end
+]])
+    local first = assert(returnRead(ast))
+    local middle = assert(ast.next[first])
+    local last = assert(ast.next[middle])
+    local function verify(node, name, source, expected, order) ---@async
+        local receiver = assert(ast.first[node])
+        if order == 'definition' then
+            assert(vm:getFieldDefinitions('caller', node, true)?[source])
+        elseif order == 'completion' then
+            assert(vm:getFieldCompletionList('caller', receiver)[name])
+        end
+        local value, ready = vm:evaluate('caller', node)
+        assert(ready, name)
+        lt.assertEquals(value, expected, name)
+        local names, records = vm:getFieldCompletionNames('caller', receiver)
+        assert(names[name], name)
+        local field = assert(records[name]?[1], name)
+        lt.assertEquals(field.value, expected, name)
+        local definitions = assert(vm:getFieldDefinitions('caller', node, true), name)
+        assert(definitions[source], name)
+        lt.assertEquals(field.sources, definitions, name)
+        return definitions[source][1]
+    end
+    for _, initial in ipairs { 1, 4 } do
+        local init = initial == 1 and '{}' or '{ other = true }'
+        local factory = publish(vm, 'factory', [[
+function make()
+    local t = {init}
+    t.first = {initial}
+    return t
+end
+]] % { init = init, initial = initial })
+        for _, order in ipairs { 'definition', 'completion', 'read' } do
+            if order ~= 'definition' then assert(vm:releaseValues()) end
+            local target = verify(first, 'first', 'factory', initial, order)
+            lt.assertEquals(factory.data[target], 'first')
+            verify(middle, 'middle', 'wrapper', 2, order)
+            verify(last, 'last', 'caller', 3, order)
+        end
+    end
+end

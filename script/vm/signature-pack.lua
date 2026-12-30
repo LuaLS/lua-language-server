@@ -1,9 +1,21 @@
+local valueCache = require 'vm.value-cache'
 --- 限制独立序列相乘的规模，始终完整保留单个序列的候选。
 ---@param left? table[]
 ---@param right? table[]
 ---@return boolean
 function ls.vm.canCombinePacks(left, right)
     return not left or not right or #left * #right <= 128
+end
+
+---@param value? VM.Value
+---@return boolean
+local function speculativeArgument(value)
+    local arguments = ls.vm.asType(value)?.arguments
+    if not arguments then return false end
+    for i = 1, arguments.n do
+        if ls.vm.isSpeculative(arguments[i]) then return true end
+    end
+    return false
 end
 
 --- 将元组联合按完整的值序列展开，数组只能提供最后一个变长项。
@@ -29,11 +41,17 @@ function ls.vm.expandSequence(value, last, seen)
     local abstract = ls.vm.asType(expanded)
     if abstract?.tuple then
         if not last and abstract.tuple.variadic and abstract.tuple.parameters then return nil, false end
+        if ls.vm.isSpeculative(abstract) then return ls.vm.speculatePack(abstract.tuple), true end
         return abstract.tuple, true
     end
     if abstract?.array then
         if not last then return nil, false end
-        return { abstract.array[1], n = 1, variadic = true }, true
+        local element = abstract.array[1]
+        if ls.vm.isSpeculative(abstract)
+        or ls.vm.asType(element)?.type == 'any' and speculativeArgument(value) then
+            element = ls.vm.speculate(element)
+        end
+        return { element, n = 1, variadic = true }, true
     end
     return nil, true
 end
@@ -278,7 +296,9 @@ end
 ---@async
 local function alternativesOf(vm, uri, graph, origin, parameter)
     if not parameter then
-        return vm.values[uri]?[origin]?.alternatives
+        local pack = valueCache.current(vm).values[uri]?[origin]
+        if type(pack) ~= 'table' then return nil end
+        return pack.alternatives
     end
     local signature = ls.vm.evaluateFunction(vm, uri, vm.files[uri], graph, origin)
     local variants = signature?.parameterAlternatives

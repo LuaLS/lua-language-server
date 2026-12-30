@@ -1,9 +1,23 @@
 ---@alias VM.StoredNodes integer[]|string
 ---@alias VM.SnapshotDeclarations { lists: table<string, VM.StoredNodes>, permissions?: VM.MemberPermissions, patterns?: string }
 
+local basicTypes = require 'vm.basic-types'
 local memberNames = require 'vm.member-names'
 local fieldKeys = require 'vm.field-key'
 local mergeVisibility = require 'parser.visibility'
+
+---@param ast LuaParser.Ast
+---@param node? integer
+---@return boolean
+local function objectType(ast, node)
+    while ast.kind[node] == 'cat-paren' or ast.kind[node] == 'cat-optional' or ast.kind[node] == 'cat-described' do
+        node = ast.first[node]
+    end
+    local kind = ast.kind[node]
+    if kind == 'cat-name' then return not basicTypes[ast.data[node]] end
+    return kind ~= nil and kind ~= 'cat-array' and kind ~= 'cat-function' and kind ~= 'cat-table'
+       and kind ~= 'cat-integer' and kind ~= 'cat-boolean' and kind ~= 'cat-string'
+end
 
 --- 读取首个局部名称，跳过前置属性。
 ---@param ast LuaParser.Ast
@@ -104,13 +118,22 @@ end
 ---@return VM.MemberPermissions?
 local function collect(ast, matchName)
     local declarations = {}
-    local permissions, explicitMethods
+    local permissions, explicitMethods, fieldOwner
     ---@param name string
     ---@param nodeId integer
     local function add(name, nodeId)
         local nodes = declarations[name] or {}
         nodes[#nodes+1] = nodeId
         declarations[name] = nodes
+    end
+    local function indexNestedWrite(receiver, target)
+        if not isFieldTarget(ast.kind[receiver]) then return end
+        local parent = ast.first[receiver]
+        local key = ast.next[parent]
+        local fixed = ast.kind[key] == 'field-name' and ast.data[key] or fieldKeys.literalOf(ast, key)
+        if type(fixed) ~= 'string' then return end
+        local name = 'nested-write:' .. fixed
+        if not declarations[name] then add(name, target) end
     end
     ---@param call integer
     ---@param candidate integer
@@ -130,6 +153,7 @@ local function collect(ast, matchName)
     for nodeId, kind in ipairs(ast.kind) do
         if kind == 'class' then
             local name, fileLocal = annotationName(ast, nodeId, nodeId)
+            fieldOwner = name and nodeId
             if name then
                 add((fileLocal and 'local-type:' or 'class:') .. name, nodeId)
             end
@@ -141,7 +165,7 @@ local function collect(ast, matchName)
         elseif kind == 'cat-field' then
             local entry, visibility = memberNames.field(ast, nodeId)
             local key = ast.first[entry]
-            if type(ast.data[key]) == 'string' then
+            if key and type(ast.data[key]) == 'string' then
                 local name = ast.data[key]
                 if not visibility and matchName
                 and (ast.kind[key] == 'cat-entry-name' or ast.kind[key] == 'cat-string') then
@@ -151,7 +175,14 @@ local function collect(ast, matchName)
                         permissions[entry] = visibility
                     end
                 end
-                if visibility and visibility ~= 'public' then add('restricted:' .. name, nodeId) end
+                if visibility and visibility ~= 'public' then
+                    add('restricted:' .. name, nodeId)
+                elseif fieldOwner and ast.annotationGroups[fieldOwner] == ast.annotationGroups[nodeId]
+                and (ast.kind[key] == 'cat-entry-name' or ast.kind[key] == 'cat-string') then
+                    add('property-keys', fieldOwner)
+                    add('property-keys', key)
+                    if objectType(ast, ast.next[key]) then add('field-owner:' .. name, fieldOwner) end
+                end
             end
         elseif kind == 'cat-private' or kind == 'cat-protected' or kind == 'cat-package'
         or matchName and kind == 'cat-public' then
@@ -252,6 +283,7 @@ local function collect(ast, matchName)
                 local receiver = ast.first[target]
                 local key = receiver and ast.next[receiver]
                 if isFieldTarget(ast.kind[target]) then
+                    indexNestedWrite(receiver, target)
                     local fixed = ast.kind[key] == 'field-name' and ast.data[key] or fieldKeys.literalOf(ast, key)
                     if fixed ~= nil then add(fieldKeys.writeIndex(fixed), target) end
                 end
@@ -285,6 +317,7 @@ local function collect(ast, matchName)
                 local key = receiver and ast.next[receiver]
                 if (ast.kind[target] == 'field' or ast.kind[target] == 'method')
                 and type(ast.data[key]) == 'string' then
+                    indexNestedWrite(receiver, target)
                     local name = ast.data[key]
                     add('field-write:' .. name, target)
                     if matchName and not explicitMethods?[target] then
@@ -331,7 +364,7 @@ local function packReads(lists, count)
         local n = #nodes
         if n >= 12 and n <= 2048 then
             local kind = name:sub(1, 9)
-            if kind == 'name-use:' or kind == 'type-use:' then
+            if kind == 'name-use:' or kind == 'type-use:' or name == 'property-keys' then
                 stored[name] = string.pack('<' .. ('I2'):rep(n), table.unpack(nodes))
             end
         end

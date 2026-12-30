@@ -141,6 +141,7 @@ local function active(vm, uri, offset)
     return nil
 end
 
+---@async
 local function context(vm, entry)
     if entry.block.kind ~= 'alias' then
         return registry.editor(vm).vm, 0

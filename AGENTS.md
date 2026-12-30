@@ -16,6 +16,8 @@
 
 用户明确要求记住的事项，必须写入当前仓库由 Git 管理的相关文档，不得只存在个人记忆或会话笔记中。
 
+阶段性评估当前代码的可维护性。完成一批较大的改动或同一处反复修补时，结合近期变更和回归案例，检查职责混杂、重复逻辑、跨模块耦合、特例累积和测试难度。文件行数只作线索。若同类问题反复出现、一次规则变更需要多处同步或局部改动已难以验证，主动与用户讨论重构，说明具体证据、继续维护的代价、建议边界、收益、风险和验收办法。讨论后再按用户确认的范围实施。
+
 从 4.0.0 预览版起，新增功能、修复问题或更改默认行为时，在同一批提交中把用户能感知的变化写入 [Changelog](changelog.md) 的 `Unreleased` 区段。沿用简短的英文说明，涉及迁移时写明用户需要做什么。今后的条目按 `BREAKING`、`NEW`、`CHG`、`FIX` 顺序排列。常规变更使用 `CHG`，破坏性变更保留完整的 `BREAKING` 标记。修复类条目简述用户遇到的问题即可，相关修复可以合写一条，无需展开内部原因和实现细节。同步到 VS Code 扩展时一并更新扩展的 `changelog.md`。发布时再填写版本号和日期。
 
 用户确认的设计决策也必须主动记录，不等用户另行提醒。可验收的行为直接写入 [主规格](openspec/specs/)，设计理由和跨模块取舍记入 [V4 设计](.agents/docs/v4-design.md)，影响实施或验收时同步 [V4 任务清单](.agents/docs/v4-tasks.md)。只记录已确认的决定，不把讨论中的备选方案当作定案，也不把记录决策视为获准改代码。
@@ -59,7 +61,7 @@
 ## 当前模块与测试入口
 
 - 解析：[init.lua](script/parser/init.lua) 是 Lua 解析入口；[expression.lua](script/parser/expression.lua) 负责表达式，[lexer.lua](script/parser/lexer.lua) 负责分词、注释和字面量扫描，[cats.lua](script/parser/cats.lua) 负责 LuaCats。[guide.lua](script/parser/guide.lua) 负责快照位置访问，[worker.lua](script/parser/worker.lua) 负责子线程解析。线程通道只传字符串、数字、布尔值及由这些值构成的普通表，不传函数、userdata、协程或带元行为的对象。
-- VM：[init.lua](script/vm/init.lua) 声明 `ls.vm` 并统一加载模块；[vm.lua](script/vm/vm.lua) 管理发布、声明索引及缓存，[ast.lua](script/vm/ast.lua) 负责绑定，[semantic.lua](script/vm/semantic.lua) 负责基础求值，[field.lua](script/vm/field.lua) 负责字段查找，[flow.lua](script/vm/flow.lua) 负责当前的局部判空收窄，[flow-read.lua](script/vm/flow-read.lua) 负责读点可达的局部与字段写入，[type.lua](script/vm/type.lua) 负责抽象类型。
+- VM：[init.lua](script/vm/init.lua) 声明 `ls.vm` 并统一加载模块；[vm.lua](script/vm/vm.lua) 管理发布、声明索引及缓存，[ast.lua](script/vm/ast.lua) 负责绑定，[semantic.lua](script/vm/semantic.lua) 负责基础求值，[field.lua](script/vm/field.lua) 负责字段读写和状态查询，[field-receiver.lua](script/vm/field-receiver.lua) 统一判断接收者来源，字段定义与补全见[模块地图](.agents/skills/luals-server-dev/references/module-map.md)，[flow.lua](script/vm/flow.lua) 负责当前的局部判空收窄，[flow-read.lua](script/vm/flow-read.lua) 负责读点可达的局部与字段写入，[type.lua](script/vm/type.lua) 负责抽象类型。
 - 尚未恢复的 LSP 功能见[LSP 恢复待办](.agents/docs/lsp-restoration-tasklist.md)和[V4 任务清单](.agents/docs/v4-tasks.md)。历史预期仅供对照；若与现行设计冲突，先讨论，不照搬旧行为。语义功能应复用 VM 查询，不自行扫描文本推断语义。
 - 新机器执行 [make.bat](make.bat) 所示步骤构建仓库自带的宿主。宿主支持本分支的 Lua 扩展，不用上游发布版替代；只改 Lua 脚本不用重编译，不运行 `PreCompile` 或 `Compile` 任务。
 - 在 `server` 根目录运行 `bin\luals.exe --test <suite>`；不带筛选器会运行当前启用的全部套件。AST、基础语义、流分析分别验收；事实台账引用用 `--test tools.facts` 校验。

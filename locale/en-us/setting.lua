@@ -1,7 +1,7 @@
 return {
-    ["config.addonManager.enable"] = "Enable the addon manager.",
-    ["config.addonManager.repositoryBranch"] = "Git branch used by the addon manager.",
-    ["config.addonManager.repositoryPath"] = "Repository used by the addon manager.",
+    ["config.addonManager.enable"] = "Enable the declaration package manager.",
+    ["config.addonManager.repositoryBranch"] = "Legacy Git branch. The declaration package manager uses the LuaLS catalog and ignores this setting.",
+    ["config.addonManager.repositoryPath"] = "Legacy Git repository. Use `workspace.addonOptions` to reference local packages.",
     ["config.addonRepositoryPath"] = "Path to the addon repository.",
     ["config.codeLens.enable"] = "Enable CodeLens.",
     ["config.codeLens.metaprogram"] = "Show metaprogram execution counts, CPU time and wall time in CodeLens.",

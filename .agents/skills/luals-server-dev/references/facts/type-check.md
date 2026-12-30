@@ -975,6 +975,12 @@
 - 初版在 `script/tools/json.lua`、`script/tools/jsonc.lua`、`script/tools/json-edit.lua` 中各误报一次。`find_line` 从循环里返回行列，实参计数能得到两个位置，类型尚未求出时默认签名只给首项 `any`。第二项原先按缺值补空。修复后保留未完成状态，显式空值及非末尾零返回调用仍报告。
 - 证据：`test/feature/meta-format.lua`。代码：`meta/template/format.lua`、`script/metaprogram/node.lua`、`script/metaprogram/calls.lua`。
 
+## 字面量联合与派生类的显式转换（2026-12-30）
+
+- 断言：整数常量映射的结果可显式转换为可选的整数子类，整数子类可显式转换为整数常量联合别名。字符串常量联合与字符串子类也能重叠。语句式转换只需存在相交成员。
+- 反例：字符串与小数的联合不能转为整数子类。键值均不重叠的整数联合、字符串子类与整数联合仍报告不相交。整数常量联合不能直接传给整数子类形参。
+- 证据：`test/feature/diagnostic-vm.lua`。
+
 ## 工厂返回的普通表与固定数字键
 
 - `test/feature/diagnostic/class-return.lua` 中，工厂可以返回有整数字段 `id` 的局部表、`shape` 实例或仅知为 `table` 的参数。前两者直接传入或赋给同一普通类仍报错。错误字段、无关普通类、已有的嵌套普通表及基础类型派生类仍有诊断。可选返回槽允许空值，必填槽拒绝同一可空值。

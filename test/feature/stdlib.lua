@@ -607,6 +607,28 @@ for k, v in ipairs(mixed) do end
     checkSlices(vm, version, (index == 1 or index == 6) and 'unpack' or 'table.unpack')
     if version == 'Lua 5.5' then
         checkIteration(vm, [[
+---@class IteratorEntry
+local Entry = {}
+---@class IteratorOwner
+local Owner = {}
+function Owner:init(register)
+    self.entries = {}
+    register(function()
+        ---@type integer
+        local id
+        ---@type IteratorEntry
+        local entry
+        self.entries[id] = entry
+    end)
+end
+function Owner:list()
+    local entries = self.entries
+    for id, value in pairs(self.entries) do end
+    for id, value in pairs(entries) do end
+    for id, value in next, entries do end
+end
+]], { 'integer~', 'IteratorEntry~', 'integer~', 'IteratorEntry~', 'integer~', 'IteratorEntry~' })
+        checkIteration(vm, [[
 local t = { b = 2, a = 1 }
 for k, v in pairs(t) do end
 t.a = nil
@@ -880,6 +902,11 @@ local function acceptStrings(values) end
 ---@param labels Labels
 ---@param opaque userdata
 local function inspect(ids, single, labels, opaque)
+    local stamp = os.time(os.date('!*t'))
+    local localTime = os.time(os.date('*t', stamp))
+    local wrongDate = 'not a date'
+    local invalid = os.time(wrongDate)
+    local numericStrings = os.time({ year = '2000', month = '1', day = '1' })
     ipairs(ids)
     ipairs(single)
     ipairs(labels)
@@ -900,6 +927,7 @@ end
         local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
         local debugLib <close> = test.openBuiltin(scope, dir / 'debug.lua')
         local ioLib <close> = test.openBuiltin(scope, dir / 'io.lua')
+        local osLib <close> = test.openBuiltin(scope, dir / 'os.lua')
         local file = assert(ls.file.get(uri))
         ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
         assert(scope:awaitSnapshot(uri))
@@ -945,7 +973,7 @@ end
             end
         end
         table.sort(mismatches)
-        local expected = { 'labels', 'opaque', 'rawIds', 'single', 'wrongValue' }
+        local expected = { 'labels', 'opaque', 'rawIds', 'single', 'wrongDate', 'wrongValue' }
         if index < 3 or index == 6 then table.insert(expected, 1, 'ids') end
         lt.assertEquals(mismatches, expected, version)
         if index == 4 or index == 5 then

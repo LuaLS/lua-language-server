@@ -29,6 +29,13 @@ local function visibleCount(count, limit, level)
     return limit * level * level, last
 end
 
+--- 取得本级最多可见的字段数，不提前修改可展开的层级。
+---@return integer
+function M:fieldLimit()
+    if self.fields == 0 then return 0 end
+    return (visibleCount(math.maxinteger, self.fields, self.level))
+end
+
 --- 按详情级别计算展示数量，记录仍有内容可展开的最高级别。
 ---@param count integer
 ---@param limit integer
@@ -180,6 +187,11 @@ function M:viewRead(vm, uri, node, value, complete)
         return self:view(value, true)
     end
     return vm:withEvaluation(function (context) ---@async
+        if complete and type(value) == 'table' and not next(value) then
+            local index = ls.vm.loopArray(context, uri, node, value)
+                       or ls.vm.instanceIndex(context, uri, node, value)
+            if index then return self:view(index, true) end
+        end
         local partial = not complete and ls.vm.previewTableInitializer(context, uri, node) or nil
         if not complete and not partial then return 'any' end
         return viewTableStructure(partial or value, self, {

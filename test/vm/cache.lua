@@ -574,6 +574,61 @@ do
     lt.assertEquals(vm:getFieldStatus('read.lua', node), 'found')
 end
 
+-- 数字读取和刚构造的表不必求值无关的具名写入，内层旧表仍在当前读点取值。
+for expression, expected in pairs {
+    ['list[1]'] = '7',
+    ['list[index]'] = '7',
+    ['list["1"]'] = '"key"',
+    ['{ id = 2 }'] = '{ id: 2 }',
+    ['{ child = child }'] = '{ child: { id: 8 } }',
+} do
+    local vm = newVM()
+    local uri = 'keys.lua'
+    local ast, read = publishCode(vm, uri, [[
+local list = { 7, ["1"] = 'key' }
+local rows = { {} }
+rows[1].state = true
+local child = {}
+local alias = child
+alias.id = 8
+---@type integer
+local index
+return ]] .. expression)
+    local value, complete = vm:evaluate(uri, read)
+    if ast.kind[read] == 'table' then
+        value, complete = vm:withEvaluation(ls.vm.evaluateTableValue, uri, ast, value, nil, nil, read)
+    end
+    lt.assertEquals(complete, true, expression)
+    lt.assertEquals(ls.vm.viewValue(value), expected, expression)
+    if expression ~= '{ child = child }' then
+        local target = assert(vm:getGraph(uri)).fieldWrites[1].target
+        lt.assertEquals(vm.values[uri]?[ast.first[target]], nil, expression)
+    end
+end
+
+-- 逆序读取共享长写入列表，固定下标和动态下标按各自的读点合并。
+do
+    local vm = newVM()
+    local uri = 'indexes.lua'
+    local ast, read = publishCode(vm, uri, [[
+local list = {}
+local alias = list
+---@type integer
+local index
+alias[2] = 5
+]] .. ('list.tag = true\n'):rep(40) .. [[
+local first = list[index]
+local second = list[index]
+list[index] = 12
+local last = list[index]
+return last, second, first
+]])
+    for _, expected in ipairs { 12, 5, 5 } do
+        lt.assertEquals(vm:evaluate(uri, read), expected)
+        read = ast.next[read]
+    end
+end
+
 -- 带类型的占位字段和同名导出不需要为每次写入缓存整张全局表。
 do
     local vm = newVM()
@@ -833,11 +888,11 @@ Catalog.tools.slots[2] = 'b'
 ]]))
     local uri = 'reader.lua'
     local ast, lookup = publishCode(vm, uri, [[
-return Catalog.tools.lookup(), Catalog.tools.wrap, Catalog.tools.slots[1], Catalog.tools.slots[2]
+return Catalog.tools.lookup(), Catalog.tools.wrap, Catalog.tools.slots[1], Catalog.tools.slots[2], Catalog.tools.wrap()
 ]])
-    local wrap = ast.next[lookup]
-    local first = ast.next[wrap]
-    local second = ast.next[first]
+    local wrap = assert(ast.next[lookup])
+    local first = assert(ast.next[wrap])
+    local second = assert(ast.next[first])
     expectType(vm, uri, lookup, '42')
     local replacement = snapshot.parse([[
 local saved = Catalog.tools.wrap
@@ -845,21 +900,25 @@ Catalog.tools.wrap = function () return 2 end
 Catalog.tools.wrap = saved
 Catalog.tools.slots[1] = 'x'
 ]])
-    vm:publish('override.lua', replacement)
-    expectType(vm, uri, lookup, '42')
-    expectType(vm, uri, second, '"b"')
-    for _, node in ipairs { wrap, first } do
-        local _, complete = vm:evaluate(uri, node)
-        assert(not complete)
-        lt.assertEquals(vm:getFieldStatus(uri, node), 'found')
+    ---@async
+    local function checkRestored()
+        local value, known = vm:evaluate(uri, wrap)
+        assert(known and ls.vm.isSignature(value) and value.uri == 'functions.lua')
+        lt.assertEquals(vm:getFieldStatus(uri, wrap), 'found')
+        expectType(vm, uri, ast.next[second], '1')
+        expectType(vm, uri, lookup, '42')
+        expectType(vm, uri, second, '"b"')
     end
+    vm:publish('override.lua', replacement)
+    checkRestored()
+    local _, complete = vm:evaluate(uri, first)
+    assert(not complete)
+    lt.assertEquals(vm:getFieldStatus(uri, first), 'found')
     vm:publish('override.lua', nil)
-    assert(ls.vm.isSignature((vm:evaluate(uri, wrap))))
+    checkRestored()
     expectType(vm, uri, first, '"a"')
     vm:publish('override.lua', replacement)
-    local _, again = vm:evaluate(uri, wrap)
-    assert(not again)
-    expectType(vm, uri, lookup, '42')
+    checkRestored()
 end
 
 -- 只读取固定键，独立字段的失败不能污染该读点或把部分结果当成整表。

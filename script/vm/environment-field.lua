@@ -1,3 +1,4 @@
+local valueCache = require 'vm.value-cache'
 local guide = require 'parser.guide'
 local fieldKeys = require 'vm.field-key'
 local classInitializer = require 'vm.class-initializer'
@@ -7,6 +8,8 @@ local classCall = require 'vm.generic-class-call'
 local globalPreference = require 'vm.global-preference'
 local globalAlias = require 'vm.global-alias'
 local metaFunction = require 'vm.meta-function'
+local sharedSignature = require 'vm.shared-signature'
+local sharedLiteral = require 'vm.shared-literal'
 
 --- 把基础表值已有的字段并入写入树；无法确定字段时报告不完整。
 ---@param vm VM
@@ -294,6 +297,12 @@ local function sharedMemberValue(context, uri, source, entry, owner)
             return ls.vm.evaluateNode(context, source, initializer)
         end
     end
+    local previous = context.fieldProjection
+    local projection = owner and fieldKeys.defaultRead(source, ast, graph, entry, node)
+    local restore <close> = projection and ls.gc.node(function ()
+        context.fieldProjection = previous
+    end)
+    if projection then context.fieldProjection = projection end
     local value, complete = ls.vm.evaluateNode(context, source, node, entry.returnIndex)
     if  complete and source ~= uri and owner and not class and ast.kind[node] == 'binary'
     and not owner[baseKey] and not owner[entry.path[#entry.path]]
@@ -312,15 +321,17 @@ local function sharedMemberValue(context, uri, source, entry, owner)
     return value, complete
 end
 
----@alias VM.SharedMember { source: Uri, entry: VM.GlobalFieldWrite, ambiguous?: true, extensions?: VM.MetaFunction[], sources?: VM.Declarations }
+---@alias VM.SharedMember { source: Uri, entry: VM.GlobalFieldWrite, literal?: VM.FlowKey, ambiguous?: true, alternatives?: VM.SharedMember[], extensions?: VM.MetaFunction[], sources?: VM.Declarations }
 ---@class VM.SharedFieldPlan
 ---@field bases { source: Uri, target: integer, write: VM.GlobalWrite|VM.FieldWrite, declared?: integer, class?: integer }[]
 ---@field preferred? VM.GlobalPreference
 ---@field preferredCount? integer
 ---@field levels VM.SharedMember[][]
 ---@field members? table<string|number|boolean, VM.SharedMember[]>
+---@field branches? table<VM.FlowKey, VM.SharedChildren|false>
 ---@field conflicts table<string|number|boolean, VM.SharedMember[]>
 ---@field nestedConflict? true
+---@field emptyBases? boolean
 
 ---@alias VM.ExternalFieldPlan { sources: table<Uri, integer>, count: integer, plan: VM.SharedFieldPlan }
 
@@ -377,13 +388,72 @@ local function sameSources(cached, writes)
     return count == cached.count
 end
 
+---@param vm VM
+---@param first VM.SharedMember
+---@param others VM.SharedMember[]
+---@return boolean
+local function hasRuntimeWrite(vm, first, others)
+    if not vm.fileDeclarations[first.source]?['meta:file'] then return true end
+    for _, item in ipairs(others) do
+        if not vm.fileDeclarations[item.source]?['meta:file'] then return true end
+    end
+    return false
+end
+
+---@param value VM.Value
+---@return boolean
+local function functionSignatures(value)
+    if ls.vm.isFunctionSignature(value) then return true end
+    local group = ls.vm.asUnion(value)
+    if not group or group.n == 0 then return false end
+    for _, member in group:each() do
+        if not ls.vm.isFunctionSignature(member) then return false end
+    end
+    return true
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param first VM.SharedMember
+---@param others VM.SharedMember[]
+---@param allowIdentity boolean
+---@return VM.Value?
+local function sharedAlternatives(context, uri, first, others, allowIdentity)
+    local values = first.alternatives and ls.vm.createUnion()
+    local common
+    for i = 0, #others do
+        local item = i == 0 and first or others[i]
+        local value, complete = sharedMemberValue(context, uri, item.source, item.entry)
+        if not complete then return nil end
+        local expanded, ready = ls.vm.expandAliases(value)
+        if not ready or type(expanded) ~= 'table' then return nil end
+        if allowIdentity and i == 0 then
+            common = expanded
+        elseif not rawequal(common, expanded) then
+            common = nil
+        end
+        if values then
+            if functionSignatures(expanded) then
+                values:add(expanded)
+            else
+                values = nil
+            end
+        end
+        if not common and not values then return nil end
+    end
+    if common or not values then return common end
+    return sharedSignature(context.vm, values) or values:result()
+end
+
 ---@async
 ---@param vm VM
+---@param name string
 ---@param plan VM.SharedFieldPlan
 ---@param owners table
 ---@param collisions table<VM.SharedMember, VM.SharedMember[]>
 ---@param external boolean
-local function resolveCollisions(vm, plan, owners, collisions, external)
+local function resolveCollisions(vm, name, plan, owners, collisions, external)
     for first, others in pairs(collisions) do
         local extensions = metaFunction.fields(vm, first, others)
         if extensions then
@@ -400,20 +470,37 @@ local function resolveCollisions(vm, plan, owners, collisions, external)
             end
         end
     end
+    local blocked
     for first, others in pairs(collisions) do
         local path = first.entry.path
-        if #path > 1 then
+        if #path == 1 and blocked ~= false then
+            local literal = sharedLiteral.match(vm, name, first, others)
+            if literal ~= nil then
+                if not blocked then blocked = sharedLiteral.dynamicKeys(vm, name) or false end
+                if blocked and not blocked[path[1]] then
+                    if external and not plan.preferred and #plan.bases > 1 and plan.emptyBases == nil then
+                        plan.emptyBases = sharedLiteral.emptyBases(vm, plan)
+                    end
+                    first.literal = literal
+                    first.sources = memberSources(vm, first, others)
+                    goto continue
+                end
+            end
+        end
+        local preferred = #path == 1 and external and preferredExport(vm, first, others)
+        if preferred then
+            first.sources = memberSources(vm, first, others)
+            first.source, first.entry = preferred.source, preferred.entry
+        elseif hasRuntimeWrite(vm, first, others) then
+            first.alternatives = others
+            first.sources = memberSources(vm, first, others)
+        elseif #path > 1 then
             first.ambiguous = true
             plan.nestedConflict = true
         else
-            local preferred = external and preferredExport(vm, first, others)
-            if preferred then
-                first.sources = memberSources(vm, first, others)
-                first.source, first.entry = preferred.source, preferred.entry
-            else
-                plan.conflicts[path[1]] = others
-            end
+            plan.conflicts[path[1]] = others
         end
+        ::continue::
     end
 end
 
@@ -427,8 +514,9 @@ end
 ---@return VM.SharedFieldPlan
 ---@return boolean? partial
 local function planFieldWrites(vm, uri, name, writes, offset, fieldKey)
+    local store = valueCache.current(vm)
     if writes and not writes[uri] then
-        local cached = vm.externalFieldPlans[name]
+        local cached = store.externalFieldPlans[name]
         if cached and sameSources(cached, writes) then
             return cached.plan
         end
@@ -498,9 +586,9 @@ local function planFieldWrites(vm, uri, name, writes, offset, fieldKey)
         end
     end
     local external = writes ~= nil and not writes[uri]
-    if next(collisions) then resolveCollisions(vm, plan, owners, collisions, external) end
+    if next(collisions) then resolveCollisions(vm, name, plan, owners, collisions, external) end
     if external then
-        vm.externalFieldPlans[name] = { sources = writes, count = #sources, plan = plan }
+        store.externalFieldPlans[name] = { sources = writes, count = #sources, plan = plan }
     end
     return plan, fieldKey ~= nil
 end
@@ -565,9 +653,10 @@ end
 ---@param plan VM.SharedFieldPlan
 ---@param fieldKey? string
 ---@param partialExport? boolean
+---@param projection? VM.FieldProjection
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExport)
+local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExport, projection)
     if not fieldKey and plan.bases[1]?.class and plan.bases[1].source ~= uri then
         local common
         for _, item in ipairs(plan.bases) do
@@ -595,6 +684,7 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
     local found = #plan.levels > 0
     local inferred = true
     for index, item in ipairs(plan.bases) do
+        if plan.emptyBases then break end
         local source, base, declared = item.source, item.write, item.declared
         if partialExport and not stableExportWrite(vm, source, item.target) then return nil, false end
         local previous = plan.preferredCount and fieldKey and tree[fieldKey]
@@ -670,20 +760,34 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
     end
     local baseClass = tree[baseKey]
     local indexedMethods
-    for _, level in ipairs(fieldLevels(plan, fieldKey)) do
+    local levels = fieldLevels(plan, fieldKey)
+    if projection and projection.request then
+        local branch = not partialExport and fieldKeys.memberBranch(plan, levels[1], uri, projection.path)
+        if branch then
+            projection.receivers = { [projection.request] = true }
+            levels = { branch }
+        end
+        projection = nil
+    end
+    for _, level in ipairs(levels) do
         for _, pending in ipairs(level) do
             local source, entry = pending.source, pending.entry
             if partialExport and not stableExportWrite(vm, source, entry.target) then return nil, false end
             local node = tree
             for index = 1, #entry.path - 1 do
-                if node[entry.path[index]] == ambiguous then goto continue end
-                local child = descendFieldTree(vm, uri, node, entry.path[index])
+                local key = entry.path[index]
+                if projection and index <= #projection.path and key ~= projection.path[index] then goto continue end
+                if node[key] == ambiguous then goto continue end
+                local child = descendFieldTree(vm, uri, node, key)
                 if not child then
                     return nil, false
                 end
                 node = child
             end
             local key = entry.path[#entry.path]
+            if projection and #entry.path <= #projection.path and key ~= projection.path[#entry.path] then
+                goto continue
+            end
             if #entry.path == 1 and baseClass then
                 local keep, method = keepDeclaration(vm, baseClass, source, entry)
                 if keep then goto continue end
@@ -697,7 +801,20 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
                 goto continue
             end
             local value, complete, sources, sourceNode
-            if pending.extensions then
+            local alternatives = pending.alternatives or #entry.path == 1 and conflicts
+            if pending.literal ~= nil then
+                local previous = node[key]
+                if previous and not pending.sources?[previous.sourceUri] then return nil, false end
+                value, complete, sources = pending.literal, true, pending.sources
+            elseif alternatives then
+                value = sharedAlternatives(context, uri, pending, alternatives, fieldKey ~= nil and #entry.path == 1)
+                if not value then
+                    if not fieldKey or #entry.path == 1 then return nil, false end
+                    node[key] = ambiguous
+                    goto continue
+                end
+                complete, sources = true, pending.sources or memberSources(vm, pending, alternatives)
+            elseif pending.extensions then
                 value, complete = metaFunction.evaluate(context, pending.extensions)
                 sources = {}
                 for _, item in ipairs(pending.extensions) do
@@ -708,8 +825,6 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
                 value, complete = sharedMemberValue(context, uri, source, entry, not conflicts and node or nil)
                 if pending.sources then
                     sources = pending.sources
-                elseif conflicts and #entry.path == 1 then
-                    sources = memberSources(vm, pending, conflicts)
                 else
                     local ast = assert(vm.files[source])
                     sourceNode = ast.next[ast.first[entry.target]]
@@ -720,17 +835,6 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
                     return nil, false
                 end
                 value = ls.vm.typeValue('any')
-            end
-            if conflicts and #entry.path == 1 then
-                local first, resolved = ls.vm.expandAliases(value)
-                if not resolved or type(first) ~= 'table' then return nil, false end
-                for _, other in ipairs(conflicts) do
-                    local candidate, known = sharedMemberValue(context, uri, other.source, other.entry)
-                    if not known then return nil, false end
-                    local expanded, ready = ls.vm.expandAliases(candidate)
-                    if not ready or not rawequal(first, expanded) then return nil, false end
-                end
-                value = first
             end
             if sources then
                 node[key] = { value = value, leaf = true, sources = sources }
@@ -850,6 +954,30 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
     local result = build(tree)
     if indexedMethods then result.indexedMethods = indexedMethods end
     return result, true
+end
+
+---@async
+---@param vm VM
+---@param uri Uri
+---@param value? VM.Value
+---@return VM.Type?
+local function publicInstance(vm, uri, value)
+    local expanded, ready = ls.vm.expandAliases(value)
+    local instance = ready and ls.vm.asType(expanded)
+    if not instance or not instance.classes or not instance.classes[1] or instance.classIntersection
+    or instance.prototype or instance.fallback or ls.vm.isSpeculative(value) or ls.vm.isSpeculative(expanded) then
+        return nil
+    end
+    local name = instance.type
+    local classes, isClass, pending = vm:getTypeDeclarations(uri, name)
+    if pending or not isClass or not ls.vm.sameTypeDeclarations(instance.classes, classes) then return nil end
+    for _, declaration in ipairs(classes) do
+        if vm.fileDeclarations[declaration.uri]?['local-type:' .. name] then return nil end
+    end
+    local result = ls.vm.createType(name, classes)
+    result.owner, result.generation = instance.owner, instance.generation
+    result.arguments = instance.arguments
+    return result
 end
 
 ---@async
@@ -1019,12 +1147,13 @@ local function sharedFieldCache(vm, uri, name, offset)
             end
         end
     end
-    local cache = vm.sharedFieldValues[name]
+    local store = valueCache.current(vm)
+    local cache = store.sharedFieldValues[name]
     if cache and cache.entry.uri == source and cache.entry.finish == finish then
         return cache.entry, cache
     end
-    local recent = vm.recentFieldPlans or {}
-    vm.recentFieldPlans = recent
+    local recent = store.recentFieldPlans or {}
+    store.recentFieldPlans = recent
     ---@type VM.SharedFieldPlanEntry?
     local entry
     for i, previous in ipairs(recent) do
@@ -1048,7 +1177,7 @@ local function sharedFieldCache(vm, uri, name, offset)
         entry.cache = fresh
         cache = fresh
     end
-    vm.sharedFieldValues[name] = cache
+    store.sharedFieldValues[name] = cache
     return entry, cache
 end
 
@@ -1112,6 +1241,12 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
     if later then return evaluateLaterGlobalWrite(context, uri, later, fieldKey) end
     local partialExport = context.fieldQuery?.uri == uri and context.fieldQuery?.globalRoot == nodeId
     local entry, cache = sharedFieldCache(vm, uri, name, offset)
+    local projection = context.fieldProjection
+    if projection and projection.uri == uri and projection.root == nodeId and projection.path[1] == fieldKey then
+        if projection.receivers then cache = nil end
+    else
+        projection = nil
+    end
     local query = context.fieldQuery
     local recursion = context.recursionCount
     if cache then
@@ -1149,9 +1284,9 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
         if preferred and not fieldKey then
             value, complete = evaluatePreferred(context, preferred)
         else
-            value, complete = evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExport)
+            value, complete = evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExport, projection)
         end
-        if cache and complete and value ~= nil and (not query or recursion == context.recursionCount) then
+        if cache and complete and value ~= nil and not projection?.receivers and (not query or recursion == context.recursionCount) then
             if fieldKey then
                 cache.fields[fieldKey] = value
             else
@@ -1167,7 +1302,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
     if not writes or not next(writes) then
         local plan = planFieldWrites(vm, uri, name, nil, offset)
         if plan.bases[1] or #plan.levels > 0 then
-            return evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExport)
+            return evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExport, projection)
         end
         if writes and vm:hasSharedEnvironmentDeclaration(uri, name) then
             return nil, true
@@ -1233,7 +1368,11 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
         end
         if found and not (ls.vm.isFunctionSignature(candidate) and rawequal(value, candidate))
         and not (classTable and isClass and ls.vm.sameTypeMember(value, candidate)) then
-            return nil, false
+            local common = publicInstance(vm, uri, value)
+            if not common or not ls.vm.sameTypeMember(common, publicInstance(vm, uri, candidate)) then
+                return nil, false
+            end
+            candidate, isClass = common, nil
         end
         value, found, classTable = candidate, true, isClass
     end

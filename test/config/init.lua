@@ -311,6 +311,19 @@ do
 end
 
 do
+    local builder = require 'scope.meta-builder'
+    local version = ls.env.version
+    local dir = builder.compile('Lua 5.4', 'zh-cn', 'utf-8')
+    ls.env.version = '0.0.0-test'
+    local older = builder.compile('Lua 5.4', 'zh-cn', 'utf-8')
+    ls.env.version = version
+    assert(dir ~= older)
+    assert(builder.generated[dir] and builder.generated[older])
+    assert(ls.fs.read(older / 'basic.lua'))
+    lt.assertEquals(builder.compile('Lua 5.4', 'zh-cn', 'utf-8'), dir)
+end
+
+do
     -- 运行时版本决定自动补全使用的标准库目录
     scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.3')
     scope:buildRoots({})

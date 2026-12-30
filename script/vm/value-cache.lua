@@ -1,6 +1,165 @@
 local guide = require 'parser.guide'
 local M = {}
 
+---@class VM.ValueCache
+---@field values table<Uri, table<integer, VM.Value?>?>
+---@field observedModules table<Uri, true|VM.Type> # true 只表示模块已被读取，完整的导出类与其他求值结果同代失效。
+---@field sharedFieldValues table<string, VM.SharedFieldCache>
+---@field latestGlobalWrites table<string, table<Uri, integer>>
+---@field preferredGlobals table<string, VM.GlobalPreference|false>
+---@field externalFieldPlans table<string, VM.ExternalFieldPlan>
+---@field recentFieldPlans? VM.SharedFieldPlanEntry[]
+---@field optionalSteps? VM.OptionalSteps
+---@field partialQuery? VM.FieldQuery
+---@field classTables? table<VM.Graph, table<integer, VM.Type|false>>
+---@field globalFactories? table<VM.GlobalWrite, VM.Type>
+
+---@class VM.DiagnosticCache: VM.ValueCache
+---@field confirmedWrites table<VM.FieldWrite, true>
+
+---@class VM
+---@field diagnosticThreads? table<thread, true?>
+---@field diagnosticCache? VM.DiagnosticCache
+
+--- 只在当前协程的诊断期间跳过自动推测。
+---@param vm VM
+---@return GCNode?
+function M.beginDiagnostic(vm)
+    local thread = coroutine.running()
+    local threads = vm.diagnosticThreads or ls.util.weakKTable()
+    if threads[thread] then return nil end
+    vm.diagnosticThreads = threads
+    threads[thread] = true
+    return ls.gc.node(function ()
+        threads[thread] = nil
+        if not next(threads) then vm.diagnosticThreads = nil end
+    end)
+end
+
+---@param cache VM.ValueCache
+local function clearQueries(cache)
+    cache.globalFactories = nil
+    cache.preferredGlobals = {}
+    cache.sharedFieldValues = {}
+    cache.recentFieldPlans = nil
+    cache.partialQuery = nil
+    cache.externalFieldPlans = {}
+end
+
+---@param cache VM.ValueCache
+local function clearValues(cache)
+    cache.classTables = nil
+    cache.values = {}
+    cache.optionalSteps = nil
+end
+
+---@param previous? VM.DiagnosticCache
+---@param keepValues? boolean
+---@return VM.DiagnosticCache
+local function newDiagnosticCache(previous, keepValues)
+    ---@type VM.DiagnosticCache
+    local cache = {
+        observedModules = previous?.observedModules or {},
+        latestGlobalWrites = {},
+        confirmedWrites = {},
+    }
+    if previous and keepValues then
+        cache.values = previous.values
+        cache.optionalSteps = previous.optionalSteps
+    else
+        clearValues(cache)
+    end
+    clearQueries(cache)
+    return cache
+end
+
+--- 按协程识别诊断请求。嵌套查询沿用最外层求值确定的模式。
+---@param vm VM
+---@param thread? thread # 最外层求值已确认当前协程没有活动上下文。
+---@return VM.ValueCache cache
+---@return VM.DiagnosticCache? diagnostic
+function M.current(vm, thread)
+    local threads = vm.diagnosticThreads
+    if not threads then return vm end
+    if not thread then
+        thread = coroutine.running()
+        local context = vm.evaluations[thread]
+        if context then return context.cache, context.diagnostic end
+    end
+    if not threads[thread] then return vm end
+    local diagnostic = vm.diagnosticCache
+    if not diagnostic then
+        diagnostic = newDiagnosticCache()
+        vm.diagnosticCache = diagnostic
+    end
+    return diagnostic, diagnostic
+end
+
+--- 返回诊断专用存储，普通编辑请求没有这一项。
+---@param vm VM
+---@return VM.DiagnosticCache?
+function M.diagnostic(vm)
+    local _, diagnostic = M.current(vm)
+    return diagnostic
+end
+
+---@param vm VM
+local function clearWriteIndexes(vm)
+    vm.directGlobalWrites = {}
+    vm.latestGlobalWrites = {}
+    vm.classWriteSources = nil
+    vm.sharedClassPaths = nil
+end
+
+---@param vm VM
+local function clearEditorQueries(vm)
+    clearQueries(vm)
+    vm.methodResultHints = nil
+    vm.metaNamespaces = nil
+    vm.aliasBodies = nil
+    vm.visibleClasses = nil
+    vm.fieldOrders = nil
+    vm.namespaceFields = {}
+end
+
+--- 在通知资源等待者之前撤回旧的跨文件索引和编辑器查询。
+---@param vm VM
+function M.preparePublication(vm)
+    clearWriteIndexes(vm)
+    clearEditorQueries(vm)
+end
+
+--- 按增量发布、内存回收或整代重置清理缓存，整代重置也撤回通知期间求出的值。
+---@param vm VM
+---@param mode 'edit'|'release'|'reset'
+function M.invalidate(vm, mode)
+    if mode ~= 'edit' then
+        clearEditorQueries(vm)
+        clearValues(vm)
+        vm.indexAliases = nil
+        vm.receiverHints = nil
+        vm.ownerHints = nil
+        vm.propertyOwners = nil
+        vm.instanceFieldHints = nil
+        vm.factoryRegistries = nil
+    end
+    if mode == 'reset' then
+        vm.diagnosticCache = nil
+        vm.valueGeneration = vm.generation
+        vm.observedModules = {}
+        vm.tableSources = setmetatable({}, { __mode = 'k' })
+    elseif vm.diagnosticCache then
+        vm.diagnosticCache = newDiagnosticCache(vm.diagnosticCache, mode == 'edit')
+    end
+end
+
+--- 初始化编辑器缓存，首次诊断时再分配独立存储。
+---@param vm VM
+function M.initialize(vm)
+    clearWriteIndexes(vm)
+    M.invalidate(vm, 'reset')
+end
+
 -- 这些错误可以出现在尚未打完的局部声明和成员访问中。
 local incomplete = {
     ['expected-expression'] = true,
@@ -139,10 +298,11 @@ function M.keepThrough(vm, uri, ast, declarations, limit, before, after)
 end
 
 ---@param vm VM
+---@param store VM.ValueCache
 ---@param uri Uri
 ---@param limit integer
-function M.discardAfter(vm, uri, limit)
-    local steps = vm.optionalSteps
+local function discardAfter(vm, store, uri, limit)
+    local steps = store.optionalSteps
     if steps and steps[uri] then
         if limit == 0 then
             steps[uri] = nil
@@ -152,7 +312,7 @@ function M.discardAfter(vm, uri, limit)
             end
         end
     end
-    local values = vm.values[uri]
+    local values = store.values[uri]
     if not values then
         return
     end
@@ -166,8 +326,17 @@ function M.discardAfter(vm, uri, limit)
         end
     end
     if limit == 0 then
-        vm.values[uri] = nil
+        store.values[uri] = nil
     end
+end
+
+--- 同步撤回编辑位置之后的节点值和可选链状态。
+---@param vm VM
+---@param uri Uri
+---@param limit integer
+function M.discardAfter(vm, uri, limit)
+    discardAfter(vm, vm, uri, limit)
+    if vm.diagnosticCache then discardAfter(vm, vm.diagnosticCache, uri, limit) end
 end
 
 return M

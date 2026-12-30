@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+## 4.0.9 (Preview)
+`2026-12-31`
+
+* `NEW` Use **Lua: Manage Declaration Packages…** in VS Code to find packages by description, tag or API, inspect dependencies and updates, preview settings, and manage project options. Use `luals addon list --json` to query the same catalog and project state.
+* `NEW` Install a project-managed copy from the install dropdown. Select a parent folder and preview the package subfolder before installing. The CLI still takes the exact destination in `--path`.
+* `NEW` The built-in catalog now includes 44 packages. LuaLS 4.0.8 users can run `luals addon refresh` to discover the [22 additions](https://github.com/LuaLS/LLS-Addons/releases/tag/v4-addons-2), including Penlight, LuaFileSystem, Busted, LÖVE and FiveM.
+* `NEW` Get completion, hover and go to definition for instance tables populated by callbacks or methods, even across files. Local aliases and loops retain inferred key and value types. LuaLS marks suggestions with `~`.
+* `NEW` Get suggestions for untyped locals, loop variables, parameters and instance fields when their method calls and public field reads identify a single class. This also works for unresolved initializers and callbacks with broad parameter types.
+* `NEW` Infer a method parameter and the fields it initializes from assignments to a required class field. Subclasses can reuse hints from field initializers.
+* `NEW` Get completion and go to definition on a method result when several possible receiver types declare the same return class.
+* `NEW` Get module completions, callback hints and navigation through custom loaders when the literal path and calls identify one module, including modules stored in global tables.
+* `NEW` Infer the result of literal key lookups in factory tables and suggest record fields after a cache entry is initialized with defaults.
+* `CHG` Speed up analysis of repeated array access, nested table constructors, long conditional chains and functions that build many local tables.
+* `CHG` Speed up the first hover over members of large shared tables and modules with many nested tables.
+* `CHG` Disabling the last explicit package removes the empty `workspace.addons` setting. Existing options and inherited exclusions are preserved.
+* `CHG` Infer elements of local tables populated by integer loop indices in generic calls, callbacks and iteration.
+* `FIX` Keep the literal value and all definition locations when several files assign the same constant to a global table field.
+* `FIX` Keep inferred keys and values when iterating tables in files with many unrelated writes.
+* `FIX` Keep a field narrowed after a truth check when an unrelated call in a loop has the same argument pattern as a function that writes to a table.
+* `FIX` Avoid slow first hovers on instances with many methods outside the preview.
+* `FIX` Keep running LuaLS versions from overwriting each other's generated standard library declarations.
+* `FIX` Keep integer loop counters and array element types when iterating a list that can fall back to an empty table.
+* `FIX` Keep known fields and their definitions when a method registers a partially inferred record or writes through a local alias of an instance table.
+* `FIX` Preserve constructor signatures and instance types when a generic factory receives a class table directly.
+* `FIX` Accept explicit casts between unions of literals and classes derived from a matching primitive type.
+* `FIX` Avoid long diagnostic stalls and missing fields when several files initialize different subtables of the same global table.
+* `FIX` Keep diagnostics consistent when inferred editor hints change or you hover over a value before checking a file.
+* `FIX` Keep instance fields and nested callbacks visible after checking a workspace or hovering over another method.
+* `FIX` Avoid diagnostic stalls on repeated local helper calls, large global tables and edits to methods on local tables.
+* `FIX` Show and clear file diagnostics while LuaLS checks the workspace for conflicting module names.
+* `FIX` Keep the declared signature when a compatible wrapper replaces a global table function such as `os.time`. Go to definition still shows both locations.
+* `FIX` Accept date tables from `os.date` as inputs to `os.time`.
+* `FIX` Keep class members when multiple files assign instances of the same public class to a global.
+* `FIX` Keep exported functions available when a nested table is filled using dynamic keys.
+* `FIX` Keep the types of other fields after testing a field whose value depends on the same branch.
+* `FIX` Preserve fields and their definitions when a function returns a record selected from an array.
+* `FIX` Recognize a nonempty array when reading its first element after a length check, including checks saved in a local boolean.
+* `FIX` Hide package-only fields and methods from class and `self` hover previews in other files.
+* `FIX` Preserve inferred fields and tuple elements when indexing or unpacking a table returned by a suggested method.
+* `FIX` Respect parameter annotations immediately above inline callbacks. This can reveal type errors inside a callback that previously used a broader type.
+* `FIX` Avoid false warnings after testing a speculative return value for truth, including unpacked results.
+* `FIX` Avoid false warnings when assigning fields or reading extra return values from a speculative receiver.
+* `FIX` Avoid false warnings about indexing `false` after an `and` expression with a speculative left operand.
+
 ## 4.0.8 (Preview)
 `2026-12-29`
 

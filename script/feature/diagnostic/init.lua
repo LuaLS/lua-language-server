@@ -1,3 +1,4 @@
+local valueCache = require 'vm.value-cache'
 local define  = require 'feature.diagnostic.define'
 local compatibility = require 'config.compatibility'
 local disable = require 'feature.diagnostic.disable'
@@ -242,6 +243,7 @@ local function checkBlocks(param, accept, opened)
     if not entries then return end
     local scope = require 'metaprogram.registry'.editor(vm)
     local inner = scope.vm
+    local guard <close> = valueCache.beginDiagnostic(inner)
     local ast = inner.files[uri]
     local checks = {
         scope = {
@@ -308,6 +310,7 @@ local function diagnose(uri, partialPush, moduleFiles)
         file?:finish('disabled')
         return {}
     end
+    local guard <close> = valueCache.beginDiagnostic(scope.vm)
     local isDisabled = makeFilter(document, scope, uri, snapshot)
     local text = document.text
     local positionConverter = document.positionConverter
@@ -573,4 +576,23 @@ require 'feature.diagnostic.providers.param-type-mismatch'
 require 'feature.diagnostic.providers.return-type-mismatch'
 require 'feature.diagnostic.providers.undefined-global'
 
-return { collect = collect, finish = modules.finish, modules = modules }
+--- 收集文件报告，允许编辑器在补查跨文件冲突期间展示已完成的结果。
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param partialPush fun(item: Feature.Diagnostic)
+---@param pending fun(items: Feature.Diagnostic[])
+---@return Feature.Diagnostic[]?
+local function collectDocument(scope, uri, partialPush, pending)
+    local files = {}
+    local items = diagnose(uri, function (item)
+        if not item.moduleTarget then partialPush(item) end
+    end, files)
+    if not files[uri] or #files[uri] == 0 then return items end
+    local scan <close> = ls.watch.begin('module-scan', uri)
+    local results = modules.resolveFile(scope, items, pending)
+    scan?:finish()
+    return results
+end
+
+return { collect = collect, collectDocument = collectDocument, finish = modules.finish, modules = modules }

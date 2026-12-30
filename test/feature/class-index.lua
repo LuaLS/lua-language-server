@@ -195,3 +195,139 @@ local b = list[<?0.5?>]
     assert(hover(1):find("list[-1]: 'last'", 1, true), hover(1))
     assert(hover(2):find('list[0.5]: true', 1, true), hover(2))
 end)
+
+local registry = [[
+---@class Entry
+---@field <!name!> string
+local Entry = {}
+---@param count integer
+function Entry:<!update!>(count) end
+
+---@class Registry
+local Registry = {}
+function Registry:init(register)
+    self.items = {}
+    register(function (player)
+        ---@type Entry
+        local entry
+        self.items[player.id] = entry
+    end)
+end
+function Registry:get(id)
+    return self.items[id]
+end
+
+---@type Registry
+local obj
+local key = ...
+local x = obj:get(key)
+]]
+
+TEST_FRAME(registry .. [[
+if x then
+    x.<??>
+end
+]], function (marks, uri)
+    local names = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind ~= ls.spec.CompletionItemKind.Text then
+            names[item.label:gsub('%(.*$', '')] = true
+        end
+    end
+    assert(names.name, 'missing Entry.name')
+    assert(names.update, 'missing Entry.update')
+end)
+
+TEST_FRAME(registry .. [[
+if <?x?> then
+    local name = x.<?name?>
+    x:<?update?>(false)
+end
+---@type Entry
+local declared
+declared:update(<?false?>)
+]], function (marks, uri)
+    local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    lt.assertEquals(hover.items[1].label, 'local x: (Entry?)~')
+    for i = 1, 2 do
+        local locations = ls.feature.definition(uri, marks['?'][i+1][1])
+        lt.assertEquals(#locations, 1)
+        lt.assertEquals(locations[1].range, marks['!'][i])
+    end
+    local errors = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code:find('^type%-') then
+            lt.assertEquals(diag.code, 'type-param-mismatch')
+            errors[#errors+1] = { diag.start, diag.finish }
+        end
+    end
+    lt.assertEquals(errors, { marks['?'][4] })
+end)
+
+TEST_FRAME(registry .. [[
+---@return any
+local function lookup() end
+if x then
+    local data = x and lookup()
+    if data ~= nil then data:run() end
+    local missing = x.missing
+end
+---@type Entry | false
+local known
+local data = known and lookup()
+if data ~= nil then <?data?>:run() end
+
+---@param entry Entry
+function Registry:resolve(id, entry)
+    ---@type Entry?
+    local cached = self.items[id]
+    if cached then return cached end
+    self.items[id] = entry
+    return self.items[id]
+end
+---@type Entry
+local fresh
+local item = obj:resolve(key, fresh)
+local missing = item.<?missing?>
+]], function (marks, uri)
+    local errors = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code:find('^type%-') then
+            errors[#errors+1] = { diag.code, diag.start, diag.finish }
+        end
+    end
+    table.sort(errors, function (a, b) return a[2] < b[2] end)
+    lt.assertEquals(errors, {
+        { 'type-not-indexable', table.unpack(marks['?'][1]) },
+        { 'type-undefined-field', table.unpack(marks['?'][2]) },
+    })
+end)
+
+for _, registration in ipairs {
+    '---@type Entry\n        local entry',
+    '---@type { missing: string }\n        local entry',
+    'local entry',
+} do
+    local source = registry:gsub('%-%-%-@type Entry\n        local entry', registration)
+    TEST_FRAME(source .. [[
+---@param entry Entry
+function Registry:resolve(id, entry)
+    local cached = self.items[id]
+    if cached then return cached end
+    self.items[id] = entry
+    return self.items[id]
+end
+---@type Entry
+local fresh
+local <?item?> = obj:resolve(key, fresh)
+local missing = item.missing
+]], function (marks, uri, scope)
+        assert(ls.feature.hover(uri, marks['?'][1][1]))
+        for _ = 1, 2 do
+            for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+                assert(diag.code ~= 'type-undefined-field', diag.message)
+            end
+            scope.vm:resetValues()
+        end
+    end)
+end

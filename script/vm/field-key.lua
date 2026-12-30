@@ -76,6 +76,34 @@ local function defaultInitializer(ast, graph, target, node)
     return node
 end
 
+---@alias VM.FieldProjection { uri: Uri, root: integer, path: VM.FlowKey[], request?: integer, receivers?: table<integer, true> }
+
+--- 识别用同一全局子表补默认值的读取路径及其接收者。
+---@param source Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param entry VM.GlobalFieldWrite
+---@param node integer
+---@return VM.FieldProjection?
+local function defaultRead(source, ast, graph, entry, node)
+    if #entry.path < 2 or ast.kind[node] ~= 'binary' or ast.data[node] ~= 'or' then return nil end
+    local initial = defaultInitializer(ast, graph, entry.target, node)
+    if initial == node or ast.kind[initial] ~= 'table' then return nil end
+    local left = ast.first[node]
+    if not left then return nil end
+    local root, path = ls.vm.fieldPathRoot(ast, left)
+    if not root or not path or ls.vm.sharedGlobalName(graph, ast, root) ~= entry.name
+    or graph.environmentBindings[root] or graph.environmentCastNames[entry.name] or next(graph.implicitEnvironmentWrites)
+    or not ls.vm.fieldPathsEqual(path, entry.path) then return nil end
+    local receivers = {}
+    local receiver = ast.first[left]
+    while receiver and receiver ~= root do
+        receivers[receiver] = true
+        receiver = ast.first[receiver]
+    end
+    return { uri = source, root = root, path = path, receivers = receivers }
+end
+
 --- 读取固定下标或比较式的字面量，区分空值与无法静态求出的表达式。
 ---@param ast LuaParser.Ast
 ---@param node? integer
@@ -225,7 +253,164 @@ local function sharedReceiverKey(vm, uri, ast, receiver)
     end
 end
 
+--- 固定两级全局字段只请求目标分支，延迟到写入计划确认后才限制接收者缓存。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@return GCNode?
+local function requestMember(context, uri, ast, node)
+    if context.fieldProjection or context.fieldQuery or ast.kind[node] ~= 'field' then return nil end
+    local receiver = ast.first[node]
+    if ast.kind[receiver] ~= 'field' or context.cache.values[uri]?[receiver] ~= nil then return nil end
+    local root = ast.first[receiver]
+    if not root then return nil end
+    local parent = sharedReceiverKey(context.vm, uri, ast, root)
+    if not parent then return nil end
+    local key = ls.vm.getFixedFieldKey(ast, receiver)
+    if type(key) ~= 'string' then return nil end
+    local graph = assert(context.vm:getBindings(uri))
+    if graph.environmentBindings[root] or next(graph.implicitEnvironmentWrites) then return nil end
+    context.fieldProjection = { uri = uri, root = root, path = { parent, key }, request = receiver }
+    return ls.gc.node(function ()
+        context.fieldProjection = nil
+    end)
+end
+
+---@class VM.SharedChildren
+---@field parent? VM.SharedMember
+---@field children table<VM.FlowKey, VM.SharedMember>
+---@field writers table<Uri, true>
+
+--- 只取可独立求值的目标子字段和父表，遇到同文件写入或更深的子路径时保留整组。
+---@param plan VM.SharedFieldPlan
+---@param group? VM.SharedMember[]
+---@param uri Uri
+---@param path VM.FlowKey[]
+---@return VM.SharedMember[]?
+local function memberBranch(plan, group, uri, path)
+    if plan.preferred or not group or #group < 32 then return nil end
+    local branches = plan.branches or {}
+    local name, key = path[1], path[2]
+    local branch = branches[name]
+    if branch == nil then
+        plan.branches = branches
+        branch = { children = {}, writers = {} }
+        for _, member in ipairs(group) do
+            local keys = member.entry.path
+            if #keys == 1 then
+                branch.parent = member
+            elseif #keys == 2 and member.literal == nil then
+                branch.writers[member.source] = true
+                branch.children[keys[2]] = member
+            else
+                branches[name] = false
+                return nil
+            end
+        end
+        branches[name] = branch
+    end
+    if not branch or branch.writers[uri] then return nil end
+    local member = branch.children[key]
+    if not member then return nil end
+    if branch.parent then return { branch.parent, member } end
+    return { member }
+end
+
+---@alias VM.FieldStatus 'found'|'missing'|'unknown'
+
+--- 依次查询联合键，合并结果或检查各成员的命中状态。
+---@async evaluate
+---@param union VM.Union
+---@param queryStatus? boolean
+---@param evaluate fun(key?: VM.Value): VM.Value?, boolean, VM.FieldStatus
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateFieldKeyUnion(union, queryStatus, evaluate)
+    local values = ls.vm.createUnion()
+    local status
+    for _, member in union:each() do
+        local value, complete, memberStatus = evaluate(member)
+        if queryStatus then
+            if memberStatus == 'unknown' or status and status ~= memberStatus then
+                return nil, false, 'unknown'
+            end
+            status = memberStatus
+        elseif not complete then
+            return nil, false, 'unknown'
+        else
+            values:add(value)
+        end
+    end
+    if queryStatus then
+        return nil, false, status or 'unknown'
+    end
+    return values:result(), true, 'unknown'
+end
+
+--- 取得字段名或展开下标表达式的键类型。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver? integer
+---@return VM.Value? key
+---@return boolean complete
+local function evaluateFieldKey(context, uri, ast, receiver)
+    local keyNode = ast.next[receiver]
+    if ast.kind[keyNode] == 'field-name' then
+        return ast.data[keyNode], true
+    end
+    local key, complete = ls.vm.evaluateNode(context, uri, keyNode)
+    if not complete then
+        return nil, false
+    end
+    return ls.vm.expandAliases(key)
+end
+
+--- 判断原表下标是否需要按动态键处理。
+---@param key? VM.Value
+---@return boolean
+local function dynamicRawKey(key)
+    return type(key) == 'table' and (isDynamicFieldKey(key) or ls.vm.asType(key)?.classes ~= nil or ls.vm.isFunctionSignature(key))
+end
+
+--- 判断两个下标能否指向同一个字段，证据不足时保留未知。
+---@async
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean?
+local function canMatch(left, right)
+    if rawequal(left, right) then
+        return true
+    end
+    if dynamicRawKey(left) or dynamicRawKey(right)
+    or ls.vm.asUnion(left) or ls.vm.asUnion(right) then
+        if left == nil then
+            return false
+        end
+        return matchesDynamicField(left, right)
+    end
+    return false
+end
+
+--- 判断字段能否按确定的键查询。
+---@param key? VM.Value
+---@return boolean
+local function fixed(key)
+    local kind = type(key)
+    return kind == 'string' or kind == 'number' or kind == 'boolean'
+end
+
 return {
+    evaluate            = evaluateFieldKey,
+    evaluateUnion       = evaluateFieldKeyUnion,
+    dynamicRawKey       = dynamicRawKey,
+    canMatch            = canMatch,
+    fixed               = fixed,
+    memberBranch        = memberBranch,
+    requestMember       = requestMember,
     sharedReceiverKey   = sharedReceiverKey,
     arrayIndex          = arrayIndex,
     stringIndexes       = stringIndexes,
@@ -236,6 +421,7 @@ return {
     writeIndex          = writeIndex,
     samePath            = samePath,
     defaultInitializer  = defaultInitializer,
+    defaultRead         = defaultRead,
     matchesDynamicField = matchesDynamicField,
     isDynamicFieldKey   = isDynamicFieldKey,
 }

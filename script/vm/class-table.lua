@@ -1,13 +1,18 @@
----@class VM
----@field classTables? table<VM.Graph, table<integer, VM.Type|false>>
+---@class VM.InstanceEntries
+---@field origin? VM.FieldWrite|false
+---@field filled? VM.FieldWrite[]
+---@field updates? VM.FieldWrite[]
 
 ---@class VM.Graph
----@field instanceEntries? table<integer, table<string, VM.FieldWrite[]>>
+---@field instanceEntries? table<integer, table<string, VM.InstanceEntries>>
+---@field instanceOrigins? table<integer, VM.FieldWrite>
 ---@field localTableWrites? table<integer, VM.FieldWrite[]>
 ---@field sharedTableFields? table<integer, integer|false>
 
+local valueCache = require 'vm.value-cache'
 local initializer = require 'vm.class-initializer'
 local classCall = require 'vm.generic-class-call'
+local recordWrites = require 'vm.instance-record'
 
 local M = {}
 
@@ -59,15 +64,32 @@ local function collectWrites(ast, graph, binding, members)
 end
 
 ---@async
----@param vm VM
+---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
+---@param target integer
 ---@param base table
 ---@param writes VM.FieldWrite[]
 ---@param binding? integer
----@return VM.Type
-local function build(vm, uri, ast, graph, base, writes, binding)
+---@param registered? boolean
+---@return VM.Type?
+---@return boolean stable
+local function build(context, uri, ast, graph, target, base, writes, binding, registered)
+    local vm = context.vm
+    local deferred = context.deferredWriteCount
+    local building = context.buildingClassTables or {}
+    local cycles = building[graph] or {}
+    local previous = cycles[target]
+    if previous ~= nil then
+        cycles[target] = previous + 1
+        ls.vm.markRecursion(context)
+        return nil, false
+    end
+    context.buildingClassTables = building
+    building[graph] = cycles
+    cycles[target] = 0
+
     ---@type table<table, VM.Type>
     local records = {}
     ---@type table<VM.Type, table<string|number, VM.RecordField>>
@@ -115,7 +137,7 @@ local function build(vm, uri, ast, graph, base, writes, binding)
         local name = path[#path]
         if type(name) == 'boolean' then goto continue end
         local record = top
-        local first = graph.definitions[root] == binding and 1 or 2
+        local first = (registered or graph.definitions[root] == binding) and 1 or 2
         for i = first, #path - 1 do
             local field = members[record][path[i]]
             if not field then goto continue end
@@ -124,13 +146,20 @@ local function build(vm, uri, ast, graph, base, writes, binding)
             if not record then goto continue end
             field.value = record
         end
+        local recursion, selfCycles = context.recursionCount, cycles[target]
         local value, known
         if write.declaredType then
             value, known = ls.vm.evaluateType(vm, uri, write.declaredType)
         else
             value, known = vm:evaluateFieldWrite(uri, write.target)
         end
-        if not known then value = ls.vm.typeValue('any') end
+        if not known then
+            local reentries = (context.recursionCount or 0) - (recursion or 0)
+            if reentries > cycles[target] - selfCycles then
+                context.deferredWriteCount = (context.deferredWriteCount or 0) + 1
+            end
+            value = ls.vm.typeValue('any')
+        end
         put(record, name, records[value] or value, ast.next[ast.first[write.target]], write.conditional or write.loop)
         ::continue::
     end
@@ -144,7 +173,8 @@ local function build(vm, uri, ast, graph, base, writes, binding)
             return ls.util.stringLess(left, right)
         end)
     end
-    return top
+    cycles[target] = nil
+    return top, deferred == context.deferredWriteCount
 end
 
 ---@async
@@ -156,13 +186,16 @@ end
 ---@param value? VM.Value
 ---@param read? integer
 ---@param write? VM.FieldWrite
+---@param registered? VM.FieldWrite[]
 ---@return VM.Value?
-local function externalValue(vm, uri, ast, graph, target, value, read, write)
+---@return boolean complete
+---@return boolean? provisional
+local function externalValue(vm, uri, ast, graph, target, value, read, write, registered)
     local scope = write?.scope or ast.root
     if type(value) ~= 'table' or getmetatable(value)
-    or read and graph.fieldReadScopes[read] == scope then return value end
+    or read and graph.fieldReadScopes[read] == scope then return value, true end
     local source = vm.tableSources[value]
-    if source?.uri ~= uri or ast.kind[source.node] ~= 'table' then return value end
+    if source?.uri ~= uri or ast.kind[source.node] ~= 'table' then return value, true end
     local node, members
     if write then
         node = write.initializer
@@ -172,7 +205,7 @@ local function externalValue(vm, uri, ast, graph, target, value, read, write)
         end
     else
         members = initializer.localTableMembers(ast, graph)[target]
-        if not members then return value end
+        if not members then return value, true end
         node = select(2, ls.vm.tableFieldDeclaration(ast, target))
     end
     local classBinding = graph.tableClassBindings[source.node]
@@ -181,35 +214,37 @@ local function externalValue(vm, uri, ast, graph, target, value, read, write)
         or not write and type(node) == 'number' and graph.definitions[node] == classBinding
         and initializer.localTableClass(ast, graph, classBinding) then
             local class, ready = classCall.tableType(vm, uri, graph.classTypes[classBinding])
-            if ready then return class end
+            if ready then return class, true end
         end
-        return value
+        return value, true
     end
     local binding
     if node ~= source.node then
-        if ast.kind[node] ~= 'read' then return value end
+        if ast.kind[node] ~= 'read' then return value, true end
         binding = graph.definitions[node]
         if not binding or graph.localOwners[binding] ~= scope
         or graph.declaredTypes[binding] or graph.classTypes[binding] or graph.castTargets[binding]
-        or graph.reassignedLocals[binding] or graph.capturedWrites[binding] then return value end
-        if source.node ~= graph.declaredInitializers[binding] then return value end
+        or graph.reassignedLocals[binding] or graph.capturedWrites[binding] then return value, true end
+        if source.node ~= graph.declaredInitializers[binding] then return value, true end
     end
     if write then source.exposedField = target end
-    if not binding and not members?[1] then return value end
-    vm.classTables = vm.classTables or ls.util.weakKTable()
-    local cache = vm.classTables[graph] or {}
-    vm.classTables[graph] = cache
+    if not binding and not members?[1] then return value, true end
+    local store = valueCache.current(vm)
+    store.classTables = store.classTables or ls.util.weakKTable()
+    local cache = store.classTables[graph] or {}
+    store.classTables[graph] = cache
     local cached = cache[target]
-    if cached ~= nil then return cached or value end
-    local writes = collectWrites(ast, graph, binding, members)
+    if cached ~= nil then return cached or value, true end
+    local writes = registered or collectWrites(ast, graph, binding, members)
     if not writes then
         cache[target] = false
-        return value
+        return value, true
     end
-    cache[target] = ls.vm.createType('any')
-    local result = build(vm, uri, ast, graph, value, writes, binding)
+    local result, stable = vm:withEvaluation(build, uri, ast, graph, target, value, writes, binding, registered ~= nil)
+    if not result then return nil, false end
+    if not stable then return result, true, true end
     cache[target] = result
-    return result
+    return result, true
 end
 
 --- 取得赋给类字段的表在构造作用域以外的成员。
@@ -222,8 +257,10 @@ end
 ---@param value? VM.Value
 ---@param read? integer
 ---@return VM.Value?
+---@return boolean complete
 function M.external(vm, uri, ast, graph, write, value, read)
-    return externalValue(vm, uri, ast, graph, write.target, value, read, write)
+    local result, complete = externalValue(vm, uri, ast, graph, write.target, value, read, write)
+    return result, complete
 end
 
 ---@param ast LuaParser.Ast
@@ -257,10 +294,11 @@ end
 ---@param uri Uri
 ---@param value table
 ---@return VM.Type?
+---@return table<VM.FlowKey, VM.RecordField>? fields
 function M.shared(vm, uri, value)
     local source = vm.tableSources[value]
     if not source or source.uri == uri or source.returns or source.instance or source.partialFields then return nil end
-    if source.sharedType ~= nil then return source.sharedType or nil end
+    if source.sharedType ~= nil then return source.sharedType or nil, source.sharedFields end
     local graph = assert(vm:getBindings(source.uri))
     if not next(graph.tableClassBindings) then return nil end
     local ast = assert(vm.files[source.uri])
@@ -275,15 +313,16 @@ function M.shared(vm, uri, value)
         local fields = graph.sharedTableFields or sharedFields(ast, graph)
         local target = fields[source.node]
         if not target then return nil end
-        local record = externalValue(vm, source.uri, ast, graph, target, value, nil, graph.fieldWritesByNode[target])
+        local record, _, provisional = externalValue(vm, source.uri, ast, graph, target, value, nil, graph.fieldWritesByNode[target])
         local projected = ls.vm.asType(record)
         if not projected or projected.inferredFields ~= 'open' then return nil end
         local fieldsByName = {}
         for _, field in ipairs(projected.fields or {}) do fieldsByName[field.name] = field end
+        if provisional then return projected, fieldsByName end
         source.sharedFields = fieldsByName
         source.sharedType = projected
     end
-    return source.sharedType or nil
+    return source.sharedType or nil, source.sharedFields
 end
 
 --- 按类查询顺序读取初始化字段，不求值同表的其他字段。
@@ -336,43 +375,132 @@ function M.lookup(vm, targets, key, queryStatus, onDefinitions, annotatedOnly, r
     local value, complete = ls.vm.evaluateTableField(vm, uri, field, owner.bindings)
     if complete and not annotatedOnly and type(value) == 'table' and not getmetatable(value) then
         local read = uri == readUri and readNode or nil
-        value = externalValue(vm, uri, assert(vm.files[uri]), assert(vm:getBindings(uri)), field, value, read)
+        value, complete = externalValue(vm, uri, assert(vm.files[uri]), assert(vm:getBindings(uri)), field, value, read)
     end
     return value, complete, 'found'
 end
 
+--- 保留实例字典中构造式或来源唯一的局部记录里可独立求值的成员。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param write VM.FieldWrite
+---@param read? integer
+---@return VM.Value?
+---@return boolean
+function M.partialEntry(context, uri, ast, write, read)
+    local node = write.initializer
+    if type(node) ~= 'number' then return nil, false end
+    local vm = context.vm
+    local graph = assert(vm:getBindings(uri))
+    local writes = recordWrites(ast, graph, write, node)
+    if writes == false then return nil, false end
+    local value, complete = ls.vm.partialTable(context, uri, ast, node)
+    if not complete then return nil, false end
+    local result, ready = externalValue(vm, uri, ast, graph, write.target, value, read, write, writes)
+    return result, ready
+end
+
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
----@return table<integer, table<string, VM.FieldWrite[]>>
+---@param write VM.FieldWrite
+---@param node integer
+---@return integer?
+local function aliasedField(ast, graph, write, node)
+    local binding = graph.definitions[node]
+    if not binding or graph.localOwners[binding] ~= write.scope or graph.reassignedLocals[binding]
+    or graph.capturedWrites[binding] or graph.castTargets[binding] or graph.declaredTypes[binding]
+    or graph.classTypes[binding] or graph.assumedReads?[node] then return nil end
+    local origin = graph.declaredInitializers[binding]
+    if type(origin) ~= 'number' or graph.assumedReads?[origin] then return nil end
+    if ast.kind[origin] == 'field' or ast.kind[origin] == 'index' then return origin end
+end
+
+---@param graph VM.Graph
+---@param node integer
+---@param origin? VM.FieldWrite|false
+---@return boolean
+local function readsOrigin(graph, node, origin)
+    if not origin then return false end
+    for _, entry in ipairs(graph.fieldReadWrites[node] or {}) do
+        if entry.write == origin and not entry.conditional then return true end
+    end
+    return false
+end
+
+---@param updates VM.FieldWrite[]?
+---@param scope integer
+---@return VM.FieldWrite[]?
+local function otherRegistrations(updates, scope)
+    if not updates then return nil end
+    local kept
+    for _, update in ipairs(updates) do
+        if update.scope ~= scope then
+            kept = kept or {}
+            kept[#kept+1] = update
+        end
+    end
+    return kept
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@return table<integer, table<string, VM.InstanceEntries>>
 local function indexEntries(ast, graph)
     local entries = {}
     local initialized = {}
     for _, write in ipairs(graph.fieldWrites) do
-        local owner = ast.first[write.target]
-        if graph.implicitMethodReads[owner] then
-            local name = ls.vm.getFixedFieldKey(ast, owner)
-            if type(name) ~= 'string' then goto continue end
+        local receiver = ast.first[write.target]
+        if not receiver then goto continue end
+        local direct = graph.implicitMethodReads[receiver]
+        local owner = receiver
+        if not direct then
+            if write.effect or write.castActions then goto continue end
+            if ast.kind[receiver] == 'read' then
+                local field = aliasedField(ast, graph, write, receiver)
+                if not field then goto continue end
+                owner = field
+            elseif ast.kind[receiver] ~= 'field' and ast.kind[receiver] ~= 'index' then
+                goto continue
+            end
+        end
+        local root = direct and owner or ast.first[owner]
+        local binding = graph.implicitMethodReads[root] and graph.definitions[root]
+        if not binding or graph.reassignedLocals[binding] then goto continue end
+        local name = ls.vm.getFixedFieldKey(ast, root)
+        if type(name) ~= 'string' then goto continue end
+        local fields = entries[binding] or {}
+        entries[binding] = fields
+        local group = fields[name] or {}
+        fields[name] = group
+        if direct then
             local scope = initialized[write.scope]
             if ast.kind[write.initializer] == 'table' and not write.conditional and not write.declaredType then
                 scope = scope or {}
                 initialized[write.scope] = scope
                 scope[name] = true
-            elseif scope then
-                scope[name] = nil
+                if group.origin == nil then
+                    group.origin = write
+                    group.updates = otherRegistrations(group.updates, write.scope)
+                else
+                    group.origin = false
+                end
+                graph.instanceOrigins = graph.instanceOrigins or {}
+                graph.instanceOrigins[write.initializer] = write
+            else
+                if scope then scope[name] = nil end
+                group.origin = false
             end
-            goto continue
+        elseif initialized[write.scope]?[name] then
+            if owner ~= receiver and not readsOrigin(graph, owner, group.origin) then goto continue end
+            group.filled = group.filled or {}
+            group.filled[#group.filled+1] = write
+        elseif ls.vm.getFixedFieldKey(ast, receiver) == nil
+        and type(write.initializer) == 'number' and ast.kind[write.initializer] ~= 'nil' then
+            group.updates = group.updates or {}
+            group.updates[#group.updates+1] = write
         end
-        if ast.kind[owner] ~= 'field' or write.effect or write.castActions then goto continue end
-        local root = ast.first[owner]
-        local binding = graph.implicitMethodReads[root] and graph.definitions[root]
-        if not binding or graph.reassignedLocals[binding] then goto continue end
-        local name = ls.vm.getFixedFieldKey(ast, root)
-        if type(name) ~= 'string' or not initialized[write.scope]?[name] then goto continue end
-        local fields = entries[binding] or {}
-        entries[binding] = fields
-        local group = fields[name] or {}
-        fields[name] = group
-        group[#group+1] = write
         ::continue::
     end
     graph.instanceEntries = entries
@@ -399,7 +527,8 @@ end
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param write VM.FieldWrite
----@return VM.FieldWrite[]?
+---@return VM.FieldWrite[]? filled
+---@return VM.FieldWrite[]? updates
 function M.entries(ast, graph, write)
     local root = ast.first[write.target]
     local binding = graph.implicitMethodReads[root] and graph.definitions[root]
@@ -407,7 +536,64 @@ function M.entries(ast, graph, write)
     local name = ls.vm.getFixedFieldKey(ast, root)
     if type(name) ~= 'string' then return nil end
     local entries = graph.instanceEntries or indexEntries(ast, graph)
-    return entries[binding]?[name]
+    local group = entries[binding]?[name]
+    if not group then return nil end
+    if group.origin == write then return group.filled, group.updates end
+    return group.filled
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@return integer?
+local function instanceScope(ast, graph, node)
+    while ls.vm.isCall(ast.kind[node]) or ast.kind[node] == 'paren' do
+        node = ast.first[node]
+    end
+    return graph.fieldReadScopes[node] or graph.readOwners[node] or graph.localOwners[node]
+end
+
+--- 按原表身份定位唯一建表和跨方法的登记操作，保留明确声明与当前读点的优先级。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param node integer
+---@param base table
+---@param mode? 'iteration'|'argument'
+---@return VM.FieldWrite[]?
+---@return integer? scope
+---@return Uri? originUri
+function M.indexUpdates(context, uri, node, base, mode)
+    local vm = context.vm
+    local source = vm.tableSources[base]
+    if not source or next(base) then return nil end
+    local originUri = source.uri
+    local sameFile = originUri == uri
+    if not sameFile and not source.exposedField then return nil end
+    local ast = assert(vm.files[originUri])
+    local graph = assert(vm:getBindings(originUri))
+    if not graph.fieldWrites[1] then return nil end
+    if not graph.instanceEntries then indexEntries(ast, graph) end
+    local origin = graph.instanceOrigins?[source.node]
+    if not origin or not sameFile and source.exposedField ~= origin.target then return nil end
+    if not sameFile then vm:observeFile(uri, originUri) end
+    local filled, updates = M.entries(ast, graph, origin)
+    if filled or not updates then return nil end
+    local scope = sameFile and instanceScope(ast, graph, node) or nil
+    local initializing = sameFile and node == origin.target
+    if not initializing and scope == origin.scope then return nil end
+    local root = ast.first[origin.target]
+    local class = graph.classTypes[graph.definitions[root]]
+    if class then
+        local name = ls.vm.getFixedFieldKey(ast, root)
+        local receiver = ls.vm.createType(ast.data[class], vm:getBoundClasses(uri, originUri, class))
+        if not name or vm:getDeclaredClassFieldStatus(receiver, name) ~= 'missing' then return nil end
+    end
+    if not initializing and mode ~= 'iteration' then
+        local changes, complete = ls.vm.iterationWrites(context, uri, assert(vm.files[uri]), node, base)
+        if not complete or changes then return nil end
+    end
+    return updates, mode and scope or nil, originUri
 end
 
 --- 识别同文件内有明确类声明且无额外类型约束的全局字段表。

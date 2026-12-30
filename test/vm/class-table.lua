@@ -213,9 +213,10 @@ consumer = publish('use', [[
 local box
 ---@type string
 local key
-return box.env[key]
+return box.env[key], box.env[key].changed
 ]])
-check(1, 'unknown', 'any')
+check(1, 'unknown', '(table?)~')
+check(2, 'found', 'true~')
 
 local moduleText = [[
 ---@class Settings
@@ -561,5 +562,145 @@ return other.env.read, first.env.id, getEnv().id, getOutlet().test, other.out.te
         publish('state', (body:gsub('function getState', change .. '\nfunction getState')))
         local actual, complete = vm:evaluate('read-state', returnRead(peek))
         assert(not complete or ls.vm.viewValue(actual) ~= 'string', change)
+    end
+end
+
+-- 展开实例表时，方法会再次读取正在构造的表。完成后仍能从方法和局部别名取回已知字段。
+do
+    local body = publish('cycle', [[
+---@class Container
+local Holder = {}
+function Holder:init()
+    local data = {}
+    self.data = data
+    data.id = 7
+    data.copy = self:read()
+    data.cycle = self:cycle()
+end
+function Holder:read()
+    local data = self.data
+    return data.id
+end
+function Holder:cycle()
+    return self.data.cycle
+end
+]])
+    local use = publish('outside', [[
+---@type Container
+local obj
+return obj.data.id, obj:read(), obj.data.cycle
+]])
+    local statement = assert(require 'parser.guide'.eachKind(body, 'return')())
+    local read = assert(body.first[statement])
+    local member = returnRead(use)
+    local call = assert(use.next[member])
+    ---@async
+    local function checkValue(uri, node)
+        local value, complete = vm:evaluate(uri, node)
+        assert(complete)
+        lt.assertEquals(value, 7)
+    end
+    local valueCache = require 'vm.value-cache'
+    for _, diagnostic in ipairs { false, true } do
+        local guard <close> = diagnostic and valueCache.beginDiagnostic(vm)
+        checkValue('outside', member)
+        assert(valueCache.current(vm).values['outside']?[member] == 7)
+        local unknown, ready = vm:evaluate('outside', assert(use.next[call]))
+        lt.assertEquals(ready and ls.vm.viewValue(unknown), 'any')
+        checkValue('cycle', read)
+        checkValue('outside', call)
+        assert(vm:releaseValues())
+        checkValue('cycle', read)
+        checkValue('outside', member)
+        checkValue('outside', call)
+    end
+end
+
+-- 预热返回闭包的方法时，构造中的回调数组会反向依赖当前方法。
+do
+    publish('populate', [[
+---@class Deferred
+local Holder = {}
+function Holder:init()
+    local data = {}
+    self.data = data
+    data.id = 7
+    data.callbacks = { self:make() }
+end
+function Holder:make()
+    return function () return self.data.id end
+end
+]])
+    publish('lookup', [[
+---@type Deferred
+local obj
+return obj.data.callbacks[1]
+]])
+    publish('owner', [[
+local data = {}
+---@class NamedTable
+local owner = { data = data }
+data.id = 7
+data.callbacks = { makeEntry() }
+function getData() return data end
+]])
+    publish('maker', [[
+function makeEntry()
+    return function () return getData().id end
+end
+]])
+    publish('shared-lookup', 'return getData().callbacks[1]')
+    ---@async
+    local function checkCallback(source, uri)
+        vm:getGraph(source)
+        ls.vm.prepareFunctionSignatures(vm, source, function () end)
+        local callback, ready = vm:getMainReturn(uri)
+        assert(ready and ls.vm.isSignature(callback))
+        assert(vm:releaseValues())
+        callback, ready = vm:getMainReturn(uri)
+        assert(ready and ls.vm.isSignature(callback))
+    end
+    checkCallback('populate', 'lookup')
+    checkCallback('maker', 'shared-lookup')
+end
+
+-- 展开中的类字段只影响当前求值，暂停与取消都不能给其他协程留下占位。
+do
+    local store = ls.vm.create()
+    store:publish('pause', parser.parse([[
+---@class Pause
+local Holder = {}
+function Holder:init()
+    local data = {}
+    self.data = data
+    data.id = request
+end
+---@type Pause
+local holder
+return holder.data.id
+]]))
+    for _, cancel in ipairs { true, false } do
+        local pending = true
+        store.resolveEnvironment = function (_, _, _, name) ---@async
+            if name ~= 'request' then return nil end
+            if pending then
+                pending = false
+                coroutine.yield()
+            end
+            return 7, true
+        end
+        ---@async
+        local function checkMember()
+            local value, complete = store:getMainReturn('pause')
+            assert(complete)
+            lt.assertEquals(value, 7)
+        end
+        local job = coroutine.create(checkMember)
+        assert(coroutine.resume(job))
+        assert(coroutine.status(job) == 'suspended')
+        if cancel then assert(coroutine.close(job)) end
+        checkMember()
+        if not cancel then assert(coroutine.resume(job)) end
+        assert(coroutine.status(job) == 'dead' and store:releaseValues())
     end
 end

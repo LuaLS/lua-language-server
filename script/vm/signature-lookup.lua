@@ -1,3 +1,4 @@
+local callArguments = require 'vm.call-arguments'
 local guide = require 'parser.guide'
 
 ---@class VM.Graph
@@ -59,7 +60,7 @@ function ls.vm.indexLookupCallbacks(ast, graph, access, binding, initializer)
     or graph.declaredTypes[binding] or graph.classTypes[binding] or graph.castTargets[binding]
     or graph.fieldWritesByNode[access] then return end
     local callee = ast.first[initializer]
-    if ast.kind[callee] == 'method' then return end
+    if not callee or ast.kind[callee] == 'method' then return end
     local receiver = ast.first[access]
     local key = ast.next[receiver]
     if not key or not independentKey(ast, graph, key) then return end
@@ -167,8 +168,8 @@ function ls.vm.lookupCallbackInput(context, uri, ast, site, index)
     if not complete or not call or call.arguments.alternatives then return nil end
     local candidates = callable.signatures
     if candidates then
-        call.contextArgument = site.position
-        candidates = ls.vm.selectCallOverloadSignatures(context, uri, ast, site.callee, candidates, call)
+        local input = callArguments.forContext(call, site.position)
+        candidates = ls.vm.selectCallOverloadSignatures(context, uri, ast, site.callee, candidates, input)
         if not candidates then return nil end
     else
         candidates = { callable }

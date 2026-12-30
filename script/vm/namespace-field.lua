@@ -158,6 +158,18 @@ local function visible(node, uri, offset)
     return node ~= nil and (node.shared == true or node.source ~= uri or node.first <= offset)
 end
 
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param write VM.FieldWrite
+---@param name string
+---@return boolean
+local function tableAssignment(ast, graph, write, name)
+    return not write.conditional and not write.loop and write.scope == ast.root
+       and not graph.declaredTypes[write.target] and not write.declaredType and not write.castActions
+       and ast.kind[write.initializer] == 'table'
+       and not graph.environmentCastNames[name] and not next(graph.implicitEnvironmentWrites)
+end
+
 ---@async
 ---@param vm VM
 ---@param uri Uri
@@ -170,22 +182,27 @@ local function tableStart(vm, uri, name)
     end
     for source, targets in pairs(vm:getDeclarations('field-write:' .. name) or {}) do
         for _, target in ipairs(targets) do
-            if vm:getSharedEnvironmentDirectWrite(source, target) then return false end
+            local write = vm:getSharedEnvironmentDirectWrite(source, target)
+            if write and not tableAssignment(assert(vm.files[source]), assert(vm:getBindings(source)), write, name) then
+                return false
+            end
         end
     end
     local start
     for source, nodes in pairs(writes) do
-        if #nodes ~= 1 then return false end
         local ast = assert(vm.files[source])
         local graph = assert(vm:getBindings(source))
-        local target = nodes[1]
-        local write = graph.fieldWritesByNode[target]
-        if not graph.globalWrites[target] or not write or write.conditional or write.loop or write.scope ~= ast.root
-        or graph.declaredTypes[target] or write.declaredType or ast.kind[write.initializer] ~= 'table'
-        or graph.environmentCastNames[name] or next(graph.implicitEnvironmentWrites) then
-            return false
+        local assigned
+        for _, target in ipairs(nodes) do
+            if graph.globalWrites[target] then
+                local write = graph.fieldWritesByNode[target]
+                if assigned or not write or not tableAssignment(ast, graph, write, name) then return false end
+                assigned = true
+                if source == uri then start = write.finish end
+            elseif graph.globalFieldWritesByNode[target]?.name ~= name then
+                return false
+            end
         end
-        if source == uri then start = write.finish end
     end
     return start or false
 end

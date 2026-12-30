@@ -199,3 +199,29 @@ check(spreadInputs .. [[
 local apply
 apply(number, function(input) return input end)
 ]], 'any')
+
+do
+    local ast = parse [[
+---@overload fun(cb: fun(x: integer), n: integer)
+---@overload fun(cb: fun(x: string), text: string)
+local function run(...) end
+run(false, 1)
+]]
+    vm:publish(uri, ast)
+    local found
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'read' and ast.data[node] == 'run' then found = node end
+    end
+    local callee = assert(found)
+    vm:withEvaluation(function (context) ---@async
+        local value = vm:evaluate(uri, callee)
+        local callable = assert(ls.vm.resolveCallable(vm, value))
+        local signatures = assert(callable.signatures)
+        local call = assert(ls.vm.evaluateCallArguments(context, uri, ast, callee))
+        local matches = assert(ls.vm.selectCallbackOverloads(context, uri, ast, callee, signatures, call, 1))
+        lt.assertEquals(#matches, 1)
+        local strict = assert(ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call, true))
+        lt.assertEquals(#strict, 0)
+        lt.assertEquals(call.contextArgument, nil)
+    end)
+end

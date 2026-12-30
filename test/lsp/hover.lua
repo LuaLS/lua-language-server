@@ -115,7 +115,7 @@ local function sample(code)
             level = level,
         }, encoding)
     end
-    return query
+    return query, file
 end
 
 local function set(name, value)
@@ -166,6 +166,41 @@ local <?obj?>
 assert(has(class(0), '(class) ConfigPreview'))
 assert(has(class(1, 2), 'a: string') and has(class(1, 2), '...(+1)'))
 assert(has(class(2, 2), 'z: integer') and not has(class(2, 2), '...(+'))
+do
+    local preview, file = sample([[
+---@class DeferredPreview
+---@field private alpha integer
+---@field title string
+local Panel = {}
+function Panel:zeta() return 42 end
+---@type DeferredPreview
+local item
+return <?item?>, item:<?zeta?>()
+]])
+    local snapshot = assert(scope.vm.files[file])
+    local method
+    for node, kind in ipairs(snapshot.kind) do
+        if kind == 'function' then method = node end
+    end
+    assert(method)
+    local first = preview(1)
+    assert(has(first, 'title: string') and has(first, '...(+1)'))
+    assert(not has(first, 'zeta') and not has(first, 'alpha'))
+    lt.assertEquals(first.maxLevel, 2)
+    lt.assertEquals(scope.vm.values[file]?[method], nil)
+    local expanded = preview(2)
+    assert(has(expanded, 'zeta: function') and not has(expanded, '...(+'))
+    assert(ls.vm.isSignature(scope.vm.values[file]?[method]))
+    lt.assertEquals(preview(1), first)
+    assert(has(preview(1, 2), 'zeta'))
+    set('previewFields', 0)
+    assert(not has(preview(1), 'title'))
+    set('previewFields', -1)
+    local unlimited = preview(1)
+    assert(has(unlimited, 'title: string') and has(unlimited, 'zeta: function'))
+    assert(not has(unlimited, 'alpha') and not has(unlimited, '...(+'))
+    set('previewFields', 1)
+end
 local nested = sample([[
 ---@type { inner: { z: integer, a: string } }
 local <?nested?>

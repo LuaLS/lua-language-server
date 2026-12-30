@@ -913,3 +913,55 @@ do
     local common = assert(ls.vm.readFieldWrites(build, entry, points, predecessors, {}, exits))
     lt.assertEquals(common, { [assert(entry.events)[1].write] = true })
 end
+
+-- 较早的普通比较也要为后面相同的短路条件提供可达性证据。
+expectReadViews([[
+---@param kind 'a' | 'b' | 'c'
+local function read(kind)
+    if kind == 'a' then
+        local value = 0
+        if kind ~= 'a' and other then value = 1 end
+        use(value)
+    elseif kind == 'b' then
+        local value = kind
+        use(value)
+    else
+        local value = kind
+        use(value)
+    end
+end
+]], { '0', '"b"', '"c"' })
+
+-- 两个局部表上的动态写入只在可能影响别名时撤回收窄。
+expectReadViews([[
+---@param key string
+local function read(key)
+    local source, other = {}, {}
+    ---@type { id?: integer }
+    local alias = source
+    if alias.id then
+        other[key] = nil
+        local value = alias.id
+        use(value)
+        source[key] = nil
+        local value = alias.id
+        use(value)
+    end
+end
+]], { 'integer', 'integer | nil' })
+
+-- 写入经循环回边到达更早的读点，重新绑定不会带走上一个表的元素。
+expectReadViews([[
+local items = {}
+while more do
+    local value = items[1]
+    use(value)
+    items[#items+1] = 1
+end
+local value = items[1]
+use(value)
+items = {}
+items[#items+1] = 'x'
+local value = items[1]
+use(value)
+]], { 'integer', 'integer', 'string' })

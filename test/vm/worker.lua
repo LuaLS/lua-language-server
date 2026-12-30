@@ -62,6 +62,45 @@ do
     lt.assertEquals(complete, true)
     lt.assertEquals(value, 1)
 
+    local properties = [[
+---@class WorkerBase
+local Base = {}
+function Base:valid() end
+---@class WorkerOther: WorkerBase
+---@field a integer
+---@field b integer
+---@field c integer
+local Other = {}
+function Other:valid() end
+---@class WorkerActor: WorkerBase
+---@field d integer
+---@field e integer
+---@field alive boolean
+local Actor = {}
+---@return any
+local function get() end
+local subject = get()
+subject:valid()
+local active = subject.alive
+return subject
+]]
+    vm:setParseState('actor.lua', 1, 1)
+    assert(vm:parseSnapshot(worker, 'actor.lua', {
+        text = properties,
+        version = 1,
+        configRevision = 1,
+    }))
+    lt.assertEquals(ls.vm.viewValue(vm:getMainReturn('actor.lua')), 'WorkerActor~')
+    local actor = assert(vm:getCurrentSnapshot('actor.lua'))
+    local index = require 'vm.declarations'
+    local lists = index.packReads(index.collect(actor), #actor.kind)
+    assert(type(lists['property-keys']) == 'string')
+    local nodes = index.openLists(lists)['property-keys']
+    lt.assertEquals(#nodes, 12)
+    lt.assertEquals(actor.data[nodes[1]], 'WorkerOther')
+    lt.assertEquals(actor.data[nodes[11]], 'WorkerActor')
+    lt.assertEquals(actor.data[nodes[12]], 'alive')
+
     local versionedCode = 'global item = 1'
     vm:setParseState('a.lua', 1, 2)
     assert(vm:parseSnapshot(worker, 'a.lua', {

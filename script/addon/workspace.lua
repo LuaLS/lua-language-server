@@ -24,8 +24,11 @@ local function resolve(scope, names, choices, warn)
         return store:get(name, 'local')
     end)
     local mounts, settings = {}, {}
+    local revisions = {}
+    scope.addonRevisions = revisions
     for _, entry in ipairs(entries) do
         local pkg = entry.declaration
+        if not entry.selection.path then revisions[entry.name] = pkg?.revision or false end
         if not pkg then
             warn(require 'addon.selection'.message(entry))
             goto continue
@@ -49,6 +52,7 @@ end
 function M.prepare(scope)
     scope.addonStore?:close()
     scope.addonStore = nil
+    scope.addonRevisions = nil
     scope.addonIgnores = {}
     scope.config:setAddonSettings(nil)
     if not scope.uri or scope.standalone or not ls.uri.isFile(scope.uri) then return nil end

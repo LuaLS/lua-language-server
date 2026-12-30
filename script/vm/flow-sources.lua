@@ -519,13 +519,14 @@ end
 ---@param subject VM.FlowValueSubject
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param entry VM.FlowPoint
----@param guardedPath fun(graph: VM.Graph, from: VM.FlowPoint, target: VM.FlowPoint, subject: VM.FlowValueSubject): boolean
+---@param guardedPath fun(graph: VM.Graph, from: VM.FlowPoint, target: VM.FlowPoint, subject: VM.FlowValueSubject): boolean, boolean?
 ---@param order? integer 有调用先于本次读取时，检查当前流点的前缀
 ---@param readers? table<VM.FlowPoint, VM.FlowReader>
 ---@param calls? integer[][]
 ---@return integer? source
 ---@return integer[]? defaults
 ---@return VM.FieldWrite[]? effects
+---@return true? guardedTruthy
 function M.writeSources(build, point, subject, predecessors, entry, guardedPath, order, readers, calls)
     local field = type(subject) == 'table'
     local budget = field and 64 or 12
@@ -543,7 +544,7 @@ function M.writeSources(build, point, subject, predecessors, entry, guardedPath,
         source, crossedCall, checks = lastWriteSource(build, point, subject, nil, order)
         if source ~= nil then return nil end
     end
-    local guarded = false
+    local guarded, alwaysTruthy = false, true
     while point ~= entry and budget > 0 do
         local incoming = predecessors[point]
         if not incoming or #incoming > budget then return nil end
@@ -557,9 +558,13 @@ function M.writeSources(build, point, subject, predecessors, entry, guardedPath,
         end
         for _, from in ipairs(incoming) do
             if from.edges[1]?.clear then return nil end
-            if (#incoming > 1 or checks?.effects) and guardedPath(build.graph, from, point, subject) then
-                guarded = true
-                goto continue
+            if #incoming > 1 or checks?.effects then
+                local present, truthy = guardedPath(build.graph, from, point, subject)
+                if present then
+                    guarded = true
+                    if not truthy then alwaysTruthy = false end
+                    goto continue
+                end
             end
             local reader = readers?[from]
             if reader and reader.target == point and calls then
@@ -605,7 +610,9 @@ function M.writeSources(build, point, subject, predecessors, entry, guardedPath,
             if defaults and #defaults > 0 then
                 return nil, includeCapturedWrites(defaults, checks), checks?.effects
             end
-            if guarded and (checks?.effects or calls and #calls > 0) then return nil, {}, checks?.effects end
+            if guarded and (checks?.effects or calls and #calls > 0) then
+                return nil, {}, checks?.effects, not readers and alwaysTruthy or nil
+            end
             return nil
         end
         point = previous

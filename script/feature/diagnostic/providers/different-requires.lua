@@ -1,4 +1,5 @@
 local nodeCount = require 'parser.shared-snapshot'.nodeCount
+local valueCache = require 'vm.value-cache'
 local guide = require 'parser.guide'
 local prepareGraph = require 'feature.diagnostic.prepare-graph'
 local typed = require 'metaprogram.typed-calls'
@@ -137,6 +138,7 @@ end
 ---@return Feature.ModuleLoad[]
 local function collect(scope, index, uri, ast, calls, getCallable)
     if index.files[uri] then return index.files[uri] end
+    local guard <close> = valueCache.beginDiagnostic(scope.vm)
     local loads = {}
     typed.each(scope.vm, uri, ast, index.aliases, function (_, _, argument) ---@async
         if argument then record(scope, uri, loads, argument) end
@@ -299,8 +301,8 @@ local function differentRequires(param, callback)
     local loads = collect(scope, index, param.uri, param.ast, param.nodes.calls, param.getCallable)
     local files = param.moduleFiles
     if files then files[param.uri] = loads end
-    if #loads == 0 or not files and not complete(scope, index) then return end
     for _, load in ipairs(loads) do
+        if not files and not index.conflicts[load.target] and not complete(scope, index) then return end
         if files or index.conflicts[load.target] then
             local start, finish = guide.getRange(param.ast, load.argument)
             callback {
@@ -316,6 +318,24 @@ local function differentRequires(param, callback)
 end
 
 ls.feature.provider.diagnostic(differentRequires, 'different-requires')
+
+---@param items Feature.Diagnostic[]
+---@param conflicts table<Uri, boolean>
+---@return Feature.ModuleReport
+---@return boolean
+local function splitTargets(items, conflicts)
+    local targets = {}
+    local unresolved = false
+    for i, item in ipairs(items) do
+        local target = item.moduleTarget
+        if target then
+            targets[i] = target
+            if not conflicts[target] then unresolved = true end
+            item.moduleTarget = nil
+        end
+    end
+    return { items = items, targets = targets, conflicts = conflicts, results = items }, unresolved
+end
 
 --- 保留已通过配置、行内抑制和去重的候选。重新过滤时保持其他规则的原始顺序。
 ---@param report Feature.ModuleReport
@@ -394,15 +414,8 @@ local function finish(scope, files, results)
     for uri, loads in pairs(files) do
         local items = results[uri]
         if #loads > 0 and items then
-            local targets = {}
-            for i, item in ipairs(items) do
-                if item.moduleTarget then
-                    targets[i] = item.moduleTarget
-                    item.moduleTarget = nil
-                end
-            end
             ---@type Feature.ModuleReport
-            local report = { items = items, targets = targets, conflicts = index.conflicts, results = items }
+            local report = splitTargets(items, index.conflicts)
             index.reports[uri] = report
             results[uri] = selectResults(report, index.conflicts)
         end
@@ -410,4 +423,22 @@ local function finish(scope, files, results)
     return true
 end
 
-return { refresh = refresh, finish = finish, waiting = waiting, preview = preview }
+--- 先交付已确认的诊断，只有仍可能产生冲突的引用才等待工作区补查。
+---@async
+---@param scope Scope
+---@param items Feature.Diagnostic[]
+---@param pending fun(items: Feature.Diagnostic[])
+---@return Feature.Diagnostic[]?
+local function resolveFile(scope, items, pending)
+    local index = getIndex(scope)
+    if not index then return nil end
+    local report, unresolved = splitTargets(items, index.conflicts)
+    if not unresolved then return items end
+    if not index.complete then
+        pending(selectResults(report, index.conflicts))
+        if not complete(scope, index) or not current(scope, index) then return nil end
+    end
+    return selectResults(report, index.conflicts)
+end
+
+return { refresh = refresh, finish = finish, waiting = waiting, preview = preview, resolveFile = resolveFile }

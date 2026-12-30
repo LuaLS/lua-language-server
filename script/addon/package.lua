@@ -8,6 +8,7 @@ local M = {}
 ---@field settings? table<string, any>
 
 ---@class Addon.Feature: Addon.Contribution
+---@field description? string
 ---@field type 'boolean'|'string'|'number'|'enum'
 ---@field default boolean|string|number
 ---@field values? (boolean|string|number)[]
@@ -17,6 +18,8 @@ local M = {}
 ---@class Addon.Package
 ---@field name string
 ---@field revision? integer
+---@field description? string
+---@field tags? string[]
 ---@field path string
 ---@field dependencies string[]
 ---@field features table<string, Addon.Feature>
@@ -113,6 +116,16 @@ function Package:parse(id, raw)
     local ok, err = check(feature, value)
     if not ok then return nil, prefix .. err end
     return value
+end
+
+--- 从目录提供的选项声明构造只用于预览的包。
+---@param name string
+---@param features table<string, Addon.Feature>
+---@return Addon.Package
+function M.preview(name, features)
+    return setmetatable({
+        name = name, path = '', dependencies = {}, features = features, base = {}, directories = {},
+    }, Package)
 end
 
 --- 计算项目的选项值和声明贡献，分别报告手工配置中的无效选项。
@@ -219,8 +232,16 @@ function M.open(name, path)
     local deps = data.dependencies
     if deps ~= nil and not array(deps) then return nil, prefix .. 'expected dependencies array' end
     if data.features ~= nil and type(data.features) ~= 'table' then return nil, prefix .. 'expected features object' end
+    local tags = {}
+    if type(data.tags) == 'table' then
+        for _, tag in ipairs(data.tags) do
+            if type(tag) == 'string' then tags[#tags+1] = tag end
+        end
+    end
     local pkg = setmetatable({
         name = name,
+        description = type(data.description) == 'string' and data.description or nil,
+        tags = tags[1] and tags or nil,
         path = path,
         dependencies = {},
         features = data.features or {},

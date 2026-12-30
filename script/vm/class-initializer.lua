@@ -1,3 +1,4 @@
+local valueCache = require 'vm.value-cache'
 local guide = require 'parser.guide'
 local fieldKeys = require 'vm.field-key'
 local environmentName = require 'vm.declarations'.environmentName
@@ -51,9 +52,6 @@ end
 ---@class VM.Type
 ---@field globalClass? { uri: Uri, node: integer }
 
----@class VM
----@field globalFactories? table<VM.GlobalWrite, VM.Type>
-
 --- 解析唯一、无条件赋给共享全局名的工厂结果或静态字段实例。
 ---@async
 ---@param vm VM
@@ -65,7 +63,8 @@ function M.globalInstance(vm, uri, graph, target)
     local write = graph.globalWrites?[target]
     if not write or write.conditional or graph.declaredTypes[target] or graph.castTargets[target]
     or (write.returnIndex or 1) ~= 1 then return nil end
-    local cached = vm.globalFactories?[write]
+    local store = valueCache.current(vm)
+    local cached = store.globalFactories?[write]
     if cached then return cached end
     local ast = assert(vm.files[uri])
     local initializer = write.initializer
@@ -96,8 +95,8 @@ function M.globalInstance(vm, uri, graph, target)
         base.globalClass = { uri = uri, node = class }
     end
     if cacheable then
-        vm.globalFactories = vm.globalFactories or {}
-        vm.globalFactories[write] = base
+        store.globalFactories = store.globalFactories or {}
+        store.globalFactories[write] = base
     end
     return base
 end

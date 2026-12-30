@@ -72,8 +72,8 @@ function VM:invalidateDiagnostics(reset)
             for source in pairs(files) do visit(source) end
         end
     end
-    local function inspect(declarations)
-        for key in pairs(declarations or {}) do
+    local function inspect(uri, ast, declarations)
+        for key, nodes in pairs(declarations or {}) do
             local kind, name = key:match('^([%w%-]+):(.+)$')
             if kind == 'class' or kind == 'alias' or kind == 'factory-call' then
                 readers(self.declarations['type-use:' .. name])
@@ -84,8 +84,13 @@ function VM:invalidateDiagnostics(reset)
                 readers(self.declarations['name-use:' .. name])
                 readers(self.declarations['global:' .. name])
                 readers(self.declarations['write-key:' .. name])
+            elseif kind == 'field-write' then
+                if not ast or not diagnosticEdit.localFields(self, uri, ast, nodes) then
+                    reset = true
+                    return
+                end
             elseif kind == 'writes' and name == 'declaration'
-            or kind == 'field-write' or kind == 'meta' or kind == 'restricted'
+            or kind == 'nested-write' or kind == 'meta' or kind == 'restricted'
             or kind == 'factory' or kind == 'operator' then
                 reset = true
             end
@@ -112,14 +117,14 @@ function VM:invalidateDiagnostics(reset)
             change.isolated = true
         else
             visit(uri)
-            inspect(change.declarations)
+            inspect(uri, change.ast, change.declarations)
         end
     end
     local i = 1
     while not reset and queue[i] do
         local uri = queue[i]
         readers(self.fileReaders[uri])
-        inspect(self.fileDeclarations[uri])
+        inspect(uri, self.files[uri], self.fileDeclarations[uri])
         self.diagnosticVersions[uri] = version
         i = i + 1
     end

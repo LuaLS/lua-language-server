@@ -164,4 +164,26 @@ function M.isolated(vm, uri, old, ast, edit)
     return after ~= nil and #old.kind - before == #ast.kind - after
 end
 
+--- 只接受直接写入本文件顶层新建表的固定字段，表的对外影响由类、全局名和模块依赖传播。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param targets integer[]
+---@return boolean
+function M.localFields(vm, uri, ast, targets)
+    if ast.environment or #ast.errors > 0 or ast.customOffsets or vm.trustedCustomSnapshots[ast] then return false end
+    local graph = vm.files[uri] == ast and vm:getBindings(uri) or vm:getSyntaxBindings(uri, ast)
+    if not graph or next(graph.implicitEnvironmentWrites) then return false end
+    for _, target in ipairs(targets) do
+        local receiver = ast.first[target]
+        if ast.kind[receiver] ~= 'read' or graph.implicitMethodReads[receiver]
+        or graph.globalFieldWritesByNode[target] then return false end
+        local owner = graph.definitions[receiver]
+        if not owner or graph.localOwners[owner] ~= ast.root or graph.reassignedLocals[owner]
+        or graph.capturedWrites[owner] or graph.declaredTypes[owner] or graph.castTargets[owner]
+        or ast.kind[graph.declaredInitializers[owner]] ~= 'table' then return false end
+    end
+    return true
+end
+
 return M

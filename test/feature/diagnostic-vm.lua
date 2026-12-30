@@ -12454,6 +12454,46 @@ local ctx = { ast = {} }
 ---@cast ctx Context
 ]=], {}, nil, 'type-cast-mismatch')
 expectDiagnostics([=[
+---@class Slot: integer
+---@class Cursor: string
+---@alias SlotNumber 0 | 1
+---@param key 'bag' | 'bar'
+---@param slot Slot
+---@param state 'normal' | 'hover'
+---@param value SlotNumber | false
+local function test(key, slot, state, value)
+    local map = { bag = 0, bar = 1 }
+    local mapped = map[key] --[[@as Slot?]]
+    local reverse = slot --[[@as SlotNumber]]
+    local text = state --[[@as Cursor]]
+    ---@cast value Slot
+end
+]=], {}, nil, 'type-cast-mismatch')
+
+expectDiagnostics([=[
+---@class Slot: integer
+---@class Cursor: string
+---@param wrong 'bar' | false
+---@param slot Slot
+---@param numbers 1 | 2
+local function test(wrong, slot, numbers)
+    local bad = (wrong or 1.5) --[[@as <?Slot?>]]
+    local reverse = slot --[[@as <?'x' | 'y'?>]]
+    local text = numbers --[[@as <?Cursor?>]]
+    ---@cast numbers <?3 | 4?>
+end
+]=], { 'type-cast-mismatch', 'type-cast-mismatch', 'type-cast-mismatch', 'type-cast-mismatch' }, nil, 'type-cast-mismatch', true)
+
+expectDiagnostics([=[
+---@class Slot: integer
+---@param number 0 | 1
+---@param use fun(slot: Slot)
+local function test(number, use)
+    use(number)
+end
+]=], { 'type-param-mismatch' }, nil, 'type-param-mismatch')
+
+expectDiagnostics([=[
 ---@class ModifierKey: integer
 ---@class Caption: string
 ---@class Switch: boolean

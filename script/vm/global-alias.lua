@@ -355,7 +355,7 @@ function M.sharedMethods(vm, uri, ast, receiver, key, class)
     return locations, preferred
 end
 
---- 沿唯一的局部别名来源按键读取全局类表的子表及其后续写入。
+--- 沿稳定来源读取全局类表的子表、跨文件重写的签名及同值常量。
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -363,21 +363,44 @@ end
 ---@param node integer
 ---@param base? VM.Value
 ---@param key? VM.Value
+---@param navigation? boolean
 ---@return VM.RecordField?
-function M.classField(context, uri, ast, node, base, key)
+function M.classField(context, uri, ast, node, base, key, navigation)
     if type(key) ~= 'string' or not ls.vm.asType(base)?.classes then return nil end
     local receiver = ast.first[node]
     if not receiver or ast.kind[receiver] ~= 'read' then return nil end
     local vm = context.vm
     local graph = assert(vm:getGraph(uri))
-    if not graph.definitions[receiver] or graph.fieldWritesByNode[node] then return nil end
+    local direct = not graph.definitions[receiver]
+    if graph.fieldWritesByNode[node] then return nil end
+    if direct then
+        if not navigation then return nil end
+        local definitions = vm:getDeclarations('field-write:' .. key)
+        if not definitions or not next(definitions, next(definitions)) then return nil end
+    end
     local origin, name = sharedSource(ast, graph, receiver)
     if not origin or not name or locallyWritten(ast, graph, name, key) then return nil end
     local value, complete = ls.vm.evaluateFieldReceiver(context, uri, origin, key)
-    local record = complete and ls.vm.asType(value)
+    if not complete then
+        local plan = context.cache.externalFieldPlans[name]?.plan
+        local first = plan?.members?[key]?[1]
+        if first and first.alternatives and #first.entry.path == 1 and first.sources
+        and plan?.preferred?.class == ls.vm.asType(base)?.type and not vm.fileDeclarations[uri]?['global:' .. name]
+        and vm:getDeclaredClassFieldStatus(base, key) == 'missing' then
+            return { name = key, value = ls.vm.typeValue('any'), sources = first.sources }
+        end
+        return nil
+    end
+    local record = ls.vm.asType(value)
     if not record or not record.inferredFields then return nil end
     for _, field in ipairs(record.fields or {}) do
         if field.name == key then
+            if field.sources and next(field.sources, next(field.sources)) then
+                if not direct and ls.vm.isSignature(field.value) then return field end
+                if field.value ~= nil and type(field.value) ~= 'table'
+                and vm:getDeclaredClassFieldStatus(base, key) == 'missing' then return field end
+            end
+            if direct then return nil end
             local child = ls.vm.asType(field.value)
             if child and (child.inferredFields or child.exportRecord and ls.vm.isBroadTable(child))
             and vm:getDeclaredClassFieldStatus(base, key) == 'missing' then

@@ -1,3 +1,4 @@
+local valueCache = require 'vm.value-cache'
 local classInitializer = require 'vm.class-initializer'
 local fieldKeys = require 'vm.field-key'
 
@@ -112,6 +113,7 @@ local function choose(vm, candidates)
                 local node = write.initializer
                 if type(node) == 'number' then
                     node = fieldKeys.defaultInitializer(ast, graph, target, node)
+                    while ast.kind[node] == 'paren' do node = ast.first[node] end
                 end
                 local kind = ast.kind[node]
                 local rank, class = declarationRank(ast, graph, target, write, kind)
@@ -234,7 +236,8 @@ function M.get(vm, uri, name)
     if not candidates or uri and candidates[uri] then return nil end
     local first = next(candidates)
     if not first or not next(candidates, first) then return nil end
-    local preferred = vm.preferredGlobals[name]
+    local store = valueCache.current(vm)
+    local preferred = store.preferredGlobals[name]
     if preferred == nil then
         preferred = choose(vm, candidates) or false
         if preferred and preferred.initializers then
@@ -242,7 +245,7 @@ function M.get(vm, uri, name)
             if compatible == nil then return nil end
             if not compatible then preferred = false end
         end
-        vm.preferredGlobals[name] = preferred
+        store.preferredGlobals[name] = preferred
     end
     return preferred or nil
 end

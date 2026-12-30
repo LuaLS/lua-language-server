@@ -1,3 +1,5 @@
+local callArguments = require 'vm.call-arguments'
+
 --- 检查实参末尾是否缺少未标为可选的泛型形参。
 ---@param signature VM.Signature
 ---@param count integer
@@ -24,8 +26,8 @@ end
 ---@return VM.Signature[]?
 ---@return boolean? preferred
 function ls.vm.selectCallbackOverloads(context, uri, ast, callee, signatures, call, position)
-    call.contextArgument = position
-    local matches = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
+    local input = callArguments.forContext(call, position)
+    local matches = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, input)
     if not matches or #matches <= 1 then return matches end
     local viable, supplied = {}, {}
     for _, match in ipairs(matches) do

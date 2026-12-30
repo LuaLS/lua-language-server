@@ -16,6 +16,19 @@ local function folder(record)
     return 'r' .. record.revision .. '-' .. record.sha256
 end
 
+--- 枚举共享缓存中的候选包名，修订和内容仍由 acquire 校验。
+---@return string[]
+function M.names()
+    local home = files.home()
+    local names = {}
+    if not home or not fs.is_directory(home .. '/packages') then return names end
+    for path in fs.pairs(home .. '/packages') do
+        local name = path:filename():string()
+        if files.name(name) and fs.symlink_status(path):is_directory() then names[#names+1] = name end
+    end
+    return names
+end
+
 local function installed(base, name)
     local records = {}
     for path in fs.pairs(base) do

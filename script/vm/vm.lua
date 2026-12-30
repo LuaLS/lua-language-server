@@ -37,12 +37,31 @@ local native = require 'luals.native'
 ---    values: table<Uri, table<integer, VM.Value>>,
 ---    literals: table<integer, table>,
 ---}
----@alias VM.Evaluation { vm: VM, thread: thread, fieldQuery?: VM.FieldQuery, callReceivers?: table<VM.FieldWrite, { value?: VM.Value }>, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, recursionCount?: integer, forwarding?: table<VM.Signature, true>, genericCallbacks?: table<VM.Signature|VM.OverloadSet, true>, callbacks?: table<VM.UniqueCall|VM.CallbackContext, VM.Signature|false>, inferring: table<Uri, table<integer, true>> }
+---@alias VM.Evaluation {
+---    vm: VM,
+---    thread: thread,
+---    cache: VM.ValueCache,
+---    diagnostic?: VM.DiagnosticCache,
+---    fieldProjection?: VM.FieldProjection,
+---    fieldQuery?: VM.FieldQuery,
+---    callReceivers?: table<VM.FieldWrite, { value?: VM.Value }>,
+---    active: table<Uri, table<integer, true>>,
+---    activeModules: table<Uri, true>,
+---    buildingClassTables?: table<VM.Graph, table<integer, integer>>,
+---    deferredWriteCount?: integer,
+---    recursionCount?: integer,
+---    loopArrays?: table<VM.ArrayPlan, boolean>,
+---    forwarding?: table<VM.Signature, true>,
+---    genericCallbacks?: table<VM.Signature|VM.OverloadSet, true>,
+---    callbacks?: table<VM.UniqueCall|VM.CallbackContext, VM.Signature|false>,
+---    inferring: table<Uri, table<integer, true>>,
+---}
 
----@class VM
+---@class VM: VM.ValueCache
+---@field valueGeneration integer
+---@field tableSources table<table, VM.TableSource>
 ---@field parseStates table<Uri, VM.ParseState?>
 ---@field previousFlows table<Uri, VM.PreviousFlow?>
----@field optionalSteps? VM.OptionalSteps
 ---@field fileStates table<Uri, VM.ParseState?>
 ---@field files table<Uri, LuaParser.Ast?>
 ---@field indexAliases? table<string, table<Uri, boolean>>
@@ -57,17 +76,11 @@ local native = require 'luals.native'
 ---@field pendingTypeReset? boolean
 ---@field declarations table<string, VM.Declarations?>
 ---@field declarationLists table<integer, integer[]>
----@field latestGlobalWrites table<string, table<Uri, integer>>
 ---@field directGlobalWrites table<string, VM.Declarations>
----@field preferredGlobals table<string, VM.GlobalPreference|false>
 ---@field classWriteSources? table<Uri, table<Uri, true>>
 ---@field sharedClassPaths? table<string, VM.ClassFieldPath>
 ---@field fieldOrders? table<integer, string[]>
----@field sharedFieldValues table<string, VM.SharedFieldCache>
 ---@field aliasBodies? table<Uri, table<integer, VM.Value>>
----@field recentFieldPlans? VM.SharedFieldPlanEntry[]
----@field partialQuery? VM.FieldQuery
----@field externalFieldPlans table<string, VM.ExternalFieldPlan>
 ---@field namespaceFields table<string, VM.NamespaceField|false>
 local M = Class 'VM'
 
@@ -129,15 +142,11 @@ function M:__init(enableCustomAliases, resolveModule)
     self.metaEpoch = 0
     self.moduleGeneration = 0
     self.moduleConsumers = {} ---@type table<Uri, true>
-    self.valueGeneration = 0
-    -- true 只表示模块已被读取；完整的导出类与其他求值结果同代失效。
-    self.observedModules = {} ---@type table<Uri, true|VM.Type>
+    valueCache.initialize(self)
     self.onGenerationChanged = ls.sevent.create()
     self.onPositionsChanged = ls.sevent.create()
     self.graphs = {}
     self.previousFlows = {}
-    self.values = {}
-    self.tableSources = setmetatable({}, { __mode = 'k' }) ---@type table<table, VM.TableSource>
     self.pending = {}
     self.parseRequests = {}
     self.parseStates = {}
@@ -146,12 +155,6 @@ function M:__init(enableCustomAliases, resolveModule)
     self.declarationLists = ls.util.weakVTable()
     self.fileDeclarations = {}
     self.memberPermissions = {}
-    self.directGlobalWrites = {}
-    self.preferredGlobals = {}
-    self.latestGlobalWrites = {}
-    self.sharedFieldValues = {}
-    self.externalFieldPlans = {}
-    self.namespaceFields = {}
     self.environment = {}
 end
 
@@ -170,40 +173,17 @@ function M:setTypeRootResolver(resolve)
     end
 end
 
----@param vm VM
-local function clearValues(vm)
-    vm.indexAliases = nil
-    vm.classTables = nil
-    vm.globalFactories = nil
-    vm.preferredGlobals = {}
-    vm.metaNamespaces = nil
-    vm.receiverHints = nil
-    vm.sharedFieldValues = {}
-    vm.recentFieldPlans = nil
-    vm.aliasBodies = nil
-    vm.visibleClasses = nil
-    vm.fieldOrders = nil
-    vm.partialQuery = nil
-    vm.externalFieldPlans = {}
-    vm.namespaceFields = {}
-    vm.values = {}
-    vm.optionalSteps = nil
-end
-
 --- 仅释放可重算的值，保留当前代仍存活的表来源和已观察的模块。
 ---@return boolean released
 function M:releaseValues()
     if next(self.evaluations) then return false end
-    clearValues(self)
+    valueCache.invalidate(self, 'release')
     return true
 end
 
 --- 清除依赖本代声明的求值结果。
 function M:resetValues()
-    clearValues(self)
-    self.valueGeneration = self.generation
-    self.observedModules = {}
-    self.tableSources = setmetatable({}, { __mode = 'k' })
+    valueCache.invalidate(self, 'reset')
 end
 
 --- 文件内容或写入候选变化时，诊断线程暂存的图与主图一起失效。
@@ -320,28 +300,12 @@ function M:flushPublications()
     self.pending = {}
     if changed then
         self.generation = self.generation + 1
-        self.directGlobalWrites = {}
-        self.preferredGlobals = {}
-        self.classWriteSources = nil
-        self.metaNamespaces = nil
-        self.sharedClassPaths = nil
-        self.latestGlobalWrites = {}
-        self.sharedFieldValues = {}
-        self.globalFactories = nil
-        self.recentFieldPlans = nil
-        self.aliasBodies = nil
-        self.visibleClasses = nil
-        self.fieldOrders = nil
-        self.partialQuery = nil
-        self.externalFieldPlans = {}
-        self.namespaceFields = {}
+        valueCache.preparePublication(self)
         if self.meta or self.metaAliases then registry.invalidate(self) end
         if publishing and self.resources then
             require 'metaprogram.resources'.clear(self, reset)
         end
-        if reset then
-            self:resetValues()
-        end
+        valueCache.invalidate(self, reset and 'reset' or 'edit')
         self.onGenerationChanged:fire(self.generation)
     end
 end
@@ -622,7 +586,16 @@ local evaluationGuard = {
 ---@return boolean ok
 ---@return ... any
 local function runEvaluation(vm, thread, callback, ...)
-    local context <close> = setmetatable({ vm = vm, thread = thread, active = {}, activeModules = {}, inferring = {} }, evaluationGuard)
+    local cache, diagnostic = valueCache.current(vm, thread)
+    local context <close> = setmetatable({
+        vm = vm,
+        thread = thread,
+        cache = cache,
+        diagnostic = diagnostic,
+        active = {},
+        activeModules = {},
+        inferring = {},
+    }, evaluationGuard)
     vm.evaluations[thread] = context
     return pcall(callback, context, ...)
 end

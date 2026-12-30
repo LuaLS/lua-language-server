@@ -1,10 +1,4 @@
-local basicTypes = {
-    ['any'] = true, ['unknown'] = true, ['truly'] = true, ['falsy'] = true, ['never'] = true,
-    ['nil'] = true, ['boolean'] = true, ['string'] = true,
-    ['integer'] = true, ['float'] = true, ['number'] = true, ['imaginary'] = true,
-    ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true, ['lightuserdata'] = true,
-    ['cdata'] = true,
-}
+local basicTypes = require 'vm.basic-types'
 
 --- 复制内核类型名和布尔字面量，供当前作用域合并可见声明。
 ---@return table<string, true>
@@ -315,6 +309,7 @@ end
 function viewValue(value, seen, expand, singleQuoted, multiline, arrayElement)
     if type(value) == 'table' then
         if ls.vm.isSpeculative(value) then
+            if ls.vm.asType(value)?.type == 'any' then return 'any' end
             return viewValue(ls.vm.speculativeBase(value), seen, expand, singleQuoted, multiline, true) .. '~'
         end
         if seen?[value] then

@@ -1,3 +1,4 @@
+local valueCache = require 'vm.value-cache'
 local comparisonFlow = require 'vm.flow-comparison'
 
 ---@alias VM.BodySignature { field?: string, guard?: integer, probe?: integer, tag?: string }
@@ -8,6 +9,33 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---@class VM.Signature
 ---@field projectedField? string
 ---@field assertedType? VM.Value
+
+--- 提取稳定包装函数的内层形参注解，保留外层声明的返回槽位。
+---@param ast LuaParser.Ast
+---@param fn integer
+---@param outer? integer
+---@return table<string, integer>?
+---@return integer? vararg
+function ls.vm.argumentParameterEntries(ast, fn, outer)
+    local current = ast.argumentSignatures?[fn]
+    if not current or not outer or current == outer or ast.argumentReturns[fn] then return nil end
+    local entries = {}
+    local vararg
+    while current do
+        local kind = ast.kind[current]
+        if kind == 'cat-param' then
+            local entry = ast.first[current]
+            local key = ast.first[entry]
+            if ast.kind[key] == 'cat-entry-name' and ast.next[key] then
+                entries[ast.data[key]] = entry
+            end
+        elseif kind == 'cat-vararg' then
+            vararg = ast.first[current]
+        end
+        current = ast.next[current]
+    end
+    return entries, vararg
+end
 
 local function unwrap(ast, node)
     while ast.kind[node] == 'paren' do node = ast.first[node] end
@@ -394,7 +422,7 @@ function ls.vm.prepareFunctionSignatures(vm, uri, checkpoint)
     if not ast or not graph or not graph.flowReady then return end
     local generation = vm.generation
     for fn, kind in ipairs(ast.kind) do
-        if kind == 'function' and not graph.signatures[fn] and not vm.values[uri]?[fn] then
+        if kind == 'function' and not graph.signatures[fn] and not valueCache.current(vm).values[uri]?[fn] then
             checkpoint()
             if vm.generation ~= generation or vm.files[uri] ~= ast or vm.graphs[uri] ~= graph then
                 return

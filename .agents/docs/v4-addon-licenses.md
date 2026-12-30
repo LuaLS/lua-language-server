@@ -2,6 +2,8 @@
 
 2026-12-29 核对 [LLS-Addons 目录基线](https://github.com/LuaLS/LLS-Addons/tree/6f4e7e08ffc9df8408a057b3a53e56c4716497ff) 的 91 项和本地 V4 迁移快照 `0ee3673`。LuaPlayerYT 按已批准的 0.5_beta_4 换源。首批 [v4-addons-1](https://github.com/LuaLS/LLS-Addons/releases/tag/v4-addons-1) 收录 22 包，共 329 份 Lua 声明，另 69 包暂缓。本表保留当时的审查结论，后续补充授权可重新核定。
 
+[第二批](v4-release.md#第二批声明包验收)新增 22 个 LuaLS 维护的包。适用的声明来源和许可见[第二批维护清单](https://github.com/LuaLS/LLS-Addons/blob/v4-addons-2/v4/README.md)。这些发布记录不改变下表对旧版声明的核对结果。
+
 - 对照固定版本、文件头、文档来源、实际 ZIP 和直接依赖。候选集中 41 包有根目录许可文件，50 包未附此类文件。公开可见、登记到目录和生成器的许可证都不足以单独确认生成内容的改编与再分发权限。参见 [GitHub 的许可说明](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository) 和[目录贡献方式](https://github.com/LuaLS/LLS-Addons/blob/6f4e7e08ffc9df8408a057b3a53e56c4716497ff/CONTRIBUTING.md)。
 - 所有首发包均保留各自的许可原件、改动日期、来源和目录贡献的 MIT 声明。随包附上必要的第三方文本。每个包的 [NOTICE.md 和源码](https://github.com/LuaLS/LLS-Addons/tree/v4-addons-1/v4/packages) 可独立查阅。GPLv3 的组合包以可编辑的源码形式分发。核对依据包括 [MIT](https://opensource.org/license/mit)、[BSD-2-Clause](https://opensource.org/license/bsd-2-clause) 和 [GPLv3 第 5 条](https://spdx.org/licenses/GPL-3.0-only.html)。
 - 包名链接指向原始提交，证据栏附其他来源。部分历史链接已失效，表内注明使用归档的情况。暂缓表示现有证据不足或分发条件尚未落实。获得授权时应再次核对目标版本、实际附件及全部依赖，并更新本表和内置索引。

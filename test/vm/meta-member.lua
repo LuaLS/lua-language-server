@@ -98,6 +98,72 @@ end
 
 do
     local vm = create()
+    local ast = publish(vm, 'caller', [[
+local alias = Example
+local saved = Example.convert
+return Example.convert(1), alias.convert(1), saved(1)
+]])
+    local wrapper = [[
+local original = Example.convert
+local function replace()
+    if enabled then
+        Example.convert = function(value)
+            return original(value)
+        end
+    end
+end
+]]
+    publish(vm, 'project', wrapper)
+    check(vm, 'caller', ast, { 'integer', 'integer', 'integer' })
+    local call = returnRead(ast)
+    for _ = 1, 2 do
+        local field = assert(ast.first[call])
+        local value, ready = vm:evaluate('caller', field)
+        assert(ready and ls.vm.isSignature(value), ast.kind[call] .. ' at ' .. call)
+        lt.assertEquals(value.uri, 'builtin')
+        lt.assertEquals(value.parameters[1].type, 'integer')
+        local locations = vm:getDefinitions('caller', field)
+        assert(locations?.builtin and locations?.project)
+        call = ast.next[call]
+    end
+    for _, body in ipairs { 'return external(value)', 'return 42', 'return value' } do
+        publish(vm, 'project', (wrapper:gsub('return original%(value%)', body)))
+        check(vm, 'caller', ast, { 'integer', 'integer', 'integer' })
+        local value, ready = vm:evaluate('caller', ast.first[returnRead(ast)])
+        assert(ready and ls.vm.isSignature(value) and value.uri == 'builtin', body)
+    end
+    for _, patch in ipairs {
+        'function Example.convert() return 1 end',
+        'function Example.convert(a, b) return 1 end',
+        'function Example.convert(value) end',
+        'function Example.convert(value) return 1, true end',
+        'function Example.convert(value) return nil end',
+        'function Example.convert(value) return false end',
+        '---@param value string\nfunction Example.convert(value) return 1 end',
+        '---@return integer\nfunction Example.convert(value) return 1 end',
+    } do
+        publish(vm, 'project', patch)
+        local value, ready = vm:evaluate('caller', ast.first[returnRead(ast)])
+        local group = ready and ls.vm.asUnion(value)
+        assert(group and group.n == 2, patch)
+    end
+    publish(vm, 'project', (wrapper:gsub('return original%(value%)', 'return true')))
+    check(vm, 'caller', ast, { 'integer | true', 'integer | true', 'integer | true' })
+    publish(vm, 'project', 'function Example.convert(value) return 1 end')
+    publish(vm, 'third', 'function Example.convert(value) return 2 end')
+    check(vm, 'caller', ast, { 'integer', 'integer', 'integer' })
+    publish(vm, 'third', 'function Example.convert(value) return true end')
+    local mixed = ls.vm.asUnion(vm:evaluate('caller', ast.first[returnRead(ast)]))
+    assert(mixed and mixed.n == 3)
+    vm:publish('third', nil)
+    publish(vm, 'project', 'Example.convert = false')
+    check(vm, 'caller', ast, { 'unknown' })
+    vm:publish('project', nil)
+    check(vm, 'caller', ast, { 'integer', 'integer', 'integer' }, { 'builtin' })
+end
+
+do
+    local vm = create()
     publish(vm, 'addon', addon)
     local ast = publish(vm, 'caller', [[
 local lib = Example

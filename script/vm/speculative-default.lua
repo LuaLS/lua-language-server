@@ -4,6 +4,7 @@ local M = {}
 
 ---@class VM.Graph
 ---@field defaultRecords? table<integer, integer>
+---@field fallbackReaders? table<integer, integer|false>
 
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
@@ -227,6 +228,92 @@ function M.infer(context, uri, ast, graph, read)
     local key, complete = ls.vm.evaluateNode(context, uri, index)
     if not complete or key == nil or ls.vm.asType(key)?.type == 'never' then return nil end
     return preview(context, uri, ast, graph, literal)
+end
+
+---@param ast LuaParser.Ast
+---@param node? integer
+---@return integer?
+local function unwrapped(ast, node)
+    while node and ast.kind[node] == 'paren' do node = ast.first[node] end
+    return node
+end
+
+---@param ast LuaParser.Ast
+---@param node? integer
+---@return integer?
+local function fallbackLiteral(ast, node)
+    local source = unwrapped(ast, node)
+    if not source or ast.kind[source] ~= 'binary' or ast.data[source] ~= 'or' then return nil end
+    local empty = unwrapped(ast, ast.next[ast.first[source]])
+    if empty and ast.kind[empty] == 'table' and not ast.first[empty] then return empty end
+    return nil
+end
+
+---@async
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@return table<integer, integer|false>
+local function collectReaders(ast, graph)
+    local readers = {}
+    local step = ls.await.step(500)
+    for read in guide.eachKind(ast, 'read') do
+        step()
+        local binding = graph.definitions[read]
+        local initializer = graph.declaredInitializers[binding]
+        if initializer and fallbackLiteral(ast, initializer) then
+            readers[binding] = readers[binding] == nil and read or false
+        end
+    end
+    graph.fallbackReaders = readers
+    return readers
+end
+
+--- 从原地或仅使用一次的空表兜底中提取另一支的数组或字典提示。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param node integer
+---@param union VM.Union
+---@param iterator? boolean
+---@return VM.Type?
+function M.container(context, uri, node, union, iterator)
+    if context.diagnostic or union.n ~= 2 then return nil end
+    local vm = context.vm
+    local ast = assert(vm.files[uri])
+    if iterator and ast.kind[node] == 'call' then
+        local callee = ast.first[node]
+        local input = ast.next[callee]
+        if not input or ast.next[input] then return nil end
+        local fn, ready = ls.vm.evaluateNode(context, uri, callee)
+        if not ready or not ls.vm.isSignature(fn) or not fn.parameters?[1]?.readonly then return nil end
+        node = input
+    end
+    local source = unwrapped(ast, node)
+    if not source then return nil end
+    local empty
+    if ast.kind[source] == 'read' then
+        local graph = assert(vm:getBindings(uri))
+        local binding = stableBinding(ast, graph, source)
+        if not binding or graph.localOwners[binding] ~= graph.readOwners[source]
+        or graph.declaredTypes[binding] or graph.assumedReads?[source] then return nil end
+        local initializer = graph.declaredInitializers[binding]
+        if not initializer then return nil end
+        empty = fallbackLiteral(ast, initializer)
+        if not empty then return nil end
+        local readers = graph.fallbackReaders or collectReaders(ast, graph)
+        if readers[binding] ~= source then return nil end
+    else
+        empty = fallbackLiteral(ast, source)
+        if not empty then return nil end
+    end
+    for i = 1, 2 do
+        local origin = vm.tableSources[union[i]]
+        if origin and origin.uri == uri and origin.node == empty then
+            local other = ls.vm.asType(union[3-i])
+            if other and (other.array or other.indexer) then return ls.vm.asType(ls.vm.speculate(other)) end
+        end
+    end
+    return nil
 end
 
 return M

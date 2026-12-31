@@ -87,7 +87,8 @@ function M.select(history, server)
     if not current or not history then return nil end
     local found
     for _, item in ipairs(history) do
-        if version(item.minimum) <= current and (not found or item.revision > found.revision) then
+        local minimum = version(item.minimum)
+        if minimum and minimum <= current and (not found or item.revision > found.revision) then
             found = item
         end
     end
@@ -134,9 +135,7 @@ end
 --- 按固定的 HTTPS 地址获取有大小上限的索引或单包。
 ---@param url string
 ---@param limit integer
----@return string?
----@return string?
----@return boolean? invalid
+---@return ...[string] | ...[nil, string, boolean?]
 function M.fetch(url, limit)
     local curl = 'curl'
     if platform.os == 'windows' then
@@ -184,9 +183,7 @@ end
 --- 按本机索引指定的发布批次获取单包附件。
 ---@param name string
 ---@param item Addon.Revision
----@return string?
----@return string?
----@return boolean? invalid
+---@return ...[string] | ...[nil, string, boolean?]
 function M.download(name, item)
     return M.fetch(releases .. 'download/' .. item.release .. '/' .. name .. '.zip', item.size)
 end

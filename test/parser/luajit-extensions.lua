@@ -11,7 +11,7 @@ end
 
 for _, case in ipairs {
     { '?.', 'return obj?.name' },
-    { '?.', 'return obj?.:method()' },
+    { '?.:', 'return obj?.:method()' },
     { '?.(', 'return f?.()' },
     { '?.(', 'return f?.{ x = 42 }' },
     { '?.(', 'return f?."value"' },
@@ -93,6 +93,10 @@ check('return x -> y -> x + y', enabled, true)
 check('return f?.()', { nonestandardSymbols = { '?.' } }, false)
 check('return a?.[1]', { nonestandardSymbols = { '?.' } }, false)
 check('return a?.x', { nonestandardSymbols = { '?.[' } }, false)
+check('return a?.:method()', { nonstandardSymbols = { '?.' } }, false)
+check('return a?.x', { nonstandardSymbols = { '?.:' } }, false)
+check('return a?:method()', { nonstandardSymbols = { '?.:' } }, false)
+check('return a?.:method()', { nonstandardSymbols = { '?:' } }, false)
 check('return a ?? b', { nonestandardSymbols = { 'ternary' } }, false)
 check('return a ? b : c', { nonestandardSymbols = { '??' } }, false)
 

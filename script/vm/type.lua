@@ -590,6 +590,7 @@ local function sameAbstractType(leftType, rightType, seen)
     if leftType.type == 'imaginary' then
         return leftType.real == rightType.real and leftType.imag == rightType.imag
     end
+    if leftType.metatable ~= rightType.metatable then return false end
     if leftType.fallback or rightType.fallback then
         if not leftType.fallback or not rightType.fallback then return false end
         return sameSlot(leftType.original, rightType.original, seen)
@@ -1770,9 +1771,12 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
         if kept == nil then return true end
         value = kept
     end
-    local literal, written
+    local literal, written, fallback
     if ast.kind[node] == 'table' and type(value) == 'table' then
         literal = value
+    elseif ast.kind[node] == 'binary' and type(value) == 'table' then
+        fallback = constructor.fallbackTable(vm, uri, ast, node, value)
+        if fallback then literal = value end
     elseif comparisons and type(value) == 'table'
     and (ast.kind[node] == 'read' or ast.kind[node] == 'field' or ls.vm.isCall(ast.kind[node])) then
         local fields, writes, constructing = constructor.localTable(vm, uri, node, value, target, comparisons)
@@ -1784,7 +1788,7 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
     end
     if literal then
         return compareTypes(literal, target, false, {
-            constructing = { [literal] = true },
+            constructing = { [fallback or literal] = true },
             localTable = written and literal,
             initialTable = written and value,
             written = written,

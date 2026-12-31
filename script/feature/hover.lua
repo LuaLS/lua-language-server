@@ -80,7 +80,7 @@ local function findHoverNode(ast, offset, sources)
                     finish = headerEnd
                     if offset > finish then goto continue end
                 end
-                if  not found
+                if  not foundStart or not foundFinish
                 or  finish - start < foundFinish - foundStart
                 or  finish - start == foundFinish - foundStart and start > foundStart
                 then
@@ -165,6 +165,9 @@ function ls.feature.helper.hoverAtLevel(uri, offset, level)
     local items = providers.runner(param)
     if symbol then
         items[#items+1] = { label = symbol.label, description = symbol.detail }
+        if symbol.vm then
+            param.preview:pushClassView(items, symbol.vm, uri, symbol.value, true)
+        end
         start, finish = from, to
     end
     local first, last = require 'metaprogram.providers'.hover(param, items)

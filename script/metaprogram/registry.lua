@@ -288,12 +288,14 @@ end
 ---@return table
 function M.editor(vm)
     local state = assert(vm.meta)
-    if not state.editor then
+    local api = require 'metaprogram.library'
+    if not state.editor or state.editor.library.source ~= api.source() then
         local inner = ls.vm.create(false)
         inner.resolveTypeRoot = vm.resolveTypeRoot
         inner.typeLibraries = vm.typeLibraries
-        state.editor = { vm = inner }
-        local host = require('metaprogram.host').resolver(inner, state)
+        local library = api.install(inner)
+        state.editor = { vm = inner, library = library }
+        local host = require('metaprogram.host').resolver(library, state)
         local guide = require 'parser.guide'
         ---@async
         inner.resolveEnvironment = function (context, uri, node, name)

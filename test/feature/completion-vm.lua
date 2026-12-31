@@ -4902,6 +4902,61 @@ use({
     assert(found)
 end)
 
+for _, case in ipairs {
+    { 'for _, period in iter() do\n    local legacy = period\n    le<??>\nend', 'legacy' },
+    { 'if ok then\n    local legacy = 1\n    local value = le<??>\nelse\nend', 'legacy' },
+    { 'if ok then elseif other then\n    local legacy = 1\n    le<??>\nend', 'legacy' },
+    { 'if ok then else\n    local legacy = 1\n    le<??>\nend', 'legacy' },
+    { 'for _, period in iter() do\n    print(per<??>)\nend', 'period' },
+    { 'for index = 1, 10 do\n    ind<??>\nend', 'index' },
+} do
+    TEST_FRAME(case[1], function (marks, uri)
+        local found = false
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            if item.kind == ls.spec.CompletionItemKind.Variable and item.label == case[2] then
+                found = true
+            end
+        end
+        assert(found, case[1])
+    end, { ['Lua.completion.showWord'] = 'Disable' })
+end
+
+TEST_FRAME([[
+local period
+for index, period in iter(<??>) do
+    if ok then
+        local legacy = period
+        <??>
+    elseif check(<??>) then
+        <??>
+    else
+        <??>
+    end
+    local period = period
+    <??>
+end
+<??>
+]], function (marks, uri)
+    local scope = assert(ls.scope.find(uri))
+    local ast = assert(scope.vm.files[uri])
+    local function at(i)
+        return scope.vm:getVisibleLocals(uri, marks['?'][i][1])
+    end
+    local outer = at(1)
+    local body, sources = at(2)
+    assert(outer.period and not outer.index)
+    assert(body.legacy and body.index and body.period and body.period ~= outer.period)
+    lt.assertEquals(ast.kind[sources.period], 'for-in')
+    for i = 3, 5 do
+        local branch = at(i)
+        assert(not branch.legacy and branch.index and branch.period == body.period)
+    end
+    local inner = at(6)
+    assert(inner.period and inner.period ~= body.period and inner.period ~= outer.period)
+    local after = at(7)
+    assert(not after.index and not after.legacy and after.period == outer.period)
+end)
+
 TEST_FRAME([[
 local outside
 local function use(...) end
@@ -5292,6 +5347,8 @@ end
 
 do
     local kind = ls.spec.CompletionItemKind.Event
+    expectCompletion('---@m<??>', { 'meta' }, kind)
+    expectCompletion('---@mo<??>', {}, kind)
     local heads = { '@@@alias', '@@@const', '@@@definition', '@@@diagnostic', '@@@function', '@@@hover' }
     for _, marker in ipairs { '@', '@@', '@@@' } do
         expectCompletion('--[[' .. marker .. '<??>', heads, kind)
@@ -5338,6 +5395,9 @@ expectCompletion([=[
 
 local keywordSnippetConfig = { ['Lua.completion.keywordSnippet'] = 'Both' }
 for _, case in ipairs {
+    { '<!do!><??>', 'do', 'do .. end', 'do\n\t$0\nend' },
+    { '<!do!><??>\nend', 'do' },
+    { 'do\n    <!do!><??>\nend', 'do', 'do .. end', 'do\n    \t$0\n    end' },
     { 'if true <!then!><??>', 'then', 'then .. end', 'then\n\t$0\nend' },
     { 'if true <!then!><??>\nend', 'then' },
     { 'if true <!then!><??>\nelse', 'then' },
@@ -6696,7 +6756,9 @@ return zeta<??>
     end, { ['Lua.completion.showWord'] = setting })
 end
 
-expectCompletion('do<??>', { 'do' }, ls.spec.CompletionItemKind.Keyword)
+expectCompletion('do<??>', { 'do' }, ls.spec.CompletionItemKind.Keyword, {
+    ['Lua.completion.keywordSnippet'] = 'Disable',
+})
 expectCompletion('els<??>', { 'else', 'elseif' }, ls.spec.CompletionItemKind.Keyword)
 expectCompletion([[
 local function f()

@@ -80,7 +80,8 @@ function M.each(path, visit, finish)
     or ls.args.CONFIGPATH ~= '' and not fs.is_regular_file(fs.path(ls.args.CONFIGPATH)) then
         return false, 'Expected a configuration file: ' .. tostring(ls.args.CONFIGPATH)
     end
-    if ls.args.NUM_THREADS ~= nil and (math.type(ls.args.NUM_THREADS) ~= 'integer' or ls.args.NUM_THREADS < 1) then
+    local threads = ls.args.NUM_THREADS
+    if threads ~= nil and (math.type(threads) ~= 'integer' or threads < 1) then
         return false, 'Expected a positive integer for --num-threads'
     end
     if type(ls.args.MEM_LIMIT) ~= 'number' or ls.args.MEM_LIMIT <= 0 then

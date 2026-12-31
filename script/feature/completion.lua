@@ -2,7 +2,8 @@ local guide = require 'parser.guide'
 local fieldKey = require 'feature.completion.field-key'
 local word = require 'feature.completion.word'
 local metadata = require 'feature.completion.metadata'
-local keywordSnippet = require 'feature.completion.keyword'
+local keyword = require 'feature.completion.keyword'
+local emptyCall = require 'feature.completion.empty-call'
 require 'feature.text-scanner'
 
 ---@class Feature.Completion.Options
@@ -49,7 +50,6 @@ local stableProviders = ls.feature.helper.providers()
 local customOrders = setmetatable({}, { __mode = 'k' })
 
 local identifier = require 'feature.identifier'
-local keywords = identifier.keywords
 
 ---@param ch string
 ---@return boolean
@@ -134,14 +134,6 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
     local uri = document.file.uri
     local lines, configUri = ls.feature.helper.setting(scope, uri, 'Lua.completion.displayContext')
     local text = document.text
-    -- 完整关键字的片段需要最新语法树来判断块是否闭合、函数是否为声明。
-    if view and not view.trigger and options?.snippetSupport ~= false then
-        local word = text:sub(view.start + 1, offset)
-        if (word == 'then' or word == 'function')
-        and scope.config:get(configUri, 'Lua.completion.keywordSnippet') ~= 'Disable' then
-            return {}
-        end
-    end
     local zone <close> = ls.tracy and ls.tracy.zone('completion.candidates')
     local sourcesAtCursor = view and {} or ls.feature.helper.collectSources(snapshot, offset)
     local sourceTextOffset = view and offset or snapToSymbol(text, offset)
@@ -212,6 +204,9 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
         inLuaDoc = lineLeft:match('^%s*%-%-%-') ~= nil,
         inString = inString,
     }
+    if keyword.needsSnapshot(param) or emptyCall(param) then
+        return {}
+    end
     local items = (view and stableProviders or providers).runner(param)
     if param.interrupted then return {} end
     if #items == 0 and not view then
@@ -547,30 +542,33 @@ stableProvider(require 'feature.completion.postfix', 25)
 ---@class Feature.Completion.Members
 ---@field receiver integer
 ---@field trigger string
+---@field prefix string
 ---@field epoch integer
 ---@field names table<string, true>
 ---@field records table<string, VM.RecordField[]>
 ---@field numeric? table<number, true>
 
---- 同一输入序列只枚举一次成员。候选的前缀、编辑范围和可消费的详情按每次请求生成。
+--- 延长原前缀时复用成员，退格或改写超出已有范围时重新枚举。
 ---@async
 ---@param param Feature.Completion.Param
 ---@param receiver integer
 ---@param trigger string
+---@param prefix string
 ---@return table<string, true>, table<string, VM.RecordField[]>, table<number, true>?
-local function members(param, receiver, trigger)
+local function members(param, receiver, trigger, prefix)
     local view = param.view
     local previous = view and view.members
     if previous and previous.receiver == receiver and previous.trigger == trigger
-    and previous.epoch == param.vm.metaEpoch then
+    and previous.epoch == param.vm.metaEpoch and prefix:sub(1, #previous.prefix) == previous.prefix then
         return previous.names, previous.records, previous.numeric
     end
     local numeric = trigger == '.' and {} or nil
-    local names, records = param.vm:getFieldCompletionList(param.uri, receiver, numeric)
+    local names, records = param.vm:getFieldCompletionList(param.uri, receiver, numeric, nil, prefix)
     if view then
         view.members = {
             receiver = receiver,
             trigger = trigger,
+            prefix = prefix,
             epoch = param.vm.metaEpoch,
             names = names,
             records = records,
@@ -604,7 +602,7 @@ ls.feature.provider.completion(function (param, action) ---@async
             local prefix = param.document.text:sub(left + 1, start - 1)
             if word ~= '' or not (prefix:find(',%s*$') or prefix:find('^local%s+$')) then return end
         end
-        local names, records = members(param, unpacking.source, 'in')
+        local names, records = members(param, unpacking.source, 'in', word)
         local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
         for name in pairs(names) do
             if not used[name] and name:sub(1, #word) == word and isBareFieldName(name, ast.version, unicodeName) then
@@ -623,6 +621,8 @@ ls.feature.provider.completion(function (param, action) ---@async
         ::continue::
     end
 end, 35)
+
+stableProvider(keyword.complete)
 
 --- 补全接收者字段和方法。
 stableProvider(function (param, action) ---@async
@@ -643,7 +643,7 @@ stableProvider(function (param, action) ---@async
             end
         end
         if receiverId then
-            local names, records, numericKeys = members(param, receiverId, trigger)
+            local names, records, numericKeys = members(param, receiverId, trigger, word)
             local finish = param.offset
             while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
                 finish = finish + 1
@@ -667,7 +667,7 @@ stableProvider(function (param, action) ---@async
             local isFunctionWrite = param.vm:fieldCompletionPredicate(param.uri, receiverId)
             local root = ls.vm.fieldPathRoot(param.snapshot, receiverId)
             local global = root and param.snapshot.kind[root] == 'read'
-                       and not param.vm:getGraph(param.uri)?.definitions[root]
+                       and not param.vm:getBindings(param.uri)?.definitions[root]
             local prefix = trigger == ':' and '(method) ' or global and 'global ' or '(field) '
             local first, last = guide.getRange(param.snapshot, receiverId)
             local receiver = param.document.text:sub(first + 1, last)
@@ -961,49 +961,5 @@ stableProvider(function (param, action) ---@async
             end
         end
         ::NEXT_GLOBAL::
-    end
-end)
-
-stableProvider(function (param, action)
-    if param.inComment or param.inString then
-        return
-    end
-    local trigger = param.scanner:getFieldTriggerBack()
-    if trigger then
-        return
-    end
-    local word, start = param.scanner:getWordBack()
-    if word == '' then
-        return
-    end
-    local finish = param.offset
-    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
-        finish = finish + 1
-    end
-    local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.keywordSnippet') or 'Disable'
-    for _, keyword in ipairs(keywords) do
-        if keyword:sub(1, #word) == word then
-            local label, snippet
-            if mode ~= 'Disable' and (keyword == 'then' or keyword == 'function') then
-                label, snippet = keywordSnippet(param, keyword, start - 1, finish)
-            end
-            if label and snippet and not action.hasLabel(label) then
-                action.push {
-                    label = label,
-                    kind = ls.spec.CompletionItemKind.Snippet,
-                    insertTextFormat = 2,
-                    textEdit = { start = start - 1, finish = finish, newText = snippet },
-                }
-                if mode == 'Replace' then
-                    goto continueKeyword
-                end
-            end
-            action.push {
-                label = keyword,
-                kind = ls.spec.CompletionItemKind.Keyword,
-                textEdit = { start = start - 1, finish = finish, newText = keyword },
-            }
-        end
-        ::continueKeyword::
     end
 end)

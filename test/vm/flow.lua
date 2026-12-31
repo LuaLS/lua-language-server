@@ -734,10 +734,10 @@ do
     ---@cast build VM.FlowBuild
     ls.vm.readFieldWrites(build, point, { point }, {}, {})
     local writes = graph.fieldReadWrites
-    lt.assertEquals(#writes[1], 0)
-    lt.assertEquals(#writes[3], 1)
+    lt.assertEquals(#assert(writes[1]), 0)
+    lt.assertEquals(#assert(writes[3]), 1)
     assert(writes[3] == writes[4])
-    lt.assertEquals(#writes[6], 2)
+    lt.assertEquals(#assert(writes[6]), 2)
 end
 
 expectReadViews([[

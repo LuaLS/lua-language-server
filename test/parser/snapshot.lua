@@ -990,8 +990,8 @@ do
     local code = 'while true do local function f() break; return ... end; break end; return ...'
     local ast = snapshot.parse(code)
     assert(#ast.errors == 2)
-    assert(ast.errors[1].code == 'break-outside-loop' and ast.errors[1].start == code:find('break', 1, true) - 1)
-    assert(ast.errors[2].code == 'varargs-outside-function' and ast.errors[2].start == code:find('...', 1, true) - 1)
+    assert(ast.errors[1].code == 'break-outside-loop' and ast.errors[1].start == assert(code:find('break', 1, true)) - 1)
+    assert(ast.errors[2].code == 'varargs-outside-function' and ast.errors[2].start == assert(code:find('...', 1, true)) - 1)
     local nested = snapshot.parse('function f(...) return function () return ... end end')
     assert(#nested.errors == 1 and nested.errors[1].code == 'varargs-outside-function')
 end
@@ -1624,7 +1624,7 @@ end
 do
     local payload = 'src,  dst\t# @note  '
     local line = '---@tag MyLib.Copy\t' .. payload
-    local code = line .. '\r\n--- Summary\n---@tag MyLib.Copy dst\n---@tag $Format\nlocal function copy() end'
+    local code = line .. '\r\n--- Summary\n---@tag MyLib.Copy dst\n---@tag Lua.Format\nlocal function copy() end'
     local ast = snapshot.parse(code)
     assert(#ast.errors == 0)
     local first = ast.first[ast.root]
@@ -1643,6 +1643,37 @@ do
     local start = assert(code:find('dst\n', 1, true)) - 1
     expectRange(ast, argument, start, start + 3)
     local third = ast.next[second]
-    assert(ast.data[third] == '$Format' and not ast.next[ast.first[third]])
+    assert(ast.data[third] == 'Lua.Format' and not ast.next[ast.first[third]])
     assert(ast.kind[ast.next[third]] == 'local-function')
+end
+
+do
+    local ast = snapshot.parse([==[
+local continue = 1
+continue --[[ note ]] = 2
+continue --[=[ multi
+line ]=] --[[ note ]] = 3
+continue /* note */ ()
+while on do continue --[[ note ]] end
+while on do continue -- end of line
+    nextLine()
+end
+]==], { nonstandardSymbols = { 'continue', '/**/' } })
+    lt.assertEquals(ast.errors, {})
+    lt.assertEquals(#ast.comments, 6)
+    local count = 0
+    for _, kind in ipairs(ast.kind) do
+        if kind == 'continue' then count = count + 1 end
+    end
+    lt.assertEquals(count, 2)
+end
+
+do
+    local code = 'return { [1]'
+    local ast = snapshot.parse(code)
+    assert(#ast.errors > 0)
+    for node in ipairs(ast.kind) do
+        local _, finish = guide.getRange(ast, node)
+        assert(finish <= #code)
+    end
 end

@@ -84,7 +84,7 @@ local function obtain(self, name, update, current)
     if update and not self.offline then
         if not self.online and not self.failure then
             self.online, self.failure, self.unavailable = catalog.refresh()
-            if self.unavailable then self.report(self.failure .. '. Checking bundled declarations.') end
+            if self.unavailable and self.failure then self.report(self.failure .. '. Checking bundled declarations.') end
         end
         if self.online then
             local history = self.online.packages[name]

@@ -159,9 +159,10 @@ function M.attach(server)
         server.releaseSession = nil
     end
     server.releaseSession = host.release
-    if host.managed then
+    local lifetime = ls.args.LIVETIME
+    if host.managed and lifetime then
         timer = ls.timer.loop(1, function ()
-            if idle(host) >= ls.args.LIVETIME then stop(host) end
+            if idle(host) >= lifetime then stop(host) end
         end)
     end
     return true

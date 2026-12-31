@@ -70,7 +70,7 @@ ls.feature.provider.completion(function (param, action) ---@async
         return
     end
     local node, implicitSelf = findFunction(ast, following - 1)
-    if not node or hasSignatureDoc(ast, param.vm:getGraph(param.uri)?.signatures[node]) then
+    if not node or hasSignatureDoc(ast, param.vm:getBindings(param.uri)?.signatures[node]) then
         return
     end
     local signature, complete = param.vm:evaluate(param.uri, node)

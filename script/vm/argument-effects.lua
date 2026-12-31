@@ -249,6 +249,27 @@ local function invalidatesElements(vm, signature, position, uri, ast, callee)
     return position > offset and not ls.vm.signatureParameterAt(signature, position - offset)
 end
 
+local function unprotectedSlot(vm, signature, position)
+    if ls.vm.hasImplicitReceiver(vm, signature) then
+        if position == 1 then return not signature.receiver?.readonly end
+        position = position - 1
+    end
+    return not ls.vm.signatureParameterAt(signature, position)?.readonly or writesSlot(signature, position)
+end
+
+--- 追加时排除同时发生的记录写入，其他传参要求明确只读。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param use VM.RecordArgument
+---@param node integer
+---@return boolean
+function ls.vm.preservesRecord(context, uri, ast, use, node)
+    local test = use.node == node and invalidatesElements or unprotectedSlot
+    return not callMayWrite(context, uri, ast, use.callee, use.position, test)
+end
+
 --- 检查局部数组传参前是否存在未知调用或声明的元素改写。
 ---@async
 ---@param context VM.Evaluation

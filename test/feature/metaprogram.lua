@@ -144,7 +144,7 @@ end)
 
 TEST_FRAME([=[
 --[[@@@diagnostic format-argument(Options)
-for call, tag in callsWithTag('$Format') do
+for call, tag in callsWithTag('Lua.Format') do
     local arg, index = call:arg(tag.text)
     assert(index == 1)
     local low, high = call:argCount()
@@ -158,7 +158,7 @@ end
 --[[@@@const
 Options = { status = 'Any', severity = 'Information' }
 ]]
----@tag $Format fmt
+---@tag Lua.Format fmt
 local function printf(fmt, ...) end
 local fmt = '%s = \x25s'
 printf(fmt, 'x')
@@ -468,7 +468,7 @@ do
     local clock = require 'luals.native'
     local wall = clock.wall
     local restore <close> = ls.gc.node(function () clock.wall = wall end)
-    local now, duration = 0, 51000
+    local now, duration = 0, 510000
     clock.wall = function ()
         now = now + duration
         return now
@@ -531,7 +531,7 @@ return 'other'
             assert(ls.feature.hover(uri, 0))
         end
 
-        hover(60000)
+        hover(600000)
         lt.assertEquals(reports(), {
             { options.block.start, 'const' },
             { timed.block.start, 'timed' },
@@ -546,14 +546,14 @@ return 'other'
         hover(10000)
         vm:publish(ordinary, nil)
         for _, entry in ipairs { timed, other } do
-            lt.assertEquals(entry.callback, { count = 3, running = 90000, wall = 90000, peak = 60000, slow = 1 })
+            lt.assertEquals(entry.callback, { count = 3, running = 630000, wall = 630000, peak = 600000, slow = 1 })
         end
         local titles = {}
         require 'metaprogram.performance'.lenses(vm, uri, function (_, title)
             titles[#titles+1] = title
         end)
-        local init = 'Initialization · Executions 1 | CPU time 51.000 ms (avg 51.000 ms) | Wall time 51.000 ms (avg 51.000 ms)'
-        local call = 'Callback · Executions 3 | CPU time 90.000 ms (avg 30.000 ms) | Wall time 90.000 ms (avg 30.000 ms)'
+        local init = 'Initialization · Executions 1 | CPU time 510.000 ms (avg 510.000 ms) | Wall time 510.000 ms (avg 510.000 ms)'
+        local call = 'Callback · Executions 3 | CPU time 630.000 ms (avg 210.000 ms) | Wall time 630.000 ms (avg 210.000 ms)'
         lt.assertEquals(titles, { init, init, call, call })
 
         local document = assert(scope:getDocument(uri))
@@ -572,7 +572,7 @@ return 'other'
             { options.block.start, 'const' },
             { other.block.bodyStart, "return 'other'" },
         })
-        hover(50001)
+        hover(500001)
         lt.assertEquals(edited.callback.slow, 1)
         lt.assertEquals(other.callback.slow, 2)
         duration = 1000

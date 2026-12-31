@@ -41,7 +41,7 @@ return {
     ["config.diagnostics.libraryFiles.Opened"] = "Only check open files.",
     ["config.diagnostics.neededFileStatus"] = "Set which files to check for each diagnostic. Append `!` to override a group setting at the same level (for compatibility only). Use wildcards like `type-*` in new settings.",
     ["config.diagnostics.severity"] = "Set severity by diagnostic code. Append `!` to override a group setting at the same level (for compatibility only). Use wildcards like `type-*` in new settings.",
-    ["config.diagnostics.unusedLocalExclude"] = "Local names to exclude from unused variable checks.",
+    ["config.diagnostics.unusedLocalExclude"] = "Names to exclude from unused local variable and function checks.",
     ["config.diagnostics.workspaceDelay"] = "Delay in milliseconds before workspace diagnostics. A negative value disables automatic workspace diagnostics.",
     ["config.diagnostics.workspaceEvent"] = "When to start workspace diagnostics.",
     ["config.diagnostics.workspaceEvent.None"] = "Disable workspace diagnostics.",

@@ -163,6 +163,10 @@ end
 ---@param parameterLabels? fun(prefix: string, parts: string[]): ParameterLabel[]
 ---@return table?
 function M.helpWithLabels(scope, uri, ast, text, offset, parameterLabels)
+    local api, base, body = require 'metaprogram.editor'.at(scope.vm, uri, offset)
+    if api and base then
+        scope, ast, text, offset = api, api.vm.files[uri], body or text, offset - base
+    end
     local cursor = #text:sub(1, offset):gsub('%s+$', '')
     for _, node in ipairs(ls.feature.helper.collectSources(ast, cursor)) do
         if not ls.vm.isCall(ast.kind[node]) then

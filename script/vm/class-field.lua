@@ -502,11 +502,12 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                     local index = plan?.name and { [prefix .. plan.name] = true }
                                or matches or vm:getLocalClassDeclarations(declaration)
                     if not index and (includeWrites == 'all' or not declaration.binding) then
-                        matches = vm:getClassCompletionWrites(declaration, seen, includeWrites == 'global-and-methods')
+                        matches = vm:getClassCompletionWrites(declaration, seen, includeWrites == 'global-and-methods', plan?.prefix)
                     end
                     index = index or matches or vm.declarations
+                    local head = plan?.prefix and prefix .. plan.prefix or prefix
                     for key in pairs(index) do
-                        if key:sub(1, #prefix) == prefix then
+                        if key:sub(1, #head) == head then
                             local name = key:sub(#prefix + 1)
                             if not seen[name] then
                                 local writes = matches?[key]
@@ -650,11 +651,32 @@ local function directMethods(vm, writes, readUri, readNode)
     return true
 end
 
+---@async
+---@param vm VM
+---@param writes VM.Declarations
+---@return boolean
+local function plainMethod(vm, writes)
+    local source, nodes = next(writes)
+    if not source or not nodes or nodes[2] or next(writes, source) then return false end
+    local graph = assert(vm:getBindings(source))
+    local target = nodes[1]
+    local node = graph.fieldWritesByNode[target]?.initializer
+    if type(node) ~= 'number' then return false end
+    local site = graph.callbackContexts[node]
+    if site and (site.source ~= 'field' or site.node ~= target or site.path) then return false end
+    return not graph.classTypes[target]
+       and not graph.declaredTypes[target]
+       and not graph.signatures[node]
+       and not graph.metaOverloads?[node]
+       and directMethods(vm, writes)
+end
+
 ---@class VM.ClassCompletionPlan
 ---@field hasIndex? boolean
 ---@field writes? VM.ClassWriteIndex
 ---@field direct? table<string, VM.Declarations|false> # 首组声明独占的字段写入，多个声明贡献时为 false
 ---@field name? string
+---@field prefix? string
 ---@field preview? boolean
 ---@field targets? (VM.ClassFieldTarget|false)[]
 ---@field declared? table<string, true>
@@ -668,11 +690,15 @@ local function cacheWriteTargets(vm, plan, targets, key)
     for _, target in ipairs(targets) do
         if not target or target.injectedOwner then return end
         local declaration = target.declaration
-        local index = fieldIndex(vm.files[declaration.uri], declaration.node)
+        local ast = vm.files[declaration.uri]
+        if not ast then return end
+        local index = fieldIndex(ast, declaration.node)
         for name in pairs(index.named) do declared[name] = true end
         local factory = declaration.factory
         if factory then
-            local extra = fieldIndex(vm.files[factory.uri], factory.node)
+            local factoryAst = vm.files[factory.uri]
+            if not factoryAst then return end
+            local extra = fieldIndex(factoryAst, factory.node)
             if extra.hasIndex or extra.named[key] then return end
             for name in pairs(extra.named) do declared[name] = true end
         end
@@ -698,6 +724,7 @@ end
 ---    requireCoverage?: boolean,
 ---    onBroadIndex?: fun(),
 ---    completion?: VM.ClassCompletionPlan,
+---    previewMethods?: boolean,
 ---    writing?: boolean,
 ---    prototype?: boolean,
 ---    globalClass?: integer,
@@ -1182,6 +1209,9 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             if queryStatus then
                 return nil, false, 'found'
             end
+            if options?.previewMethods and not annotated and not selected.bindings and plainMethod(vm, selectedWrites) then
+                return ls.vm.typeValue('function'), true, 'found'
+            end
             if completion?.preview and not annotated and not selected.bindings then
                 local signature = ls.vm.completionSignature(vm, selectedWrites)
                 if signature then return signature, true, 'found' end
@@ -1468,7 +1498,8 @@ end
 ---@param instance? VM.Type
 ---@return table<string, VM.RecordField>?
 local function instanceOverrides(instance)
-    local fields = instance?.refinement?.fields or instance?.original?.fields
+    if not instance then return nil end
+    local fields = instance.refinement?.fields or instance.original?.fields
     if not fields or #fields == 0 then return nil end
     local own = {}
     for _, field in ipairs(fields) do
@@ -1517,9 +1548,9 @@ end
 ---@param hideNonPublic? boolean
 ---@param instance? VM.Type
 ---@param viewer? { uri: Uri, hidden: table<string, true> }
----@param limit? integer
+---@param preview? { limit: integer, summary?: boolean }
 ---@return { name: string, value?: VM.Value, view?: string }[]?
-local function getClassFieldValues(context, classes, arguments, includeWrites, classBinding, hideNonPublic, instance, viewer, limit)
+local function getClassFieldValues(context, classes, arguments, includeWrites, classBinding, hideNonPublic, instance, viewer, preview)
     local vm = context.vm
     local inheritedView = classBinding == 'global'
     if classBinding == 'local' then
@@ -1542,6 +1573,7 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
     if not names then
         return nil
     end
+    local limit = preview?.limit
     if limit and #names > limit then table.sort(names, ls.util.stringLess) end
     local views = {}
     local own = instanceOverrides(instance)
@@ -1552,6 +1584,7 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
         hideNonPublic = hideNonPublic,
         viewWrites = includeWrites,
         completion = {},
+        previewMethods = preview?.summary,
     }
     if viewer then
         local uri = viewer.uri
@@ -1597,10 +1630,12 @@ end
 ---@param vm VM
 ---@param instance VM.Type
 ---@param limit integer
+---@param summary? boolean # 首屏仅展示方法类型
 ---@return { name: string, value?: VM.Value, view?: string }[]?
-local function previewInstance(vm, instance, limit)
+local function previewInstance(vm, instance, limit, summary)
     if not instance.classes then return nil end
-    return vm:withEvaluation(getClassFieldValues, instance.classes, instance.arguments, 'all', nil, true, instance, nil, limit)
+    local preview = { limit = limit, summary = summary }
+    return vm:withEvaluation(getClassFieldValues, instance.classes, instance.arguments, 'all', nil, true, instance, nil, preview)
 end
 
 --- 记录字段的可选性单独保留，避免把可选标记直接并入字段值。
@@ -1757,7 +1792,7 @@ local function methodSources(vm, classes, key, arguments, prototype, uri, node, 
     local methods, ambiguous
     evaluateClassField(vm, classes, key, true, arguments, {
         prototype = prototype,
-        writing = vm:getGraph(uri)?.fieldWritesByNode[node] ~= nil,
+        writing = vm:getBindings(uri)?.fieldWritesByNode[node] ~= nil,
         source = 'writes',
         viewWrites = inherited and 'inherited-methods' or 'methods',
         onMethodConflict = verify and function () ambiguous = true end or nil,

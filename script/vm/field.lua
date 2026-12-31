@@ -11,6 +11,7 @@ local integerCounter = require 'vm.integer-counter'
 local classField = require 'vm.class-field'
 local globalAlias = require 'vm.global-alias'
 local moduleHint = require 'vm.speculative-module'
+local receiverHint = require 'vm.speculative-receiver'
 local metaMember = require 'vm.meta-member'
 local classInitializer = require 'vm.class-initializer'
 local readsExportedTable = require 'vm.table-escape'
@@ -37,7 +38,7 @@ local function isMissingDefaultGlobalKey(context, uri, ast, node)
         return false
     end
     local vm = context.vm
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getNodeGraph(uri, node))
     if  graph.definitions[node]
     or  graph.environments[node] ~= true
     or  graph.environmentBindings[node] then
@@ -58,7 +59,7 @@ end
 ---@param key string
 ---@return integer?
 local function forwardClassMember(context, uri, ast, node, class, key)
-    local graph = assert(context.vm:getGraph(uri))
+    local graph = assert(context.vm:getNodeGraph(uri, node))
     local scope = graph.fieldReadScopes[node]
     if not scope or scope == ast.root or graph.fieldScopeHasJumps[ast.root] then return nil end
     local member
@@ -94,7 +95,7 @@ local function guardedElement(vm, uri, ast, node, union, key)
     if key ~= 1 and not fieldKey.arrayIndex(key) then return false end
     if read.mutations and ls.vm.argumentMutated(vm, uri, read.mutations) then return false end
     local bound = read.arrayBound
-    if bound then
+    if bound and not bound.numericLoop then
         local sources = graph.valueReads[bound.node]
         if not sources or graph.assumedReads?[bound.node]
         or not integerCounter(ast, graph, bound.binding, sources, bound.nextIndex and 0 or 1) then return false end
@@ -204,7 +205,7 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
             end
         end
         if not queryStatus and complete then
-            local graph = context.vm:getGraph(uri)
+            local graph = context.vm:getNodeGraph(uri, nodeId)
             local castValues = ls.vm.createUnion()
             local castCoverage
             local matchedCasts = {}
@@ -345,7 +346,7 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
         value = checked
         rawStatus = checkedStatus
         if  checkedStatus == 'unknown' and checked == nil and localClass and type(key) == 'string'
-        and context.vm:getGraph(uri)?.implicitMethodReads[ast.first[nodeId]] then
+        and context.vm:getBindings(uri)?.implicitMethodReads[ast.first[nodeId]] then
             local member, resolved, memberStatus = evaluateClassField(context.vm, { localClass }, key, false, nil, {
                 source = 'writes',
             }, uri, nodeId)
@@ -376,7 +377,7 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
                 return declared, resolved, declaredStatus
             end
         end
-        if context.vm:getGraph(uri)?.implicitMethodReads[ast.first[nodeId]] then
+        if context.vm:getBindings(uri)?.implicitMethodReads[ast.first[nodeId]] then
             return value, complete, rawStatus
         end
         if not covered then
@@ -429,6 +430,7 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
         return value, complete, 'found'
     end
     local receiver = ast.first[nodeId]
+    local recursion = context.recursionCount
     local base, complete, projectedKey, projected = fieldReceiver.resolve(context, uri, ast, nodeId, 'read')
     local kind = ast.kind[nodeId]
     local guarded = kind == 'safe-field' or kind == 'safe-method'
@@ -460,7 +462,11 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
     end
     local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
     if not keyComplete then
-        return nil, false, 'unknown'
+        if not queryStatus and not context.diagnostic and not guarded and recursion == context.recursionCount then
+            local hint = receiverHint.indexedElement(context, uri, ast, nodeId, base)
+            if hint and recursion == context.recursionCount then return hint, true, 'unknown' end
+        end
+        return instanceField.offsetElement(context, uri, ast, nodeId, base, queryStatus)
     end
     local classes
     if not projected then classes = fieldReceiver.globalClasses(context, uri, ast, receiver) end
@@ -471,7 +477,7 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
     if declarations then
         value, resolved, status = evaluateClassField(context.vm, declarations, key, queryStatus, nil, { source = 'declarations' }, uri, nodeId)
         if not classes and origin and resolved and not queryStatus and status == 'found' and type(base) == 'table' then
-            local graph = assert(context.vm:getGraph(uri))
+            local graph = assert(context.vm:getNodeGraph(uri, nodeId))
             -- 绑定所在函数内按契约读取。闭包只叠加自身的可达写入和条件。
             if graph.localOwners[origin] == (graph.fieldReadScopes[nodeId] or ast.root) then
                 skipNarrowing = true
@@ -533,7 +539,7 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
     if  (status == 'missing' or status == 'unknown' and resolved and value == nil)
     and not binding and not classes and type(key) == 'string'
     and type(base) == 'table' and context.vm.tableSources[base]
-    and context.vm:getGraph(uri)?.implicitMethodReads[receiver] then
+    and context.vm:getBindings(uri)?.implicitMethodReads[receiver] then
         local writes = relevantFieldWrites(context, uri, ast, nodeId, base)
         if writes then
             for _, write in ipairs(writes) do
@@ -541,7 +547,7 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
                     return value, resolved, status, skipNarrowing
                 end
             end
-            local graph = assert(context.vm:getGraph(uri))
+            local graph = assert(context.vm:getNodeGraph(uri, nodeId))
             local owner = graph.definitions[receiver]
             if graph.indexReceivers[owner] and not graph.reassignedLocals[owner]
             and not graph.capturedWrites[owner] and not graph.declaredTypes[owner] then
@@ -553,9 +559,15 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
             end
         end
     end
+    if not queryStatus and resolved and type(key) == 'table' then
+        value = fieldKey.project(key, value, status)
+    elseif not context.diagnostic and not queryStatus and not resolved and status == 'unknown' and receiver and type(key) == 'string' then
+        local hint = receiverHint.nullableField(context, uri, ast, receiver, base, key)
+        if hint then return hint, true, status end
+    end
     if status == 'unknown' and not resolved and ls.vm.asType(base)?.type == 'any' then
         local vm = context.vm
-        local graph = vm:getGraph(uri)
+        local graph = vm:getNodeGraph(uri, nodeId)
         local binding = graph?.definitions[receiver]
         local class = binding and graph?.classTypes[binding]
         local name = class and ast.data[class]
@@ -817,7 +829,7 @@ end
 ---@return VM.FieldStatus
 function M:getFieldWriteStatus(uri, target, key)
     local ast = assert(self.files[uri])
-    local graph = assert(self:getGraph(uri))
+    local graph = assert(self:getNodeGraph(uri, target))
     local receiver = ast.first[target]
     if not receiver then
         return 'unknown'
@@ -885,7 +897,7 @@ end
 function M:getEnvironmentNameDeclarationStatus(uri, nodeId)
     return self:withEvaluation(function (context) ---@async
         local ast = assert(self.files[uri])
-        local graph = assert(self:getGraph(uri))
+        local graph = assert(self:getNodeGraph(uri, nodeId))
         local name = ast.data[nodeId]
         local binding = graph.environmentBindings[nodeId]
         local implicit

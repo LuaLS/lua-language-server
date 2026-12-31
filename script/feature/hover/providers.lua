@@ -3,7 +3,6 @@ local guide = require 'parser.guide'
 local docs = require 'feature.documentation'
 local navigation = require 'feature.navigation'
 local generic = require 'vm.generic'
-local classField = require 'vm.class-field'
 local linkedDescription = require 'feature.hover.linked'
 
 ---@type table<string, true>
@@ -37,7 +36,7 @@ local function findEnclosing(ast, nodeId, kinds)
         if kinds[kind] then
             local nodeStart, nodeFinish = guide.getRange(ast, id)
             if nodeStart <= start and finish <= nodeFinish then
-                if not found or nodeFinish < foundFinish then
+                if not foundFinish or nodeFinish < foundFinish then
                     found, foundFinish = id, nodeFinish
                 end
             end
@@ -357,57 +356,6 @@ local function evaluateGlobalFieldPath(vm, uri, root, name, path, offset)
     end)
 end
 
----@async
----@param items Feature.Hover.Item[]
----@param preview Feature.Hover.Preview
----@param name string
----@param fields { name: string, value?: VM.Value, view?: string, singleQuoted?: boolean }[]
-local function appendClass(items, preview, name, fields)
-    local count = preview:count(#fields, preview.fields)
-    if count == 0 and #fields > 0 and #items > 0 then return end
-    local lines = { '(class) ' .. name }
-    if count > 0 then
-        local sorted = docs.orderedFields(fields)
-        lines[1] = lines[1] .. ' {'
-        for i = 1, count do
-            local field = sorted[i]
-            local view = field.view or preview:compact(field.value, field.singleQuoted)
-            lines[#lines+1] = '    {}: {},' % { ls.vm.viewFieldName(field.name, true), view }
-        end
-        if count < #fields then lines[#lines+1] = '    ...(+{})' % { #fields - count } end
-        lines[#lines+1] = '}'
-    end
-    items[#items+1] = { label = table.concat(lines, '\n') }
-end
-
---- 追加类或别名的结构展示行。
----@async
----@param items Feature.Hover.Item[]
----@param param Feature.Hover.Context
----@param value? VM.Value
----@param instance? boolean
----@param title? string
-local function pushClassView(items, param, value, instance, title)
-    local vm = param.vm
-    local abstract = ls.vm.asType(value)
-    if not abstract or not abstract.classes then
-        return
-    end
-    local classes = abstract.classes
-    local name = title or abstract.type or '?'
-    if param.preview.fields == 0 then
-        if not instance then items[#items+1] = { label = '(class) ' .. name } end
-        return
-    end
-    local fields
-    if instance then
-        fields = classField.previewInstance(vm, abstract, param.preview:fieldLimit())
-    else
-        fields = vm:getHoverClassFields(param.uri, classes, abstract.arguments)
-    end
-    appendClass(items, param.preview, name, fields or {})
-end
-
 --- 追加注解在局部声明上的类结构，合并初始化表的字面量字段。
 ---@async
 ---@param items Feature.Hover.Item[]
@@ -438,7 +386,7 @@ local function pushDeclaredClassView(items, param, uri, source, classNode, value
             end
         end
     end
-    appendClass(items, param.preview, className, views)
+    param.preview:appendClass(items, className, views)
 end
 
 ---@async
@@ -521,7 +469,7 @@ function ls.feature.helper.completionHover(scope, uri, info, description)
         pushDeclaredClassView(items, param, uri, uri, declaration.node, initial)
     else
         pushSignatures(items, value, param)
-        pushClassView(items, param, value, true)
+        param.preview:pushClassView(items, param.vm, param.uri, value, true)
     end
     if description then
         for _, item in ipairs(items) do
@@ -598,7 +546,7 @@ end
 ---@return Feature.Hover.Item[]?
 local function globalReceiverItems(param, nodeId)
     local uri, ast, vm = param.uri, param.snapshot, param.vm
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getNodeGraph(uri, nodeId))
     if graph.definitions[nodeId] or not ls.vm.sharedGlobalName(graph, ast, nodeId) then
         return nil
     end
@@ -640,7 +588,7 @@ local function annotationItems(param, nodeId)
         if type(name) == 'string' then
             local declarations, isClass = vm:getTypeDeclarations(uri, name)
             if isClass then
-                pushClassView(items, param, ls.vm.createType(name, declarations))
+                param.preview:pushClassView(items, param.vm, param.uri, ls.vm.createType(name, declarations))
             else
                 local typeName, member = name:match('^(.+)%.([^%.]+)$')
                 if typeName and member then
@@ -695,7 +643,7 @@ local function annotationItems(param, nodeId)
             local value, complete = ls.vm.evaluateType(vm, uri, expression)
             if complete then
                 if isClass then
-                    pushClassView(items, param, value, nil, title)
+                    param.preview:pushClassView(items, param.vm, param.uri, value, nil, title)
                 else
                     pushAliasView(items, value, param.preview, true, title)
                 end
@@ -711,7 +659,7 @@ local function annotationItems(param, nodeId)
                 title = title .. text:sub(start + 1, finish)
             end
             if isClass then
-                pushClassView(items, param, ls.vm.createType(name, declarations), nil, title)
+                param.preview:pushClassView(items, param.vm, param.uri, ls.vm.createType(name, declarations), nil, title)
             else
                 if text and body and target.kind[body] ~= 'cat-tail' then
                     local start, finish = guide.getRange(target, body)
@@ -748,7 +696,6 @@ local function fieldItems(param, nodeId)
     local ast = param.snapshot
     local document = param.document
     local vm = param.vm
-    local graph = assert(vm:getGraph(uri))
     ---@type Feature.Hover.Item[]
     local items = {}
     local fieldNode
@@ -769,6 +716,7 @@ local function fieldItems(param, nodeId)
     if not fieldNode then
         return items
     end
+    local graph = assert(vm:getNodeGraph(uri, fieldNode))
     do
         local source, classNode, binding = vm:getClassTypeDeclaration(uri, fieldNode)
         if source and classNode then
@@ -792,7 +740,7 @@ local function fieldItems(param, nodeId)
             if complete then
                 pushSignatures(items, value, param, fieldNode)
             end
-            pushClassView(items, param, value, true)
+            param.preview:pushClassView(items, param.vm, param.uri, value, true)
             if complete then pushAliasView(items, value, param.preview) end
             return items
         end
@@ -811,7 +759,7 @@ local function fieldItems(param, nodeId)
         if complete then
             pushSignatures(items, value, param, fieldNode, candidate)
         end
-        pushClassView(items, param, value, true)
+        param.preview:pushClassView(items, param.vm, param.uri, value, true)
         if complete then pushAliasView(items, value, param.preview) end
         return items
     end
@@ -826,7 +774,7 @@ local function nameItems(param, nodeId)
     local ast = param.snapshot
     local document = param.document
     local vm = param.vm
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getNodeGraph(uri, nodeId))
     local kind = ast.kind[nodeId]
     if kind == 'read' then
         local receiver = globalReceiverItems(param, nodeId)
@@ -943,7 +891,7 @@ local function nameItems(param, nodeId)
                      or nil
         pushDeclaredClassView(items, param, uri, uri, classNode, value, binding == 'global', binding)
     else
-        pushClassView(items, param, value, true)
+        param.preview:pushClassView(items, param.vm, param.uri, value, true)
         if complete then pushAliasView(items, value, param.preview) end
     end
     return items

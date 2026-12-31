@@ -138,8 +138,9 @@ function M.diagnostic(server, request, progress, emit)
             local file = document.file
             if file.clientText and file.clientText ~= file.serverText then output.unsaved = true end
             local cached = document.diagnostic
-            if cached and cached:isCurrent(document) then
-                submit(uri, document, cached.fullResults)
+            local results = cached?.fullResults
+            if cached and results and cached:isCurrent(document) then
+                submit(uri, document, results)
             elseif #uris == 1 then
                 local version = document.version
                 local items = ls.feature.diagnostic(uri)

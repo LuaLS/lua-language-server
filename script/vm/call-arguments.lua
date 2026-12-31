@@ -7,6 +7,7 @@ local constructor = require 'vm.constructor-check'
 ---@class VM.CallArguments
 ---@field incompleteTail? boolean
 ---@field deferredCallbacks? boolean
+---@field unresolvedSlots? integer[] # 求回调输入时只能按 any 占位的单值实参
 ---@field ambiguousCallbacks? table<integer, true> # 各组实参未能共同确定输入的回调位置
 ---@field contextArgument? integer # 仅用其他实参确定此位置的签名
 ---@field editingArgument? integer # 签名帮助中光标所在的实参
@@ -197,6 +198,7 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
     end
     local offset = arguments.n
     local unresolved = 0
+    local unresolvedSlots
     local argument = ast.next[callee]
     while argument do
         local following = ast.next[argument]
@@ -226,6 +228,10 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
                 return nil, false
             end
             unresolved = unresolved + 1
+            if incompleteArgument and context.callbacks then
+                unresolvedSlots = unresolvedSlots or {}
+                unresolvedSlots[unresolved] = arguments.n + 1
+            end
             value = ls.vm.typeValue('any')
         end
         if expand then
@@ -264,6 +270,7 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
     return {
         arguments = arguments,
         tableLiterals = tableLiterals,
+        unresolvedSlots = unresolvedSlots,
         deferredCallbacks = deferred,
         literalBases = literalBases,
         tableValueNodes = tableValueNodes,

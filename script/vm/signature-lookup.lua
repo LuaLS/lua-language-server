@@ -1,4 +1,5 @@
 local callArguments = require 'vm.call-arguments'
+local signatureInfo = require 'vm.signature'
 local guide = require 'parser.guide'
 
 ---@class VM.Graph
@@ -91,8 +92,14 @@ local function callbackGeneric(vm, signature, site, index)
     local ast = uri and vm.files[uri]
     local entry = signature.parameters[site.position]
     if not uri or not ast or not entry?.expression then return nil end
-    local fields = ls.vm.recordFieldNodes(ast, entry.expression)
-    if not fields or ls.vm.indexTableFieldNodes(ast, entry.expression) then return nil end
+    local expression = entry.expression
+    if ast.kind[expression] == 'cat-intersection' then
+        local _, record = signatureInfo.genericRecord(ast, expression, signature.generics)
+        if not record then return nil end
+        expression = record
+    end
+    local fields = ls.vm.recordFieldNodes(ast, expression)
+    if not fields or ls.vm.indexTableFieldNodes(ast, expression) then return nil end
     local target
     for _, field in ipairs(fields) do
         if field.name == site.name then

@@ -29,8 +29,16 @@
 - `script/parser/shared-snapshot.lua`、`make/graph-column.cpp`、`make/cold-data.cpp`：在批次间共享只读快照和列，按需恢复压缩内容。按文件大小调度用 `nodeCount`，避免为排序展开整份快照。
 - `script/vm/graph-cache.lua`、`script/language-server/idle.lua` 负责限制空闲保留的绑定图以及归档关闭文件的正文和快照。活跃求值及被依赖的图有独立的保护条件。
 - `script/vm/ast.lua`、`script/vm/semantic.lua`、`script/vm/flow.lua`、`script/vm/type.lua`：分别负责 AST 绑定、求值、流收窄和抽象类型。
-- `script/vm/flow-read.lua`：按流图的可达前驱收集读点可见的局部与字段写入；`flow.lua` 构建流图与读取事件，本模块只消费。
+- `script/vm/graph.lua` 区分词法绑定、按读点准备流分析和完整图。`flow-plan.lua` 判定函数分组与回退条件，`test/vm/flow-lazy.lua` 测试与完整分析的一致性。
+- `script/vm/flow.lua` 组织块分析和可达性查询。`flow-build.lua` 连接分支与跳转，`flow-event.lua` 记录有序读写及调用影响，`flow-subject.lua` 确定可跟踪的对象。
+- `global-source.lua` 收集读点可见的共享写入、定位根对象并核对来源是否唯一。`global-binding.lua` 解析环境别名、共享引用和类绑定。`test/vm/global-source.lua` 覆盖对象替换、逆序读取和跨文件更新。
+- `flow-facts.lua` 传播路径事实并记录有效的读点条件，`flow-mask.lua` 定义共用位标记。`flow-cast.lua` 传播类型转换，`flow-closure.lua` 处理闭包创建点，`flow-terminal.lua` 复核终止调用，`flow-narrow.lua` 按既有事实筛选成员。
+- `script/vm/flow-read.lua` 沿可达前驱收集局部与字段写入，只消费已有流图与事件。
+- `script/vm/semantic.lua` 保留节点分派和求值入口。`semantic-local.lua` 求局部绑定、初始化值与可达赋值的类型，`semantic-narrow.lua` 对读点应用比较、断言和转换，`semantic-module.lua` 处理文件与模块的返回值。
+- `script/vm/speculative.lua` 维护推测标记和返回包。`speculative-use.lua` 按词法绑定收集方法、字段和实参用途，`speculative-candidates.lua` 按调用方的可见范围查询候选类。`speculative-method-result.lua` 只在方法签名和实参一致时提取共同返回类。
 - `script/vm/call-arguments.lua` 负责实参求值、分支、上下文位置和转发截取。`argument-effects.lua` 按匹配的签名判断写入、可变性和延迟回调。`signature-forward.lua` 绑定转发形参并投影内层签名。
+- `script/vm/signature-context.lua` 按调用点恢复回调形参。只在单签名且缺失实参不参与泛型绑定时，才用其他实参提供推测。
+- `script/vm/array-builder.lua` 合并读点可达的追加元素。`instance-record.lua` 按需索引局部记录的写入、别名和传参位置，实际写入能力由 `argument-effects.lua` 核对。
 - `script/vm/signature-overload.lua` 识别可调用值并查询参数候选。`signature-compatibility.lua` 检查签名和返回序列的兼容性。`overload-match.lua` 匹配和比较重载，`overload-selection.lua` 处理接收者、严格要求和编辑时的回退，`overload-call.lua` 执行候选求值与结果合并。
 - `script/vm/signature.lua` 定义签名身份、类型节点查询和展示。`signature-declaration.lua` 构建声明，`signature-function.lua` 分析函数实现。`signature-binding.lua` 收集泛型输入，`signature-instance.lua` 实例化并求值，`signature-check.lua` 按参数选择诊断证据。
 - `script/vm/field.lua` 负责按读点求值和检查写入。`VM:getFieldStatus` 独立于求值完成状态返回 `found`、`missing` 或 `unknown`。

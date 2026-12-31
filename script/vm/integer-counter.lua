@@ -1,14 +1,5 @@
----@param ast LuaParser.Ast
----@param node integer
----@return integer
-local function unwrap(ast, node)
-    while ast.kind[node] == 'paren' do
-        local inner = ast.first[node]
-        if not inner then break end
-        node = inner
-    end
-    return node
-end
+local cycle = require 'vm.local-cycle'
+local unwrap = cycle.unwrap
 
 ---@param ast LuaParser.Ast
 ---@param node integer
@@ -57,43 +48,23 @@ end
 ---@param minimum? integer
 ---@return boolean
 local function integerCounter(ast, graph, binding, sources, minimum)
-    if not sources[2] or #sources > 32 or graph.capturedWrites[binding] or graph.castTargets[binding] then return false end
+    if not sources[2] then return false end
     local first = graph.declaredInitializers[sources[1]]
     if type(first) ~= 'number' then return false end
     local kind = ast.kind[first]
     if kind ~= 'integer' and kind ~= 'binary' and kind ~= 'assignment-operator'
     and kind ~= 'unary' and kind ~= 'paren' then return false end
-    local visiting = {}
-    local seed, cycle = false, false
-    local budget = 32
-    ---@param writes integer[]
-    ---@return boolean
-    local function visit(writes)
-        budget = budget - #writes
-        if budget < 0 then return false end
-        for _, source in ipairs(writes) do
-            if visiting[source] then
-                cycle = true
-            elseif visiting[source] == nil then
-                local expr = graph.declaredInitializers[source]
-                if type(expr) ~= 'number' or graph.declaredTypes[source] then return false end
-                expr = unwrap(ast, expr)
-                if integerLiteral(ast, expr) then
-                    if minimum and (ast.kind[expr] ~= 'integer' or ast.data[expr] < minimum) then return false end
-                    seed = true
-                else
-                    local read = counterRead(ast, graph, binding, expr, minimum ~= nil)
-                    local incoming = read and graph.valueReads[read]
-                    if not incoming or not incoming[1] then return false end
-                    visiting[source] = true
-                    if not visit(incoming) then return false end
-                end
-                visiting[source] = false
-            end
+    ---@param expr integer
+    ---@return boolean initial
+    ---@return integer? read
+    local function classify(expr)
+        if integerLiteral(ast, expr) then
+            if minimum and (ast.kind[expr] ~= 'integer' or ast.data[expr] < minimum) then return false end
+            return true
         end
-        return true
+        return false, counterRead(ast, graph, binding, expr, minimum ~= nil)
     end
-    return visit(sources) and seed and cycle
+    return cycle.matches(ast, graph, binding, sources, classify)
 end
 
 return integerCounter

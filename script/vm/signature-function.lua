@@ -98,6 +98,16 @@ end
 ---@return boolean complete
 function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId, bindings)
     local annotation = graph.signatures[nodeId]
+    local site = not annotation and graph.functionNames[nodeId] and graph.callbackContexts[nodeId]
+    if site and site.source == 'type' and not site.path then
+        local declared = vm:withEvaluation(ls.vm.expectedCallback, uri, ast, graph, site)
+        if declared then
+            local signature = ls.vm.bindMethodReceiver(vm, uri, graph, nodeId, ls.util.tableMerge({}, declared))
+            signature.name = graph.functionNames[nodeId]
+            bindAsync(vm, signature, graph, ast, nodeId, ast.asyncFunctions?[nodeId])
+            return signature, true
+        end
+    end
     if ast.kind[annotation] == 'cat-reference' then
         local original, complete = ls.vm.evaluateType(vm, uri, annotation)
         if not complete or not ls.vm.isFunctionSignature(original) then
@@ -144,6 +154,9 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId, bindings)
     return signature, complete
 end
 
+---@type table<VM.FieldWrite, VM.Signature?>
+local completionSignatures = setmetatable({}, { __mode = 'kv' })
+
 --- 从唯一的函数实现提取补全形参，需解释注解才能确定参数列表时走完整求值。
 ---@param vm VM
 ---@param writes VM.Declarations
@@ -154,10 +167,13 @@ function ls.vm.completionSignature(vm, writes)
     local target = targets[1]
     local graph = assert(vm:getBindings(uri))
     local write = graph.fieldWritesByNode[target]
-    local node = write?.initializer
+    if not write then return nil end
+    local cached = completionSignatures[write]
+    if cached then return cached end
+    local node = write.initializer
     local ast = assert(vm.files[uri])
     if type(node) ~= 'number' or ast.kind[node] ~= 'function'
-    or graph.classTypes[target] or write?.returnIndex or write?.declaredType then
+    or graph.classTypes[target] or write.returnIndex or write.declaredType then
         return nil
     end
     local annotation = graph.signatures[node]
@@ -188,7 +204,8 @@ function ls.vm.completionSignature(vm, writes)
         parameters[#parameters+1] = { name = name, type = 'any', optional = optional?[name] }
         param = ast.next[param]
     end
-    return {
+    ---@type VM.Signature
+    local signature = {
         [signatureKind] = true,
         completionWrite = target,
         uri = uri,
@@ -199,6 +216,8 @@ function ls.vm.completionSignature(vm, writes)
         returns = {},
         generics = {},
     }
+    completionSignatures[write] = signature
+    return signature
 end
 
 --- 普通变参和具名变参都从实现的固定参数之后开始。
@@ -318,8 +337,11 @@ end
 ---@return boolean complete
 function ls.vm.evaluateVarargs(context, uri, ast, nodeId, index)
     local vm = context.vm
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getNodeGraph(uri, nodeId))
     local functionNode = graph.varargs?[nodeId]
+    if functionNode == ast.root and vm.chunkArguments then
+        return vm.chunkArguments[index or 1], true
+    end
     if not functionNode then
         return ls.vm.typeValue('any'), true
     end
@@ -501,7 +523,7 @@ function ls.vm.signatureForDisplay(vm, signature)
         return ls.vm.contextSignature(vm, signature)
     end
     local copy = ls.util.tableMerge({}, signature)
-    vm:withEvaluation(inferReturns, uri, vm.files[uri], assert(vm:getGraph(uri)), node, copy, true)
+    vm:withEvaluation(inferReturns, uri, vm.files[uri], assert(vm:getNodeGraph(uri, node)), node, copy, true)
     return ls.vm.contextSignature(vm, copy)
 end
 
@@ -647,5 +669,9 @@ function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
             return inferred, true
         end
     end
-    return parameterInput(vm, signature, entry)
+    local value, ready = parameterInput(vm, signature, entry)
+    if ready and entry.optional then
+        return signatureDeclaration.optionalInput(value), true
+    end
+    return value, ready
 end

@@ -4,6 +4,7 @@ local guide = require 'parser.guide'
 local fieldKey = require 'vm.field-key'
 local appendFlow = require 'vm.flow-append'
 local classTable = require 'vm.class-table'
+local bucket = require 'vm.instance-bucket'
 local matchesDynamicField = fieldKey.matchesDynamicField
 local dynamicRawKey = fieldKey.dynamicRawKey
 local canMatch = fieldKey.canMatch
@@ -53,7 +54,7 @@ end
 local function hasOtherFieldWriter(context, uri, ast, node, base, key)
     local targets = context.vm.fileDeclarations[uri]?['field-write:' .. key]
     if not targets then return false end
-    local graph = assert(context.vm:getGraph(uri))
+    local graph = assert(context.vm:getNodeGraph(uri, node))
     local scope = graph.fieldReadScopes[node]
     if not scope or scope == ast.root then return false end
     local other = false
@@ -141,7 +142,7 @@ end
 local function capturedTableRead(context, uri, ast, node, key)
     local receiver = ast.first[node]
     if not receiver or ast.kind[receiver] ~= 'read' or key == nil then return false end
-    local graph = assert(context.vm:getGraph(uri))
+    local graph = assert(context.vm:getNodeGraph(uri, node))
     local binding = graph.definitions[receiver]
     local scope = graph.fieldReadScopes[node]
     if  not binding or not scope or scope == ast.root or graph.localOwners[binding] == scope
@@ -161,7 +162,7 @@ local function capturedTableRead(context, uri, ast, node, key)
             end
         end
     end
-    local outer, ambiguous
+    local outer, ambiguous, laterTable
     for _, write in ipairs(graph.fieldWrites or {}) do
         local owner = ast.first[write.target]
         if  write.scope ~= scope and ast.kind[owner] == 'read' and graph.definitions[owner] == binding
@@ -169,6 +170,13 @@ local function capturedTableRead(context, uri, ast, node, key)
             if write.scope == graph.localOwners[binding] then
                 ambiguous = outer ~= nil
                 outer = write
+                if dynamicRawKey(key) and write.finish > guide.getRange(ast, node) then
+                    local fixed = ls.vm.getFixedFieldKey(ast, owner)
+                    if fixed ~= nil and canMatch(key, fixed) ~= false then
+                        laterTable = laterTable ~= false and type(write.initializer) == 'number'
+                                 and ast.kind[write.initializer] == 'table'
+                    end
+                end
             elseif type(write.initializer) == 'number' and ast.kind[write.initializer] ~= 'nil'
             and not insideScope(graph, scope, write.scope) and not insideScope(graph, write.scope, scope) then
                 local index, resolved = evaluateFieldKey(context, uri, ast, owner)
@@ -177,6 +185,12 @@ local function capturedTableRead(context, uri, ast, node, key)
                 end
             end
         end
+    end
+    if laterTable then
+        local values = ls.vm.createUnion()
+        values:add(ls.vm.typeValue('table'))
+        values:add(nil)
+        return true, values:result()
     end
     if  not outer or ambiguous or not keyBinding or not appendFlow.capturedEmptyTable(ast, graph, receiver)
     or outer.effect or outer.castActions or outer.declaredType or outer.finish <= guide.getRange(ast, node) then
@@ -241,7 +255,7 @@ end
 local function collectInstanceWrites(context, uri, ast, node, base, key, matching)
     local receiver = ast.first[node]
     if ast.kind[receiver] ~= 'field' then return false end
-    local graph = assert(context.vm:getGraph(uri))
+    local graph = assert(context.vm:getNodeGraph(uri, node))
     local root = ast.first[receiver]
     local name = ast.data[ast.next[root]]
     local binding = graph.implicitMethodReads[root] and graph.definitions[root]
@@ -296,7 +310,7 @@ end
 ---@param speculative boolean
 ---@return VM.Value?
 ---@return boolean
-local function instanceEntry(context, origin, read, write, speculative)
+local function directEntry(context, origin, read, write, speculative)
     local vm = context.vm
     if write.declaredType then return evaluateFieldWriteType(vm, origin, write) end
     local ast = assert(vm.files[origin])
@@ -329,7 +343,47 @@ local function addIndexMember(union, value)
     return true
 end
 
---- 按实例表的动态写入生成悬浮或泛型输入用的推测字典。
+---@async
+---@param context VM.Evaluation
+---@param origin Uri
+---@param read? integer
+---@param write VM.FieldWrite
+---@param speculative boolean
+---@return VM.Value?
+---@return boolean
+local function instanceEntry(context, origin, read, write, speculative)
+    local graph = context.vm.graphs[origin]
+    local additions = speculative and graph?.instanceBuckets and bucket.additions(assert(context.vm.files[origin]), graph, write)
+    if additions and #additions <= INSTANCE_UPDATE_LIMIT then
+        local elements = ls.vm.createUnion()
+        local recursion = context.recursionCount
+        for _, addition in ipairs(additions) do
+            local value, ready = directEntry(context, origin, read, addition, true)
+            if not ready or not addIndexMember(elements, value) then
+                return directEntry(context, origin, read, write, speculative)
+            end
+        end
+        if elements.n > 0 and recursion == context.recursionCount then
+            return ls.vm.createArray(elements:result()), true
+        end
+    end
+    return directEntry(context, origin, read, write, speculative)
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param writes? VM.FieldWrite[]
+---@return boolean
+local function appended(ast, graph, writes)
+    if not writes then return true end
+    for _, write in ipairs(writes) do
+        local receiver = ast.first[write.target]
+        if not receiver or not appendFlow.isAppendIndex(ast, receiver, graph) then return false end
+    end
+    return true
+end
+
+--- 按实例表的写入生成悬浮或泛型输入用的推测容器。
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -339,11 +393,43 @@ end
 ---@return VM.Type?
 function ls.vm.instanceIndex(context, uri, node, base, mode)
     if context.diagnostic then return nil end
-    local updates, scope, origin = classTable.indexUpdates(context, uri, node, base, mode)
-    if not updates or not origin or #updates > INSTANCE_UPDATE_LIMIT then return nil end
+    local group, scope, origin = classTable.indexSources(context, uri, node, base, mode)
+    if not group or not origin then return nil end
+    local updates, filled, calls = group.updates, group.filled, group.calls
+    if (updates and #updates or 0) + (filled and #filled or 0) > INSTANCE_UPDATE_LIMIT then return nil end
     local ast = assert(context.vm.files[origin])
+    local graph = assert(context.vm:getBindings(origin))
     local read = origin == uri and node or nil
     local recursion = context.recursionCount
+    if not group.fixed and appended(ast, graph, filled) and appended(ast, graph, updates) then
+        local elements = ls.vm.createUnion()
+        ---@async
+        ---@param writes? VM.FieldWrite[]
+        ---@return boolean
+        local function collect(writes)
+            if not writes then return true end
+            for _, write in ipairs(writes) do
+                if write.scope ~= scope then
+                    local element, ready = instanceEntry(context, origin, read, write, true)
+                    if not ready or not addIndexMember(elements, element) then return false end
+                end
+            end
+            return true
+        end
+        if not collect(filled) or not collect(updates) then return nil end
+        if calls then
+            if #calls > INSTANCE_UPDATE_LIMIT then return nil end
+            for _, step in ipairs(calls) do
+                if step.scope == scope then goto continue end
+                local element, ready = ls.vm.arrayCallElement(context, origin, ast, step)
+                if ready == false or ready and not addIndexMember(elements, element) then return nil end
+                ::continue::
+            end
+        end
+        if elements.n == 0 or recursion ~= context.recursionCount then return nil end
+        return ls.vm.asType(ls.vm.speculate(ls.vm.createArray(elements:result())))
+    end
+    if filled or not updates then return nil end
     local keys, values = ls.vm.createUnion(), ls.vm.createUnion()
     for _, update in ipairs(updates) do
         if mode and update.scope == scope then goto continue end
@@ -359,6 +445,53 @@ function ls.vm.instanceIndex(context, uri, node, base, mode)
     local key, value = keys:result(), values:result()
     if mode then return ls.vm.createIndexTable(ls.vm.speculate(key), ls.vm.speculate(value)) end
     return ls.vm.asType(ls.vm.speculate(ls.vm.createIndexTable(key, value)))
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param node integer
+---@param base table
+---@return VM.Value?
+local function arrayElement(context, uri, node, base)
+    local array = ls.vm.instanceIndex(context, uri, node, base, 'argument')?.array
+    if not array then return nil end
+    local result = ls.vm.createUnion()
+    result:add(ls.vm.speculate(array[1]))
+    result:add(ls.vm.speculate(nil))
+    return result:result()
+end
+
+--- 以未确定的偏移量读取已知追加列表，保留元素可能缺失的分支。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param base? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value?
+---@return boolean
+---@return VM.FieldStatus
+local function offsetElement(context, uri, ast, node, base, queryStatus)
+    if context.diagnostic or queryStatus or type(base) ~= 'table' or not context.vm.tableSources[base] then
+        return nil, false, 'unknown'
+    end
+    local index = ast.next[ast.first[node]]
+    if ast.kind[index] ~= 'binary' or ast.data[index] ~= '+' and ast.data[index] ~= '-' then
+        return nil, false, 'unknown'
+    end
+    local operand = ast.first[index]
+    if ast.kind[ast.next[operand]] ~= 'integer' then return nil, false, 'unknown' end
+    if ast.kind[operand] == 'read' then
+        if not context.vm:getBindings(uri)?.definitions[operand] then return nil, false, 'unknown' end
+    elseif ast.kind[operand] ~= 'field' then
+        return nil, false, 'unknown'
+    end
+    local value, ready = ls.vm.evaluateNode(context, uri, operand)
+    if not ready or ls.vm.asType(value)?.type ~= 'any' then return nil, false, 'unknown' end
+    local element = arrayElement(context, uri, node, base)
+    return element, element ~= nil, 'unknown'
 end
 
 ---@async
@@ -379,7 +512,10 @@ local function readInstanceEntries(context, origin, read, key, writes, speculati
         if write.scope == scope or write.scope == speculativeScope then goto continue end
         local initializer = write.initializer
         if type(initializer) ~= 'number' or ast.kind[initializer] == 'nil' then goto continue end
-        local index, resolved = evaluateFieldKey(context, origin, ast, ast.first[write.target])
+        local receiver = ast.first[write.target]
+        if speculativeScope and receiver and type(key) == 'number' and not fieldKey.arrayIndex(key)
+        and appendFlow.isAppendIndex(ast, receiver, graph) then goto continue end
+        local index, resolved = evaluateFieldKey(context, origin, ast, receiver)
         if resolved and canMatch(key, index) == false then goto continue end
         local value, complete = instanceEntry(context, origin, read, write, speculativeScope ~= nil)
         if not complete then return ls.vm.typeValue('any') end
@@ -412,8 +548,8 @@ local function exposedElement(context, uri, node, base, key, queryStatus)
     local any = ls.vm.typeValue('any')
     if queryStatus then return any end
     local ast = assert(vm.files[origin])
-    local graph = assert(vm:getBindings(origin))
-    local filled, updates = classTable.entries(ast, graph, published)
+    local graph = assert(vm:getNodeGraph(origin, published.scope))
+    local filled, updates, group = classTable.entries(ast, graph, published)
     local read = origin == uri and node or nil
     if filled then
         local value = readInstanceEntries(context, origin, read, key, filled)
@@ -421,6 +557,10 @@ local function exposedElement(context, uri, node, base, key, queryStatus)
     end
     if not read then vm:observeFile(uri, origin) end
     if context.diagnostic then return any end
+    if group?.calls and fieldKey.arrayIndex(key) then
+        local element = arrayElement(context, uri, node, base)
+        if element ~= nil then return element end
+    end
     if updates and #updates <= INSTANCE_UPDATE_LIMIT and (dynamicRawKey(key) or not read and key ~= nil) then
         return readInstanceEntries(context, origin, read, key, updates, published.scope) or any
     end
@@ -434,4 +574,5 @@ return {
     capturedTableRead        = capturedTableRead,
     collectInstanceWrites    = collectInstanceWrites,
     exposedElement           = exposedElement,
+    offsetElement            = offsetElement,
 }

@@ -44,3 +44,19 @@ end
 
 check(false)
 check(true)
+
+TEST_FRAME([[
+---@type Owner?~
+local owner
+return <?owner?>
+]], function (marks, uri, scope) ---@async
+    local other = uri .. '.base.lua'
+    scope.vm:publish(other, require 'parser'.parse(base))
+    local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    lt.assertEquals(hover.items[1].label, 'local owner: Owner?~')
+    assert(hover.value:find('open: string', 1, true), hover.value)
+    assert(hover.value:find('visible: function', 1, true), hover.value)
+    assert(not hover.value:find('storage: boolean', 1, true), hover.value)
+    assert(not hover.value:find('internal: function', 1, true), hover.value)
+    scope.vm:publish(other, nil)
+end)

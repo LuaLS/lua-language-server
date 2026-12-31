@@ -288,6 +288,19 @@ return function (TEST, expectRange)
 		expectRange(ast, ast.first[resultId], #source - 3, #source)
 		check('---@return ...: any', node('cat-return', nil, entry))
 	end
+	do
+		local pair = node('cat-tuple', nil, name('number'), name('number'))
+		local empty = node('cat-tuple', 'return-branch', name('nil'))
+		local success = node('cat-tuple', nil, node('cat-boolean', true), name('table'))
+		local failure = node('cat-tuple', nil, node('cat-boolean', false), name('string'))
+		check('---@return ...[number, number] | nil', node('cat-return', nil,
+			node('cat-return-entry', 'spread', key('...'), union(pair, empty))))
+		check('---@return ...[true, table] | ...[false, string]', node('cat-return', nil,
+			node('cat-return-entry', 'spread', key('...'), union(success, failure))))
+		check('---@return ...: [number, number] | nil', node('cat-return', nil,
+			node('cat-return-entry', 'variadic', key('...'), union(pair, name('nil')))))
+		checkType('fun(): ...[number, number] | nil', func(params(), results(spread(union(pair, empty)))))
+	end
 	check('---@return string name', node('cat-return', nil,
 		node('cat-return-entry', nil, key('name'), name('string'))))
 	check('---@return table first, string? second', node('cat-return', nil,

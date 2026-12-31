@@ -1,4 +1,5 @@
 local docs = require 'feature.documentation'
+local classField = require 'vm.class-field'
 
 ---@class Feature.Hover.Preview
 ---@field level integer
@@ -265,6 +266,7 @@ end
 function M:compact(value, singleQuoted, offset, seen)
     if type(value) ~= 'table' then return ls.vm.viewValue(value, singleQuoted) end
     if ls.vm.isSpeculative(value) then
+        if ls.vm.asType(value)?.type == 'any' then return 'any' end
         return self:compact(ls.vm.speculativeBase(value), singleQuoted, offset, seen) .. '~'
     end
     local abstract = ls.vm.asType(value)
@@ -320,6 +322,7 @@ function M:view(value, complete, tableRead)
     if not complete then return 'any' end
     if ls.vm.isFunctionSignature(value) then return 'function' end
     if ls.vm.isSpeculative(value) then
+        if ls.vm.asType(value)?.type == 'any' then return 'any' end
         return self:view(ls.vm.speculativeBase(value), true, tableRead) .. '~'
     end
     local union = ls.vm.asUnion(value)
@@ -336,6 +339,58 @@ function M:view(value, complete, tableRead)
         return viewRecord(self, abstract, {}, true, true)
     end
     return self:compact(value, true)
+end
+
+--- 展示当前详情级别下的类字段。
+---@async
+---@param items Feature.Hover.Item[]
+---@param name string
+---@param fields { name: string, value?: VM.Value, view?: string, singleQuoted?: boolean }[]
+function M:appendClass(items, name, fields)
+    local count = self:count(#fields, self.fields)
+    if count == 0 and #fields > 0 and #items > 0 then return end
+    local lines = { '(class) ' .. name }
+    if count > 0 then
+        local sorted = docs.orderedFields(fields)
+        lines[1] = lines[1] .. ' {'
+        for i = 1, count do
+            local field = sorted[i]
+            local view = field.view or self:compact(field.value, field.singleQuoted)
+            lines[#lines+1] = '    {}: {},' % { ls.vm.viewFieldName(field.name, true), view }
+        end
+        if count < #fields then lines[#lines+1] = '    ...(+{})' % { #fields - count } end
+        lines[#lines+1] = '}'
+    end
+    items[#items+1] = { label = table.concat(lines, '\n') }
+end
+
+--- 追加类或别名的结构展示行。
+---@async
+---@param items Feature.Hover.Item[]
+---@param vm VM
+---@param uri Uri
+---@param value? VM.Value
+---@param instance? boolean
+---@param title? string
+function M:pushClassView(items, vm, uri, value, instance, title)
+    if instance then value = ls.vm.accessValue(value) end
+    local abstract = ls.vm.asType(value)
+    if not abstract or not abstract.classes then
+        return
+    end
+    local classes = abstract.classes
+    local name = title or abstract.type or '?'
+    if self.fields == 0 then
+        if not instance then items[#items+1] = { label = '(class) ' .. name } end
+        return
+    end
+    local fields
+    if instance then
+        fields = classField.previewInstance(vm, abstract, self:fieldLimit(), self.level == 1 and self.fields > 0)
+    else
+        fields = vm:getHoverClassFields(uri, classes, abstract.arguments)
+    end
+    self:appendClass(items, name, fields or {})
 end
 
 return M

@@ -7,6 +7,7 @@ local classExport = require 'vm.class-export'
 local classCall = require 'vm.generic-class-call'
 local globalPreference = require 'vm.global-preference'
 local globalAlias = require 'vm.global-alias'
+local globalSource = require 'vm.global-source'
 local metaFunction = require 'vm.meta-function'
 local sharedSignature = require 'vm.shared-signature'
 local sharedLiteral = require 'vm.shared-literal'
@@ -323,6 +324,7 @@ end
 
 ---@alias VM.SharedMember { source: Uri, entry: VM.GlobalFieldWrite, literal?: VM.FlowKey, ambiguous?: true, alternatives?: VM.SharedMember[], extensions?: VM.MetaFunction[], sources?: VM.Declarations }
 ---@class VM.SharedFieldPlan
+---@field name string
 ---@field bases { source: Uri, target: integer, write: VM.GlobalWrite|VM.FieldWrite, declared?: integer, class?: integer }[]
 ---@field preferred? VM.GlobalPreference
 ---@field preferredCount? integer
@@ -533,29 +535,20 @@ local function planFieldWrites(vm, uri, name, writes, offset, fieldKey)
         return a < b
     end)
     ---@type VM.SharedFieldPlan
-    local plan = { bases = {}, levels = {}, conflicts = {} }
+    local plan = { name = name, bases = {}, levels = {}, conflicts = {} }
     if #sources ~= 1 or sources[1] ~= uri then fieldKey = nil end
     local owners, collisions = {}, {}
     local direct = true
     for _, source in ipairs(sources) do
         local graph = vm:getBindings(source)
-        local target = writes?[source]
-        local base, baseNode
-        if target and not graph?.globalWrites?[target] and graph?.globalFieldWritesByNode?[target]?.name ~= name then
-            direct = false
-            base, baseNode = graph?.fieldWritesByNode[target], target
+        if not graph then
+            if writes?[source] then direct = false end
+            goto continue
         end
-        for _, node in ipairs(declarations[source] or {}) do
-            local write = graph?.globalWrites?[node]
-            if  write
-            and not graph?.globalFieldWritesByNode?[node]
-            and (source ~= uri or write.finish <= offset)
-            and (not base or base.finish <= write.finish)
-            then
-                base, baseNode = write, node
-            end
-        end
-        if base and graph and baseNode then
+        local limit = source == uri and offset or nil
+        local base, baseNode, bare = globalSource.rootAt(vm, source, graph, name, declarations[source], writes?[source], limit)
+        if not bare then direct = false end
+        if base and baseNode then
             plan.bases[#plan.bases+1] = {
                 source = source,
                 target = baseNode,
@@ -564,10 +557,10 @@ local function planFieldWrites(vm, uri, name, writes, offset, fieldKey)
                 class = classInitializer.globalTableClass(vm.files[source], graph, baseNode),
             }
         end
-        if graph?.globalFieldWrites then
-            local last = source == uri and offset or math.maxinteger
-            collectFieldWrites(plan, owners, collisions, uri, graph.globalFieldWrites, source, name, base?.finish or -1, last, fieldKey)
+        if graph.globalFieldWrites then
+            collectFieldWrites(plan, owners, collisions, uri, graph.globalFieldWrites, source, name, base?.finish or -1, limit or math.maxinteger, fieldKey)
         end
+        ::continue::
     end
     if direct and #plan.bases > 1 then
         local preferred = globalPreference.get(vm, uri, name)
@@ -719,7 +712,7 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
                 value, complete = ls.vm.evaluateTable(context, source, sourceAst, initializer, fieldKey)
             else
                 local instance = #plan.bases == 1 and sourceAst.kind[initializer] ~= 'table'
-                             and classInitializer.globalInstance(vm, source, assert(vm:getBindings(source)), item.target)
+                             and classInitializer.globalInstance(vm, source, assert(vm:getBindings(source)), item.target, plan.name)
                 if instance then
                     tree[baseKey] = instance
                     found = true
@@ -759,6 +752,7 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
         ::continue::
     end
     local baseClass = tree[baseKey]
+    local recursion = context.recursionCount
     local indexedMethods
     local levels = fieldLevels(plan, fieldKey)
     if projection and projection.request then
@@ -831,7 +825,8 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
                 end
             end
             if not complete then
-                if not partialExport and (not fieldKey or #entry.path == 1 or source == uri) then
+                if not partialExport and not (baseClass?.classes and #entry.path == 1 and recursion == context.recursionCount)
+                and (not fieldKey or #entry.path == 1 or source == uri) then
                     return nil, false
                 end
                 value = ls.vm.typeValue('any')
@@ -992,7 +987,7 @@ end
 local function evaluateGlobalWrite(context, targetUri, target, fieldKey, external)
     local vm = context.vm
     local graph = vm:getBindings(targetUri)
-    local write = graph?.globalWrites?[target] or graph?.fieldWritesByNode[target] or graph?.confirmedGlobals?[target]
+    local write = globalSource.valueWrite(graph, target)
     local declared = graph?.declaredTypes?[target] or graph?.fieldWritesByNode[target]?.declaredType
     if declared and not graph?.metaOverloads?[write?.initializer] then
         return declaredValue(context, targetUri, declared, target, write?.initializer)
@@ -1135,12 +1130,8 @@ local function sharedFieldCache(vm, uri, name, offset)
         local graph = assert(vm:getBindings(uri))
         if next(graph.implicitEnvironmentWrites) then return nil end
         source = uri
-        for _, node in ipairs(declarations or {}) do
-            local write = graph.globalWrites?[node]
-            if write and write.finish <= offset and write.finish > finish then
-                finish = write.finish
-            end
-        end
+        local base = globalSource.latestDirect(graph, declarations, offset)
+        finish = base?.finish or 0
         for _, entry in ipairs(graph.globalFieldWrites or {}) do
             if entry.finish <= offset and entry.finish > finish and globalAlias.matches(entry, name, offset) then
                 finish = entry.finish
@@ -1260,8 +1251,10 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
                 query.shared = query.shared or {}
                 cache = query.shared[name]
                 if not cache or cache.entry ~= current then
-                    cache = { entry = current, fields = {} }
-                    query.shared[name] = cache
+                    ---@type VM.SharedFieldCache
+                    local fresh = { entry = current, fields = {} }
+                    query.shared[name] = fresh
+                    cache = fresh
                 else
                     cached = cachedField(cache, fieldKey)
                     if cached then return cached, true end
@@ -1312,8 +1305,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
     local direct = true
     for source, target in pairs(writes) do
         local sourceGraph = vm:getBindings(source)
-        local fieldWrite = sourceGraph?.globalFieldWritesByNode?[target]
-        if fieldWrite and fieldWrite.name == name then
+        if globalSource.isMember(sourceGraph, target, name) then
             return readTable(writes)
         else
             local baseWrite = sourceGraph?.globalWrites?[target]
@@ -1439,7 +1431,7 @@ function ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
     if not context.vm:getBindings(uri)?.environmentCastNames[name] then
         return value, true
     end
-    local writes = context.vm:getGraph(uri)?.fieldReadWrites[nodeId]
+    local writes = context.vm:getNodeGraph(uri, nodeId)?.fieldReadWrites[nodeId]
     if not writes then
         return value, true
     end

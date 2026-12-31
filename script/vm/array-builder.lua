@@ -1,3 +1,5 @@
+local records = require 'vm.instance-record'
+
 ---@async
 local function selectedValue(context, uri, ast, step)
     local callee = ast.first[step.node]
@@ -104,13 +106,27 @@ local function elementValue(context, uri, ast, node, value, captured)
 end
 
 ---@async
+local function partialElement(context, uri, ast, node, recursion)
+    if context.diagnostic or ast.kind[node] ~= 'read' or context.recursionCount ~= recursion then return nil, false end
+    local partial, ready = ls.vm.partialTable(context, uri, ast, node)
+    local source = ready and context.vm.tableSources[partial] or nil
+    if not source or source.uri ~= uri or not records.stableLiteral(context, uri, ast, node, source.node) then
+        return nil, false
+    end
+    local element, known = elementValue(context, uri, ast, source.node, partial)
+    if not known or not element or recursion ~= context.recursionCount then return nil, false end
+    return ls.vm.speculate(element), true
+end
+
+---@async
 local function elementAt(context, uri, ast, node, direct, captured)
+    local recursion = context.recursionCount
     local value, complete = ls.vm.evaluateNode(context, uri, node)
     if not complete and ast.kind[node] == 'table' then
         value = ls.vm.appendedTable(context, uri, ast, node)
         if not value then return nil, false end
     elseif not complete then
-        return nil, false
+        return partialElement(context, uri, ast, node, recursion)
     elseif direct and ls.vm.asUnion(value) then
         local nonNil, hasValue, hasNil, ready = ls.vm.splitNil(value)
         if ready and hasNil then
@@ -119,6 +135,23 @@ local function elementAt(context, uri, ast, node, direct, captured)
         end
     end
     return elementValue(context, uri, ast, node, value, captured)
+end
+
+--- 按实际命中的数组写入签名读取元素，没有适用契约时跳过本次调用。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param step VM.ArrayStep
+---@param captured? boolean
+---@return VM.Value?
+---@return boolean? ready
+function ls.vm.arrayCallElement(context, uri, ast, step, captured)
+    local node, value = selectedValue(context, uri, ast, step)
+    if node == false then return nil, false end
+    if not node then return nil, nil end
+    if node == true then return value, true end
+    return elementAt(context, uri, ast, node, false, captured)
 end
 
 ---@async
@@ -150,7 +183,8 @@ local function initialElements(context, uri, ast, source, base)
 end
 
 ---@async
-local function addInitialElements(context, uri, ast, initializer, base, elements, items)
+local function addInitialElements(context, uri, ast, initializer, provided, elements, items)
+    local base = provided
     if type(initializer) ~= 'number' then return false end
     if not base then
         if not ast.first[initializer] then return true end
@@ -212,17 +246,14 @@ local function arrayAtRead(context, uri, graph, node, base, indexed)
                 return nil
             end
         end
-        local value, element = step.node, nil
+        local element, ready
         if step.slot then
-            value, element = selectedValue(context, uri, ast, step)
-            if value == false then return nil end
-            if not value then goto continue end
+            element, ready = ls.vm.arrayCallElement(context, uri, ast, step, plan.ownerMasks ~= nil)
+            if ready == nil then goto continue end
+        else
+            element, ready = elementAt(context, uri, ast, step.node, true, plan.ownerMasks ~= nil)
         end
-        if value ~= true then
-            local ready
-            element, ready = elementAt(context, uri, ast, value, not step.slot, plan.ownerMasks ~= nil)
-            if not ready then return nil end
-        end
+        if not ready then return nil end
         if step.slot and ls.vm.asType(ls.vm.expandAliases(element))?.type == 'never' then goto continue end
         if element ~= nil or step.slot then
             if items.n == 0

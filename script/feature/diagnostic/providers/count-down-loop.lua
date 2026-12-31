@@ -16,6 +16,7 @@ local function literalNumber(ast, node)
     end
     if kind == 'integer' or kind == 'float' then
         local value = ast.data[node]
+        if type(value) ~= 'number' then return nil end
         return negative and -value or value
     end
 end

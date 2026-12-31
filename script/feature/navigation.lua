@@ -208,7 +208,7 @@ local function sharedGlobalFieldPath(vm, uri, ast, graph, receiver)
                 end
                 seen[declaration] = true
                 pending[#pending+1] = { exit = true, declaration = declaration }
-                local flow = graph.flowReady and graph or assert(vm:getGraph(uri))
+                local flow = graph.flowReady and graph or assert(vm:getNodeGraph(uri, currentNode))
                 local sources = flow.valueReads[currentNode]
                 local branches = {}
                 if sources ~= nil then

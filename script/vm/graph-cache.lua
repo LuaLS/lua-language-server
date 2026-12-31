@@ -2,7 +2,6 @@ local packColumn = require 'luals.native'.packGraphColumn
 local nodeCount = require 'parser.shared-snapshot'.nodeCount
 local idleGraphBudget = 512 * 1024
 local minimumGraphCost = 2048
-local largeGraphNodes = 4096
 
 ---@class VM.Graph
 ---@field packedColumns? table<string, fun(): table>
@@ -116,7 +115,7 @@ function VM:compactIdle(checkpoint)
     local large, small = {}, {}
     for uri in pairs(self.graphs) do
         local ast = self.files[uri]
-        local files = ast and nodeCount(ast) >= largeGraphNodes and large or small
+        local files = ast and ls.vm.isLargeGraph(ast) and large or small
         files[#files+1] = uri
     end
     local budget = idleGraphBudget

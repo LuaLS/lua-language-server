@@ -363,7 +363,7 @@ function M.declare(name, super, superInit)
     setmetatable(class, mt)
 
     local superClass = M._classes[super]
-    if superClass then
+    if super and superClass then
         if class == superClass then
             M._errorHandler(('class %q can not inherit itself'):format(name))
         else

@@ -51,6 +51,7 @@ function M.update(self, time, onTimeUp)
             if not obj then
                 goto over
             end
+            ---@type number?~
             local objTime = self.timeMap[obj]
             if time - objTime <= aliveTime then
                 goto over

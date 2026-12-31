@@ -29,6 +29,8 @@ M.pullDiagnostics = false
 ---@field workers? integer # 编译线程数，默认为4
 
 function M:__init()
+    ---@type table<Uri, string>
+    self.workspaceFolderNames = {}
     ---@type Scope[]
     self.scopes = {}
     self.client = client.create()
@@ -247,6 +249,7 @@ function M:addFolder(uri, name, standalone, group)
     end
     if group then
         scope.clientRoot = group.root
+        scope.config.workspaceFolderNames = self.workspaceFolderNames
         scope.config:setRoots(group.root, {})
         scope.watchClientRoot = group.folders[1] == uri and not ls.util.arrayHas(group.folders, group.root)
         for _, sub in ipairs(group.folders) do
@@ -329,6 +332,9 @@ function M:initialized()
     local folders = params.workspaceFolders
     local root = rawget(params, 'rootUri')
     if folders and #folders > 0 then
+        for _, folder in ipairs(folders) do
+            self.workspaceFolderNames[folder.uri] = folder.name
+        end
         for _, folder in ipairs(folders) do
             self:addFolder(folder.uri, folder.name)
         end

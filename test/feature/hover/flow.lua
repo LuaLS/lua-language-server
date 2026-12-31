@@ -435,6 +435,62 @@ end
 ]], { '(field) root.info: string | nil', '(field) root.info: string | nil', '(field) root.info: string | nil' })
 
 checkLabels([[
+---@param cb fun()
+local function run(cb) end
+---@param (deferred) cb fun()
+local function later(cb) end
+---@param user { name?: string }
+local function read(user)
+    if user.<?name?> then
+        run(function()
+            local before = user.<?name?>
+            if not user.name then return end
+            local after = user.<?name?>
+        end)
+        later(function()
+            local delayed = user.<?name?>
+        end)
+    end
+end
+]], {
+    '(field) user.name: string | nil',
+    '(field) user.name: string?~',
+    '(field) user.name: string',
+    '(field) user.name: string | nil',
+})
+
+local callbackOwner = [[
+---@class Owner
+---@field id integer
+local Owner = {}
+---@param cb fun()
+local function run(cb) end
+]]
+
+for _, case in ipairs {
+    { 'Owner?', 'Owner?~' },
+    { 'Owner~?', '(Owner?)~' },
+} do
+    TEST_HOVER(callbackOwner .. [[
+---@param session { owner: ]] .. case[1] .. [[ }
+local function setup(session)
+    if session.owner then
+        run(function()
+            local owner = session.owner
+            return <?owner?>
+        end)
+    end
+end
+]], { 'local owner: ' .. case[2], '(class) Owner {\n    id: integer,\n}' })
+end
+
+TEST_HOVER(callbackOwner .. [[
+---@type (Owner | integer)?~
+local owner
+return <?owner?>
+]], { 'local owner: (Owner | integer)?~' })
+
+checkLabels([[
 --!include assert
 local exclude = {}
 local function remember(o)

@@ -1,6 +1,8 @@
 ---@type VM.AnnotationHelpers
 local annotation = require 'vm.annotation'
 local classCall = require 'vm.generic-class-call'
+local valueCache = require 'vm.value-cache'
+local defaultHint = require 'vm.speculative-default'
 local signatureInfo = require 'vm.signature'
 local unwrapSignatureType = signatureInfo.unwrapSignatureType
 local typeNameGeneric = signatureInfo.typeNameGeneric
@@ -9,6 +11,27 @@ local containsGeneric = signatureInfo.containsGeneric
 
 ---@class VM.SignatureInference
 local Inference = Class 'VM.SignatureInference'
+
+---@param source? VM.Value
+---@param value? VM.Value
+---@return VM.Value?
+local function projectedValue(source, value)
+    if ls.vm.isSpeculative(source) then return ls.vm.speculate(value) end
+    return value
+end
+
+---@async
+---@param vm VM
+---@param value? VM.Value
+---@return VM.Value?
+local function arrayHint(vm, value)
+    local members = ls.vm.asUnion(value)
+    if not members?.speculative or members.n ~= 2 or valueCache.diagnostic(vm) then return value end
+    if not ls.vm.isSpeculative(members[1]) or not ls.vm.isSpeculative(members[2]) then return value end
+    local other, present, nullable, ready = ls.vm.splitNil(members)
+    if ready and present and nullable and ls.vm.asType(other)?.array then return other end
+    return value
+end
 
 ---@async
 ---@param scope VM.SignatureInferenceScope
@@ -88,7 +111,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         if arguments then
             if arguments.n ~= #parameters then return false end
             for index, parameter in ipairs(parameters) do
-                if not self:addCandidate(target, parameter, arguments[index], side) then return false end
+                if not self:addCandidate(target, parameter, projectedValue(expanded, arguments[index]), side) then return false end
             end
             return true
         end
@@ -98,8 +121,8 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         if not keyName or not valueName or not target.generics[keyName] or not target.generics[valueName] then
             return true
         end
-        return self:addCandidate(target, keyName, indexer[1], side)
-           and self:addCandidate(target, valueName, indexer[2], side)
+        return self:addCandidate(target, keyName, projectedValue(expanded, indexer[1]), side)
+           and self:addCandidate(target, valueName, projectedValue(expanded, indexer[2]), side)
     end
     if kind == 'cat-function' then
         return self:inferCallbackArgument(scope, assert(ast.first[nodeId]), actual, side)
@@ -111,11 +134,19 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
     end
     if type(actual) == 'table' and vm.tableSources[actual] and not next(actual) and self.callUri then
         local point = self.tableValueNodes?[actual]
-        if point and kind == 'cat-array' then
-            actual = vm:withEvaluation(ls.vm.loopArray, self.callUri, point, actual) or actual
-        elseif point and ls.vm.indexTableNodes(ast, nodeId, vm, uri) then
-            actual = vm:withEvaluation(ls.vm.loopArray, self.callUri, point, actual)
-                  or vm:withEvaluation(ls.vm.instanceIndex, self.callUri, point, actual, 'argument') or actual
+        if point and (kind == 'cat-array' or ls.vm.indexTableNodes(ast, nodeId, vm, uri)) then
+            local hint = vm:withEvaluation(ls.vm.loopArray, self.callUri, point, actual)
+                      or vm:withEvaluation(ls.vm.instanceIndex, self.callUri, point, actual, 'argument')
+            if hint and (kind ~= 'cat-array' or hint.array) then actual = hint end
+        end
+    end
+    if kind == 'cat-array' or kind == 'cat-table' or kind == 'cat-generic' then
+        local union = ls.vm.asUnion(actual)
+        local point = union and self.tableValueNodes?[union]
+        if point and union and self.callUri and not valueCache.diagnostic(vm)
+        and (kind == 'cat-array' or ls.vm.indexTableNodes(ast, nodeId, vm, uri)) then
+            local hint = vm:withEvaluation(defaultHint.container, self.callUri, point, union)
+            if hint and (kind ~= 'cat-array' or hint.array) then actual = hint end
         end
     end
     local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId)
@@ -155,8 +186,8 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         else
             return true
         end
-        return self:inferCompoundArgument(scope, keyNode, key, nil, side)
-           and self:inferCompoundArgument(scope, valueNode, value, nil, side)
+        return self:inferCompoundArgument(scope, keyNode, projectedValue(expanded, key), nil, side)
+           and self:inferCompoundArgument(scope, valueNode, projectedValue(expanded, value), nil, side)
     end
     if kind == 'cat-generic' then
         return false
@@ -187,17 +218,18 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
                 value = rawget(fields, field.name)
                 found = value ~= nil
             end
-            if found and not self:inferRecordMember(scope, field, expanded, value, tableLiteral, side) then
+            if found and not self:inferRecordMember(scope, field, expanded, projectedValue(expanded, value), tableLiteral, side) then
                 return false
             end
         end
         return true
     end
     if kind == 'cat-tuple' or kind == 'cat-array' then
-        local expanded, complete = ls.vm.expandAliases(actual)
+        local resolved, complete = ls.vm.expandAliases(actual)
         if not complete then
             return false
         end
+        local expanded = kind == 'cat-array' and arrayHint(vm, resolved) or resolved
         local abstract = ls.vm.asType(expanded)
         if kind == 'cat-tuple' then
             local array = abstract?.array
@@ -216,7 +248,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
                         return false
                     end
                 end
-                if found and not self:inferCompoundArgument(scope, child, slot, nil, side) then
+                if found and not self:inferCompoundArgument(scope, child, projectedValue(expanded, slot), nil, side) then
                     return false
                 end
                 child, index = ast.next[child], index + 1
@@ -227,7 +259,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
             local element, ready, found = ls.vm.arrayArgumentElement(abstract)
             if not ready then return false end
             if found then
-                return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), element, nil, side, typeName)
+                return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), projectedValue(expanded, element), nil, side, typeName)
             end
         end
         if type(expanded) == 'table' and getmetatable(expanded) == nil then
@@ -268,10 +300,16 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         end
         local leftGeneric = self:usesGeneric(scope, left)
         local rightGeneric = self:usesGeneric(scope, right)
-        if leftGeneric and rightGeneric and kind == 'cat-union' then
-            return self:inferUnionBranches(scope, nodeId, actual, tableLiteral, side, typeName)
+        if leftGeneric and rightGeneric then
+            if kind == 'cat-union' then
+                return self:inferUnionBranches(scope, nodeId, actual, tableLiteral, side, typeName)
+            end
+            local generic, record = signatureInfo.genericRecord(ast, nodeId, scope.generics)
+            if not generic or not record then return true end
+            return self:inferCompoundArgument(scope, generic, actual, tableLiteral, side, typeName)
+               and self:inferCompoundArgument(scope, record, actual, tableLiteral, side, typeName)
         end
-        if leftGeneric == rightGeneric then
+        if not leftGeneric and not rightGeneric then
             return true
         end
         branch = leftGeneric and left or right
@@ -433,6 +471,25 @@ function Inference:bindPack(name, candidates)
     return true
 end
 
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean
+---@return VM.Value?
+local function confirmedCandidate(left, right)
+    if ls.vm.isSpeculative(left) then
+        return ls.vm.sameTypeMember(ls.vm.speculativeBase(left), right), right
+    end
+    if ls.vm.isSpeculative(right) then
+        return ls.vm.sameTypeMember(left, ls.vm.speculativeBase(right)), left
+    end
+    local a, b = ls.vm.asUnion(left), ls.vm.asUnion(right)
+    if not a or not b or a.n ~= b.n or not (a.speculative or b.speculative) then return false end
+    local merged = ls.vm.createUnion()
+    merged:add(a)
+    merged:add(b)
+    return merged.n == a.n, merged:result()
+end
+
 ---@async
 ---@param scope VM.SignatureInferenceScope
 ---@param name string
@@ -483,8 +540,9 @@ function Inference:addCandidate(scope, name, actual, side)
     end
     local previous = self.bindings[name]
     if previous and not self:sameArgumentType(previous[1], actual) then
-        local merged = self:mergeScalars(previous[1], actual)
-        if merged ~= nil then
+        local confirmed, merged = confirmedCandidate(previous[1], actual)
+        if not confirmed then merged = self:mergeScalars(previous[1], actual) end
+        if confirmed or merged ~= nil then
             actual = merged
         elseif constraint then
             actual = constraint[1]

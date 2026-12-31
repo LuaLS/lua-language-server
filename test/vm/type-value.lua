@@ -117,12 +117,12 @@ do
     }
     lt.assertEquals(merged.n, 1)
     lt.assertEquals(merged[1], nil)
-    lt.assertEquals(#merged.alternatives, 1)
+    lt.assertEquals(#assert(merged.alternatives), 1)
     local variadic = ls.vm.mergeReturnPacks {
         { n = 1, never, variadic = true },
         { n = 1, 1 },
     }
-    lt.assertEquals(#variadic.alternatives, 2)
+    lt.assertEquals(#assert(variadic.alternatives), 2)
     local empty = ls.vm.mergeReturnPacks {
         { n = 1, never },
         { n = 1, never },
@@ -1756,7 +1756,7 @@ local t
     end
     local measured = titles()
     local executed = performance.aliasEntries(vm, 'tools')
-    lt.assertEquals(#executed, 2)
+    lt.assertEquals(#executed, 3)
     local active = 0
     for _, title in ipairs(measured) do
         if not title:find('Executions 0 |', 1, true) then active = active + 1 end
@@ -1769,7 +1769,8 @@ local t
 ---@class table
 ---@field extension string
 ]])
-    query("rawget(getmetatable(t), '__mode')", 'any')
+    query("rawget(getmetatable(t), '__mode')", 'nil')
+    query("rawget(getmetatable(t), '__mode')", 'any', '---@type table\nlocal t\n')
     local debugLib = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/debug.lua'))
     vm:publish('debug', snapshot.parse(New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8'):compileFile(debugLib)))
     query('debug.setmetatable(42, {})', '42')

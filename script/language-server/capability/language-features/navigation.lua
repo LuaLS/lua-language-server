@@ -17,14 +17,16 @@ return function (server, params, query, linkSupport)
     local scopeConverter = scope:makeLSPConverter(server.positionEncoding)
     local locations = {}
     for _, result in ipairs(results) do
+        local source = require 'metaprogram.library'.document(result.uri)
+        local target = source and New 'Document.LSPConverter' (source, server.positionEncoding) or scopeConverter
         if linkSupport then
-            local link = scopeConverter:locationLink(result)
+            local link = target:locationLink(result)
             if link and result.originRange then
                 link.originSelectionRange = converter:range(result.originRange)
             end
             locations[#locations+1] = link
         else
-            locations[#locations+1] = scopeConverter:location(result)
+            locations[#locations+1] = target:location(result)
         end
     end
     if #locations > 0 then

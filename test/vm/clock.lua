@@ -99,15 +99,15 @@ do
         resume()
         now = now + 125
     end)
-    ls.await.call(function () now = now + 80000 end)
+    ls.await.call(function () now = now + 800000 end)
     now = now + 375
     performance.finish(nested)
     now = now + 125
     performance.finish(frame)
     lt.assertEquals(inner.callback.running, 750)
-    lt.assertEquals(inner.callback.wall, 80750)
+    lt.assertEquals(inner.callback.wall, 800750)
     lt.assertEquals(outer.callback.running, 1000)
-    lt.assertEquals(outer.callback.wall, 81000)
+    lt.assertEquals(outer.callback.wall, 801000)
     lt.assertEquals(outer.callback.slow, 0)
 end
 
@@ -129,25 +129,40 @@ local function diagnostics()
     return results
 end
 
-measure('initialization', 30000)
-measure('callback', 30000)
-measure('callback', 50000)
-lt.assertEquals(entry.callback.running, 80000)
-lt.assertEquals(entry.callback.count, 2)
+measure('initialization', 500000)
+for _ = 1, 7 do
+    measure('callback', 120784)
+end
+measure('callback', 500000)
+lt.assertEquals(entry.callback.running, 1345488)
+lt.assertEquals(entry.callback.count, 8)
 lt.assertEquals(diagnostics(), {})
 
-measure('initialization', 50001)
-for _, cost in ipairs { 60000, 110000, 60000 } do
+measure('initialization', 500001)
+for _, cost in ipairs { 600000, 1100000, 600000 } do
     measure('callback', cost)
     lt.assertEquals(#diagnostics(), 2)
 end
 local results = diagnostics()
 lt.assertEquals(results[1].start, 3)
-lt.assertEquals(results[1].message, 'Initialization peak CPU time was 50.001 ms. Executions over 50 ms: 1.')
+lt.assertEquals(results[1].message, 'Initialization peak CPU time was 500.001 ms. Executions over 500 ms: 1.')
 lt.assertEquals(results[2].start, 9)
-lt.assertEquals(results[2].message, 'Callback peak CPU time was 110.000 ms. Executions over 50 ms: 3.')
+lt.assertEquals(results[2].message, 'Callback peak CPU time was 1100.000 ms. Executions over 500 ms: 3.')
 measure('callback', 0)
 lt.assertEquals(diagnostics(), results)
+
+do
+    local locale = ls.args.LOCALE
+    local restoreLocale <close> = ls.gc.node(function ()
+        ls.args.LOCALE = locale
+        ls.locale.select()
+    end)
+    ls.args.LOCALE = 'zh-cn'
+    ls.locale.select()
+    local translated = diagnostics()
+    lt.assertEquals(translated[1].message, '初始化单次 CPU 耗时最高 500.001 ms，超过 500 ms 共 1 次。')
+    lt.assertEquals(translated[2].message, '回调单次 CPU 耗时最高 1100.000 ms，超过 500 ms 共 3 次。')
+end
 
 do
     local split = newEntry()
@@ -155,7 +170,7 @@ do
     local co = ls.await.call(function ()
         local frame = performance.start(split, 'callback')
         for _ = 1, 3 do
-            now = now + 16667
+            now = now + 166667
             ls.await.yield(function (resume) wake = resume end)
         end
         performance.finish(frame)
@@ -165,6 +180,6 @@ do
         wake()
     end
     lt.assertEquals(coroutine.status(co), 'dead')
-    lt.assertEquals(split.callback, { count = 1, running = 50001, wall = 350001, slow = 1, peak = 50001 })
+    lt.assertEquals(split.callback, { count = 1, running = 500001, wall = 800001, slow = 1, peak = 500001 })
     lt.assertEquals(entry.callback.slow, 3)
 end

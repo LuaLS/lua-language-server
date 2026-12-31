@@ -55,27 +55,16 @@ end)
 
 ls.capability.register('workspace/symbol', function (server, params, task) ---@async
     local progress <close> = ls.progress.request(task, nil, '查找工作区符号', 0.5)
-    local query = params.query:lower()
     local result = {}
-    for _, scope in ipairs(server.scopes) do
-        ls.scope.waitReady(scope.uri)
-        local checkpoint = ls.await.step(512)
-        for _, uri in ipairs(ls.util.getTableKeys(scope.documents, true)) do
-            checkpoint()
-            local candidate = scope.documents[uri]
-            if candidate and outline.mayContainSymbol(candidate, query)
-            and ls.scope.find(uri) == scope and scope:testUri(uri) == 'workspace' then
-                local ast, document = ls.feature.helper.awaitSnapshot(uri)
-                if ast and document then
-                    local converter = document:makeLSPConverter(server.positionEncoding)
-                    for _, symbol in ipairs(outline.symbols(ast, document.text)) do
-                        if symbol.name:lower():find(query, 1, true) then
-                            result[#result+1] = flat(symbol, uri, converter)
-                        end
-                    end
-                end
-                task:delay()
+    local previous, converter
+    for _, match in ipairs(outline.workspaceSymbols(server.scopes, params.query)) do
+        local document = match.document
+        if IsValid(document) and document.version == match.version then
+            if document ~= previous then
+                previous = document
+                converter = document:makeLSPConverter(server.positionEncoding)
             end
+            result[#result+1] = flat(match.symbol, match.uri, converter)
         end
     end
     task:resolve(result)
@@ -103,7 +92,8 @@ ls.capability.register('textDocument/foldingRange', function (server, params, ta
                 range.endCharacter = last.character
             end
             result[#result+1] = range
-            if options?.rangeLimit and #result >= options?.rangeLimit then
+            local limit = options?.rangeLimit
+            if limit and #result >= limit then
                 break
             end
         end
@@ -155,7 +145,7 @@ local function tokens(server, params, task)
     local uri = params.textDocument.uri
     local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)
     local data = {}
-    if ast and document and scope and scope.config:get(uri, 'Lua.semantic.enable') then
+    if ast and document and scope then
         local converter = document:makeLSPConverter(server.positionEncoding)
         local first = params.range and converter:at(params.range.start) or 0
         local last = params.range and converter:at(params.range['end']) or #document.text

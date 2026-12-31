@@ -37,6 +37,7 @@ function M.request(root, id, request, emit, timeout)
         for _ in wait:wait(math.max(0, deadline - time.monotonic())) do
             if data then
                 local n = fd:send(data)
+                ---@cast n integer|false|nil
                 if n == nil then return nil, 'Session disconnected.' end
                 if n == #data then
                     wait:event_mod(fd, select.SELECT_READ)
@@ -86,6 +87,7 @@ local function accept(fd, dispatch)
         while fd and head <= tail do
             local chunk = queue[head]
             local sent = fd:send(chunk)
+            ---@cast sent integer|false|nil
             if sent == nil then return close() end
             if not sent or sent < #chunk then
                 if sent then queue[head] = chunk:sub(sent + 1) end

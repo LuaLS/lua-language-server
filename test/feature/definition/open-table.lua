@@ -64,7 +64,7 @@ return other
         local definitions = ls.feature.definition(uri, offset)
         lt.assertEquals(#definitions, 1, name)
         lt.assertEquals(definitions[1].uri, source, name)
-        lt.assertEquals(definitions[1].range[1], text:find(declaration, 1, true) - 1, name)
+        lt.assertEquals(definitions[1].range[1], assert(text:find(declaration, 1, true)) - 1, name)
     end
     field('send', 'send(options)')
     field('id', 'id integer')

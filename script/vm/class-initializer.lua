@@ -1,6 +1,7 @@
 local valueCache = require 'vm.value-cache'
 local guide = require 'parser.guide'
 local fieldKeys = require 'vm.field-key'
+local globalSource = require 'vm.global-source'
 local environmentName = require 'vm.declarations'.environmentName
 
 local M = {}
@@ -58,9 +59,11 @@ end
 ---@param uri Uri
 ---@param graph VM.Graph
 ---@param target integer
+---@param sharedName? string
 ---@return VM.Type?
-function M.globalInstance(vm, uri, graph, target)
-    local write = graph.globalWrites?[target]
+function M.globalInstance(vm, uri, graph, target, sharedName)
+    local field = sharedName and graph.fieldWritesByNode[target] or nil
+    local write = graph.globalWrites?[target] or field
     if not write or write.conditional or graph.declaredTypes[target] or graph.castTargets[target]
     or (write.returnIndex or 1) ~= 1 then return nil end
     local store = valueCache.current(vm)
@@ -69,9 +72,10 @@ function M.globalInstance(vm, uri, graph, target)
     local ast = assert(vm.files[uri])
     local initializer = write.initializer
     if type(initializer) ~= 'number' then return nil end
-    local factory = ls.vm.isCall(ast.kind[initializer])
+    local initial = sharedName and fieldKeys.defaultInitializer(ast, graph, target, initializer) or initializer
+    local factory = ls.vm.isCall(ast.kind[initial])
     if not factory then
-        local node = initializer
+        local node = initial
         while ast.kind[node] == 'paren' do node = ast.first[node] end
         if ast.kind[node] ~= 'field' and ast.kind[node] ~= 'index' then return nil end
         if not ls.vm.fieldPathRoot(ast, node) then return nil end
@@ -79,7 +83,11 @@ function M.globalInstance(vm, uri, graph, target)
     local class = graph.classTypes[target]
     if class and graph.localTypes?[ast.data[class]] then return nil end
     local name = ls.vm.sharedGlobalName(graph, ast, target)
-    if not name or vm:getSoleGlobalWrite(uri, name) ~= target then return nil end
+    local key = name or sharedName
+    if not key or field and field.scope ~= ast.root then return nil end
+    local direct = name ~= nil and initial == initializer
+    if class and not direct then return nil end
+    if not globalSource.isSoleInitializer(vm, uri, key, target, direct) then return nil end
     local value, complete = vm:evaluate(uri, initializer)
     local cacheable = complete
     if factory and class then
@@ -205,6 +213,7 @@ local function classPath(ast, graph, roots, node, aliases)
         local branch = roots[binding]
         local localId = aliases and graph.definitions[node]
         if localId and not branch then
+            if graph.reassignedLocals[localId] then graph:resolvePendingFlow(ast, node) end
             local read = graph.valueReads[node]
             if read == false then return nil end
             local source = graph.declaredInitializers[read?[1] or localId]
@@ -788,15 +797,9 @@ end
 ---@param finish? integer
 ---@return boolean
 local function rebound(graph, nodes, offset, finish)
-    local initialized = false
-    for _, candidate in ipairs(nodes or {}) do
-        local root = graph.globalWrites?[candidate]
-        if root and root.finish <= offset then
-            if finish and root.finish > finish or not finish and initialized then return true end
-            initialized = true
-        end
-    end
-    return false
+    local latest, _, multiple = globalSource.latestDirect(graph, nodes, offset)
+    if not finish then return multiple end
+    return latest ~= nil and latest.finish > finish
 end
 
 ---@param vm VM
@@ -809,7 +812,7 @@ local function instanceWrite(vm, uri, node, key)
     local ast = assert(vm.files[uri])
     local receiver = ast.first[node]
     if not receiver or ast.kind[receiver] ~= 'read' then return nil end
-    local current = assert(vm:getGraph(uri))
+    local current = assert(vm:getNodeGraph(uri, node))
     local name = ls.vm.sharedGlobalName(current, ast, receiver)
     if not name and not current.definitions[receiver] then return nil end
     local target, conditional = reachableWrite(ast, current, node, receiver, key)
@@ -869,20 +872,7 @@ function M.inferredWrite(ast, graph, write, value, read)
             end
         end
     end
-    local expanded, complete = ls.vm.expandAliases(value)
-    local union = complete and ls.vm.asUnion(expanded)
-    if union and union.n > 1 then
-        for index, member in union:each() do
-            if member == nil then
-                local members = ls.vm.createUnion()
-                members:add(union)
-                members[index] = ls.vm.speculate(nil)
-                members.speculative = true
-                return members, true
-            end
-        end
-    end
-    return value, false
+    return ls.vm.speculateNilMember(value)
 end
 
 --- 确认原型或全局类表的顶层读点，返回当前声明、已生效的写入及读取位置。

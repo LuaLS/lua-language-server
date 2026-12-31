@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local clock = require 'luals.native'
+local slowThresholdMs <const> = 500
 ---@type table<thread, Meta.TimingFrame>
 local active = setmetatable({}, { __mode = 'k' })
 local M = {}
@@ -88,7 +89,7 @@ function M.finish(frame)
     stats.count = stats.count + 1
     stats.running = stats.running + running
     stats.wall = stats.wall + (now - frame.wall)
-    if running > 50000 then
+    if running > slowThresholdMs * 1000 then
         stats.slow = stats.slow + 1
         stats.peak = math.max(stats.peak, running)
     end
@@ -239,8 +240,8 @@ function M.diagnostics(entry, accept)
                 code = 'slow-metaprogram',
                 start = start,
                 finish = finish,
-                message = ~'{} peak CPU time was {%.3f} ms. Executions over 50 ms: {}.' % {
-                    ls.locale.get(phase[2]), stats.peak / 1000, stats.slow,
+                message = ~'{} peak CPU time was {%.3f} ms. Executions over {} ms: {}.' % {
+                    ls.locale.get(phase[2]), stats.peak / 1000, slowThresholdMs, stats.slow,
                 },
             }
         end

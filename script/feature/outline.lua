@@ -1,4 +1,6 @@
 local guide = require 'parser.guide'
+local declarations = require 'vm.declarations'
+local identifier = require 'feature.identifier'
 local targets = require 'feature.write-targets'
 local navigation = require 'feature.navigation'
 
@@ -10,30 +12,133 @@ local blocks = ls.util.arrayToHash {
     'if', 'do', 'while', 'repeat', 'for-in', 'for-numeric', 'function', 'table', 'string',
 }
 
----@alias Feature.Symbol { name: string, kind: integer, start: integer, finish: integer, selection: Range }
+---@alias Feature.Symbol { name: string, sourceName?: string, kind: integer, start: integer, finish: integer, selection: Range }
+
+---@param ast LuaParser.Ast
+---@param node integer
+---@return string?
+local function targetName(ast, node)
+    local kind = ast.kind[node]
+    if kind == 'name' or kind == 'read' then return ast.data[node] end
+    local root, path = ls.vm.fieldPathRoot(ast, node)
+    if not root or not path then return nil end
+    local name = ast.data[root]
+    for i, key in ipairs(path) do
+        if type(key) ~= 'string' or not identifier.valid(key, ast.version, true) then return nil end
+        local method = i == #path and (kind == 'method' or kind == 'safe-method')
+        name = name .. (method and ':' or '.') .. key
+    end
+    return name
+end
+
+---@param ast LuaParser.Ast
+---@param node integer
+---@return string?
+local function tableKey(ast, node)
+    if ast.kind[node] == 'table-name' then return ast.data[node] end
+    if ast.kind[node] == 'table-index' then
+        local key = ast.first[node]
+        if ast.kind[key] == 'string' and identifier.valid(ast.data[key], ast.version, true) then
+            return ast.data[key]
+        end
+    end
+end
+
+---@param ast LuaParser.Ast
+---@param node integer
+---@param prefix string
+---@param names table<integer, string>
+local function qualifyFields(ast, node, prefix, names)
+    local field = ast.first[node]
+    while field do
+        local key = tableKey(ast, field)
+        if key then
+            local name = prefix .. '.' .. key
+            names[field] = name
+            local value = ast.first[field]
+            if ast.kind[field] == 'table-index' then value = ast.next[value] end
+            while ast.kind[value] == 'paren' do value = ast.first[value] end
+            if ast.kind[value] == 'table' then
+                qualifyFields(ast, value, name, names)
+            end
+        end
+        field = ast.next[field]
+    end
+end
+
+---@param ast LuaParser.Ast
+---@param statement integer
+---@param names table<integer, string>
+local function indexTables(ast, statement, names)
+    local target = declarations.firstLocalName(ast, statement)
+    local value = target
+    if ast.kind[statement] == 'assign' then
+        for _ = 1, ast.data[statement] do value = ast.next[value] end
+    else
+        while ast.kind[value] == 'name' do value = ast.next[value] end
+    end
+    local firstValue = value
+    while target and value and target ~= firstValue do
+        local node = value
+        while ast.kind[node] == 'paren' do node = ast.first[node] end
+        if ast.kind[node] == 'table' then
+            local prefix = targetName(ast, target)
+            if prefix then qualifyFields(ast, node, prefix, names) end
+        end
+        target, value = ast.next[target], ast.next[value]
+    end
+end
 
 ---@param ast LuaParser.Ast
 ---@return table<integer, integer>
-local function parents(ast)
-    local map = {}
+---@return table<integer, string>
+local function symbolIndex(ast)
+    local parents, names = {}, {}
     for node, child in pairs(ast.first) do
+        local kind = ast.kind[node]
+        if kind == 'local' or kind == 'global' or kind == 'assign' then
+            indexTables(ast, node, names)
+        end
         while child do
-            map[child] = node
+            parents[child] = node
             child = ast.next[child]
         end
     end
-    return map
+    return parents, names
 end
 
 ---@type table<LuaParser.Ast, Feature.Symbol[]>
 local cache = ls.util.weakKTable()
 
---- 符号名均取自源码片段，先排除没有匹配文本的文档。
+---@type table<LuaParser.Ast, boolean>
+local escaped = ls.util.weakKTable()
+
+---@param document Document
+---@return boolean
+local function mayEscapeKey(document)
+    local offset = document.text:find('\\', 1, true)
+    if not offset then return false end
+    local ast = document.ast
+    if not ast then return true end
+    if escaped[ast] == nil then
+        escaped[ast] = document.text:find('\\[%dxuz]', offset) ~= nil
+    end
+    return escaped[ast]
+end
+
+--- 路径可以分段书写，带转义的字符串键还可能缺少原文片段。
 ---@param document Document
 ---@param query string
 ---@return boolean
 function M.mayContainSymbol(document, query)
-    return query == '' or document.text:lower():find(query, 1, true) ~= nil
+    if query == '' then return true end
+    local text = document.text:lower()
+    for part in query:gmatch('[^.:]+') do
+        if not text:find(part, 1, true) then
+            return mayEscapeKey(document)
+        end
+    end
+    return true
 end
 
 --- 收集可导航声明，按源码顺序排列，同起点的外层声明在前。
@@ -44,21 +149,22 @@ function M.symbols(ast, text)
     if cache[ast] then
         return cache[ast]
     end
-    local map = parents(ast)
+    local map, names = symbolIndex(ast)
     local writes = targets.get(ast)
     local symbols = {}
     for node, kind in ipairs(ast.kind) do
-        local from, to = guide.getRange(ast, node)
-        local first, last = from, to
-        local category
+        local category, name, width
+        local owner, selection = node, node
         local parent = map[node]
         if writes.functions[node] or writes.localFunctions[node] then
+            name = targetName(ast, node)
             category = navigation.fieldKinds[kind] and 6 or 12
-            from, to = guide.getRange(ast, parent)
+            owner = parent
         elseif kind == 'name' or writes.assignments[node] then
+            name = targetName(ast, node)
             category = kind == 'name' and 13 or navigation.fieldKinds[kind] and 8 or 13
             if parent and ast.first[parent] == node then
-                from, to = guide.getRange(ast, parent)
+                owner = parent
                 local value = ast.next[node]
                 if ast.kind[value] == 'function' then
                     category = 12
@@ -66,23 +172,42 @@ function M.symbols(ast, text)
                     category = 19
                 end
             end
-        elseif kind == 'class' or kind == 'alias' or kind == 'enum' then
-            category = kind == 'enum' and 10 or 5
-            local name = ast.data[node]
-            if type(name) == 'string' then
-                last = first + #name
+        elseif kind == 'class' then
+            category = 5
+            name = ast.data[node]
+            if name then width = #name end
+        elseif kind == 'cat-entry-name' and ast.kind[parent] == 'cat-alias' then
+            local body = ast.kind[ast.next[node]]
+            category = (body == 'cat-enum-keys' or body == 'cat-enum-values') and 10 or 5
+            owner = parent
+        elseif kind == 'table-name' or kind == 'table-index' then
+            name = names[node] or tableKey(ast, node)
+            if name then
+                local value = ast.first[node]
+                if kind == 'table-index' and value then
+                    selection = value
+                    value = ast.next[value]
+                else
+                    width = #ast.data[node]
+                end
+                category = ast.kind[value] == 'function' and 6 or 8
             end
-        elseif kind == 'table-name' then
-            category = ast.kind[ast.first[node]] == 'function' and 6 or 8
-            last = first + #ast.data[node]
         elseif kind == 'cat-entry-name' and ast.kind[parent] == 'cat-field-entry' then
             category = 8
         end
-        if category and last > first then
+        if category then
+            local first, last = guide.getRange(ast, selection)
+            if width then last = first + width end
+            if last <= first then goto continue end
+            local from, to = guide.getRange(ast, owner)
+            local original = text:sub(first + 1, last)
             symbols[#symbols+1] = {
-                name = text:sub(first + 1, last), kind = category, start = from, finish = to, selection = { first, last },
+                name = name or original,
+                sourceName = name and name ~= original and kind ~= 'table-name' and original or nil,
+                kind = category, start = from, finish = to, selection = { first, last },
             }
         end
+        ::continue::
     end
     table.sort(symbols, function (a, b)
         if a.start == b.start then
@@ -92,6 +217,69 @@ function M.symbols(ast, text)
     end)
     cache[ast] = symbols
     return symbols
+end
+
+---@param name string
+---@param query string
+---@param exactOnly boolean
+---@return boolean? exact
+local function matchName(name, query, exactOnly)
+    if #name < #query or exactOnly and #name ~= #query then return nil end
+    local lower = name:lower()
+    if lower:find(query, 1, true)
+    or lower:find(':', 1, true) and lower:gsub(':', '.'):find(query, 1, true) then
+        return #name == #query
+    end
+    return nil
+end
+
+---@alias Feature.SymbolMatch { symbol: Feature.Symbol, uri: Uri, document: Document, version: integer }
+
+--- 按工作区和源码顺序收集符号，优先保留完整名称匹配。
+---@async
+---@param scopes Scope[]
+---@param query string
+---@return Feature.SymbolMatch[]
+function M.workspaceSymbols(scopes, query)
+    query = query:lower()
+    local limit = query == '' and 200 or 1000
+    ---@type Feature.SymbolMatch[], Feature.SymbolMatch[]
+    local exact, partial = {}, {}
+    local checkpoint = ls.await.step(512)
+    for _, scope in ipairs(scopes) do
+        ls.scope.waitReady(scope.uri)
+        for _, uri in ipairs(ls.util.getTableKeys(scope.documents, true)) do
+            checkpoint()
+            local candidate = scope.documents[uri]
+            if not candidate or not M.mayContainSymbol(candidate, query)
+            or ls.scope.find(uri) ~= scope or scope:testUri(uri) ~= 'workspace' then
+                goto continue
+            end
+            local ast, document = ls.feature.helper.awaitSnapshot(uri)
+            if ast and document then
+                local version = document.version
+                for _, symbol in ipairs(M.symbols(ast, document.text)) do
+                    checkpoint()
+                    local exactOnly = #exact + #partial >= limit
+                    local full = query == '' or matchName(symbol.name, query, exactOnly)
+                    if full == nil and symbol.sourceName then
+                        full = matchName(symbol.sourceName, query, exactOnly)
+                    end
+                    if full ~= nil then
+                        local matches = full and exact or partial
+                        matches[#matches+1] = { symbol = symbol, uri = uri, document = document, version = version }
+                        if #exact == limit then return exact end
+                    end
+                end
+            end
+            checkpoint(512)
+            ::continue::
+        end
+    end
+    for i = 1, math.min(#partial, limit - #exact) do
+        exact[#exact+1] = partial[i]
+    end
+    return exact
 end
 
 --- 查找多行语法块、相邻注释以及成对的区域标记。

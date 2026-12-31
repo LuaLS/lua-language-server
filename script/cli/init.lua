@@ -50,12 +50,15 @@ For setup or migration from V3, ask your AI assistant to start with this guide.
   --socket=<port>                Connect to the LSP client's TCP listener at 127.0.0.1:<port>
   --listen-local=<id>            Listen on a local socket at <log-path>/unix/<id>
 
-Use --name=value or --name value. Without a command the server starts over stdio.]]
+Use --name=value or --name value. Without arguments, start the interactive CLI in a terminal or LSP over pipes.]]
 
 --- 处理一次性命令，返回退出码，未匹配时返回 nil 继续启动。
 ---@param args? table<string, ArgParser.Value>
 ---@return integer?
 function M.run(args)
+    if not args and not arg[1] and require 'cli.terminal'(true) then
+        return require 'cli.interactive'.run()
+    end
     local command = not args and arg[1]
     args = args or require 'runtime.make-args'
     if command and command:sub(1, 2) ~= '--' then

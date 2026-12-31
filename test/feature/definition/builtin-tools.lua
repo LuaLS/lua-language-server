@@ -22,7 +22,7 @@ return value.x
     local names = vm:getTypeCompletionNames(uri)
     for _, name in ipairs {
         'table', 'Is', 'ParamsOf', 'Slice', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit',
-        'Lua.WithFallback', 'Lua.RawMember', 'Lua.Constructor', 'Lua.Module', 'Lua.ModName',
+        'Lua.WithFallback', 'Lua.WithMetatable', 'Lua.MetatableOf', 'Lua.RawMember', 'Lua.Constructor', 'Lua.Module', 'Lua.ModName',
     } do
         assert(names[name], name)
         local source = name:find('^Lua%.') and tools.uri or globalsFile.uri
@@ -97,6 +97,8 @@ end, { ['Lua.runtime.builtin'] = disabled })
 TEST_FRAME([[
 ---@alias WithFallback<T, F> boolean
 ---@alias Lua.WithFallback<T, F> string
+---@alias Lua.WithMetatable<T, M> string
+---@alias Lua.MetatableOf<T, R> string
 local value = debug.setmetatable({}, { __index = { id = 42 } })
 return value.id
 ]], function (_, uri, scope)
@@ -110,6 +112,8 @@ return value.id
     lt.assertEquals(vm:getTypeDeclarations(uri, 'WithFallback')[1]?.uri, uri)
     lt.assertEquals(vm:getTypeDeclarations(uri, 'Lua.WithFallback')[1]?.uri, uri)
     lt.assertEquals(vm:getTypeDeclarations(library.uri, 'Lua.WithFallback')[1]?.uri, tools.uri)
+    lt.assertEquals(vm:getTypeDeclarations(library.uri, 'Lua.WithMetatable')[1]?.uri, tools.uri)
+    lt.assertEquals(vm:getTypeDeclarations(library.uri, 'Lua.MetatableOf')[1]?.uri, tools.uri)
     local value, complete = vm:getMainReturn(uri)
     lt.assertEquals(complete, true)
     lt.assertEquals(value, 42)
@@ -184,7 +188,7 @@ local info
 local parsed
 ---@return ...Lua.Select<2, [1, false]>
 local function selectValue() end
----@return ...Lua.Utf8Results<'A', 1, 1, false, false>
+---@return ...Lua.UTF8Results<'A', 1, 1, false, false>
 local function codepoint() end
 ---@return ...Lua.ReadResults<['*n'], true>
 local function readNumber() end
@@ -200,7 +204,7 @@ return sou<??>rce, par<??>sed, fl<??>ag, poi<??>nt, num<??>ber
     local vm = scope.vm
     assert(vm.trustedCustomSnapshots[assert(vm:getCurrentSnapshot(tools.uri))])
     for _, name in ipairs {
-        'Lua.Select', 'Lua.NumberFromText', 'Lua.DebugInfo', 'Lua.DebugInfoFor', 'Lua.ReadResults', 'Lua.Utf8Results',
+        'Lua.Select', 'Lua.NumberFromText', 'Lua.DebugInfo', 'Lua.DebugInfoFor', 'Lua.ReadResults', 'Lua.UTF8Results',
     } do
         lt.assertEquals(vm:getTypeDeclarations(uri, name)[1]?.uri, tools.uri, name)
     end
@@ -232,3 +236,21 @@ local key
     local items = ls.feature.completion(uri, marks['?'][1][1])
     lt.assertEquals(items[1]?.label, 'lightuserdata')
 end, { ['Lua.runtime.builtin'] = disabled })
+
+TEST_FRAME([[
+local mt = { __index = { inherited = 1 }, hidden = true }
+local obj = setmetatable({ own = 2 }, mt)
+return obj.<??>
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local meta = scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
+    local basic <close> = test.openBuiltin(scope, meta.uri / 'basic.lua')
+    local names = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        names[item.label] = true
+    end
+    assert(names.own and names.inherited)
+    assert(not names.__index and not names.hidden)
+    scope.roots = {}
+end)

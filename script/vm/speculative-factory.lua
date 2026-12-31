@@ -120,7 +120,7 @@ end
 ---@param node integer
 ---@return VM.TypeDeclaration[]?
 local function ownerOf(vm, uri, node)
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getNodeGraph(uri, node))
     local binding = graph.definitions[node]
     if binding and (graph.reassignedLocals[binding] or graph.castTargets[binding]) then return nil end
     if binding and graph.implicitMethodReads[node] then
@@ -152,7 +152,7 @@ local function fieldTable(vm, uri, ast, node)
     if not source or not nodes then return nil end
     local target = nodes[1]
     local sourceAst = assert(vm.files[source])
-    local bindings = assert(vm:getGraph(source))
+    local bindings = assert(vm:getNodeGraph(source, target))
     local write = bindings.fieldWritesByNode[target]
     local receiver = sourceAst.first[target]
     if not write or write.conditional or write.loop or not receiver then return nil end
@@ -203,7 +203,7 @@ local function registry(vm, uri, fn)
     if cached then return cached end
     local ast = vm.files[uri]
     if not ast or ast.kind[fn] ~= 'function' then return nil end
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getNodeGraph(uri, fn))
     graph.keyedGetters = graph.keyedGetters or {}
     local node = graph.keyedGetters[fn]
     if node == nil then
@@ -256,7 +256,7 @@ function M.infer(context, uri, ast, callee, signature)
     if not ready or not ls.vm.isSignature(factory) or #factory.parameters > 0
     or factory.variadic or next(factory.generics) then return nil end
     if factory.canInferReturns and not factory.returnsInferred then
-        ls.vm.inferFunctionReturns(context, source, assert(vm.files[source]), assert(vm:getGraph(source)), fn, factory)
+        ls.vm.inferFunctionReturns(context, source, assert(vm.files[source]), assert(vm:getNodeGraph(source, fn)), fn, factory)
     end
     local value = factory.returns[1]?.value
     if ls.vm.isSpeculative(value) then return nil end

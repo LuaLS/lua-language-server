@@ -68,6 +68,30 @@ function checkMemory(session) {
     if (process.platform === 'win32') assert.ok(privateBytes > 0)
 }
 
+function interactive() {
+    const folder = 'interactive project'
+    mkdirSync(join(cwd, folder))
+    writeFileSync(join(cwd, folder, 'main.lua'), disk)
+    const args = ['-e', "package.loaded['cli.terminal']=function() return true end", resolve('main.lua')]
+    const input = [
+        '', 'help', 'invalid', 'open "unfinished', 'open "interactive project"',
+        "hover 'interactive project/main.lua' 2 7", 'check "interactive project" --json',
+        'version', 'exit', 'invalid',
+    ].join('\n')
+    const out = spawnSync(exe, args, { ...opts, input })
+    assert.equal(out.status, 0, out.stderr)
+    assert.match(out.stdout, /Usage: luals/)
+    assert.match(out.stdout, /'disk'/)
+    assert.match(out.stdout, /"count":0/)
+    assert.ok(out.stdout.includes('> ' + version))
+    assert.equal(out.stderr.match(/Unknown command/g)?.length, 1)
+    assert.match(out.stderr, /Unclosed quote/)
+    assert.equal(json('close', folder).stopped.length, 1)
+    const eof = spawnSync(exe, args, { ...opts, input: 'version\n' })
+    assert.equal(eof.status, 0, eof.stderr)
+    assert.ok(eof.stdout.includes('> ' + version))
+}
+
 async function cli() {
     assert.deepEqual(json('status').sessions, [])
     assert.match(failure('diagnostic', file), /luals open/)
@@ -314,6 +338,8 @@ async function windows() {
 }
 
 try {
+    assert.equal(run([]), '')
+    interactive()
     await cli()
     moduleReports()
     completionPreview()

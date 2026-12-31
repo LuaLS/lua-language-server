@@ -267,6 +267,7 @@ function Button:register(cb) end
     hover('explicit =', 'test')
     for _, token in ipairs { 'item.id', 'second.id', 'direct.level', 'built.title', 'defaultBuilt.title', 'gc:bindGC' } do
         local name, key = token:match('(%w+)[.:](%w+)')
+        assert(name and key)
         local pos = at(token) + #name
         local labels = {}
         local found = false

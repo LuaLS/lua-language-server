@@ -37,3 +37,22 @@ do
     ls.server = saved
     lt.assertEquals(scope.includeUris[1], 'file:///other/love2d/library')
 end
+
+do
+    local scope <close> = setup('file:///first')
+    scope.config.workspaceFolderNames = { ['file:///other'] = 'Team' }
+    scope.config:applyRC(scope.uri / '.luarc.json', {
+        ['workspace.library'] = {
+            Local = '${workspaceFolder}/sdk',
+            Team = { path = '${workspaceFolder:Team}/api', imports = { 'Local' }, ignoreDir = { 'test' } },
+            Unknown = '$LUALS_TEST_UNDEFINED_LIBRARY_4217/absent',
+        },
+    })
+    scope:buildRoots({})
+    lt.assertEquals(scope.includeUris, { scope.uri / 'sdk', 'file:///other/api' })
+    lt.assertEquals(scope.typeLibraries, {
+        Local = { uri = scope.uri / 'sdk' },
+        Team = { uri = 'file:///other/api', imports = { 'Local' } },
+    })
+    lt.assertEquals(assert(scope:findRoot('file:///other/api')).libraryIgnores, { 'test' })
+end

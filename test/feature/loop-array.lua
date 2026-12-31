@@ -45,3 +45,68 @@ end
         assert(diag.code ~= 'type-param-mismatch' and diag.code ~= 'undefined-field', diag.code)
     end
 end)
+
+---@async
+local function checkLocalRecord(append)
+    TEST_FRAME([[
+---@generic T
+---@param (mutable) list T[]
+---@param compare fun(a: T, b: T): boolean
+local function order(list, compare) end
+---@generic T
+---@param list T[]
+---@param value T
+---@writes list[]: T
+local function push(list, value) end
+---@generic T
+---@param (readonly) list T[]
+---@return fun(): (integer, T)
+local function iter(list) end
+local list, index = {}, {}
+for i = 1, 3 do
+    if i > 1 then
+        local item = { <!rank!> = i, text = unknown() }
+        index[i] = item
+        ]] .. append .. '\n' .. [[
+    end
+end
+order(<?list?>, function(<?a?>, b)
+    return a.<?rank?> < b.rank
+end)
+for _, row in iter(list) do
+    local <?rank?> = row.rank
+    local <?text?> = row.text
+    ---@type string
+    local unchecked = row.rank
+end
+]], function (marks, uri)
+        local before = ls.feature.diagnostic(uri)
+        local labels = {}
+        for i, mark in ipairs(marks['?']) do
+            labels[i] = assert(ls.feature.hover(uri, mark[1])).items[1].label
+        end
+        local summary = append .. '\n' .. table.concat(labels, '\n')
+        assert(labels[1]:find('~', 1, true), summary)
+        assert(labels[2]:find('rank: integer', 1, true), summary)
+        assert(labels[3]:find('integer~', 1, true), summary)
+        lt.assertEquals(labels[4], 'local rank: integer~', summary)
+        lt.assertEquals(labels[5], 'local text: any', summary)
+        local offset = marks['?'][3][1]
+        local definitions = ls.feature.definition(uri, offset)
+        lt.assertEquals(#definitions, 1)
+        lt.assertEquals(definitions[1].uri, uri)
+        lt.assertEquals(definitions[1].range, marks['!'][1])
+        local names = {}
+        for _, item in ipairs(ls.feature.completion(uri, offset)) do
+            names[item.label] = true
+        end
+        assert(names.rank)
+        lt.assertEquals(ls.feature.diagnostic(uri), before)
+        for _, diagnostic in ipairs(before) do
+            assert(diagnostic.code ~= 'type-assign-mismatch', diagnostic.message)
+        end
+    end)
+end
+
+checkLocalRecord('list[#list+1] = item')
+checkLocalRecord('push(list, item)')

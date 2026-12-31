@@ -1,6 +1,7 @@
 local callArguments = require 'vm.call-arguments'
 local returnedTable = require 'vm.returned-table'
 local speculativeFactory = require 'vm.speculative-factory'
+local receiverHint = require 'vm.speculative-receiver'
 local signatureInfo = require 'vm.signature'
 local signatureKind = signatureInfo.signatureKind
 local unwrapSignatureType = signatureInfo.unwrapSignatureType
@@ -189,7 +190,7 @@ end
 ---@param packs table<string, VM.ValuePack?>
 ---@param typeBindings? table<string, VM.ValuePack?>
 ---@param callUri Uri
----@param callee integer
+---@param callee? integer
 ---@param call VM.CallArguments
 ---@return VM.Signature?
 local function instantiateSignature(inference, bindings, packs, typeBindings, callUri, callee, call)
@@ -267,7 +268,7 @@ local function instantiateSignature(inference, bindings, packs, typeBindings, ca
                 tuple = boundTuple(vm, uri, entry.tupleInput, typeBindings)
                 start = index
             end
-            if tuple then
+            if tuple and start then
                 local position = index - start + 1
                 result = ls.util.tableMerge({}, entry)
                 result.value = tuple[position]
@@ -285,7 +286,7 @@ local function instantiateSignature(inference, bindings, packs, typeBindings, ca
                         else
                             expression = check
                         end
-                    elseif isReturn and typeBindings then
+                    elseif isReturn and typeBindings and callee then
                         value, resolved = inference:arrayHeadReturn(expression, typeBindings, callUri, callee)
                     elseif not isReturn and entry.variadic then
                         value, resolved = parameterInput(vm, signature, entry, inference.receiverBindings)
@@ -320,6 +321,7 @@ local function instantiateSignature(inference, bindings, packs, typeBindings, ca
                     expression = instance.displayBindings and entry.expression or nil,
                     value = value,
                     optional = entry.optional,
+                    defaultText = entry.defaultText,
                     deferred = entry.deferred,
                     readonly = entry.readonly,
                     mutable = entry.mutable,
@@ -423,7 +425,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
         local vm = context.vm
         local signatureUri = signature.uri or uri
         local signatureAst = vm.files[signatureUri]
-        local graph = vm:getGraph(signatureUri)
+        local graph = vm:getNodeGraph(signatureUri, signature.node)
         if signatureAst and graph then
             if context.inferring[signatureUri]?[signature.node] then
                 ls.vm.markRecursion(context)
@@ -765,6 +767,14 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
         return ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
     end
     if ls.vm.isFunctionSignature(signature) then
+        if not context.diagnostic and ast.kind[ast.next[nodeId]] == 'field-name' and ls.vm.isSignature(signature) then
+            local recursion = context.recursionCount
+            local results, ready = evaluateCallTarget(context, uri, ast, nodeId, signature)
+            if ready and results and recursion == context.recursionCount then
+                results = receiverHint.chained(context, uri, ast, nodeId, signature, results)
+            end
+            return results, ready
+        end
         return evaluateCallTarget(context, uri, ast, nodeId, signature)
     end
     signature, complete = ls.vm.expandAliases(signature)

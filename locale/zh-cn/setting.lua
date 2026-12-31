@@ -41,7 +41,7 @@ return {
     ["config.diagnostics.libraryFiles.Opened"] = "仅检查已打开的文件。",
     ["config.diagnostics.neededFileStatus"] = "按诊断代码设置检查范围。在值末尾加 `!` 可覆盖同一层的分组设置（仅为兼容旧版，新配置建议用 `type-*` 等通配符）。",
     ["config.diagnostics.severity"] = "按诊断代码设置严重程度。在值末尾加 `!` 可覆盖同一层的分组设置（仅为兼容旧版，新配置建议用 `type-*` 等通配符）。",
-    ["config.diagnostics.unusedLocalExclude"] = "不检查是否使用的局部变量名。",
+    ["config.diagnostics.unusedLocalExclude"] = "跳过未使用检查的局部变量和局部函数名。",
     ["config.diagnostics.workspaceDelay"] = "工作区诊断的延迟毫秒数。负值关闭自动工作区诊断。",
     ["config.diagnostics.workspaceEvent"] = "触发工作区诊断的时机。",
     ["config.diagnostics.workspaceEvent.None"] = "禁用工作区诊断。",

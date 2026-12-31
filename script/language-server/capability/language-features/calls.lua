@@ -37,7 +37,7 @@ end
 ls.capability.register('textDocument/signatureHelp', function (server, params, task) ---@async
     local uri = params.textDocument.uri
     local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)
-    if not scope or not document or not ast or not scope.config:get(uri, 'Lua.signatureHelp.enable') then
+    if not scope or not document or not ast or not ls.feature.helper.enabled(scope, uri, 'Lua.signatureHelp.enable') then
         return
     end
     local at = document:makeLSPConverter(server.positionEncoding):at(params.position)

@@ -211,7 +211,7 @@ function ls.vm.comparedCallResults(vm, uri, node)
         node = ast.first[node]
     end
     if ast.kind[node] == 'read' then
-        local graph = vm:getGraph(uri)
+        local graph = vm:getNodeGraph(uri, node)
         local declaration = graph?.definitions[node]
         if not graph or not declaration or graph.reassignedLocals[declaration]
         or graph.castTargets[declaration] or graph.declaredTypes[declaration] then

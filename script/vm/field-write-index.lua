@@ -51,7 +51,7 @@ local receivers = ls.util.weakKTable()
 ---@param history VM.FieldWrite[]|VM.FlowReadWrite[]
 ---@param positions integer[]
 ---@param limit integer
----@param values table<integer, VM.Value>
+---@param values table<integer, VM.Value?>
 ---@param base table
 ---@return integer[]?
 local function sameReceiver(ast, history, positions, limit, values, base)
@@ -119,7 +119,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param writes T[]
 ---@param key? VM.Value
----@param values? table<integer, VM.Value>
+---@param values? table<integer, VM.Value?>
 ---@param base table
 ---@param numeric boolean
 ---@return T[]

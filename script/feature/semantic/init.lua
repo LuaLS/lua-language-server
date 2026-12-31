@@ -103,7 +103,8 @@ end
 ---@param ast LuaParser.Ast
 ---@param text string
 ---@param base integer
-local function collect(request, vm, ast, text, base)
+---@param aliasLocals? Meta.AliasLocals
+local function collect(request, vm, ast, text, base, aliasLocals)
     local uri = request.uri
     local data = index(ast)
     local first = math.max(0, request.first - base)
@@ -150,7 +151,7 @@ local function collect(request, vm, ast, text, base)
     ---@type Feature.Semantic.State
     local state = {
         vm = vm, scope = request.scope, uri = uri, ast = ast, graph = graph, parents = data.parents,
-        writes = targets.getAsync(ast, step), libraries = {},
+        writes = targets.getAsync(ast, step), libraries = {}, aliasLocals = aliasLocals,
     }
     for page = beginPage, endPage do
         for _, node in ipairs(data.variables[page] or {}) do
@@ -183,21 +184,23 @@ end
 ---@param last integer
 ---@return Feature.Semantic.Token[]
 function M.tokens(scope, uri, ast, text, first, last)
+    local enabled, configUri = ls.feature.helper.enabled(scope, uri, 'Lua.semantic.enable')
+    if not enabled or first >= last then return {} end
     local config = scope.config
     ---@type Feature.Semantic.Request
     local request = {
         scope = scope, uri = uri, first = first, last = last, tokens = {},
-        variable = config:get(uri, 'Lua.semantic.variable'),
-        annotation = config:get(uri, 'Lua.semantic.annotation'),
-        keyword = config:get(uri, 'Lua.semantic.keyword'),
+        variable = config:get(configUri, 'Lua.semantic.variable'),
+        annotation = config:get(configUri, 'Lua.semantic.annotation'),
+        keyword = config:get(configUri, 'Lua.semantic.keyword'),
     }
-    if first >= last or not (request.variable or request.annotation or request.keyword) then return {} end
+    if not (request.variable or request.annotation or request.keyword) then return {} end
     local vm = scope.vm
     collect(request, vm, ast, text, 0)
     if vm.files[uri] ~= ast then return {} end
-    editor.eachContext(vm, uri, first, last, function (inner, base, body) ---@async
+    editor.eachContext(vm, uri, first, last, function (inner, base, body, aliasLocals) ---@async
         local snapshot = inner.files[uri]
-        if snapshot then collect(request, inner, snapshot, body or text, base) end
+        if snapshot then collect(request, inner, snapshot, body or text, base, aliasLocals) end
     end)
     if vm.files[uri] ~= ast then return {} end
     table.sort(request.tokens, function (a, b)

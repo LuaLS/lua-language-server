@@ -26,6 +26,7 @@ local function missingReturnValueProvider(param, callback)
             end
         end)
         if found and not uncertain and required and required > 0 then
+            local minimum = required
             local parameters = ast.first[node]
             local body = parameters and ast.next[parameters]
             if body then
@@ -42,7 +43,7 @@ local function missingReturnValueProvider(param, callback)
                             returned = #values - 1 + expanded
                         end
                     end
-                    if returned and returned < required then
+                    if returned and returned < minimum then
                         local start = guide.getRange(ast, statement)
                         callback {
                             code    = 'missing-return-value',
@@ -50,7 +51,7 @@ local function missingReturnValueProvider(param, callback)
                             start   = start,
                             finish  = start + #'return',
                             message = ~'This function must return {} value(s) but instead it is returning {}.'
-                                % { required, returned },
+                                % { minimum, returned },
                         }
                     end
                 end

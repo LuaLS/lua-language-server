@@ -20,7 +20,7 @@ local function globalReceiverClasses(context, uri, ast, receiver)
     local vm = context.vm
     local kind = ast.kind[receiver]
     if kind == 'read' then
-        local graph = vm:getGraph(uri)
+        local graph = vm:getBindings(uri)
         if graph?.definitions?[receiver] or graph?.environments?[receiver] ~= true then
             return nil
         end
@@ -40,7 +40,7 @@ local function globalReceiverClasses(context, uri, ast, receiver)
     if not source or not node then
         return nil
     end
-    local graph = vm:getGraph(source)
+    local graph = vm:getBindings(source)
     if origin and graph?.localOwners[origin] then
         return vm:getBoundClasses(uri, source, node)
     end
@@ -74,7 +74,7 @@ local function localReceiverClass(context, uri, ast, receiver, base)
     if not receiver or type(base) ~= 'table' then
         return nil
     end
-    local graph = context.vm:getGraph(uri)
+    local graph = context.vm:getBindings(uri)
     if not graph then
         return nil
     end
@@ -109,14 +109,14 @@ end
 ---@return VM.Value?
 ---@return boolean
 local function commonGlobalType(vm, uri, nodeId)
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getBindings(uri))
     local ast = assert(vm.files[uri])
     if not ls.vm.sharedGlobalName(graph, ast, nodeId) then
         return nil, false
     end
     local common
     for source, targets in pairs(vm:getDefinitions(uri, nodeId) or {}) do
-        local sourceGraph = assert(vm:getGraph(source))
+        local sourceGraph = assert(vm:getBindings(source))
         for _, target in ipairs(targets) do
             local value, resolved = vm:evaluateDeclaration(source, target)
             if not sourceGraph.declaredTypes[target] then
@@ -359,7 +359,7 @@ local function returnedTablePoints(context, uri, ast, nodeId, base)
     local instance = source?.instance
     if not instance or not returns then return nil end
     if instance.uri == uri and returns[1] then
-        local graph = assert(context.vm:getGraph(uri))
+        local graph = assert(context.vm:getBindings(uri))
         local origin = instance.owner
         local scope = graph.fieldReadScopes[nodeId] or graph.localOwners[nodeId] or ast.root
         while scope do

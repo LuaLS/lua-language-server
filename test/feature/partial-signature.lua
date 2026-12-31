@@ -97,7 +97,7 @@ local function inspect(t) end
 <?inspect?>({})
 ]], function (marks, uri)
     local _, level = ls.feature.helper.hoverAtLevel(uri, marks['?'][1][1], 1)
-    assert(level < 2)
+    assert(level and level < 2)
 end)
 
 TEST_FRAME([[

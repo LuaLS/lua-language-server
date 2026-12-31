@@ -1,180 +1,323 @@
 # 命令行与后台会话
 
-[English](cli.en.md) · [V4 手册](README.md) · [命令与参数速查](#命令与参数速查) · [声明包](#管理声明包)
+[文档目录](README.md) · [配置指南](configuration.md) · [English](cli.en.md) · [命令与参数速查](#命令与参数速查)
 
-直接运行 `luals` 会启动使用标准输入输出的 LSP 服务。用 `luals help` 查看命令，用 `luals version` 查看本次调用的服务端版本。
+## 快速开始
 
-## LSP 连接
+在项目根目录打开终端，运行下面的命令就可以检查整个项目。
 
-只需选择一种连接方式。后台 CLI 会话自动选择自己的通信地址，无需这些参数。
+```sh
+luals check .
+```
 
-| 启动方式 | 谁先监听 | LuaLS 的行为 |
-| --- | --- | --- |
-| `luals` | 无需端口 | 从标准输入读请求，向标准输出写响应 |
-| `luals --socket=5000` | 编辑器先监听 `127.0.0.1:5000` | 主动连接该 TCP 端口，沿用 V3 的行为 |
-| `luals --listen-local=42` | LuaLS 先监听 `<日志目录>/unix/42` | 等待客户端通过本地套接字连接 |
+`.` 代表当前目录。下面的例子都假设你可以直接运行 `luals`。如果你下载的是独立的服务端，也可以把 `luals` 换成可执行文件的完整路径。
 
-`--socket` 只连接本机回环地址，端口范围为 1 至 65535。请传入客户端实际监听的端口。连接失败或超时会报错退出。`--listen-local` 的正整数是文件名，可用 `--log-path` 指定日志目录。两个参数不能同时传入。
+| 想做什么 | 常用命令 |
+| --- | --- |
+| [进入交互模式](#交互模式) | 在终端运行 `luals` |
+| [检查已保存的代码](#检查磁盘上的项目) | `luals check .` |
+| [连续查询同一个项目](#复用工作区) | `luals open .` |
+| [查看光标处的补全](#查询补全) | `luals completion main.lua 2 14` |
+| [检查编辑器中的项目（含未保存的修改）](#选择窗口与版本) | `luals status` · `luals diagnostic --session 3` |
+| [在后台运行诊断](#自动化与长任务) | `luals diagnostic . --async` |
+| [安装声明包](#管理声明包) | `luals addon install bee` |
+| [从编辑器启动 LuaLS](#lsp-连接) | 通过管道运行 `luals` |
+| [查看帮助和版本](#帮助版本和连接) | `luals help` · `luals version` |
 
-本地监听需要支持 Unix 域套接字的目录。如果 WSL 中的 Windows 挂载盘无法绑定套接字，请把 `--log-path` 指向 Linux 文件系统上的目录。已有同名文件时，换一个编号即可。
+## 交互模式
+
+在终端直接运行 `luals`，就可以在 `>` 后面连续输入命令。每条命令都可以省略开头的 `luals`。
+
+```text
+> open .
+> status
+> diagnostic .
+> close .
+> exit
+```
+
+用 `help` 查看命令。路径里有空格时，用引号括起来，比如 `open "my project"`。
+
+💡 `exit` 只退出交互模式。已经打开的[后台会话](#复用工作区)可以继续使用，空闲一段时间后会自动退出。
+
+## 检查磁盘上的项目
+
+`check` 读取磁盘上已保存的文件，检查完成后退出。默认报告错误和警告。
+
+```sh
+luals check . --check-level Error           # 只报告错误
+luals check . --json                        # 把 JSON 结果写到标准输出
+luals check . --check-out-path report.json  # 把诊断报告保存到文件
+```
+
+在 CI 里，可以用退出码判断检查结果。
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 检查通过 |
+| `1` | 有诊断达到指定级别 |
+| `2` | 命令执行失败 |
+
+💡 想在命令行里使用自己的[本地配置](configuration.md#从一份目录配置开始)，可以加上 `--config-path`。项目里的配置优先。
+
+```sh
+luals check . --config-path settings.json
+```
+
+## 复用工作区
+
+想连续查询同一个项目，可以用 `open` 打开一个后台会话。LuaLS 会保留项目索引，后续查询可以直接复用。
+
+比如，项目里的 `main.lua` 有两行代码。
+
+```lua
+local player = { score = 100 }
+print(player.score)
+```
+
+在第 2 行，`score` 从第 14 列开始。命令里的行号和列号都从 1 开始。
+
+```sh
+luals open .                    # 打开当前项目
+luals hover main.lua 2 14       # 查看类型和文档，显示 (field) player.score: 100
+luals definition main.lua 2 14  # 定义在第 1 行第 18 列
+luals references main.lua 2 14  # 列出第 1 行的定义和第 2 行的引用
+luals diagnostic main.lua       # 检查这个文件
+luals diagnostic .              # 检查整个项目
+```
+
+`open` 返回时，LuaLS 可能还在建立索引。你可以直接运行下一条命令，查询会等索引准备好。
+
+💡 `diagnostic` 查询的是会话里的代码。即使查出了问题，只要命令执行成功，退出码就是 `0`。需要根据诊断结果决定 CI 是否通过时，用 [`check`](#检查磁盘上的项目)。
+
+## 查询补全
+
+继续用上面的 `main.lua`。第 2 行第 14 列正好在 `player.` 后面。
+
+```sh
+luals completion main.lua 2 14  # 补全列表里有 score
+```
+
+用 `--input` 可以临时输入一段文本，再用 `--item` 查看某个补全项的详情。假设第 3 行是空行，下面两条命令会在行首临时输入 `player.`。
+
+```sh
+luals completion main.lua 3 1 --input "player."               # 列出 player 的字段
+luals completion main.lua 3 1 --input "player." --item score  # (field) player.score: 100
+```
+
+💡 `--input` 只对这次查询生效。磁盘上的文件和编辑器里的内容都会保持原样。
+
+## 选择窗口与版本
+
+每个编辑器窗口都有自己的会话。用 `status` 查看会话编号、服务端版本和项目路径，再用 `--session` 选中要查询的窗口。
+
+比如，你在编辑器里修改了 `score`，想在保存前查看它的类型。假设这个窗口的会话编号是 3。
+
+```sh
+luals status
+luals hover main.lua 2 14 --session 3  # 使用窗口中最新的代码
+luals diagnostic --session 3           # 检查这个窗口里的所有工作区
+```
+
+按路径查询时，LuaLS 优先选择版本和协议都匹配的会话，其中命令行会话优先。多个窗口都符合条件时，用 `--session` 指定一个。查询由选中的服务端执行。
+
+### 新建独立会话
+
+默认情况下，重复运行 `open` 会复用已有会话。想单独检查磁盘上的代码，或试用另一份配置，可以用 `--new-session`。
+
+```sh
+luals open . --new-session --config settings.json
+```
+
+每个独立会话都会保留一份索引。命令行会话默认空闲 600 秒后退出，可以在创建时用 `--livetime` 调整。查看状态不会延长空闲时限。
+
+## 自动化与长任务
+
+脚本可以用 `--json` 一次读取完整结果，也可以用 `--jsonl` 边检查边读取进度和诊断。
+
+```sh
+luals diagnostic . --json   # 输出一个 JSON 对象
+luals diagnostic . --jsonl  # 每行输出一个 JSON 事件
+```
+
+| 事件 | 内容 |
+| --- | --- |
+| `progress` | 当前进度 |
+| `diagnostic` | 诊断信息 |
+| `done` | 检查完成 |
+| `error` | 执行失败的原因 |
+
+### 稍后获取结果
+
+加上 `--async`，命令会立即返回任务编号。假设这次的任务编号是 42。
+
+```sh
+luals diagnostic . --async --json  # 提交任务
+luals status --task 42 --json      # 查看进度
+luals result 42 --json             # 运行中返回 running，完成后返回报告
+```
+
+💡 `--session` 选的是窗口或后台会话，`--task` 选的是一次诊断任务。每个会话同时执行一个命令行诊断任务，保留最近 8 个已完成任务的结果。请在关闭会话前取回结果。
+
+## 内存统计
+
+用 `luals status --json` 查看每个会话的 `memory`。同一个窗口里的多个工作区共用一个进程，内存按会话统计，单位为字节。
+
+| 字段 | 含义 |
+| --- | --- |
+| `threads` | 各个 Lua 虚拟机的堆大小 |
+| `luaBytes` | `threads` 中各项的总和 |
+| `residentBytes` | 进程占用的常驻内存，在 Windows 上是工作集 |
+| `privateBytes` | Windows 进程的私有提交量 |
+
+💡 进程的内存统计已经包含 Lua 堆。各线程的采样时间可能不同，平台无法提供的字段会省略。
+
+## 关闭
+
+命令行会话会在空闲后自动退出。想提前释放内存，可以按路径或编号关闭会话。
+
+```sh
+luals close .            # 关闭管理当前目录的命令行会话
+luals close --session 3  # 关闭编号为 3 的命令行会话
+```
+
+⚠️ `luals kill` 会立即停止当前用户会话目录里的所有命令行会话，可能中断正在执行的查询。只想停止其中一个时，加上 `--session` 指定编号。编辑器窗口由编辑器自己管理。
 
 ## 管理声明包
 
-`luals addon` 只管理编辑器和项目检查使用的 API 声明。运行程序所需的 Lua 模块和原生依赖仍由项目安装。
+声明包（Addon）告诉 LuaLS 一个库提供了哪些 API，方便你查看补全、悬浮说明和诊断。
+
+⚠️ 运行程序用到的 Lua 模块和原生依赖需要另外安装。
+
+### 安装声明包
+
+比如，项目用到了 `bee`，可以在项目根目录运行下面的命令。
 
 ```sh
-luals addon search bee
-luals addon install bee
-luals addon list
+luals addon search bee   # 在本机索引中搜索 bee
+luals addon install bee  # 安装声明包，在当前项目中启用它
+luals addon list         # 查看项目使用的声明包、依赖和来源
+```
+
+`install bee` 会把 `bee` 写进项目配置的 [`workspace.addons`](configuration.md#addon)，并自动安装它的直接依赖。
+
+把项目配置提交到版本库后，队友和 CI 只要运行下面这条命令，就能补齐缺少的包，保留已有版本和项目配置。
+
+```sh
 luals addon install
 ```
 
-`search` 搜索本机索引，省略关键词可列出全部包。点名安装会在项目配置的 [`workspace.addons`](configuration.md#addon) 中启用该包，自动补齐直接依赖。`list` 显示显式选择、依赖来源及实际使用的共享修订或本地路径。队友和 CI 运行不带包名的 `install` 即可补齐缺包，不会升级已有副本或改写项目配置。打开项目时 LuaLS 只提示缺包。补装或更新未改变项目配置时，重新加载项目即可使用新文件。
+💡 如果编辑器已经打开了项目，补装或更新声明包后可以重新加载项目，让 LuaLS 读到新文件。
 
-命令从当前目录向上找 `.luarc.json`，同级缺少时查找 `.luarc.jsonc`。没有配置时在当前目录创建。使用 `workspace.folders` 时选择包含当前目录的最内层项目。如果所在目录不属于任何子项目，请用 `--project ./client` 明确指定目标。所有命令行相对路径都从终端当前目录算起。保存时会换算成相对配置文件的路径。
+### 选择项目
+
+LuaLS 从当前目录向上查找 `.luarc.json` 或 `.luarc.jsonc`。首次安装时，如果还没有配置文件，就在当前目录创建一份。
+
+使用[虚拟工作区](configuration.md#服务端和客户端一起开发)时，LuaLS 会选中包含当前目录的最内层项目。也可以从工作区根目录指定要配置的子项目。
+
+```sh
+luals addon install bee --project ./client  # 只在客户端启用 bee
+```
 
 ### 选择来源和安装位置
 
+默认情况下，项目共用本机安装的声明包。你也可以引用本地目录，或把声明包复制到项目里。
+
+#### 引用本地声明包
+
+团队自己维护的声明包，可以用 `--from` 直接引用。比如，`TeamSDK` 和项目是同级目录，包里有 `config.json` 和 `library/`。
+
+```sh
+luals addon install TeamSDK --from ../TeamSDK
+```
+
+💡 命令里的相对路径从终端当前目录算起。写入配置时，LuaLS 会把它换算成相对于配置文件的路径。
+
+#### 把声明包放进项目
+
+想把声明文件和项目代码一起提交，可以用 `--path` 把包复制到新目录或空目录。
+
 ```sh
 luals addon install bee --path ./libs/bee
-luals addon install TeamSDK --from ../TeamSDK --option globals=true
+```
+
+也可以把 `--from` 和 `--path` 一起用。下面的命令会把 `TeamSDK` 复制到项目里，之后项目使用这份副本。
+
+```sh
 luals addon install TeamSDK --from ../TeamSDK --path ./libs/TeamSDK
 ```
 
-- 默认使用本机共享副本。`--path` 将完整声明包复制到新目录或空目录，适合把声明文本提交到版本库。只复制点名包，直接依赖各自选择来源。
-- `--from` 直接引用含 `config.json` 和 `library/` 的本地声明包目录，允许使用官方目录以外的团队库。同时指定 `--path` 时只保留对副本的引用。
-- 指定的路径由用户维护。原目录缺失时会报错，不会自动切换来源。`luals addon uninstall bee` 只撤回显式选择，保留文件、路径和选项。其他包仍依赖它时会继续加载。
+`--path` 只复制指定的包。直接依赖可以各自选择来源。
 
 ### 项目选项
 
-示例假定本地 TeamSDK 包声明了布尔选项 `globals`，默认关闭。
+有些声明包提供了可选功能。比如，`TeamSDK` 用 `globals` 控制是否提供全局变量声明。
 
 ```sh
-luals addon option TeamSDK
-luals addon option TeamSDK globals
-luals addon option TeamSDK globals true
-luals addon option TeamSDK globals --reset
+luals addon option TeamSDK                  # 列出所有选项
+luals addon option TeamSDK globals          # 查看当前值
+luals addon option TeamSDK globals true     # 在本项目中启用
+luals addon option TeamSDK globals --reset  # 恢复包的默认值
 ```
 
-选项只影响当前项目。选项按包声明解析为布尔值、枚举、数字或字符串。`--reset` 恢复包默认值。要保存字面文本 `--reset`，用 `--value=--reset`。`--value=` 表示空字符串。安装时可以重复传入 `--option key=value`，只有第一个等号用来分隔键和值。
+安装时也可以直接设置选项。要设置多项，重复使用 `--option` 即可。
+
+```sh
+luals addon install TeamSDK --from ../TeamSDK --option globals=true
+```
 
 ### 更新与离线使用
 
 ```sh
-luals addon refresh
-luals addon update bee
-luals addon update
-luals addon install --offline
-luals addon update --offline
+luals addon refresh     # 只刷新本机的声明包索引
+luals addon update bee  # 更新 bee 的共享副本
+luals addon update      # 更新当前项目使用的所有共享包
 ```
 
-普通安装先查已解压的兼容副本，再查当前全量版 LuaLS 随附的声明，最后按本机索引从 [LLS-Addons Releases](https://github.com/LuaLS/LLS-Addons/releases) 下载所需单包。在线操作需要系统 `curl` 和对应的已发布附件。Windows 系统 `curl` 返回 `0x80092012` 时，LuaLS 会通过 Windows PowerShell 重试，保持 HTTPS 和证书吊销检查。`refresh` 只刷新索引，不改变已安装的包。
+安装时，LuaLS 会先找本机已有的兼容版本，再找全量版 LuaLS 随附的声明包，最后从 [LLS-Addons Releases](https://github.com/LuaLS/LLS-Addons/releases) 下载。兼容性取决于 LuaLS 的版本。在线下载需要系统提供 `curl`。
 
-`update` 优先刷新线上目录，点名时只更新该包，省略包名时更新当前项目使用的共享包。无法连接时尝试随附的新版，保留较新的本机副本。更新不会改写用户维护的目录。兼容性依据 LuaLS 版本，独立于项目的 Lua 版本。
-
-`install` 和 `update` 都可加 `--offline` 禁止联网，包括处理依赖时。离线机器可使用[服务端发布页](https://github.com/LuaLS/lua-language-server/releases)中适合当前平台的全量版 LuaLS（`-full.zip` 或 `-full.tar.gz`），或通过 `--from` 引用本地声明包。
-
-## 检查磁盘上的项目
+离线环境可以使用[服务端发布页](https://github.com/LuaLS/lua-language-server/releases)上的全量版（`-full.zip` 或 `-full.tar.gz`），也可以[引用本地声明包](#引用本地声明包)。
 
 ```sh
-luals check . --json
+luals addon install --offline  # 从本机补齐缺少的包和依赖
+luals addon update --offline   # 用随附的新版声明包更新共享副本
 ```
 
-`check` 一次加载一个目录，结束后退出，不读取编辑器的未保存内容。默认报告错误和警告。退出码 0 表示没有达到指定级别的诊断，1 表示有诊断，2 表示命令执行失败。原来的 `--check=.`、`--check-level`、`--check-format=json` 和 `--check-out-path` 仍然可用。旧式 JSON 报告写入文件，子命令的 `--json` 写入标准输出。
+💡 通过 `--from` 引用的目录和通过 `--path` 创建的副本由你自己维护。
 
-## 复用工作区
-
-下面假设当前目录有 `settings.json`，查询位置在 `src/main.lua` 的第 12 行第 7 列。如果没有单独的配置文件，第一条命令直接用 `luals open .` 即可。
+### 停用声明包
 
 ```sh
-luals open . --livetime 600 --config settings.json
-luals status
-luals hover src/main.lua 12 7
-luals definition src/main.lua 12 7
-luals references src/main.lua 12 7
-luals symbols Player
-luals diagnostic src/main.lua
-luals diagnostic .
+luals addon uninstall bee
 ```
 
-`open` 接受目录或单个文件。配置文件和空闲时限均可省略。新建的命令行会话默认空闲 600 秒后退出。加载和查询期间不会回收。查看状态不延长时限。命令可以在索引完成前返回，后续查询会等待索引。
+这条命令会从当前项目的 `workspace.addons` 里移除 `bee`，保留文件、路径和选项。如果其他声明包依赖它，LuaLS 仍会加载它。
 
-重复打开会复用已有会话。要用不同配置或只看磁盘内容，请用 `luals open . --new-session`。每个独立会话都会占用一份索引的内存。诊断目录时会自动打开尚未管理的目录。单个文件必须已有会话管理。查询位置要求文件已经加载。行号和字符位置从 1 开始，按会话的 `encoding` 计数，命令行会话使用 UTF-16。JSON 结果里的 LSP 范围从 0 开始，诊断范围使用 UTF-16。
+## LSP 连接
 
-## 查询补全
+编辑器通过管道启动 `luals` 时，LuaLS 会直接等待 LSP 请求。
 
-`completion` 使用与编辑器相同的补全规则。文件需要已被会话索引。行和列从 1 开始，表示光标位置。默认列出候选名称和可确定的简短类型。
+从编辑器启动 LuaLS 时，根据客户端支持的连接方式选择一条命令。
 
-```sh
-luals completion src/main.lua 12 7
-luals completion src/main.lua 12 1 --input "y3.game."
-luals completion src/main.lua 12 1 --input "y3.game." --item clear_table --session 3 --json
-```
+| 启动命令 | 连接方式 |
+| --- | --- |
+| `luals` | 通过标准输入读取请求，通过标准输出写回响应 |
+| `luals --socket=5000` | 编辑器先监听 `127.0.0.1:5000`，LuaLS 主动连接 |
+| `luals --listen-local=42` | LuaLS 在 `<日志目录>/unix/42` 监听，等待编辑器连接 |
 
-第二条命令假设第 12 行是空行。`--input` 把文本临时插入光标处，保留后面的原文，在插入内容末尾查询补全。它不会改动磁盘或编辑器里的文本。选中编辑器会话时，查询以该窗口的未保存内容为准。
+`--listen-local` 后面的数字用作套接字文件名。用 `--log-path` 可以指定日志目录。
 
-`--item` 接受完整标签或函数名，返回匹配项的签名和文档。多个重载可以同时匹配。`--json` 的 `result` 是数组，没有匹配时为空数组。
-
-## 选择窗口与版本
-
-```sh
-luals status --json
-luals status --session 3
-luals hover src/main.lua 12 7 --session 3
-luals diagnostic '#3'
-```
-
-每个窗口保留自己的服务端版本、配置和未保存文档。可以只更新一个窗口。支持本地查询的各版本会话在 `status` 中一起显示，包括编号、客户端名称、服务端版本、协议号、进程号、工作区、空闲秒数和进度。旧版若尚未提供会话接口，CLI 无法发现它。
-
-按路径查询时，先选择与命令行版本和协议一致的会话，优先使用命令行会话。多个同级候选需要指定编号。只有其他版本管理该路径时，请指定 `--session` 或明确新建。选择旧版会话时，查询由旧版执行，协议不兼容则报错。编辑器中的查询可能包含未保存内容，结果会注明。关闭窗口后，旧编号失效。
-
-目录名 `1` 和 `001` 都是路径。以编号作为整个目标时也可写 `'#3'`，引号可避免 PowerShell 将其视为注释。名为 `#3` 的目录写作 `./#3`。
-
-## 内存统计
-
-`luals status --json` 为每个会话返回独立的 `memory` 对象，单位为字节。
-
-- `threads` 按 Lua VM 列出堆大小。主线程 `master` 在查询时读取，常驻线程在启动和处理消息后更新，临时诊断线程在工作期间更新，退出后移除。
-- `luaBytes` 是上述各项的和。各线程的采样时刻可能不同。
-- `residentBytes` 是进程常驻内存，Windows 下为工作集。`privateBytes` 是 Windows 进程私有提交量。平台无法提供的字段会省略。
-
-进程统计覆盖 Lua 堆、原生分配和其他运行时开销。这几项有重叠，不能相加。一个窗口内的多个工作区共用进程，状态属于整个会话。
-
-## 自动化与长任务
-
-```sh
-luals diagnostic . --json
-luals diagnostic . --jsonl
-luals diagnostic . --async --json
-luals status --task 42 --json
-luals result 42 --json
-```
-
-`--json` 只输出一个 JSON 值。默认文本模式仅在标准输出和标准错误都连接终端时才在标准错误里刷新进度。`--jsonl` 逐行发送 `progress`、`diagnostic` 和最终的 `done` 事件。失败时返回 `error`。会话命令执行成功返回 0，失败返回 2。需要根据诊断数量设置退出码时请用 `check`。
-
-异步命令返回任务编号。示例中的 42 应替换为实际编号。每个会话同时执行一个 CLI 诊断任务，保留最近八个已完成的任务。会话关闭会释放结果。诊断前会先处理已送达的磁盘监听事件。编辑器打开的文件仍以缓冲区为准。
-
-## 关闭
-
-```sh
-luals close --session 3
-luals kill --session 4
-luals kill
-```
-
-`close` 也可按路径选择一个命令行会话。`kill` 跳过闲置等待，默认停止当前用户会话目录中的命令行后台，可能中断未完成的查询。两者都不会关闭编辑器窗口。测试时可用环境变量 `LUALS_SESSION_DIR` 指定独立、私有的短目录，所有参与的进程应使用同一目录。
+💡 在 WSL 里使用 `--listen-local` 时，可以把日志目录放在支持 Unix 域套接字的 Linux 文件系统上。
 
 ## 命令与参数速查
 
-[帮助、版本和连接](#帮助版本和连接) · [检查磁盘目录](#检查磁盘目录) · [项目参数](#项目参数) · [会话编号与输出格式](#会话编号与输出格式) · [打开和查看会话](#打开和查看会话) · [按位置和符号查询](#按位置和符号查询) · [诊断与异步结果](#诊断与异步结果) · [结束命令行会话](#结束命令行会话) · [文档导出、语法树与开发工具](#文档导出语法树与开发工具)
-
-按任务选择入口。要根据诊断数量决定 CI 是否通过，用 `check`。要查看编辑器里的未保存内容，用 `status` 找到对应窗口，再执行 `diagnostic` 或位置查询。要给没有编辑器的项目建立索引，用 `open`。
+[帮助、版本和连接](#帮助版本和连接) · [检查磁盘目录](#检查磁盘目录) · [项目参数](#项目参数) · [声明包命令](#声明包命令) · [会话编号与输出格式](#会话编号与输出格式) · [打开和查看会话](#打开和查看会话) · [按位置和符号查询](#按位置和符号查询) · [诊断与异步结果](#诊断与异步结果) · [结束命令行会话](#结束命令行会话) · [文档导出、语法树与开发工具](#文档导出语法树与开发工具)
 
 命令行中尖括号表示需要替换的值，方括号表示可选部分。不要输入括号本身。相对路径从调用命令的当前目录解析，带空格的路径请加引号。带值的选项可写成 `--name value` 或 `--name=value`。开关单独写，省略即关闭。
 
 ### 帮助、版本和连接
 
-直接运行 `luals` 使用标准输入输出。两种套接字模式只能选一种，示例见 [LSP 连接](#lsp-连接)。
+从编辑器通过管道运行 `luals` 使用标准输入输出。两种套接字模式只能选一种，示例见 [LSP 连接](#lsp-连接)。
 
 | 写法 | 用途与可用值 | 省略时 |
 | --- | --- | --- |
@@ -216,9 +359,29 @@ luals check . --check-level Error --check-out-path report.json --json
 | `--num-threads <n>` | 正整数，指定解析工作线程数。 | 一次性项目命令使用 2 个线程 |
 | `--mem-limit <GB>` | 正数，限制项目命令和测试的 Lua 堆，不代表进程总内存。 | `10` |
 
+### 声明包命令
+
+下面的命令都以 `luals addon` 开头。完整示例见[管理声明包](#管理声明包)。
+
+| 写法 | 用途 |
+| --- | --- |
+| `search [text]` | 搜索本机索引，省略关键词时列出全部包。 |
+| `list [--json]` | 查看项目使用的包和直接依赖。JSON 结果还包含目录、项目和选项信息。 |
+| `install [name]` | 在项目中启用指定的包。省略包名时补齐当前项目缺少的包。 |
+| `install <name> --from <directory>` | [引用本地声明包](#引用本地声明包)。 |
+| `install <name> --path <directory>` | 将声明包复制到指定目录，可与 `--from` 一起使用。 |
+| `install <name> --option <key>=<value>` | 设置项目选项，可以重复使用。 |
+| `option <name> [key [value]]` | 列出选项、查看或修改某一项。 |
+| `option <name> <key> --reset` | 恢复包的默认值。要保存文本 `--reset`，用 `--value=--reset`。空字符串写成 `--value=`。 |
+| `uninstall <name>` | 在当前项目停用指定的包。 |
+| `update [name]` | 更新指定的共享包或当前项目使用的全部共享包。 |
+| `refresh` | 刷新官方索引。 |
+| `--offline` | 安装或更新时只使用本地资源。 |
+| `--project <directory>` | 指定目标项目。编辑器还可以配合 `--workspace <root>` 限定工作区。 |
+
 ### 会话编号与输出格式
 
-以下会话命令都支持 `--json`，默认输出可读文本。`--session <id>` 使用 `status` 列出的正整数会话编号。`status`、`diagnostic`、`close` 和 `kill` 也接受带引号的 `'#3'` 作为整个目标，不能再重复传 `--session`。表中的 `…` 代表该命令的位置参数。
+以下会话命令都支持 `--json`，默认输出可读文本。`--session <id>` 使用 `status` 列出的正整数会话编号。`status`、`diagnostic`、`close` 和 `kill` 也接受带引号的 `'#3'` 作为整个目标，不能再重复传 `--session`。表中的 `…` 代表该命令的位置参数。会话命令执行成功返回 `0`，失败返回 `2`。
 
 ### 打开和查看会话
 
@@ -237,7 +400,7 @@ luals check . --check-level Error --check-out-path report.json --json
 
 ### 按位置和符号查询
 
-前四条命令都需要三个位置参数。`<file>` 是已有且已索引的文件，`<line>` 是行号，`<character>` 是行内光标位置。行和列都是从 1 开始的正整数。列按会话编码计数，制表符占一个位置。在 UTF-16 会话里，`😀` 占两个位置。
+前四条命令都需要三个位置参数。`<file>` 是已有且已索引的文件，`<line>` 是行号，`<character>` 是行内光标位置。行和列都是从 1 开始的正整数。列按会话编码计数，制表符占一个位置。命令行会话使用 UTF-16，`😀` 占两个位置。JSON 结果中的 LSP 范围从 0 开始，诊断范围使用 UTF-16。
 
 | 写法 | 用途与可用值 | 省略时 |
 | --- | --- | --- |
@@ -247,7 +410,7 @@ luals check . --check-level Error --check-out-path report.json --json
 | `completion <file> <line> <character>` | 列出光标处的补全候选。 | 三个参数必填 |
 | `completion … --input <text>` | 临时插入非空文本并在末尾查询。以 `--` 开头时用 `--input=…`。 | 查询原文 |
 | `completion … --item <name>` | 用非空完整标签或函数名获取匹配项详情。 | 列出候选摘要 |
-| `symbols [query]` | 按搜索文本查找工作区符号。 | 使用空查询 |
+| `symbols [query]` | 按名称搜索工作区符号，支持点分路径。完整名称匹配优先，最多返回 1,000 项。 | 空查询最多返回 200 项 |
 | `--session <id>` | 上述五条命令都可指定会话，文件须属于该会话。 | 按文件选择，`symbols` 按当前目录选择 |
 
 ### 诊断与异步结果
@@ -264,7 +427,7 @@ luals check . --check-level Error --check-out-path report.json --json
 
 ### 结束命令行会话
 
-两条命令都可能中断尚未完成的查询。编辑器会话需在编辑器内关闭。
+两条命令都可能中断尚未完成的查询。编辑器会话需在编辑器内关闭。测试时可用环境变量 `LUALS_SESSION_DIR` 指定独立的私有短目录，所有参与的进程都要使用同一目录。
 
 | 写法 | 用途与可用值 | 省略时 |
 | --- | --- | --- |

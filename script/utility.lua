@@ -788,9 +788,11 @@ end
 ---@return string
 function m.expandPath(path, env)
     if path:sub(1, 1) == '~' then
-        local home = getenv('HOME')
-        if not home then -- has to be Windows
-            home = getenv 'USERPROFILE' or (getenv 'HOMEDRIVE' .. getenv 'HOMEPATH')
+        local home = getenv('HOME') or getenv('USERPROFILE')
+        if not home then
+            local drive, folder = getenv('HOMEDRIVE'), getenv('HOMEPATH')
+            if not drive or not folder then return path end
+            home = drive .. folder
         end
         return home .. path:sub(2)
     elseif path:sub(1, 1) == '$' then

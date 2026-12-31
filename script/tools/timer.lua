@@ -181,6 +181,7 @@ function M:getElapsedTime()
         return (self.targetMS - self.startMS - self.pausedMS) / 1000.0
     end
     if self.pausing then
+        ---@cast self.pausedAt number?~
         return (self.pausedAt - self.startMS - self.pausedMS) / 1000.0
     end
     return (curMS - self.startMS - self.pausedMS) / 1000.0
@@ -199,6 +200,7 @@ function M:getRemainingTime()
         return 0.0
     end
     if self.pausing then
+        ---@cast self.pausedAt number?~
         return (self.targetMS - self.pausedAt) / 1000.0
     end
     return (self.targetMS - curMS) / 1000.0

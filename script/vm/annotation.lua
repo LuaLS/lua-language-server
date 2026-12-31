@@ -76,18 +76,6 @@ end
 
 local intersectTypes
 
----@param field VM.RecordField
----@return VM.Value?
-local function optionalFieldValue(field)
-    if not field.optional then
-        return field.value
-    end
-    local values = ls.vm.createUnion()
-    values:add(field.value)
-    values:add(nil)
-    return values:result()
-end
-
 ---@async
 ---@param left VM.RecordField[]
 ---@param right VM.RecordField[]
@@ -109,7 +97,7 @@ local function intersectRecords(left, right, seen, active)
         else
             local previous = fields[index]
             local value, complete = intersectTypes(
-                optionalFieldValue(previous), optionalFieldValue(field), seen, active
+                ls.vm.recordFieldValue(previous), ls.vm.recordFieldValue(field), seen, active
             )
             if not complete then
                 return nil, false
@@ -996,6 +984,12 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             if not complete then
                 return nil, false
             end
+            local input = ls.vm.asType(value)
+            local nested = input?.aliases?[1]
+            if nested and input?.type == name and type(vm.files[nested.uri]?.data[nested.node]) == 'string' then
+                value, complete = ls.vm.expandAliases(input, seen)
+                if not complete then return nil, false end
+            end
             arguments[index] = value
         end
         local aliases = generic.selectAliases(vm, aliasDeclarations, arguments, seen, callUri)
@@ -1115,6 +1109,9 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             slots.n = slots.n + 1
             slots[slots.n] = value
             child = ast.next[child]
+        end
+        if ast.data[nodeId] == 'return-branch' and ls.vm.expandSequence(slots[1], false, seen) then
+            return slots[1], true
         end
         return ls.vm.createTuple(slots), true
     end

@@ -47,7 +47,7 @@ function string.dump(f) end
 function string.find(s, pattern, init, plain) end
 
 ---#DES 'string.format'
----@tag $Format s
+---@tag Lua.Format s
 ---@param s string|number
 ---@param (readonly) ... any
 ---@return string
@@ -116,7 +116,7 @@ function string.match(s, pattern, init) end
 
 ---@version 5.3, 5.4, 5.5
 ---#DES 'string.pack'
----@tag $Pack fmt
+---@tag Lua.Pack fmt
 ---@param fmt string
 ---@param (readonly) ... any
 ---@return string binary

@@ -50,6 +50,31 @@
     return T:fallback(F)
 ]]
 
+---#DES('Lua.WithMetatable', false)
+--[[@@@ alias(transparent) Lua.WithMetatable<T, MT, F = never>
+    local base, state = MT:raw():get('__index')
+    if not base and state ~= 'missing' then
+        base = F:valueType() ~= 'never' and F or lua.type 'any'
+    end
+    return T:fallback(base or lua.value(nil), MT)
+]]
+
+---#DES('Lua.MetatableOf', false)
+--[[@@@ alias(transparent) Lua.MetatableOf<T, Raw = false>
+    return T:every(function (t)
+        local mt = t:metatable()
+        if not mt then return lua.type('table') | lua.value(nil) end
+        if Raw:literal() or mt:valueType() == 'nil' then return mt end
+        local protected, state = mt:raw():get('__metatable')
+        if state == 'missing' then return mt end
+        if not protected then return lua.type 'any' end
+        return protected:every(function (value)
+            if value:valueType() == 'nil' then return mt end
+            return value
+        end)
+    end)
+]]
+
 ---#DES('Lua.Constructor', false)
 --[[@@@ alias(transparent) Lua.Constructor<T: table, Method: string|integer, Fallback: function = never>
     local method, status = T:get(Method)
@@ -518,8 +543,8 @@
     end)
 ]]
 
----#DES('Lua.Utf8Results', false)
---[[@@@ alias(transparent) Lua.Utf8Results<S: string, I: integer, J: integer, Lax: boolean, Count: boolean>
+---#DES('Lua.UTF8Results', false)
+--[[@@@ alias(transparent) Lua.UTF8Results<S: string, I: integer, J: integer, Lax: boolean, Count: boolean>
     local text = S:literal()
     local first = math.tointeger(I:literal())
     local last = math.tointeger(J:literal())

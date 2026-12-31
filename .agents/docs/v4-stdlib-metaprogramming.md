@@ -67,7 +67,7 @@ local id, name, pos = string.unpack('I2c4', data)
 
 ## 已按目标版本检查格式化实参
 
-[`$Format` 检查](../../meta/template/format.lua)按形参名找到格式串。`%%` 不需要实参。缺参标记格式项，不能转换时标记传入的表达式。格式串不唯一时不按其中一个候选推断。超过 4096 字节的格式串保留原来的缺参检查。
+[`Lua.Format` 检查](../../meta/template/format.lua)按形参名找到格式串。`%%` 不需要实参。缺参标记格式项，不能转换时标记传入的表达式。格式串不唯一时不按其中一个候选推断。超过 4096 字节的格式串保留原来的缺参检查。
 
 2026-12-20 用本机 Lua 调试扩展中的六个解释器执行同一组格式化调用，并用[生成模板回归](../../test/feature/meta-format.lua)核对静态诊断。
 
@@ -116,7 +116,7 @@ end
 
 ## 文本、进制转换与调试库
 
-[`Lua.ByteLength`](../../meta/template/tools-lua.lua#L5) 只计算已知字符串的字节数，表的 `rawlen` 保留整数类型。[`Lua.StringBytes`](../../meta/template/tools-lua.lua#L328) 按字节下标处理负数、裁剪边界和空区间。[`Lua.Utf8Results`](../../meta/template/tools-lua.lua#L505) 先检查区间和编码，再提取码点。返回元组最多 256 项，UTF-8 区间最多 4096 字节。只求长度时允许超过 256 个码点。
+[`Lua.ByteLength`](../../meta/template/tools-lua.lua#L5) 只计算已知字符串的字节数，表的 `rawlen` 保留整数类型。[`Lua.StringBytes`](../../meta/template/tools-lua.lua#L328) 按字节下标处理负数、裁剪边界和空区间。[`Lua.UTF8Results`](../../meta/template/tools-lua.lua#L505) 先检查区间和编码，再提取码点。返回元组最多 256 项，UTF-8 区间最多 4096 字节。只求长度时允许超过 256 个码点。
 
 [Lua 5.3 的解码器](https://www.lua.org/source/5.3/lutf8lib.c.html#utf8_decode)接受代理码点，拒绝超过 U+10FFFF 的值。[Lua 5.5 的解码器](../../3rd/bee.lua/3rd/lua55/lutf8lib.c)默认拒绝代理码点。宽松标志未知时，严格和宽松模式在同一位置失败才能确定错误位置。
 

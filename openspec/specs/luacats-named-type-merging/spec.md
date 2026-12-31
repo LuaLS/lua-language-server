@@ -189,6 +189,11 @@
 - **THEN** 全局工具库 `tools.lua` SHALL 以普通泛型别名声明该形式，等价于 `{ [K]: V }`。键和值的类型参数均为必填，不提供默认值
 - **AND** 关闭运行时 `table` 库 SHALL NOT 影响该别名，也不能因引入别名而恢复运行时库
 
+#### Scenario: 标准库类型名保留大写缩写
+- **WHEN** 服务端生成任一支持版本的标准库
+- **THEN** `Lua.` 前缀后的 FFI、JIT、UTF8、IO、OS、GC 缩写 SHALL 全部大写，后续词保持原大小写，例如 `Lua.FFICDecl`、`Lua.JITLuaFuncInfo`、`Lua.UTF8Results`、`Lua.IOLib`、`Lua.OSDate` 和 `Lua.GCOptions`
+- **AND** 标准库 SHALL NOT 为旧预览版拼法保留别名。运行时模块名、全局变量、版本限制和局部类型的可见范围 SHALL 保持不变
+
 #### Scenario: 工具声明按公开名称分为两份
 - **WHEN** 用户查询公共工具类型的声明位置
 - **THEN** 全局工具 SHALL 来自 `tools.lua`，带 `Lua.` 前缀的工具 SHALL 来自 `tools-lua.lua`。同一工具 SHALL 只提供一份内置声明
@@ -206,13 +211,13 @@
 #### Scenario: 运行时库不承载元编程实现
 - **WHEN** 服务端生成某一版本的标准库
 - **THEN** 自定义别名和元编程入口 SHALL 位于独立的工具或诊断文件，运行时库声明仅引用所需工具
-- **AND** `Lua.Select`、`Lua.NumberFromText`、`Lua.DebugInfoFor`、`Lua.ReadResults`、`Lua.Utf8Results` SHALL 在对应库禁用后仍能求值
+- **AND** `Lua.Select`、`Lua.NumberFromText`、`Lua.DebugInfoFor`、`Lua.ReadResults`、`Lua.UTF8Results` SHALL 在对应库禁用后仍能求值
 - **AND** `Lua.DebugInfo` 的字段及 UTF-8 结果 SHALL 继续遵守目标版本，SHALL NOT 因工具可见而引入对应的库表或函数
 
 #### Scenario: 二级工具类型与项目声明隔离
 - **WHEN** 项目声明 `WithFallback` 并引用 `Lua.WithFallback`
 - **THEN** 两个名称 SHALL 独立解析，用户可直接使用内置的二级名称
-- **AND** 即使项目另行声明 `Lua.WithFallback`，标准库的 `setmetatable` 与 `debug.setmetatable` 签名 SHALL 继续引用内置声明
+- **AND** 即使项目另行声明 `Lua.WithMetatable` 或 `Lua.MetatableOf`，标准库与调试库中设置和查询元表的签名 SHALL 继续引用内置声明
 
 #### Scenario: 项目代码覆盖内置类型
 - **WHEN** 项目文件引用与通用内置类型同名的类型

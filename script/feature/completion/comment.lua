@@ -90,7 +90,7 @@ ls.feature.provider.completion(function (param, action)
     end
     local tags = {
         'alias', 'as', 'async', 'cast', 'class', 'declareclass', 'deprecated', 'diagnostic',
-        'enum', 'field', 'generic', 'import', 'meta', 'module', 'nodiscard',
+        'enum', 'field', 'generic', 'import', 'meta', 'nodiscard',
         'operator', 'overload', 'param', 'return', 'see', 'tag', 'type', 'vararg', 'version',
     }
     for _, tag in ipairs(tags) do

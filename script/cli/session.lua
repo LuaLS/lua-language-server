@@ -21,6 +21,13 @@ local function positive(word)
     return nil
 end
 
+--- 判断命令是否由后台会话处理。
+---@param command string
+---@return boolean
+function M.hasCommand(command)
+    return options[command] ~= nil
+end
+
 local function parse()
     local command = arg[1]
     local allowed = options[command]
@@ -95,14 +102,6 @@ local function parse()
         return nil, 'Expected a path or --session <id>. See luals help.'
     end
     return req
-end
-
-local function tty()
-    if require 'bee.platform'.os == 'windows' then
-        local windows = require 'bee.windows'
-        return windows.isatty(io.stdout) and windows.isatty(io.stderr)
-    end
-    return require 'luals.native'.interactiveOutput?() or false
 end
 
 local function showProgress(progress)
@@ -203,7 +202,7 @@ function M.run()
     local result
     if req then
         require 'runtime.make-env'
-        req.interactive = not json and not jsonl and not req.async and req.command == 'diagnostic' and tty()
+        req.interactive = not json and not jsonl and not req.async and req.command == 'diagnostic' and require 'cli.terminal'(false)
         result, reason = require 'service.client'.run(req, function (event)
             if jsonl then
                 output(event)

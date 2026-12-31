@@ -146,6 +146,7 @@ local function sharedSource(ast, graph, node, writing, nested)
             or  graph.capturedWrites[binding] or graph.castTargets[binding] or graph.implicitMethodReads[node] then
                 return nil
             end
+            if graph.reassignedLocals[binding] then graph:resolvePendingFlow(ast, node) end
             local sources = graph.valueReads[node]
             if sources == false or sources?[2] or graph.reassignedLocals[binding] and not sources then return nil end
             local source = graph.declaredInitializers[sources?[1] or binding]
@@ -321,7 +322,7 @@ end
 ---@return VM.GlobalPreference?
 function M.sharedMethods(vm, uri, ast, receiver, key, class)
     if ast.kind[receiver] ~= 'read' then return nil end
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getNodeGraph(uri, receiver))
     local _, name = sharedSource(ast, graph, receiver)
     if not name then return nil end
     local preferred = preference.get(vm, class and uri or nil, name)
@@ -370,7 +371,7 @@ function M.classField(context, uri, ast, node, base, key, navigation)
     local receiver = ast.first[node]
     if not receiver or ast.kind[receiver] ~= 'read' then return nil end
     local vm = context.vm
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getNodeGraph(uri, node))
     local direct = not graph.definitions[receiver]
     if graph.fieldWritesByNode[node] then return nil end
     if direct then

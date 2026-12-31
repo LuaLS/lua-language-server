@@ -1,4 +1,7 @@
 ---@class Custom.Node
+---@operator bor(Custom.Node): Custom.Node
+---@operator band(Custom.Node): Custom.Node
+---@operator sub(Custom.Node): Custom.Node
 local customMethods = {}
 local CustomNode = {
     __index = customMethods,
@@ -246,8 +249,9 @@ end
 ---@async
 ---@param self Custom.Node
 ---@param base? Custom.Node
+---@param meta? Custom.Node
 ---@return Custom.Node?
-function customMethods.fallback(self, base)
+function customMethods.fallback(self, base, meta)
     local value, complete = resolve(self)
     if not complete then return nil end
     if base == nil or type(value) ~= 'table' then return self end
@@ -260,8 +264,31 @@ function customMethods.fallback(self, base)
     if not resolved then return nil end
     local uri = context.callUri or context.uri
     if not uri then return nil end
-    local result = ls.vm.createFallback(vm, uri, value, parent)
+    local metatable
+    if meta then
+        local mt, ready = resolve(meta)
+        if not ready then return nil end
+        if mt == nil then
+            metatable = false
+            parent = nil
+        else
+            metatable = ls.vm.asType(mt) or ls.vm.asUnion(mt)
+        end
+    end
+    local result = ls.vm.createFallback(vm, uri, value, parent, metatable)
     return result and wrap(result, context)
+end
+
+--- 取得显式附着的元表，未知时不提供节点。
+---@async
+---@param self Custom.Node
+---@return Custom.Node?
+function customMethods.metatable(self)
+    local value, complete = resolve(self)
+    if not complete then return nil end
+    local mt = ls.vm.asType(value)?.metatable
+    if mt == nil then return nil end
+    return wrap(mt or nil, contextOf(self))
 end
 
 --- 转发函数签名，可替换返回类型和省略接收者。
@@ -496,8 +523,9 @@ local function buildTable(entries, context)
     local value = ls.vm.createRecord({})
     building[value] = {}
     local node = wrap(value, context)
+    if not entries then return node end
     local keys = {}
-    for key in pairs(entries or {}) do
+    for key in pairs(entries) do
         if type(key) ~= 'string' then return nil end
         keys[#keys+1] = key
     end
@@ -535,6 +563,7 @@ function ls.vm.commitCustomNode(node)
         local abstract = ls.vm.asType(current)
         freeze(abstract?.original)
         freeze(abstract?.fallback)
+        freeze(abstract?.metatable)
         for _, field in ipairs(abstract?.fields or {}) do freeze(field.value) end
         local slots = abstract?.array or abstract?.tuple or ls.vm.asUnion(current)
         if slots then
@@ -726,6 +755,7 @@ function ls.vm.customTypeInputs(context)
         signature = customMethods.signature,
         array = customMethods.array,
         fallback = customMethods.fallback,
+        metatable = customMethods.metatable,
         raw = customMethods.raw,
         fields = customMethods.fields,
         optional = fieldMethods.optional,

@@ -22,7 +22,7 @@ local returnedTablePoints = fieldReceiver.returnedTablePoints
 ---@return table<any, VM.Value[]>? changes
 ---@return boolean complete
 function ls.vm.iterationWrites(context, uri, ast, node, base)
-    local graph = assert(context.vm:getGraph(uri))
+    local graph = assert(context.vm:getNodeGraph(uri, node))
     local count = graph.fieldWrites and #graph.fieldWrites or 0
     if graph.rootFieldCallWrites then count = count + #graph.rootFieldCallWrites end
     if count == 0 and not graph.fieldReadWrites[node] then return nil, true end
@@ -51,8 +51,8 @@ end
 ---@param pack VM.ValuePack
 ---@return VM.ValuePack?
 function ls.vm.sequenceAtRead(context, uri, ast, node, pack)
-    if ast.kind[node] ~= 'read' then return pack end
-    local graph = context.vm:getGraph(uri)
+    if not node or ast.kind[node] ~= 'read' then return pack end
+    local graph = context.vm:getNodeGraph(uri, node)
     if not graph or not graph.fieldReadWrites[node] and #graph.fieldWrites == 0 then return pack end
     local base, complete = ls.vm.evaluateNode(context, uri, node)
     if not complete or type(base) ~= 'table' then return nil end

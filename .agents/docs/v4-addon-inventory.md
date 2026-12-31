@@ -82,7 +82,7 @@ addonManager/
 
 ## 和 V3、后续设计的区别
 
-- [V3 的第三方库识别](https://github.com/LuaLS/lua-language-server/blob/3118a3da0a6758930aa8586552dec61b4129132e/script/library.lua#L486)可以按关键词或文件名触发询问或应用配置。V4 不再执行这套扫描。管理器的 Has Plugin 标记来自包信息，V4 [不运行旧的 `plugin.lua`](../../doc/README.md#插件和第三方库)。
+- [V3 的第三方库识别](https://github.com/LuaLS/lua-language-server/blob/3118a3da0a6758930aa8586552dec61b4129132e/script/library.lua#L486)可以按关键词或文件名触发询问或应用配置。V4 不再执行这套扫描。管理器的 Has Plugin 标记来自包信息，V4 [不运行旧的 `plugin.lua`](../../doc/migration.md#迁移插件)。
 - [已确认的后续设计](../../openspec/specs/configuration-inheritance/spec.md#requirement-luals-统一管理-addon)由 LuaLS 提供独立命令，编辑器保留界面。项目用 `workspace.addons` 声明启用哪些包，缺包只提示，用户明确安装时才下载。按包记录配置来源，刷新时重建，停用时只撤回对应包，显式项目配置优先。首版不做依赖求解和版本锁定。4.0.4 尚未实现这套管理命令或项目设置。
 
 ## 核对范围

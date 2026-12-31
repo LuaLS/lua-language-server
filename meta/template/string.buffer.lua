@@ -2,7 +2,7 @@
 ---@meta string.buffer
 
 ---#if not AVAILABLE('ffi', 'JIT', true) then
----@class Lua.FfiCData: cdata
+---@class Lua.FFICData: cdata
 ---#end
 
 ---@version JIT
@@ -34,7 +34,7 @@ function buf:putf(format, ...) end
 
 
 ---#DES('string.buffer:putcdata', false)
----@param cdata Lua.FfiCData
+---@param cdata Lua.FFICData
 ---@param len   integer
 ---@return Lua.StringBuffer
 function buf:putcdata(cdata, len) end
@@ -43,7 +43,7 @@ function buf:putcdata(cdata, len) end
 ---#DES('string.buffer:set', false)
 ---@param (readonly) str Lua.StringBufferData
 ---@return Lua.StringBuffer
----@overload fun(self:Lua.StringBuffer, cdata:Lua.FfiCData, len:integer):Lua.StringBuffer
+---@overload fun(self:Lua.StringBuffer, cdata:Lua.FFICData, len:integer):Lua.StringBuffer
 function buf:set(str) end
 
 ---#DES('string.buffer:reset', false)
@@ -57,7 +57,7 @@ function buf:free() end
 
 ---#DES('string.buffer:reserve', false)
 ---@param size integer
----@return Lua.FfiCData ptr # ---#DESTAIL 'string.buffer:reserve.ptr'
+---@return Lua.FFICData ptr # ---#DESTAIL 'string.buffer:reserve.ptr'
 ---@return integer len    # ---#DESTAIL 'string.buffer:reserve.len'
 function buf:reserve(size) end
 
@@ -85,7 +85,7 @@ function buf:tostring() end
 
 
 ---#DES('string.buffer:ref', false)
----@return Lua.FfiCData ptr # ---#DESTAIL 'string.buffer:ref.ptr'
+---@return Lua.FFICData ptr # ---#DESTAIL 'string.buffer:ref.ptr'
 ---@return integer len # ---#DESTAIL 'string.buffer:ref.len'
 function buf:ref() end
 

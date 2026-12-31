@@ -48,7 +48,7 @@ local function decodeEscape(text, boundary)
             end
         end
     elseif escape:match('%d') then
-        local digits = text:match('^%d%d?%d?', escapeStart)
+        local digits = text:match('^%d%d?%d?', escapeStart) or escape
         cursor = escapeStart + #digits
         local byte = tonumber(digits, 10)
         if byte and byte <= 255 then
@@ -441,9 +441,7 @@ end
 
 -- 看看当前的词
 ---@param next? integer # 默认为0表示当前的词，1表示下一个词，以此类推
----@return string?
----@return Lexer.Type?
----@return integer?
+---@return ...[string, Lexer.Type, integer] | ...[nil, nil, nil]
 function M:peek(next)
     local i = self.ci + (next or 0)
     local token = self.tokens[i]
@@ -454,9 +452,7 @@ end
 
 -- 消耗一个词，返回这个词
 ---@param count? integer # 默认为1表示消耗一个词，2表示消耗两个词，以此类推
----@return string?
----@return Lexer.Type?
----@return integer?
+---@return ...[string, Lexer.Type, integer] | ...[nil, nil, nil]
 function M:next(count)
     local i = self.ci + (count or 1)
     local token = self.tokens[i]
@@ -491,8 +487,7 @@ end
 
 -- 消耗一个指定的类型，返回消耗掉词和位置
 ---@param tp Lexer.Type
----@return string?
----@return integer?
+---@return ...[string, integer] | ...[nil, nil]
 function M:consumeType(tp)
     local ci = self.ci
     if self.types[ci] == tp then

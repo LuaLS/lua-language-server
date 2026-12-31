@@ -20,6 +20,23 @@ local function versionTokens(add, payload, offset)
     end
 end
 
+---@param add Feature.Semantic.Add
+---@param payload string
+---@param offset integer
+local function metaTokens(add, payload, offset)
+    local separator = payload:find('[%s#@]') or #payload + 1
+    if payload:sub(1, 2) == '--' then
+        separator = 1
+    end
+    if separator > 1 then
+        add(offset, offset + separator - 1, 'namespace')
+    end
+    local tail = payload:find('%S', separator)
+    if tail then
+        add(offset + tail - 1, offset + #payload, 'comment')
+    end
+end
+
 ---@param ast LuaParser.Ast
 ---@param parents table<integer, integer>
 ---@return fun(node: integer): boolean
@@ -94,10 +111,7 @@ local function classify(ast, node, owner, generic)
     if kind == 'cat-boolean' then return 'keyword', mods.readonly end
     if kind == 'cat-operator-name' then return 'operator' end
     if kind == 'cat-diagnostic-name' then return 'event', mods.static end
-    if kind == 'cat-payload' then
-        if owner == 'cat-module' then return 'string', mods.defaultLibrary end
-        if owner == 'cat-meta' then return 'namespace' end
-    end
+    if kind == 'cat-payload' and owner == 'cat-module' then return 'string', mods.defaultLibrary end
 end
 
 --- 收集 LuaCats 注解的标签、声明、类型及有效载荷。
@@ -116,21 +130,13 @@ return function (ast, text, parents, add)
         local comment = ast.annotationComments[node]
         if comment then
             tagged[comment] = true
-            local at = guide.getRange(ast, comment)
-            local _, tagStart = text:find('^%-%-%-[ \t]*@', at + 1)
-            if not tagStart then
-                _, tagStart = text:find('^%-%-%[=*%[@+[ \t]*', at + 1)
-            end
-            local tag = tagStart and text:match('^[%w_]+', tagStart + 1)
-            if tag and tagStart then
-                add(at, tagStart, 'comment', mods.documentation)
-                add(tagStart, tagStart + #tag, 'keyword')
-            end
         end
         local start, finish = guide.getRange(ast, node)
         local owner = ast.kind[parents[node]]
         if kind == 'cat-payload' and owner == 'cat-version' then
             versionTokens(add, ast.data[node], start)
+        elseif kind == 'cat-payload' and owner == 'cat-meta' then
+            metaTokens(add, ast.data[node], start)
         elseif kind == 'cat-function' then
             if text:sub(start + 1, start + 5) == 'async' then
                 add(start, start + 5, 'keyword', mods.async)
@@ -157,8 +163,21 @@ return function (ast, text, parents, add)
     end
     for _, comment in ipairs(ast.comments) do
         step()
-        if tagged[comment] then goto continue end
         local start, finish = guide.getRange(ast, comment)
+        local marker, afterTag = text:match('^%-%-%-[ \t]*()@[%w_]*()', start + 1)
+        if marker and afterTag then
+            add(start, marker - 1, 'comment')
+            add(marker - 1, afterTag - 1, 'keyword', mods.documentation)
+            goto continue
+        end
+        if tagged[comment] then
+            local nameStart, afterName = text:match('^%-%-%[=*%[@+[ \t]*()[%w_]+()', start + 1)
+            if nameStart and afterName then
+                add(start, nameStart - 1, 'comment', mods.documentation)
+                add(nameStart - 1, afterName - 1, 'keyword')
+            end
+            goto continue
+        end
         local _, prefix = text:find('^%-%-%-[ \t]*|', start + 1)
         if prefix then
             add(start, prefix, 'comment', mods.documentation)

@@ -323,6 +323,26 @@ local function expectFieldReads(code, expected, options)
     lt.assertEquals(index, #expected, code)
 end
 
+for _, name in ipairs { 'name?: string', 'name: string?' } do
+    for _, condition in ipairs { 'user.name == nil', "not user['name']" } do
+        expectFieldReads('---@param user { ' .. name .. [[, id: integer } | { name: string, id: string }
+local function read(user)
+    if ]] .. condition .. [[ then
+        local missing = user.name
+        return user.id
+    end
+end
+]], { 'string | nil', 'nil', 'integer' })
+    end
+end
+
+expectFieldReads([[
+---@param item { mode?: 'on', id: integer } | { mode: 'on', id: string }
+local function read(item)
+    if item.mode ~= 'on' then return item.id end
+end
+]], { '"on" | nil', 'integer' })
+
 do
     local classify = [[
 ---@overload fun(x: nil): 'absent'
@@ -2686,6 +2706,28 @@ local sign, digits = parse()
     check('---@overload fun(): string\n---@return never', 'integer | nil', 'integer | nil')
     check('---@return never', 'integer', 'nil')
 end
+
+for _, declaration in ipairs {
+    '---@return ...[true, table] | ...[false, string]',
+    '---@return ...([true, table] | [false, string])',
+    '---@return ...[true, table] | [false, string]',
+} do
+    expectReadTypes(declaration .. [[
+
+local function parse() end
+local ok, data = parse()
+if ok then return data end
+return data
+]], { 'table', 'string' }, nil, 'data')
+end
+
+expectReadTypes([[
+---@return ...[number, number] | nil
+local function position() end
+local x, y = position()
+if x then return y end
+return y
+]], { 'number', 'nil' }, nil, 'y')
 
 expectReadTypes(overloadDeclaration .. [[
 ---@return never

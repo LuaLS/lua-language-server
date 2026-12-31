@@ -58,7 +58,7 @@ end
 ---@return integer
 local function parsePatternBracePart(pat, start)
     local s, e, a1, a2 = pat:find('(%a)%.%.(%a)%}', start)
-    if s then
+    if s and a1 and a2 then
         if a1 > a2 then
             a1, a2 = a2, a1
         end
@@ -422,6 +422,10 @@ function M.checkPatternSlice(self, paths, pathIndex, pattern, patIndex)
             end
             if self.interface.type then
                 local currentPath = table.concat(paths, '/', 1, pathIndex)
+                local root = self.options.root
+                if root then
+                    currentPath = root / currentPath
+                end
                 local fileType = self.interface.type(currentPath)
                 if fileType ~= 'directory' then
                     return false
@@ -510,8 +514,9 @@ function M.status(self, paths)
     if self.options.asGitIgnore then
         for i = 1, #paths do
             local base = table.concat(paths, '/', 1, i - 1)
-            if self.options.root then
-                base = self.options.root / base
+            local root = self.options.root
+            if root then
+                base = root / base
             end
             local patternKey = base
             if self.options.ignoreCase then
@@ -559,8 +564,6 @@ function M.check(self, path)
             local status = self:status(paths)
             if status == 'accepted' then
                 return true
-            elseif status == 'refused' then
-                return false
             end
         end
         return false
@@ -613,13 +616,15 @@ function M.scan(self, root, callback)
             return
         end
         checked[checkedPath] = true
-        if #path ~= root and self:status(toPaths(self, path)) == 'accepted' then
-            return
-        end
         local ftype
-        if #path == root then
+        if path == '' or path == self.options.root then
             ftype = 'directory'
         else
+            if path == root and self.options.asGitIgnore then
+                if self:check(path) then return end
+            elseif self:status(toPaths(self, path)) == 'accepted' then
+                return
+            end
             ftype = self.interface.type and self.interface.type(path) or nil
         end
         if not ftype then
@@ -694,6 +699,7 @@ end
 local function createGitIgnore(ignores, options, interface)
     local glob = createGlob(ignores, options, interface)
     glob:setOption('asGitIgnore', true)
+    glob:setOption('fullPath', true)
     return glob
 end
 

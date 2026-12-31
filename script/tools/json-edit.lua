@@ -457,6 +457,9 @@ local function split_path(path)
     return split(path:sub(2))
 end
 
+---@param ast table
+---@param path string
+---@return ...[table, integer, true, string[]?] | ...[table, string, false, string[]?] | ...[nil, string]
 local function query(ast, path)
     return query_(ast, split_path(path), 1)
 end

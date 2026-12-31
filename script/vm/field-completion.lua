@@ -25,7 +25,7 @@ local M = Class 'VM'
 ---@param uri? Uri
 ---@param records? table<string, VM.RecordField>
 ---@param receiver? integer
----@param preview? { name?: string }
+---@param preview? { name?: string, prefix?: string }
 ---@return table<string, true>
 local function typeFieldCompletionNames(vm, value, uri, records, receiver, preview)
     local names = {}
@@ -52,8 +52,10 @@ local function typeFieldCompletionNames(vm, value, uri, records, receiver, previ
     end
     local classes = fieldReceiver.classes(vm, uri, expanded)
     if classes then
+        local prefix = preview?.prefix
         for _, name in ipairs(classFieldNames(vm, classes, abstract?.arguments) or {}) do
-            if (not receiver or vm:canAccessMember(uri, receiver, name))
+            if (not prefix or name:sub(1, #prefix) == prefix)
+            and (not receiver or uri and vm:canAccessMember(uri, receiver, name))
             and (not abstract?.prototype or select(3, evaluateClassField(vm, classes, name, true, abstract.arguments, {
                 prototype = true,
             })) == 'found') then
@@ -63,13 +65,14 @@ local function typeFieldCompletionNames(vm, value, uri, records, receiver, previ
         -- 只为当前类及其基类实际贡献的写入求值，跳过工作区中的无关字段。
         local nameFilter = preview?.name
         local index = not nameFilter and #classes > 1 and not abstract?.prototype
-                  and vm:indexClassCompletionWrites(classes) or nil
+                  and vm:indexClassCompletionWrites(classes, prefix) or nil
         ---@type VM.ClassCompletionPlan
-        local plan = { writes = index, preview = preview ~= nil, name = nameFilter }
+        local plan = { writes = index, preview = preview ~= nil, name = nameFilter, prefix = prefix }
         local allNames, writeOwners = classFieldNames(vm, classes, abstract?.arguments, nil, nil, 'all', nil, plan)
         for _, name in ipairs(allNames or {}) do
             if (not nameFilter or name == nameFilter) and not names[name]
-            and (not receiver or vm:canAccessMember(uri, receiver, name)) then
+            and (not prefix or name:sub(1, #prefix) == prefix)
+            and (not receiver or uri and vm:canAccessMember(uri, receiver, name)) then
                 local owner = writeOwners?[name]
                 local field, status = classField.record(
                     vm, owner and { owner } or classes, name, abstract?.arguments,
@@ -408,7 +411,7 @@ end
 ---@param uri Uri
 ---@param receiverId integer
 ---@param numericKeys? table<number, true> # 点号补全同时收集数字键，共用接收者和类声明。
----@param preview? { name?: string }
+---@param preview? { name?: string, prefix?: string }
 ---@return table<string, true> names
 ---@return table<string, VM.RecordField[]> records
 local function getFieldCompletionNames(context, uri, receiverId, numericKeys, preview)
@@ -688,10 +691,14 @@ end
 ---@param receiverId integer
 ---@param numericKeys? table<number, true>
 ---@param name? string # 刷新已选中的候选时只查询对应类字段的写入
+---@param prefix? string # 枚举阶段跳过无关的类成员，其他来源仍由补全层过滤
 ---@return table<string, true> names
 ---@return table<string, VM.RecordField[]> records
-function M:getFieldCompletionList(uri, receiverId, numericKeys, name)
-    return self:withEvaluation(getFieldCompletionNames, uri, receiverId, numericKeys, { name = name })
+function M:getFieldCompletionList(uri, receiverId, numericKeys, name, prefix)
+    return self:withEvaluation(getFieldCompletionNames, uri, receiverId, numericKeys, {
+        name = name,
+        prefix = prefix ~= '' and prefix or nil,
+    })
 end
 
 --- 查询接收者静态数字索引候选。

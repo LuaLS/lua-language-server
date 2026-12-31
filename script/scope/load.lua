@@ -40,6 +40,8 @@ local Scope = Class 'Scope'
 
 ---@class Scope.Root
 ---@field pendingWatchEvents? integer
+---@field libraryIgnores? string[]
+---@field openGlob? Glob
 ---@field typeSources? table<Uri, true>
 ---@field uriSet table<Uri, true>
 ---@field private _watcher bee.filewatch.watch?
@@ -61,6 +63,8 @@ function Root:__init(scope, kind, uri, fs, config)
     self.reading  = ls.fs.newMap()
     self._watcher = nil
 end
+
+local gitLiteral = { ['{'] = '%7B', ['}'] = '%7D', [','] = '%2C' }
 
 --- 初始化根目录的文件扫描器及忽略规则。
 ---@param options Scope.Load.Options
@@ -84,6 +88,9 @@ function Root:initGlob(options)
     local ignoreDirs = self.config:get(self.uri, 'Lua.workspace.ignoreDir')
     if ignoreDirs then
         ls.util.arrayMerge(ignores, ignoreDirs)
+    end
+    if self.libraryIgnores then
+        ls.util.arrayMerge(ignores, self.libraryIgnores)
     end
     ignores[#ignores+1] = '.git'
     ignores[#ignores+1] = '.svn'
@@ -122,7 +129,7 @@ function Root:initGlob(options)
                     local path = ls.util.trim(line)
                     if  #path > 0
                     and not ls.util.stringStartWith(path, '#') then
-                        patterns[#patterns+1] = path
+                        patterns[#patterns+1] = path:gsub('[{},]', gitLiteral)
                     end
                 end
             end
@@ -329,6 +336,7 @@ function Root:pollWatch()
         self.pendingWatchEvents = (self.pendingWatchEvents or 0) + 1
         ls.await.call(function () ---@async
             local finished <close> = ls.gc.node(function ()
+                ---@cast self.pendingWatchEvents integer?~
                 self.pendingWatchEvents = self.pendingWatchEvents - 1
             end)
             self:_onWatchEvent(event, path)
@@ -367,7 +375,9 @@ function Root:_onWatchEvent(eventType, nativePath)
         return
     end
     if uri:match('/%.luarc%.jsonc?$') then
-        self:_onRCEvent(eventType, nativePath, uri)
+        if not self.glob?:check(ls.fs.parent(uri)) then
+            self:_onRCEvent(eventType, nativePath, uri)
+        end
         return
     end
 
@@ -623,8 +633,8 @@ end
 ---@param uri Uri
 function Scope:checkOpenedUri(uri)
     local root = self:findRoot(uri)
-    local glob = self.openMatcher?.glob
-    if root?.kind == 'workspace' and glob then
+    local glob = root?.kind == 'workspace' and self.openMatcher?.glob or root?.openGlob
+    if glob then
         self.ignoredUris[uri] = glob:check(uri) or nil
     end
 end
@@ -643,17 +653,15 @@ function Scope:buildRoots(options)
         self.openMatcher = New 'Scope.Root' (self, 'workspace', self.uri, ls.fs, self.config)
         self.openMatcher:initGlob(options)
         self.ignoredUris = ls.fs.newMap()
-        for uri, file in pairs(ls.file.all) do
-            if file:isOpenedByClient() then
-                self:checkOpenedUri(uri)
-            end
-        end
     end
 
     do
         local version = self.config:get(self.uri, 'Lua.runtime.version')
         local metaUri = metaBuilder.compile(version, ls.args.LOCALE, 'utf-8', self.config:get(self.uri, 'Lua.runtime.builtin'))
         self.roots[#self.roots+1] = New 'Scope.Root' (self, 'builtin', metaUri, self.fs, self.config)
+        for _, uri in ipairs(metaBuilder.generated[metaUri] or {}) do
+            self.ignoredUris[uri] = nil
+        end
     end
 
     local libraries = not self.standalone and self.config:get(self.uri, 'Lua.workspace.library')
@@ -683,25 +691,45 @@ function Scope:buildRoots(options)
                 if self.fs.getType(uri) == 'directory' then
                     self.roots[#self.roots+1] = New 'Scope.Root' (self, group[1], uri, self.fs, self.config)
                     self.includeUris[#self.includeUris+1] = uri
-                    for opened in pairs(self.ignoredUris) do
-                        if ls.uri.relativePath(opened, uri) then
-                            self.ignoredUris[opened] = nil
-                        end
-                    end
                 else
                     log.warn('[Scope] Ignore unavailable directory: {}' % { path })
                 end
             end
         end
     end
-    self.typeLibraries = {}
-    for name, entry in pairs(self.config:getLibraryBindings()) do
+    ---@type table<string, VM.TypeLibrary>
+    local typeLibraries = {}
+    local bindings = self.config:getLibraryBindings()
+    for _, name in ipairs(ls.util.getTableKeys(bindings, true)) do
+        local entry = bindings[name]
         local uri = libraryPath(self, entry.path)
-        if uri and self:findRoot(uri)?.uri == uri then
-            self.typeLibraries[name] = { uri = uri, imports = entry.imports }
+        local root = uri and self:findRoot(uri)
+        if root and root.uri == uri then
+            typeLibraries[name] = { uri = root.uri, imports = entry.imports }
+            if root.kind == 'library' and entry.ignoreDir?[1] then
+                root.libraryIgnores = root.libraryIgnores or {}
+                ls.util.arrayMerge(root.libraryIgnores, entry.ignoreDir)
+            end
         end
     end
+    self.typeLibraries = typeLibraries
     self.config:setRoots(self.configProject?.clientRoot or self.clientRoot, self.includeUris)
+    for _, root in ipairs(self.roots) do
+        if root.libraryIgnores then
+            self.config:loadRC(root.uri / '.luarc.json')
+            local matcher = New 'Scope.Root' (self, 'library', root.uri, ls.fs, self.config)
+            matcher.libraryIgnores = root.libraryIgnores
+            matcher:initGlob(options)
+            root.openGlob = matcher.glob
+        end
+    end
+    if self.uri and not self.standalone then
+        for uri, file in pairs(ls.file.all) do
+            if file:isOpenedByClient() then
+                self:checkOpenedUri(uri)
+            end
+        end
+    end
     if self.watchClientRoot and self.clientRoot ~= self.uri then
         local client = New 'Scope.Root' (self, 'client', self.clientRoot, self.fs, self.config)
         client:startWatch()

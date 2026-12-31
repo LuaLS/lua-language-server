@@ -247,6 +247,35 @@ end
 
 ---@async
 ---@param param Feature.Diagnostic.Param
+---@param callee integer
+---@param slots { node: integer, value: VM.Value?, complete: boolean }[]
+---@param index integer
+---@param method boolean
+---@param comparisons table
+---@param checkpoint async fun()
+---@return VM.Signature[]?
+local function prefixCandidates(param, callee, slots, index, method, comparisons, checkpoint)
+    local all = info.prefixOverloads(param, callee)
+    if not all then return nil end
+    local vm, uri = param.scope.vm, param.uri
+    local candidates = checkedSignatures(vm, uri, param.ast, callee, all)
+    for position, slot in ipairs(slots) do
+        checkpoint()
+        local kind = ls.vm.asType(slot.value)?.type
+        if not slot.complete or ls.vm.asUnion(slot.value) or ls.vm.isSpeculative(slot.value)
+        or kind == 'boolean' or kind == 'any' or kind == 'unknown' then return nil end
+        local accepted, expected = acceptsAcrossSignatures(vm, uri, candidates, position, slot.value,
+            method, comparisons, checkpoint, slot.node, position < #slots)
+        if not accepted then
+            if position > index and expected and type(slot.value) ~= 'table' then return candidates end
+            return nil
+        end
+    end
+    return nil
+end
+
+---@async
+---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function paramTypeMismatchProvider(param, callback)
     local ast, uri = param.ast, param.uri
@@ -297,6 +326,13 @@ local function paramTypeMismatchProvider(param, callback)
                                 index < #slots,
                                 getAlternatives
                             )
+                        end
+                        if not accepted and expectedView and index < #slots and not grouped and not mismatch then
+                            local candidates = prefixCandidates(param, callee, slots, index, methodCall, comparisons, checkpoint)
+                            if candidates then
+                                signatures = candidates
+                                accepted = true
+                            end
                         end
                         if not accepted and expectedView then
                             local source = slot.value

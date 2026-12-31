@@ -81,7 +81,7 @@ do
     -- 作用域配置的继承、校验与回退
     assert(config:get(test.fileUri, 'Lua.runtime.version') == 'Lua 5.5')
     assert(config:get(test.fileUri, 'Lua.completion.showWord') == 'Fallback')
-    assert(config:get(test.fileUri, 'Lua.workspace.ignoreDir')[1] == '.vscode')
+    lt.assertEquals(config:get(test.fileUri, 'Lua.workspace.ignoreDir'), { '.vscode', 'CVS' })
     assert(config:get(test.fileUri, 'Lua.completion.workspaceWord') == true)
     assert(config:get(test.fileUri, 'Lua.hint.enable') == true)
     assert(config:get(test.fileUri, 'Lua.codeLens.enable') == true)
@@ -450,18 +450,19 @@ do
         ['workspace.library'] = { Base = './api', Game = './game', Old = './old' },
     })
     config:applyRC(sub / '.luarc.json', {
-        ['workspace.library'] = { Game = { path = 'lib', imports = { 'Base' } }, Old = ls.json.null },
+        ['workspace.library'] = { Game = { path = 'lib', imports = { 'Base' }, ignoreDir = { '/test', 1, 'docs' } }, Old = ls.json.null },
         ['workspace.imports'] = {},
     })
     lt.assertEquals(config:get(sub, 'Lua.workspace.imports'), {})
     lt.assertEquals(config:get(sub, 'Lua.workspace.library'), { root / 'api', sub / 'lib' })
     lt.assertEquals(config:getLibraryBindings(), {
         Base = { path = root / 'api' },
-        Game = { path = sub / 'lib', imports = { 'Base' } },
+        Game = { path = sub / 'lib', imports = { 'Base' }, ignoreDir = { '/test', 'docs' } },
     })
     config:removeRC(sub / '.luarc.json')
     lt.assertEquals(config:get(sub, 'Lua.workspace.imports'), { '*' })
     lt.assertEquals(config:get(sub, 'Lua.workspace.library'), { root / 'api', root / 'game', root / 'old' })
+    lt.assertEquals(config:getLibraryBindings().Game.ignoreDir, nil)
 end
 
 do
@@ -561,3 +562,71 @@ do
 end
 
 test.require 'test.config.compatibility'
+
+do
+    local root = 'file:///library%20project'
+    local sub = root / 'client'
+    local sdk = 'file:///team%20sdk'
+    local config = ls.config.create(sub)
+    config:setRoots(root, {})
+    config.workspaceFolderNames = { [root] = 'Game', [sdk] = 'SDK tools' }
+    config:applyRC(root / '.luarc.json', {
+        ['workspace.library'] = {
+            '${workspaceFolder}/shared', './shared',
+            '${workspaceFolder:SDK tools}/api',
+            '${env:LUALS_TEST_UNDEFINED_LIBRARY_4217}/absent',
+            '$LUALS_TEST_UNDEFINED_LIBRARY_4217/absent',
+            '${workspaceFolder:missing}/absent',
+        },
+    })
+    config:applyRC(sub / '.luarc.json', {
+        ['workspace.library'] = { '- ${workspaceFolder}/shared', './lib', '${workspaceFolder}/common' },
+    })
+    lt.assertEquals(config:get(sub, 'Lua.workspace.library'), { sdk / 'api', sub / 'lib', root / 'common' })
+    config:applyRC(sub / '.luarc.json', {
+        ['workspace.library'] = {
+            Simple = '${workspaceFolder}/lib',
+            Named = { path = '${workspaceFolder:SDK tools}/sub/../lib', imports = { 'Simple' }, ignoreDir = { 'test' } },
+            Missing = '${workspaceFolder:client}/lib',
+        },
+    })
+    lt.assertEquals(config:getLibraryBindings(), {
+        Simple = { path = root / 'lib' },
+        Named = { path = sdk / 'lib', imports = { 'Simple' }, ignoreDir = { 'test' } },
+    })
+    config.workspaceFolderNames['file:///duplicate'] = 'SDK tools'
+    config:setRoots(root, {})
+    lt.assertEquals(config:getLibraryBindings().Named, nil)
+    lt.assertEquals(config:get(sub, 'Lua.workspace.library'), { root / 'shared', root / 'lib' })
+end
+
+do
+    local root = 'file:///env-library'
+    local config = ls.config.create(root)
+    local name = os.getenv('HOME') and 'HOME' or 'USERPROFILE'
+    local home = os.getenv(name)
+    if home and home ~= '' then
+        config:applyClientConfig {
+            ['workspace.library'] = {
+                '~', '~/sdk', '~\\sdk', '${env:' .. name .. '}/sdk', '$' .. name .. '/sdk',
+                '$' .. name .. '/extra', '${env:' .. name .. '}/meta', './local',
+            },
+        }
+        local base = ls.uri.encode(home:gsub('[/\\]+$', ''))
+        lt.assertEquals(config:get(root, 'Lua.workspace.library'), { base, base / 'sdk', base / 'extra', base / 'meta', root / 'local' })
+    end
+end
+
+do
+    local root = 'file:///'
+    local config = ls.config.create(root)
+    config.workspaceFolderNames = { ['file:///tools%20%23%251/'] = 'tools' }
+    config:applyClientConfig {
+        ['workspace.library'] = { '${workspaceFolder}/lib', '${workspaceFolder:tools}\\sdk', '${addons}/demo/library' },
+        ['workspace.shared'] = { '${workspaceFolder}/shared' },
+    }
+    lt.assertEquals(config:get(root, 'Lua.workspace.library'), {
+        'file:///lib', 'file:///tools%20%23%251/sdk', '${addons}/demo/library',
+    })
+    lt.assertEquals(config:get(root, 'Lua.workspace.shared'), { '${workspaceFolder}/shared' })
+end

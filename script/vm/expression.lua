@@ -79,6 +79,19 @@ local function numeric(name)
     return name == 'integer' or name == 'float' or name == 'number'
 end
 
+---@param context VM.Evaluation
+---@param name string
+---@param left? VM.Value
+---@param right? VM.Value
+---@return VM.Value?
+local function primitiveResult(context, name, left, right)
+    local value = ls.vm.typeValue(name)
+    if not context.diagnostic and (ls.vm.isSpeculative(left) or ls.vm.isSpeculative(right)) then
+        return ls.vm.speculate(value)
+    end
+    return value
+end
+
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -135,7 +148,7 @@ local function operate(context, uri, operator, left, right, unary)
             end
             return unaryOperators[operator](left), true
         end
-        return ls.vm.typeValue(resultType), true
+        return primitiveResult(context, resultType, left), true
     end
     local leftType = ls.vm.primitiveBase(left) or ls.vm.valueType(left)
     local rightType = ls.vm.primitiveBase(right) or ls.vm.valueType(right)
@@ -149,7 +162,7 @@ local function operate(context, uri, operator, left, right, unary)
                 return value, true
             end
         end
-        return ls.vm.typeValue('string'), true
+        return primitiveResult(context, 'string', left, right), true
     end
     if not numeric(leftType) or not numeric(rightType) then
         return ls.vm.evaluateOperator(context, uri, operator, { left, right, n = 2 })
@@ -175,7 +188,7 @@ local function operate(context, uri, operator, left, right, unary)
         end
         return binaryOperators[operator](left, right), true
     end
-    return ls.vm.typeValue(resultType), true
+    return primitiveResult(context, resultType, left, right), true
 end
 
 ---@async

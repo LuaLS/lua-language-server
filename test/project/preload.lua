@@ -48,7 +48,7 @@ end
 
 do
     local uri = ls.env.ROOT_URI / 'main.lua'
-    lt.assertEquals(ls.fs.fileSizes({ uri, uri .. '.missing' }), { #ls.fs.read(uri), -1 })
+    lt.assertEquals(ls.fs.fileSizes({ uri, uri .. '.missing' }), { #assert(ls.fs.read(uri)), -1 })
 end
 
 do

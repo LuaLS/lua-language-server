@@ -39,11 +39,11 @@ end
 ---@param sleeper? fun(seconds: number)
 ---@param errorHandler? fun(err: string)
 function M.start(sleeper, errorHandler)
-    errorHandler = errorHandler or print
+    local handleError = errorHandler or print
     M.started = true
     while M.started do
-        M.runTask(errorHandler)
-        local busy = M.runDelayQueue(100, errorHandler)
+        M.runTask(handleError)
+        local busy = M.runDelayQueue(100, handleError)
         if busy then
             M.markBusy()
         end
@@ -55,7 +55,7 @@ function M.start(sleeper, errorHandler)
         else
             local timeout = busy and 0 or timer.nextTimeout(1000)
             for callback, mask in events:wait(timeout) do
-                xpcall(callback, errorHandler, mask)
+                xpcall(callback, handleError, mask)
             end
         end
     end

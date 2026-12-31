@@ -1,6 +1,7 @@
 local compatibility = require 'config.compatibility'
 local template = require 'config.template'
 local diagnostic = require 'config.diagnostic'
+local expandLibraryPath = require 'config.library-path'
 
 local libraryBindings = {}
 local diagnosticLayers = {}
@@ -11,6 +12,8 @@ for key, group in pairs(diagnostic.groupKeys) do
 end
 
 ---@class Config
+---@field workspaceFolderNames? table<Uri, string>
+---@field libraryFolderReferences? table<string, true>
 ---@field addonSettings? table[]
 ---@field addonPacks? table[]
 local M = Class 'Config'
@@ -355,7 +358,11 @@ local function matchesRule(target, rule, cached)
     return cached[rule]
 end
 
-local function pathItem(dir, item)
+local function pathItem(dir, item, libraryConfig)
+    if libraryConfig then
+        item = expandLibraryPath(libraryConfig, item)
+        if not item then return nil end
+    end
     if item == '' or item:find('^%$') then
         return item
     end
@@ -368,7 +375,7 @@ local function pathItem(dir, item)
     return M:resolvePath(dir, item)
 end
 
-local function mergeArray(key, unit, parent, incoming, dir)
+local function mergeArray(key, unit, parent, incoming, dir, libraryConfig)
     local result, seen, explicit = {}, {}, false
     local function add(item)
         if not seen[item] then
@@ -401,7 +408,12 @@ local function mergeArray(key, unit, parent, incoming, dir)
                 item = compatibility.resolve(compatibility.codes, item)
             end
             if unit.sub:checker(item) then
-                item = dir and pathItem(dir, item) or unit.sub:loader(item)
+                if dir then
+                    item = pathItem(dir, item, libraryConfig)
+                    if not item then goto continue end
+                else
+                    item = unit.sub:loader(item)
+                end
                 if prefix == '- ' then
                     if seen[item] then
                         for i, v in ipairs(result) do
@@ -417,6 +429,7 @@ local function mergeArray(key, unit, parent, incoming, dir)
                 end
             end
         end
+        ::continue::
     end
     return result
 end
@@ -489,6 +502,8 @@ function M:get(uri, key)
     local rank = 0
     local layers
     local bindings
+    local libraryConfig = key == 'Lua.workspace.library' and self or nil
+    if libraryConfig and target == self.root then self.libraryFolderReferences = nil end
     local function apply(value, dir, rule)
         rank = dir and rank + 1 or 0
         if value == nil then
@@ -548,9 +563,17 @@ function M:get(uri, key)
                     local path = type(entry) == 'string' and entry or type(entry) == 'table' and entry.path
                     if type(path) ~= 'string' or path == '' then goto continue end
                     local imports = type(entry) == 'table' and entry.imports or nil
-                    bindings[name] = {
-                        path = pathItem(dir or self.clientRoot, path),
+                    local ignores = type(entry) == 'table' and entry.ignoreDir or nil
+                    if type(ignores) == 'table' then
+                        ignores = mergeArray('Lua.workspace.ignoreDir', template['Lua.workspace.ignoreDir'], nil, ignores)
+                    else
+                        ignores = nil
+                    end
+                    local resolved = pathItem(dir or self.clientRoot, path, self)
+                    bindings[name] = resolved and {
+                        path = resolved,
                         imports = type(imports) == 'table' and imports or nil,
+                        ignoreDir = ignores,
                     }
                 end
                 ::continue::
@@ -558,7 +581,7 @@ function M:get(uri, key)
         elseif unit?.name == 'Array' then
             local paths = mountKeys[key] and key ~= 'Lua.workspace.imports' and key ~= 'Lua.workspace.addons'
                        or key == 'Lua.workspace.folders'
-            result = mergeArray(key, unit, result, value, paths and (dir or self.clientRoot) or nil)
+            result = mergeArray(key, unit, result, value, paths and (dir or self.clientRoot) or nil, libraryConfig)
         elseif unit?.name == 'Hash' then
             if diagnosticKeys[key] and next(value) then
                 layers = layers or {}
@@ -638,8 +661,8 @@ function M:get(uri, key)
     return result
 end
 
---- 查询项目按名称挂载的库及其直接类型来源。
----@return table<string, { path: string, imports?: string[] }>
+--- 查询项目按名称挂载的库、直接类型来源及库内忽略规则。
+---@return table<string, { path: string, imports?: string[], ignoreDir?: string[] }>
 function M:getLibraryBindings()
     self:get(self.root, 'Lua.workspace.library')
     return self.effective[self.root]?[libraryBindings] or {}

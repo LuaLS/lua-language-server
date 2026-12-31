@@ -38,7 +38,7 @@ function M:getClassNestedFieldDefinitions(value, path)
         end
         visited[key] = true
         local ast = assert(self.files[class.uri])
-        local graph = assert(self:getGraph(class.uri))
+        local graph = assert(self:getBindings(class.uri))
         local locations = {}
         for _, write in ipairs(graph.fieldWrites or {}) do
             local root, writePath = ls.vm.fieldPathRoot(ast, write.target)
@@ -93,7 +93,7 @@ local function classInitializerFieldDefinitions(context, classes, fieldName)
     local seen = {}
     for _, class in ipairs(classes) do
         local ast = vm.files[class.uri]
-        local graph = vm:getGraph(class.uri)
+        local graph = vm:getBindings(class.uri)
         if ast and graph and not classInitializer.isExact(ast, class.node) then
             local bindings = {}
             for binding, classNode in pairs(graph.classTypes or {}) do
@@ -168,7 +168,7 @@ end
 ---@param binding integer
 ---@return table?
 function M:getGlobalClassInitializer(uri, binding)
-    local graph = assert(self:getGraph(uri))
+    local graph = assert(self:getBindings(uri))
     local ast = assert(self.files[uri])
     local write = graph.globalWrites?[binding] or graph.globalFieldWritesByNode?[binding]
     local initializer = write?.initializer or graph.declaredInitializers[binding]
@@ -197,7 +197,7 @@ end
 ---@return VM.Value?
 function M:getIndexReadPreview(uri, declaration)
     local ast = self.files[uri]
-    local graph = self:getGraph(uri)
+    local graph = self:getNodeGraph(uri, declaration)
     if not ast or not graph or graph.reassignedLocals[declaration] or graph.capturedWrites[declaration]
     or graph.declaredTypes[declaration] then return nil end
     local node = graph.declaredInitializers[declaration]
@@ -275,7 +275,7 @@ function M:evaluateForNavigation(uri, nodeId, forHover)
         return value, complete
     end
     local root, path = ls.vm.fieldPathRoot(ast, nodeId)
-    if root and path and #path > 0 and self:getGraph(uri)?.environments[root] == true then
+    if root and path and #path > 0 and self:getBindings(uri)?.environments[root] == true then
         if ast.first[nodeId] == root and self:getClassTypeDeclaration(uri, root) then
             return nil, false
         end
@@ -301,7 +301,7 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
         local ast = assert(self.files[uri])
         local receiver = ast.first[nodeId]
         local environment = ast.environment and ast.kind[nodeId] == 'read'
-                          and self:getGraph(uri)?.environmentBindings[nodeId] == ast.environment
+                          and self:getBindings(uri)?.environmentBindings[nodeId] == ast.environment
         local selected = not environment and globalAlias.metaMethod(self, uri, ast, nodeId)
         if selected then return selected.sources end
         local mode = environment and 'environment' or navigation and 'navigation' or 'definition'
@@ -386,7 +386,7 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
             local classes = fieldReceiver.classes(self, uri, members[index])
             if classes and not abstract?.exportClassFields?[key] and not abstract?.indexedMethods?[key] then
                 evaluateClassField(self, classes, key, true, abstract?.arguments, {
-                    writing = self:getGraph(uri)?.fieldWritesByNode[nodeId] ~= nil,
+                    writing = self:getBindings(uri)?.fieldWritesByNode[nodeId] ~= nil,
                     prototype = abstract?.prototype,
                     onDefinitions = function (locations)
                         definitions = ls.vm.mergeFieldSources(definitions, locations)
@@ -426,7 +426,7 @@ local function inheritedReceiverClasses(context, uri, ast, node, receiver, base,
     if type(base) ~= 'table' or ast.kind[receiver] ~= 'read' or vm.tableSources[base]?.uri ~= uri then return nil end
     local binding, _, origin = fieldReceiver.localClass(context, uri, ast, receiver, base)
     if not binding or not origin then return nil end
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getNodeGraph(uri, node))
     local write = graph.fieldWritesByNode[node]
     if write and ast.kind[write.initializer] == 'function' then return nil end
     local alias = graph.definitions[receiver]
@@ -489,7 +489,7 @@ function M:getClassFieldNavigation(uri, nodeId)
                 local arguments = abstract?.arguments
                 evaluateClassField(self, classes, key, true, arguments, {
                     prototype = abstract?.prototype,
-                    writing = self:getGraph(uri)?.fieldWritesByNode[nodeId] ~= nil,
+                    writing = self:getBindings(uri)?.fieldWritesByNode[nodeId] ~= nil,
                     source = 'declarations',
                     onDefinitions = function (locations)
                         declarations = ls.vm.mergeFieldSources(declarations, locations)

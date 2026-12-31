@@ -67,6 +67,7 @@ local function dataValue(ast, node)
     return true
 end
 
+---@async
 ---@param vm VM
 ---@param name string
 ---@return VM.NamespaceField|false

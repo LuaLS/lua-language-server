@@ -106,15 +106,21 @@ return function (script, seps)
             skipOffset = skipOffset + 1 + #text
         end
         if mode == 'MR' then
+            local matched = false
             for j = #marks, 1, -1 do
                 local mark = marks[j]
                 if mark.char == text then
                     result[text][#result[text]+1] = { mark.offset, offset - skipOffset - 1 }
                     table.remove(marks, j)
+                    matched = true
                     break
                 end
             end
-            skipOffset = skipOffset + 1 + #text
+            if matched then
+                skipOffset = skipOffset + 1 + #text
+            else
+                newBuf[#newBuf+1] = text .. '>'
+            end
         end
     end
 

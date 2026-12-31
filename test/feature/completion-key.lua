@@ -183,7 +183,7 @@ for _, code in ipairs {
     TEST_FRAME(mixed .. code, function (marks, uri)
         local definitions = ls.feature.definition(uri, marks['?'][1][1] + 1)
         lt.assertEquals(#definitions, 1, code)
-        lt.assertEquals(definitions[1].range[1], mixed:find('"content-type"', 1, true) - 1, code)
+        lt.assertEquals(definitions[1].range[1], assert(mixed:find('"content-type"', 1, true)) - 1, code)
     end)
 end
 
@@ -195,7 +195,7 @@ local plain = { ["<?content-type?>"] = "ok" }
     local function definitions(i)
         return ls.feature.definition(uri, marks['?'][i][1] + 1)
     end
-    lt.assertEquals(definitions(1)[1].range[1], mixed:find('mode string', 1, true) - 1)
+    lt.assertEquals(definitions(1)[1].range[1], assert(mixed:find('mode string', 1, true)) - 1)
     lt.assertEquals(#definitions(2), 0)
     lt.assertEquals(#definitions(3), 0)
 end)

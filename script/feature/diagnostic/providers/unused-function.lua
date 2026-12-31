@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local unusedNameFilter = require 'feature.diagnostic.unused-name'
 local meta = require 'feature.diagnostic.meta'
 
 ---@async
@@ -9,6 +10,7 @@ local function unusedFunctionProvider(param, callback)
     local ast = param.ast
     local graph = param.scope.vm:getGraph(param.uri)
     local checkpoint = ls.await.step(500)
+    local exclude = unusedNameFilter(param)
     local used = {}
     if graph then
         for _, declaration in pairs(graph.definitions) do
@@ -21,7 +23,9 @@ local function unusedFunctionProvider(param, callback)
         if  name
         and ast.kind[name] == 'name'
         and ast.data[name] ~= '_'
-        and not used[name] then
+        and not used[name]
+        and not exclude?:check(ast.data[name])
+        then
             local start, finish = guide.getRange(ast, node)
             callback {
                 code    = 'unused-function',

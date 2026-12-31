@@ -1,5 +1,6 @@
 local writeTargets = require 'feature.write-targets'
 local guide = require 'parser.guide'
+local unusedNameFilter = require 'feature.diagnostic.unused-name'
 
 --- 判断局部名是否带 `close` 属性。
 ---@param ast LuaParser.Ast
@@ -18,8 +19,7 @@ local function unusedLocalProvider(param, callback)
     local graph = param.scope.vm:getGraph(param.uri)
     local checkpoint = ls.await.step(500)
     local targets = writeTargets.getAsync(ast, checkpoint)
-    local patterns = param.scope.config:get(param.uri, 'Lua.diagnostics.unusedLocalExclude')
-    local exclude = patterns?[1] and ls.glob.glob(patterns)
+    local exclude = unusedNameFilter(param)
     local used = {}
     for _, read in ipairs(param.nodes['read'] or {}) do
         checkpoint()

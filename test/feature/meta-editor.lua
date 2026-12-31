@@ -1,4 +1,179 @@
 TEST_FRAME([=[
+--[[@@@alias Fields<T>
+local result = {}
+for field in T:fields() do
+    result[#result+1] = field:optional()
+end
+return lua.record(result)
+]]
+]=], function (_, uri, scope)
+    local text = scope:getDocument(uri).text
+    local function at(token)
+        return assert(text:find(token, 1, true)) - 1
+    end
+    for _, token in ipairs { 'field in', 'field:optional' } do
+        local hover = assert(ls.feature.hover(uri, at(token) + 2), token)
+        assert(hover.value:find('field: Field', 1, true) and hover.value:find('optional: function', 1, true), hover.value)
+        lt.assertEquals(text:sub(hover.start+1, hover.finish), 'field')
+    end
+    local target = assert(ls.feature.definition(uri, at('field:optional') + 1)[1])
+    lt.assertEquals(target.range, { at('field in'), at('field in') + 5 })
+end)
+
+TEST_FRAME([=[
+--[[@@@alias Slice<T, Start>
+local first = math.tointeger(Start:literal())
+local text = tostring(first)
+local m = math
+local other = m.abs(1)
+local n = api.math.floor(other)
+local b = api.tonumber('1')
+local char = string.char(65)
+local code = utf8.codepoint(char)
+local packed = table.pack(code)
+local math = { own = true }
+return math.own and T:slice(first or 1)
+]]
+]=], function (_, uri, scope)
+    local text = scope:getDocument(uri).text
+    local function at(token)
+        return assert(text:find(token, 1, true)) - 1
+    end
+    for _, name in ipairs { 'tointeger', 'tostring', 'abs', 'floor', 'tonumber', 'char(65)', 'codepoint', 'pack(code)' } do
+        local hover = assert(ls.feature.hover(uri, at(name)+1), name)
+        local key = assert(name:match('^%w+'))
+        assert(hover.value:find(key, 1, true) and hover.value:find('function ', 1, true) and hover.items[1].description, hover.value)
+        local target = assert(ls.feature.definition(uri, at(name)+1)[1], name)
+        local source = assert(require 'metaprogram.library'.document(target.uri))
+        lt.assertEquals(source.text:sub(target.range[1]+1, target.range[2]), key)
+    end
+    local first = assert(ls.feature.hover(uri, at('first =')+1)).value
+    assert(first:find('integer', 1, true), first)
+    local help = assert(ls.feature.calls.help(scope, uri, assert(scope.vm.files[uri]), text, at('Start:literal')))
+    assert(help.signatures[1].documentation, help.signatures[1].label)
+    ---@async
+    ---@param part string
+    ---@return table<string, CompletionItem>
+    local function items(part)
+        ---@type table<string, CompletionItem>
+        local names = {}
+        for _, item in ipairs(ls.feature.completion(uri, at(part))) do names[item.label] = item end
+        return names
+    end
+    local methods = items('tointeger')
+    assert(methods.tointeger?.documentation and methods.abs and not methods.random)
+    local own = items('own and')
+    assert(own.own and not own.tointeger)
+    local globals = items('first =')
+    assert(globals.tostring and not globals.print and not globals.require)
+end)
+
+TEST_FRAME([=[
+--[[@@@alias Window<T>
+return T:slice(1) or lua.type('any')
+]]
+]=], function (_, uri, scope)
+    local text = scope:getDocument(uri).text
+    local function at(part)
+        return assert(text:find(part, 1, true)) - 1
+    end
+    local library = assert(require 'metaprogram.editor'.at(scope.vm, uri, at('T:slice')))
+    local source = library.source
+    lt.assertEquals(source.ast.errors, {})
+    assert(not scope.vm.files[source.uri])
+    lt.assertEquals(#scope.vm:getTypeDeclarations(uri, 'Node'), 0)
+    lt.assertEquals(#scope.vm:getTypeDeclarations(uri, 'AliasValue'), 0)
+    assert(not library:fields('FileDiagnosticHost').callsWithTag)
+    assert(library:fields('DiagnosticHost').callsWithTag)
+    local node = assert(ls.feature.hover(uri, at('T:slice'))).value
+    assert(node:find('Node {', 1, true) and node:find('slice: function', 1, true), node)
+    local context = assert(ls.feature.hover(uri, at('lua.type'))).value
+    assert(context:find('AliasValue {', 1, true) and context:find('type: function', 1, true), context)
+    local alias = assert(ls.feature.definition(uri, at('lua.type'))[1])
+    lt.assertEquals(alias.uri, source.uri)
+    lt.assertEquals(source.text:sub(alias.range[1]+1, alias.range[2]), 'AliasValue')
+    local target = assert(ls.feature.definition(uri, at('slice'))[1])
+    lt.assertEquals(target.uri, source.uri)
+    lt.assertEquals(source.text:sub(target.range[1]+1, target.range[2]), 'slice')
+    local help = assert(ls.feature.calls.help(scope, uri, assert(scope.vm.files[uri]), text, at('1)')))
+    assert(help.signatures[1].documentation and help.signatures[1].label:find('first: integer', 1, true))
+end)
+
+TEST_FRAME([=[
+--[[@@@alias Hidden<T>
+return T:array() or lua.type('nil')
+]]
+]=], function (_, uri, scope)
+    local text = scope:getDocument(uri).text
+    for _, name in ipairs { 'T:array', 'lua.type' } do
+        local hover = assert(ls.feature.hover(uri, assert(text:find(name, 1, true))))
+        assert(not hover.value:find('(class)', 1, true), hover.value)
+    end
+end, { ['Lua.hover.previewFields'] = 0 })
+
+TEST_FRAME([=[
+--[[@@@alias Transform<T: integer>
+local missing = lua.type('DoesNotExist')
+return T:every(function(key)
+    if key:literal() ~= nil then return lua.type 'integer' end
+    return key
+end)
+]]
+]=], function (_, uri, scope)
+    local text = scope:getDocument(uri).text
+    local hover = assert(ls.feature.hover(uri, assert(text:find('missing', 1, true))))
+    lt.assertEquals(hover.items[1].label, 'local missing: Node | nil')
+    local mismatches = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-param-mismatch' then
+            mismatches[#mismatches+1] = diag.message
+        end
+    end
+    lt.assertEquals(mismatches, {})
+end, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['type-param-mismatch'] = 'Any' },
+})
+
+do
+    local names = {}
+    for name in pairs(require 'vm.basic-types') do
+        names[#names+1] = name
+    end
+    table.sort(names)
+    local calls = {}
+    for _, name in ipairs(names) do
+        calls[#calls+1] = "local {}Type = lua.type('{}')" % { name, name }
+    end
+    TEST_FRAME('--[[@@@alias Standard<T>\n' .. table.concat(calls, '\n') .. '\nreturn T\n]]', function (_, uri, scope)
+        local text = scope:getDocument(uri).text
+        for _, name in ipairs(names) do
+            local label = name .. 'Type'
+            local hover = assert(ls.feature.hover(uri, assert(text:find('local ' .. label, 1, true)) + 6))
+            lt.assertEquals(hover.items[1].label, 'local ' .. label .. ': Node')
+        end
+    end)
+end
+
+TEST_FRAME([=[
+--[[@@@alias Window<T>
+---@diagnostic disable-next-line: type-param-mismatch
+local skipped = T:slice('ignored')
+return T:slice('bad')
+]]
+]=], function (_, uri, scope)
+    local text = scope:getDocument(uri).text
+    local mismatches = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-param-mismatch' then
+            mismatches[#mismatches+1] = text:sub(diag.start+1, diag.finish)
+        end
+    end
+    lt.assertEquals(mismatches, { "'bad'" })
+end, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['type-param-mismatch'] = 'Any' },
+})
+
+TEST_FRAME([=[
 --[[@@@diagnostic count-args
 for call in callsWithTag('Test') do
     local min, max = call:argCount()
@@ -93,7 +268,7 @@ return choices
     assert(labels('lua.find', 4).findModules and not labels('lua.find', 4).completeModules)
     assert(labels('lua.complete', 4).completeModules and not labels('lua.complete', 4).findModules)
     local context = assert(ls.feature.hover(uri, assert(text:find('lua.complete', 1, true))))
-    assert(context.value:find('lua: table', 1, true), context.value)
+    assert(context.value:find('lua: AliasCompletion', 1, true), context.value)
     local visible = labels('return choices', 0)
     assert(visible.choices and visible.lua and not visible.c and not visible.found and not visible.push)
     local offset = assert(text:find('return choices', 1, true)) + 8
@@ -107,7 +282,9 @@ TEST_FRAME([=[
 local lua = ...
 local t = lua.args.T
 local child = lua.args.T:get('id')
-lua.member(t, 'id')
+lua.member(t, 'id'):array()
+local typed = api.lua.type('string')
+typed:literal()
 for field in t:fields() do
     field:optional()
 end
@@ -138,10 +315,16 @@ return lua.text:sub(1)
         for _, item in ipairs(ls.feature.completion(uri, offset(name) + (shift or 0))) do names[item.label] = true end
         return names
     end
+    local args = assert(ls.feature.hover(uri, offset('args.T'))).value
+    local location = assert(ls.feature.definition(uri, offset('args.T'))[1])
+    local source = assert(require 'metaprogram.library'.document(location.uri))
+    lt.assertEquals(source.text:sub(location.range[1]+1, location.range[2]), 'args')
+    assert(args:find('by name', 1, true) or args:find('形参名', 1, true), args)
     local context = labels('args.T')
     assert(context.args and context.table and context.field and context.record)
     assert(context.fileReturn and context.fileReturns)
     assert(not context.member and labels('member(t', 2).member)
+    assert(labels("array()").get and labels("literal()").get)
     local direct = labels("get('id')")
     assert(direct.get and direct.len and direct.literal and direct.valueType and direct.raw and direct.fields)
     local node = labels('fields()')
@@ -150,7 +333,7 @@ return lua.text:sub(1)
     assert(not node.optional and not node.viewCode)
     local field = labels('optional()')
     assert(field.optional and field.required and field.readonly and field.matchesKey and not field.get)
-    assert(labels('array()').get)
+    assert(labels('child:array()', 6).get)
     assert(labels('len()').slice)
     local slice = ls.feature.hover(uri, offset('slice(2)')+1).value
     assert(slice:find('first: integer', 1, true) and slice:find('last?: integer', 1, true), slice)
@@ -158,7 +341,7 @@ return lua.text:sub(1)
     assert(labels('result()').eachField)
     assert(not labels('unknown()').get and not labels('sub(1)').get and not labels('cycle()').get)
     local get = ls.feature.hover(uri, offset("get('id')")+1).value
-    assert(get:find('Node?', 1, true) and get:find('missing') and get:find('unknown'))
+    assert(get:find('Node | nil', 1, true) and get:find('missing') and get:find('unknown'), get)
     assert(ls.feature.hover(uri, offset('optional()')+1).value:find('Field', 1, true))
 end)
 

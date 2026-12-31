@@ -180,7 +180,7 @@ TEST_FRAME(numbered, function (_, uri)
     assert(not ls.feature.hover(uri, computed))
     lt.assertEquals(#ls.feature.declaration(uri, computed), 0)
     local indirect = assert(numbered:find('data[id]', 1, true)) + 4
-    lt.assertEquals(ls.feature.declaration(uri, indirect)[1].range[1], numbered:find('id = 1', 1, true) - 1)
+    lt.assertEquals(ls.feature.declaration(uri, indirect)[1].range[1], assert(numbered:find('id = 1', 1, true)) - 1)
 end)
 
 TEST_FRAME([[

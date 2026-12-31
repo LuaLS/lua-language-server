@@ -1,4 +1,5 @@
 test.require 'test.tools.afs'
+test.require 'test.tools.catch'
 test.require 'test.tools.channel'
 test.require 'test.tools.transport-json'
 test.require 'test.tools.textmerger'

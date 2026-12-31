@@ -1259,6 +1259,26 @@ local function <?f?>() end
     'function f()\n  -> ...[1, 2, 3, 4] | nil',
 })
 
+for _, group in ipairs {
+    '...[number, number] | nil',
+    '...[true, table] | ...[false, string]',
+    '...[true, integer] | false | nil',
+    'nil | ...[number, number]',
+} do
+    TEST_FRAME([[
+---@return {}
+local function <?lookup?>() end
+lookup(<??>)
+]] % { group }, function (marks, uri, scope)
+        local doc = assert(scope:getDocument(uri))
+        local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
+        local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][2][1]))
+        for _, label in ipairs { hover.value, help.signatures[1].label } do
+            assert(label:find('  -> ' .. group, 1, true), label)
+        end
+    end)
+end
+
 TEST_HOVER([[
 ---@return ...([true, integer] | [false, string])
 local function <?f?>() end
@@ -1838,6 +1858,16 @@ local function <?f?>() end
 ]], {
     'local f: function',
     'async function f()',
+})
+
+TEST_HOVER([[
+---@alias Task<T> async fun(id: integer): T
+---@type Task<string>
+local function load(id) return 'ok' end
+<?load?>(1)
+]], {
+    'local load: function',
+    'async function load(id: integer)\n  -> string',
 })
 
 TEST_HOVER([[

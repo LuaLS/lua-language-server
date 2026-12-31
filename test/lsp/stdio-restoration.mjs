@@ -549,7 +549,8 @@ await session('utf-16', 'pull', async ({ request, change, textDocument, folder }
     console.log('binary resources, forward locals and diagnostic quick fixes passed')
 })
 
-await session('utf-16', 'pull', async ({ request, notify, events, textDocument, folder }) => {
+await session('utf-16', 'pull', async ({ request, notify, events, textDocument, folder, root }) => {
+    mkdirSync(join(root, 'nested'))
     const added = { uri: folder + '/nested', name: 'nested' }
     const folders = (added, removed) => notify('workspace/didChangeWorkspaceFolders', { event: { added, removed } })
     folders([added], [])
@@ -738,6 +739,59 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
 }
 await session('utf-16', 'editing', editing)
 
+await session('utf-16', 'symbols', async ({ request, notify, change, textDocument }) => {
+    const search = query => request('workspace/symbol', { query })
+    const outline = () => request('textDocument/documentSymbol', { textDocument })
+    const lines = [
+        '---@alias (local) Demo.Index<T> T',
+        '---@enum (key) Demo.Mode',
+        'local Mode = { Active = 1 }',
+        'local Registry = { nested = { leaf = 1 }, ping = function() end }',
+        'function Registry . spaced() end',
+        'function Registry:close() end',
+        'Registry["note"] = 1',
+        'Registry.sub = { ["read"] = function() end }',
+        'local A, B = {}, ({ ok = 1 })',
+        'Registry[key] = { hidden = 1 }',
+        'Registry["one.key"] = 1',
+        'Registry["\\x65scaped"] = 1',
+    ]
+    change(lines.join('\n'), 2)
+    const tree = await outline()
+    assert.ok(tree.some(s => s.name === 'Registry.spaced'))
+    assert.equal(tree.find(s => s.name === 'Demo.Index').kind, 5)
+    assert.equal(tree.find(s => s.name === 'Demo.Mode').kind, 10)
+    const nested = tree.find(s => s.name === 'Registry').children.find(s => s.name === 'Registry.nested')
+    const leaf = nested.children.find(s => s.name === 'Registry.nested.leaf')
+    assert.deepEqual(leaf.selectionRange.start, pos(3, lines[3].indexOf('leaf')))
+    assert.deepEqual(leaf.selectionRange.end, pos(3, lines[3].indexOf('leaf') + 4))
+    assert.deepEqual((await search('registry.NESTED.leaf'))[0].location.range, leaf.selectionRange)
+    for (const name of ['Registry.ping', 'Registry.spaced', 'Registry.note', 'Registry.sub.read', 'Registry.escaped', 'Demo.Index', 'Demo.Mode', 'B.ok']) {
+        assert.deepEqual((await search(name)).map(s => s.name), [name])
+    }
+    assert.equal((await search('Registry.close'))[0].name, 'Registry:close')
+    assert.equal((await search('Registry["note"]'))[0].name, 'Registry.note')
+    assert.equal((await search('Registry.one.key')).length, 0)
+    assert.equal((await search('Registry.hidden')).length, 0)
+    assert.equal((await search('A.ok')).length, 0)
+    assert.equal((await search('Registry.*')).length, 0)
+
+    const many = Array.from({ length: 1050 }, (_, i) => 'Item' + i + ' = 0')
+    change([...many, 'Item = 0'].join('\n'), 3)
+    assert.equal((await outline()).length, 1051)
+    assert.equal((await search('')).length, 200)
+    const hits = await search('item')
+    assert.equal(hits.length, 1000)
+    assert.equal(hits[0].name, 'Item')
+    assert.equal(hits[999].name, 'Item998')
+    const canceled = search('item')
+    notify('$/cancelRequest', { id: canceled.id })
+    await assert.rejects(canceled, { code: -32800 })
+    assert.deepEqual((await search('item1049')).map(s => s.name), ['Item1049'])
+    assert.equal((await search('Registry.ping')).length, 0)
+    console.log('qualified document symbols and bounded workspace searches passed')
+})
+
 await session('utf-16', 'failure', async ({ request }) => {
     assert.equal((await request('workspace/symbol', { query: 'SharedGlobal' })).length, 1)
     await assert.rejects(request('textDocument/hover', {}), { code: -32602 })
@@ -752,11 +806,32 @@ for (const encoding of ['utf-8', 'utf-16']) {
             '---@overload fun<T>(value: T, ...: string): T', 'local function test() end',
             'local a = "中文😀" ---@type string',
             '---@alias Mode', '--- 说明文字比候选本身更长 😀', '---|> "r"', '---| "w" 写入',
+            '--- @param x number', '---@',
+            '--[[@@@alias Wrapped<T>',
+            '@value',
+            'local function shadow(T, lua)',
+            '    return T, lua',
+            'end',
+            'return T or lua.value(1)',
+            '@hover',
+            'return lua.text or T',
+            ']]',
+            'local outside = T or lua',
+            '---@meta app.clock # 时钟😀',
+            '---@meta app.clock#clock',
+            '---@meta _\t仅声明',
+            '---@meta # no module',
+            '---@meta',
+            '---@meta app.clock',
+            '---@meta lib.name -- description',
+            '---@meta -- no name',
+            '---@meta @see Other',
+            '---@meta app.clock   ',
         ]
         change(lines.join('\n'), 2)
-        const tokens = async range => {
+        const tokens = async (range, target = textDocument, sourceLines = lines) => {
             const method = 'textDocument/semanticTokens/' + (range ? 'range' : 'full')
-            const { data } = await request(method, { textDocument, range })
+            const { data } = await request(method, { textDocument: target, range })
             const result = []
             let line = 0, start = 0, end = 0
             for (let i = 0; i < data.length; i += 5) {
@@ -764,34 +839,60 @@ for (const encoding of ['utf-8', 'utf-16']) {
                 start = (data[i] ? 0 : start) + data[i + 1]
                 assert.ok(data[i] || start >= end)
                 end = start + data[i + 2]
-                const source = encoding === 'utf-8' ? Buffer.from(lines[line]) : lines[line]
+                const source = encoding === 'utf-8' ? Buffer.from(sourceLines[line]) : sourceLines[line]
                 result.push([line, source.slice(start, end).toString(), legend.tokenTypes[data[i + 3]], data[i + 4]])
             }
             return result
         }
         const full = await tokens()
+        const documentation = 1 << legend.tokenModifiers.indexOf('documentation')
+        const global = 1 << legend.tokenModifiers.indexOf('global')
         for (const [line, word, kind, mod = 0] of [
-            [0, 'class', 'keyword'], [0, 'shape', 'keyword'], [0, 'Point', 'class', 1],
+            [0, '---', 'comment'], [0, '@class', 'keyword', documentation],
+            [0, 'shape', 'keyword'], [0, 'Point', 'class', 1],
             [1, 'readonly', 'keyword'], [1, 'x', 'property', 1], [2, 'get', 'keyword'], [3, 'set', 'keyword'],
-            [4, 'version', 'keyword'], [4, 'demo', 'type'], [4, '>=', 'operator'], [4, '1.2.3', 'number'],
+            [4, '@version', 'keyword', documentation], [4, 'demo', 'type'], [4, '>=', 'operator'], [4, '1.2.3', 'number'],
             [5, 'Box', 'class', 1], [6, 'T', 'typeParameter', 1], [6, 'value', 'parameter', 1],
-            [6, '...', 'operator'], [8, 'string', 'type'],
+            [6, '...', 'operator'], [8, '@type', 'keyword', documentation], [8, 'string', 'type'],
+            [13, '--- ', 'comment'], [13, '@param', 'keyword', documentation],
+            [14, '---', 'comment'], [14, '@', 'keyword', documentation],
+            [15, 'T', 'typeParameter', 1], [18, 'T', 'parameter'], [18, 'lua', 'parameter'],
+            [20, 'T', 'typeParameter'], [20, 'lua', 'variable'],
+            [22, 'T', 'variable', global], [22, 'lua', 'variable'],
+            [24, 'T', 'variable', global], [24, 'lua', 'variable', global],
         ]) {
             assert.ok(full.some(t => t[0] === line && t[1] === word && t[2] === kind && t[3] === mod),
                 word + ' missing from ' + JSON.stringify(full))
         }
-        const choices = full.filter(t => t[0] >= 10)
+        const meta = full.filter(([line, word]) => line >= 25 && line <= 34 && word !== '---' && word !== '@meta')
+        assert.deepEqual(meta, [
+            [25, 'app.clock', 'namespace', 0], [25, '# 时钟😀', 'comment', 0],
+            [26, 'app.clock', 'namespace', 0], [26, '#clock', 'comment', 0],
+            [27, '_', 'namespace', 0], [27, '仅声明', 'comment', 0],
+            [28, '# no module', 'comment', 0],
+            [30, 'app.clock', 'namespace', 0],
+            [31, 'lib.name', 'namespace', 0], [31, '-- description', 'comment', 0],
+            [32, '-- no name', 'comment', 0], [33, '@see Other', 'comment', 0],
+            [34, 'app.clock', 'namespace', 0],
+        ])
+        assert.deepEqual(await tokens({ start: pos(25, 9), end: pos(25, 18) }), [meta[0]])
+        const metaTail = { start: pos(25, 19), end: pos(26, 0) }
+        assert.deepEqual(await tokens(metaTail), [meta[1]])
+        const choices = full.filter(t => t[0] >= 10 && t[0] < 13)
         assert.ok(choices.some(t => t[0] === 10 && t[2] === 'comment' && t[1].includes('😀')))
         assert.ok(choices.some(t => t[0] === 11 && t[1] === '"r"' && t[2] === 'string'))
         assert.ok(choices.some(t => t[0] === 12 && t[1] === '写入' && t[2] === 'comment'))
         assert.deepEqual(await tokens({ start: pos(10, 0), end: pos(13, 0) }), choices)
-        assert.deepEqual(await tokens({ start: pos(0, 4), end: pos(0, 9) }), [[0, 'class', 'keyword', 0]])
+        assert.deepEqual(await tokens({ start: pos(0, 3), end: pos(0, 9) }), [[0, '@class', 'keyword', documentation]])
+        assert.deepEqual(await tokens({ start: pos(0, 4), end: pos(0, 9) }), [])
+        assert.deepEqual(await tokens({ start: pos(20, 0), end: pos(21, 0) }), full.filter(t => t[0] === 20))
         const range = { start: pos(1, 0), end: pos(7, 0) }
         assert.deepEqual(await tokens(range), full.filter(t => t[0] >= 1 && t[0] < 7))
         assert.deepEqual(await tokens({ start: pos(4, lines[4].indexOf('1.2.3')), end: pos(5, 0) }), [[4, '1.2.3', 'number', 0]])
         notify('workspace/didChangeConfiguration', { settings: { Lua: { semantic: { annotation: false } } } })
         await request('workspace/symbol', { query: 'test' })
         assert.deepEqual(await tokens(range), [])
+        assert.deepEqual(await tokens({ start: pos(25, 0), end: pos(26, 0) }), [])
 
         const sample = [
             'local f = function(arg) return arg end',
@@ -915,6 +1016,7 @@ for (const encoding of ['utf-8', 'utf-16']) {
         expect(20, 'T', 'typeParameter', 'declaration')
         expect(20, 'T', 'type', 'modification')
         expect(21, '"open"', 'string', 'static')
+        expect(22, '@diagnostic', 'keyword', 'documentation')
         expect(22, 'disable-next-line', 'keyword')
         expect(22, 'unused-local', 'event', 'static')
         expect(24, 'add', 'operator')
@@ -972,6 +1074,9 @@ for (const encoding of ['utf-8', 'utf-16']) {
         expect(77, '-', 'operator')
         expect(79, 'functionName', 'function', 'declaration')
         expect(80, 'functionOther', 'function', 'declaration')
+        for (const line of [59, 62]) {
+            assert.ok(colored.some(t => t[0] === line && t[1] === 'lua' && t[2] === 'variable' && t[3] === 0))
+        }
         assert.equal(colored.filter(t => t[0] === 79 && t[1] === 'function').length, 1)
         for (const i of [73, 75]) {
             const libraryOrGlobal = (1 << legend.tokenModifiers.indexOf('defaultLibrary')) | (1 << legend.tokenModifiers.indexOf('global'))
@@ -1003,8 +1108,87 @@ for (const encoding of ['utf-8', 'utf-16']) {
         assert.ok(!stale || !stale.data.length)
         lines.splice(0, lines.length, 'local replaced = 1')
         assert.deepEqual(await tokens(), [[0, 'replaced', 'variable', 1]])
+
+        lines.splice(0, lines.length, '---@type Is<string, number>', 'local x')
+        change(lines.join('\n'), 6)
+        const [definition] = await request('textDocument/definition', { textDocument, position: pos(0, 10) })
+        const builtin = { uri: definition.targetUri }
+        assert.match(builtin.uri, /\/tools\.lua$/)
+        const text = readFileSync(new URL(builtin.uri), 'utf8')
+        const builtinLines = text.split(/\r?\n/)
+        const builtinTokens = range => tokens(range, builtin, builtinLines)
+        notify('textDocument/didOpen', { textDocument: { ...builtin, languageId: 'lua', version: 1, text } })
+        const position = definition.targetSelectionRange.start
+        const aliasRange = { start: pos(position.line, 0), end: pos(position.line + 1, 0) }
+        const alias = await builtinTokens(aliasRange)
+        assert.ok(alias.some(t => t[1] === '@alias' && t[2] === 'keyword' && t[3] === documentation))
+        assert.ok(alias.some(t => t[1] === 'Is' && t[2] === 'class'))
+        const builtinFull = await builtinTokens()
+        assert.deepEqual(alias, builtinFull.filter(t => t[0] === position.line))
+        const sliceHeader = builtinLines.findIndex(line => line.includes(' Slice<T:'))
+        assert.ok(sliceHeader >= 0)
+        const sliceEnd = builtinLines.indexOf(']]', sliceHeader)
+        const slice = builtinFull.filter(t => t[0] > sliceHeader && t[0] < sliceEnd)
+        for (const name of ['T', 'Start', 'End']) {
+            assert.ok(slice.some(t => t[1] === name && t[2] === 'typeParameter' && t[3] === 0), name)
+        }
+        assert.ok(slice.some(t => t[1] === 'lua' && t[2] === 'variable' && t[3] === 0))
+        const line = builtinLines.findIndex((s, i) => i > sliceHeader && i < sliceEnd && s.includes('T:slice('))
+        assert.ok(line > sliceHeader)
+        const query = (method, token, shift = 0, row = line) => {
+            const start = builtinLines[row].indexOf(token)
+            assert.ok(start >= 0, token)
+            return request('textDocument/' + method, { textDocument: builtin, position: pos(row, start + shift) })
+        }
+        const convert = builtinLines.findIndex((s, i) => i > sliceHeader && i < sliceEnd && s.includes('math.tointeger'))
+        const integer = await query('hover', 'tointeger', 2, convert)
+        assert.match(integer.contents.value, /math\.tointeger\(x: any\)[\s\S]*integer/)
+        const conversion = await query('signatureHelp', 'Start:literal', 0, convert)
+        assert.ok(conversion.signatures[0].documentation)
+        const partial = builtinLines.findIndex(s => s.includes(' Partial<T:'))
+        const loop = builtinLines.findIndex((s, i) => i > partial && s.includes('for field in T:fields()'))
+        assert.ok(partial > 0 && loop > partial)
+        for (const row of [loop, loop + 1]) {
+            const hover = await query('hover', 'field', 2, row)
+            assert.match(hover.contents.value, /field: Field[\s\S]*optional: function/)
+        }
+        const [field] = await query('definition', 'field', 1, loop + 1)
+        assert.equal(field.targetUri, builtin.uri)
+        assert.deepEqual(field.targetSelectionRange.start, pos(loop, builtinLines[loop].indexOf('field')))
+        assert.match((await query('hover', 'lua.type')).contents.value, /lua: AliasValue[\s\S]*type: function/)
+        assert.match((await query('hover', 'T:slice')).contents.value, /T: Node[\s\S]*slice: function/)
+        const [parameter] = await query('definition', 'T:slice')
+        assert.equal(parameter.targetUri, builtin.uri)
+        assert.equal(parameter.targetSelectionRange.start.line, sliceHeader)
+        for (const [name, pattern] of [['slice', /first: integer/], ['type', /name: string/]]) {
+            const hover = (await query('hover', name)).contents.value
+            const results = await query('completion', name)
+            const item = (results.items ?? results).find(item => item.label === name)
+            assert.match(item.detail, pattern)
+            const note = item.documentation.value ?? item.documentation
+            assert.ok(note && hover.includes(note))
+            const [link] = await query('definition', name)
+            assert.match(link.targetUri, /^file:/)
+            const source = readFileSync(new URL(link.targetUri), 'utf8').split(/\r?\n/)
+            const { start, end } = link.targetSelectionRange
+            assert.equal(source[start.line].slice(start.character, end.character), name)
+            assert.ok(source[start.line].startsWith('function '))
+        }
+        const help = await query('signatureHelp', 'last)')
+        assert.equal(help.activeParameter, 1)
+        assert.match(help.signatures[0].label, /last\?: integer/)
+        assert.ok(help.signatures[0].documentation)
+        assert.ok(builtinFull.some(t => t[2] === 'variable'))
+        assert.ok(!builtinFull.some(t => t[1] === 'return' && t[2] === 'keyword'))
+        await configure({ variable: false, annotation: false, keyword: true })
+        assert.deepEqual(await builtinTokens(aliasRange), [])
+        const keywords = await builtinTokens()
+        assert.ok(keywords.some(t => t[1] === 'return' && t[2] === 'keyword'))
+        assert.ok(!keywords.some(t => t[2] === 'variable'))
         await configure({ enable: false })
         assert.deepEqual(await tokens(), [])
+        assert.deepEqual(await builtinTokens(), [])
+        notify('textDocument/didClose', { textDocument: builtin })
     })
 }
 

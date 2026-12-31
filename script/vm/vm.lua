@@ -44,6 +44,7 @@ local native = require 'luals.native'
 ---    diagnostic?: VM.DiagnosticCache,
 ---    fieldProjection?: VM.FieldProjection,
 ---    fieldQuery?: VM.FieldQuery,
+---    inMetamethod?: true,
 ---    callReceivers?: table<VM.FieldWrite, { value?: VM.Value }>,
 ---    active: table<Uri, table<integer, true>>,
 ---    activeModules: table<Uri, true>,
@@ -68,9 +69,10 @@ local native = require 'luals.native'
 ---@field diagnosticGraphs? table<Uri, userdata>
 ---@field metaScope? Scope
 ---@field memberPermissions table<Uri, VM.MemberPermissions?>
----@field resolveEnvironment? fun(context: VM.Evaluation, uri: Uri, node: integer, name: string): VM.Value?, boolean?
+---@field chunkArguments? VM.Value[] # 当前代码块由宿主传入的实参
+---@field resolveEnvironment? async fun(context: VM.Evaluation, uri: Uri, node: integer, name: string): VM.Value?, boolean?
 ---@field metaFaults? { origin: table, paths: table[][], message: string }[]
----@field meta? { files: table<Uri, table[]>, registry?: table, names?: table<string, table[]>, editor?: { vm: VM } }
+---@field meta? { files: table<Uri, table[]>, registry?: table, names?: table<string, table[]>, editor?: { vm: VM, library: Meta.Library } }
 ---@field resources? table<Uri, Meta.Resource>
 ---@field metaAliases? table<LuaParser.Ast, table<string, table>>
 ---@field pendingTypeReset? boolean

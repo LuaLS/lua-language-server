@@ -315,10 +315,10 @@ local function collect(ast, matchName)
                 end
                 local receiver = ast.first[target]
                 local key = receiver and ast.next[receiver]
+                local name = ast.data[key]
                 if (ast.kind[target] == 'field' or ast.kind[target] == 'method')
-                and type(ast.data[key]) == 'string' then
+                and type(name) == 'string' then
                     indexNestedWrite(receiver, target)
-                    local name = ast.data[key]
                     add('field-write:' .. name, target)
                     if matchName and not explicitMethods?[target] then
                         local visibility = matchName(name)

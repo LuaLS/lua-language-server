@@ -198,7 +198,7 @@ TEST_FRAME(uncertain, function (_, uri, scope)
     for _, hint in ipairs(hints) do
         if hint.text == 'await' then offsets[#offsets+1] = hint.offset end
     end
-    lt.assertEquals(offsets, { uncertain:find('worker:run()', 1, true) - 1 })
+    lt.assertEquals(offsets, { assert(uncertain:find('worker:run()', 1, true)) - 1 })
 end, {
     ['Lua.hint.await'] = true,
     ['Lua.hint.awaitPropagate'] = true,

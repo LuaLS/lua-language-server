@@ -201,7 +201,7 @@ do
         'type-undefined-field', 'type-need-check-nil', 'type-assign-mismatch',
         'type-param-mismatch', 'type-return-mismatch', 'type-missing-return-value',
         'type-redundant-return-value', 'type-cast-local', 'type-cast-mismatch',
-        'type-inject-field', 'type-not-indexable', 'duplicate-set-field',
+        'type-inject-field', 'type-not-indexable', 'type-not-callable', 'type-invalid-operator', 'duplicate-set-field',
     } do
         check(code, level.Warning, 'Any')
     end
@@ -267,6 +267,8 @@ do
     check('cats-incomplete-signature', level.Warning, 'None')
     check('type-assign-mismatch', level.Information, 'Any')
     check('type-not-indexable', level.Information, 'Any')
+    check('type-not-callable', level.Information, 'Any')
+    check('type-invalid-operator', level.Information, 'Any')
     check('assign-type-mismatch', level.Information, 'Any')
     config:set(vendor, severity, { ['type-*'] = 'Hint' })
     config:set(vendor, status, { ['type-*'] = 'None' })

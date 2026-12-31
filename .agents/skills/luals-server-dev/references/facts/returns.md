@@ -94,6 +94,14 @@
 - 代码：`script/vm/signature.lua` 仅在末项不会展开时记录固定返回宽度。
 - 状态：成立。
 
+## 多组返回值简写与函数体检查
+
+- 断言：`...[number, number] | nil` 在成功分支提供两个数字，失败分支只返回一个空值。两个显式展开分支与整体括号展开在悬浮、签名帮助和关联收窄中等价。展开分支后的元组别名仍按多值处理，显式嵌套的元组和数组分支各占一个位置。
+- 反例：`...[true, table] | ...[false, string]` 的实现直接返回 `true` 与错误字符串时，改前逐项均通过，改后仅在字符串上报告 `type-return-mismatch`。真假都有候选的宽布尔值、未知的第二项和整组转发均不触发新增诊断。
+- 证据：`test/parser/cats.lua`、`test/vm/signature-pack.lua`、`test/vm/narrowing.lua`、`test/feature/hover.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/parser/cats.lua`、`script/vm/annotation.lua`、`script/feature/diagnostic/providers/return-type-mismatch.lua`。
+- 状态：成立。
+
 ## 返回元组展开与重复元素
 
 - 断言：`...[1, 2]` 声明两个返回位置。返回 `1, 2` 不报错，第二项为 `3` 时定位到该项，缺少该项时报缺少返回值。`...: 1` 的第三个值仍要求为 `1`。`...: [1, 2]` 的第二个值是完整元组。

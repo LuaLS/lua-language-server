@@ -157,7 +157,7 @@ end
 ---@return VM.ReachableFieldWrite[]? writes
 ---@return boolean complete
 local function relevantFieldWrites(context, uri, ast, nodeId, base, readKey, currentFunctionOnly, requireCertain, sequence, callOrigin, preview)
-    local graph = assert(context.vm:getGraph(uri))
+    local graph = assert(context.vm:getNodeGraph(uri, nodeId))
     local offset = guide.getRange(ast, nodeId)
     local readScope = graph.fieldReadScopes[nodeId] or graph.localOwners[nodeId] or ast.root
     local receiverContext = fieldReadContext(context, uri, base)
@@ -184,11 +184,12 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, readKey, cur
             return true
         end
         local environmentWrite = ast.kind[write.target] == 'read' or ast.kind[write.target] == 'name'
-        local receiver = write.receiver or environmentWrite and graph.environments[write.target] or ast.first[write.target]
+        local source = write.receiver or environmentWrite and graph.environments[write.target] or ast.first[write.target]
+        local receiver = type(source) == 'number' and source or nil
         if preview == 'aliases' and (environmentWrite or ast.kind[receiver] ~= 'read') then
             return true
         end
-        if (named or numeric) and not write.effect and not environmentWrite then
+        if receiver and (named or numeric) and not write.effect and not environmentWrite then
             local fixed = ls.vm.getFixedFieldKey(ast, receiver)
             if named then
                 if fixed ~= readKey and (fixed ~= nil or appendFlow.isAppendIndex(ast, receiver)) then
@@ -739,7 +740,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         return value, complete, status, covered
     end
     if not atReturn and #writes > 0 then
-        local cover = stableKeyWrite(assert(context.vm:getGraph(uri)), ast, nodeId, writes)
+        local cover = stableKeyWrite(assert(context.vm:getNodeGraph(uri, nodeId)), ast, nodeId, writes)
         if cover then
             local value, complete, uncertain = readCandidate(key, cover)
             local status = queryStatus and complete and not uncertain and rawFieldStatus(value) or 'unknown'

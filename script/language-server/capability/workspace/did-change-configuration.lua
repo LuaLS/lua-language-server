@@ -18,12 +18,33 @@ ls.capability.register('$/addons/changed', function (server, params)
 end)
 
 ls.capability.register('workspace/didChangeWorkspaceFolders', function (server, params)
+    local names = server.workspaceFolderNames
+    local changed = {}
     for _, folder in ipairs(params.event.removed) do
+        local name = names[folder.uri] or folder.name
+        if name then changed[name] = true end
+        names[folder.uri] = nil
         for i = #server.scopes, 1, -1 do
             local scope = server.scopes[i]
             if scope.clientRoot == folder.uri and not scope.standalone then
                 table.remove(server.scopes, i)
                 scope:remove()
+            end
+        end
+    end
+    for _, folder in ipairs(params.event.added) do
+        if folder.name then changed[folder.name] = true end
+        names[folder.uri] = folder.name
+    end
+    for _, scope in ipairs(server.scopes) do
+        local references = scope.config.libraryFolderReferences
+        if references then
+            for name in pairs(references) do
+                if changed[name] then
+                    scope.config:setRoots(scope.clientRoot, scope.includeUris)
+                    scope:reload({})
+                    break
+                end
             end
         end
     end

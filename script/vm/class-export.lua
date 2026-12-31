@@ -56,6 +56,7 @@ function M.apply(vm, uri, point, binding, class, record)
         local broad, status = M.declaration(vm, class, key)
         if not broad and status ~= 'missing' then goto continue end
         local node = write.keyNode or ast.next[ast.first[write.target]]
+        if not node then goto continue end
         local member
         if record then
             if not original then

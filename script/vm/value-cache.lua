@@ -188,7 +188,7 @@ local function readTail(ast, limit, statement)
         end
     end
     local name = ast.first[statement]
-    if name ~= limit + 1 or ast.kind[name] ~= 'name' or ast.data[name] == '_ENV' then
+    if not name or name ~= limit + 1 or ast.kind[name] ~= 'name' or ast.data[name] == '_ENV' then
         return false
     end
     local value = ast.next[name]

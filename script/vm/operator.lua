@@ -1,13 +1,15 @@
 local generic = require 'vm.generic'
+local metamethod = require 'vm.metamethod'
 local classCall = require 'vm.generic-class-call'
 
 local unary = { ['-'] = 'unm', ['~'] = 'bnot', ['#'] = 'len' }
 local binary = {
     ['+'] = 'add', ['-'] = 'sub', ['*'] = 'mul', ['/'] = 'div', ['//'] = 'idiv',
     ['%'] = 'mod', ['^'] = 'pow', ['&'] = 'band', ['|'] = 'bor', ['~'] = 'bxor',
-    ['<<'] = 'shl', ['>>'] = 'shr', ['..'] = 'concat',
+    ['<<'] = 'shl', ['>>'] = 'shr', ['~>>'] = 'sar', ['..'] = 'concat',
+    ['<'] = 'lt', ['>'] = 'lt', ['<='] = 'le', ['>='] = 'le',
 }
-local arity = { call = 0, sar = 2, eq = 2, lt = 2, le = 2 }
+local arity = { call = 0, eq = 2 }
 for _, name in pairs(unary) do
     arity[name] = 1
 end
@@ -140,9 +142,9 @@ end
 ---@param uri Uri
 ---@param declarations VM.Declarations
 ---@param arguments VM.ValuePack
----@return VM.Value?
----@return boolean
-local function match(context, uri, declarations, arguments)
+---@return VM.Signature[]?
+---@return VM.CallArguments?
+local function selectOperators(context, uri, declarations, arguments)
     local vm = context.vm
     local candidates = {}
     for source, nodes in pairs(declarations) do
@@ -155,15 +157,27 @@ local function match(context, uri, declarations, arguments)
         end
     end
     if #candidates == 0 then
-        return nil, false
+        return nil
     end
     ---@type VM.CallArguments
     local call = { arguments = arguments, tableLiterals = {}, tableValueNodes = {} }
     local ast = assert(vm.files[uri])
     local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, nil, candidates, call, true)
-    if not selected or #selected == 0 then
-        return nil, false
-    end
+    if not selected or #selected == 0 then return nil end
+    return selected, call
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param declarations VM.Declarations
+---@param arguments VM.ValuePack
+---@return VM.Value?
+---@return boolean
+local function match(context, uri, declarations, arguments)
+    local selected, call = selectOperators(context, uri, declarations, arguments)
+    if not selected or not call then return nil, false end
+    local ast = assert(context.vm.files[uri])
     local results = ls.vm.createUnion()
     for _, signature in ipairs(selected) do
         local pack, complete = ls.vm.evaluateSignatureCall(context, uri, ast, nil, signature, call)
@@ -189,6 +203,19 @@ function ls.vm.operatorOperand(vm, operand)
     return operand
 end
 
+---@async
+---@param vm VM
+---@param operand? VM.Value
+---@return VM.Value?
+local function declaredOperand(vm, operand)
+    local mt = ls.vm.asType(ls.vm.asType(operand)?.metatable)
+    if mt then
+        if mt.classOrigin then return mt.classOrigin end
+        if mt.classes then return mt end
+    end
+    return ls.vm.operatorOperand(vm, operand)
+end
+
 --- 按原顺序解析自定义运算符，仅在没有适用签名时反向匹配。
 ---@async
 ---@param context VM.Evaluation
@@ -200,15 +227,46 @@ end
 function ls.vm.evaluateOperator(context, uri, symbol, operands)
     local name = (operands.n == 1 and unary or binary)[symbol]
     local declarations = name and context.vm.declarations['operator:' .. name]
-    if not declarations then
-        return nil, false
+    if declarations then
+        local left = declaredOperand(context.vm, operands[1])
+        local right = declaredOperand(context.vm, operands[2])
+        local args = operands
+        if left ~= operands[1] or right ~= operands[2] then
+            args = { left, right, n = operands.n }
+        end
+        local result, matched = match(context, uri, declarations, args)
+        if not matched and operands.n == 2 then
+            result, matched = match(context, uri, declarations, { right, left, n = 2 })
+        end
+        if matched then return result, true end
     end
-    for i = 1, operands.n do
-        operands[i] = ls.vm.operatorOperand(context.vm, operands[i])
-    end
-    local result, matched = match(context, uri, declarations, operands)
-    if not matched and operands.n == 2 then
-        return match(context, uri, declarations, { operands[2], operands[1], n = 2 })
-    end
-    return result, matched
+    if not name then return nil, false end
+    return metamethod.evaluate(context, uri, name, operands)
 end
+
+--- 判断显式运算符签名是否允许这组操作数，没有匹配声明时返回空值。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param name string
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean?
+local function declaredSupport(context, uri, name, left, right)
+    local declarations = context.vm.declarations['operator:' .. name]
+    if not declarations then return nil end
+    local n = arity[name]
+    left = declaredOperand(context.vm, left)
+    if n == 2 then right = declaredOperand(context.vm, right) end
+    local selected = selectOperators(context, uri, declarations, { left, right, n = n })
+    if not selected and n == 2 then
+        selected = selectOperators(context, uri, declarations, { right, left, n = 2 })
+    end
+    if not selected then return nil end
+    for _, signature in ipairs(selected) do
+        if not signature.noReturn then return true end
+    end
+    return false
+end
+
+return { unary = unary, binary = binary, declaredSupport = declaredSupport }

@@ -237,7 +237,7 @@ local template = {
                                                 '||', '&&', '!', '!=',
                                                 'continue', 'in',
                                                 '|lambda|',
-                                                '?.', '?.(', '?.[', '?:', '?[', '?(',
+                                                '?.', '?.:', '?.(', '?.[', '?:', '?[', '?(',
                                                 '??', 'ternary', '~>>', '~>>=', '..=', '~=',
                                                 'const', '->', 'number_underscore',
                                             }),
@@ -332,6 +332,7 @@ local template = {
     ['Lua.diagnostics.unusedLocalExclude']  = Type.Array(Type.String),
     ['Lua.workspace.ignoreDir']             = Type.Array(Type.String) >> {
                                                 '.vscode',
+                                                'CVS',
                                             },
     ['Lua.workspace.ignoreSubmodules']      = Type.Boolean >> true,
     ['Lua.workspace.useGitIgnore']          = Type.Boolean >> true,

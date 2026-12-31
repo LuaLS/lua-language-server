@@ -92,7 +92,10 @@ lt.assertEquals(props['Lua.workspace.addonOptions'].additionalProperties.propert
 lt.assertEquals(props['Lua.workspace.imports'].default, { '*' })
 lt.assertEquals(props['Lua.workspace.imports'].items.type, 'string')
 lt.assertEquals(props['Lua.workspace.library'].type, 'array')
-lt.assertEquals(rc.definitions['Lua.workspace.library'].anyOf[2].additionalProperties.anyOf[2].properties.path.type, 'string')
+local libraryEntry = rc.definitions['Lua.workspace.library'].anyOf[2].additionalProperties.anyOf[2].properties
+lt.assertEquals(libraryEntry.path.type, 'string')
+lt.assertEquals(libraryEntry.ignoreDir.type, 'array')
+lt.assertEquals(libraryEntry.ignoreDir.items.type, 'string')
 for _, field in ipairs { 'inferParamType', 'maxUnionVariants', 'inferTableSize' } do
     local name = 'Lua.type.' .. field
     assert(not props[name])
@@ -157,7 +160,7 @@ for _, setting in ipairs { props[chainMode], rc.definitions[chainMode] } do
 end
 local symbols = rc.definitions['Lua.runtime.nonstandardSymbol'].items.enum
 for _, token in ipairs {
-    '...', '- ...', '+=', '+ +=', '- +=', 'in', '?.(', '?.[', '??', 'ternary',
+    '...', '- ...', '+=', '+ +=', '- +=', 'in', '?.', '?.:', '?.(', '?.[', '??', 'ternary',
     '~>>', '~>>=', '..=', '~=', 'const', '->', 'number_underscore',
 } do
     assert(ls.util.arrayHas(symbols, token))

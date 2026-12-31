@@ -1,7 +1,7 @@
 ---@meta io
 
 ---#DES 'io'
----@class Lua.IoLib
+---@class Lua.IOLib
 ---#DES 'io.stdin'
 ---@field stdin  Lua.File
 ---#DES 'io.stdout'

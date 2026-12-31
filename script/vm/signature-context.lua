@@ -1,9 +1,11 @@
 local callArguments = require 'vm.call-arguments'
+local optionalInput = require 'vm.signature-declaration'.optionalInput
 local valueCache = require 'vm.value-cache'
 local guide = require 'parser.guide'
 local classField = require 'vm.class-field'
 local moduleHint = require 'vm.speculative-module'
 local assignment = require 'vm.speculative-assignment'
+local inputHint = require 'vm.speculative-input'
 
 ---@class VM.Graph
 ---@field uniqueCalls? table<integer, VM.UniqueCall>
@@ -105,7 +107,15 @@ function ls.vm.indexCallUses(ast, graph)
             if callee then moduleHint.indexCall(ast, graph, callee) end
             if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
                 local receiver = ast.first[callee]
-                if receiver then ls.vm.indexReceiverMethod(ast, graph, receiver) end
+                if kind == 'call' and ast.kind[callee] == 'method' and ast.kind[receiver] == 'call' then
+                    local name = ast.data[ast.next[receiver]]
+                    if type(name) == 'string' then
+                        graph.chainedMethods = graph.chainedMethods or {}
+                        graph.chainedMethods[receiver] = name
+                    end
+                elseif receiver then
+                    ls.vm.indexReceiverMethod(ast, graph, receiver)
+                end
             end
             local current, index = callee, 0
             while current do
@@ -232,6 +242,41 @@ local function argumentAt(vm, uri, ast, callee, index)
     return value, complete, node
 end
 
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param signature VM.Signature
+---@param position integer
+---@param index integer
+---@param method? VM.ReceiverMethods
+---@return VM.Value?
+local function invokedArgument(context, uri, signature, position, index, method)
+    local vm = context.vm
+    local owner = signature.uri
+    local fn = signature.node
+    local ast = owner and vm.files[owner]
+    if not ast or not owner or ast.kind[fn] ~= 'function' or signature.parameterAlternatives
+    or signature.forwarding or next(signature.generics) then return nil end
+    if ls.vm.hasImplicitReceiver(vm, signature) then position = position - 1 end
+    local input = signature.parameters[position]
+    if not input or input.type ~= 'any' or input.variadic or input.sourceType or input.generic or input.expression then return nil end
+    local graph = assert(vm:getBindings(owner))
+    local binding = ast.first[ast.first[fn]]
+    for _ = 2, position do binding = ast.next[binding] end
+    local slot = graph.parameters[binding]
+    local callee = slot?.invocation
+    if not callee or slot?.typeNode or ast.data[binding] ~= input.name
+    or graph.reassignedLocals[binding] or graph.capturedWrites[binding]
+    or graph.castTargets[binding] or graph.castReads[callee] then return nil end
+    if owner ~= uri then vm:observeFile(uri, owner) end
+    local recursion = context.recursionCount
+    local value, complete, node = argumentAt(vm, owner, ast, callee, index)
+    if not complete or recursion ~= context.recursionCount then return nil end
+    local hint = node and inputHint.forwarded(vm, uri, owner, ast, graph, node, value, method)
+    if recursion ~= context.recursionCount then return nil end
+    return hint or ls.vm.argumentClassHint(vm, uri, owner, value, method)
+end
+
 --- 取局部函数唯一直接调用的实参及调用位置。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
@@ -308,7 +353,7 @@ function ls.vm.returnedParameter(vm, signature, index)
     if input then return input end
     local uri, node = signature.uri, signature.node
     if not uri or not node or signature.returns[index]?.type ~= 'any' then return nil end
-    local graph = vm:getGraph(uri)
+    local graph = vm:getNodeGraph(uri, node)
     if not graph or not graph.methodOwners[node] then return nil end
     return originalParameter(assert(vm.files[uri]), graph, node, signature, index)
 end
@@ -412,8 +457,10 @@ end
 local function parameterValue(entry)
     if not entry or entry.generic or entry.expression or entry.spread then return nil end
     if entry.inputValue ~= nil then return entry.inputValue end
-    if entry.value ~= nil then return entry.value end
-    return ls.vm.typeValue(entry.type), entry.type == 'nil'
+    local value = entry.value
+    if value == nil then value = ls.vm.typeValue(entry.type) end
+    if entry.optional then value = optionalInput(value) end
+    return value, entry.type == 'nil'
 end
 
 ---@async
@@ -457,7 +504,7 @@ end
 local function assignedInput(vm, uri, graph, fn, index)
     local target = graph.assignedCallbacks?[fn]
     if not target then return nil end
-    local field, complete, direction = ls.vm.getFieldExpectedValue(vm, uri, target)
+    local field, complete, direction = ls.vm.callbackFieldDeclaration(vm, uri, target)
     if not complete or not direction then return nil end
     return signatureInput(vm, fixedSignature(field), graph.methodSignatures[fn] ~= nil, index)
 end
@@ -471,6 +518,7 @@ end
 ---@param index integer
 ---@return VM.Value?
 ---@return boolean? knownNil
+---@return VM.Type? owner
 local function methodInput(vm, uri, ast, graph, fn, index)
     local receiver = graph.methodOwners[fn]
     local source, class = vm:getClassTypeDeclaration(uri, receiver)
@@ -478,10 +526,11 @@ local function methodInput(vm, uri, ast, graph, fn, index)
     local owner = ls.vm.asType(ls.vm.evaluateType(vm, source, class))
     if not owner?.classes then return nil end
     local name = ast.data[ast.next[receiver]]
-    local field, complete = classField.evaluateClassField(vm, owner.classes, name, false, owner.arguments, {
+    local field, complete, status = classField.evaluateClassField(vm, owner.classes, name, false, owner.arguments, {
         source = 'annotations',
         hideInheritedPrivate = true,
     })
+    if status == 'missing' then return nil, nil, owner end
     if not complete then return nil end
     return signatureInput(vm, fixedSignature(field), graph.methodSignatures[fn] ~= nil, index)
 end
@@ -672,9 +721,12 @@ end
 ---@param position integer
 ---@return VM.Signature?
 local function callbackSignature(context, uri, ast, site, callable, position)
+    local direct
     if not callable.signatures and not callable.forwarding then
-        local entry = ls.vm.signatureParameterAt(ls.vm.signatureForCall(context.vm, callable, false), position)
+        local signature = ls.vm.signatureForCall(context.vm, callable, false)
+        local entry = ls.vm.signatureParameterAt(signature, position)
         if not entry?.expression then return ls.vm.callbackBranch(entry?.value) end
+        if not context.diagnostic then direct = signature end
     end
     local outer = context.callbacks
     local cached = outer?[site]
@@ -682,15 +734,49 @@ local function callbackSignature(context, uri, ast, site, callable, position)
     local callbacks = outer or {}
     context.callbacks = callbacks
     callbacks[site] = false
-    local call = ls.vm.evaluateCallArguments(context, uri, ast, site.callee, position, nil, true)
-    local result = call and inferCallbackSignature(context, uri, ast, site.callee, callable, position, call)
-    if not result and call?.deferredCallbacks then
-        call = ls.vm.evaluateCallArguments(context, uri, ast, site.callee, position)
-        result = call and inferCallbackSignature(context, uri, ast, site.callee, callable, position, call)
+    local function infer(defer) ---@async
+        local call = ls.vm.evaluateCallArguments(context, uri, ast, site.callee, position, direct ~= nil, defer)
+        if not call then return nil end
+        if call.unresolvedSlots then
+            if not direct then return nil end
+            for _, slot in ipairs(call.unresolvedSlots) do
+                local entry = ls.vm.signatureParameterAt(direct, slot)
+                if not entry or entry.generic or entry.expression then return nil end
+            end
+        end
+        local result = inferCallbackSignature(context, uri, ast, site.callee, callable, position, call)
+        if result and call.unresolvedSlots then
+            local hint = ls.vm.speculate(result)
+            if ls.vm.isSignature(hint) then return hint end
+            return nil
+        end
+        return result, call.deferredCallbacks
     end
+    local result, retry = infer(true)
+    if not result and retry then result = infer(false) end
     callbacks[site] = result
     context.callbacks = outer
     return result
+end
+
+---@async
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param method? VM.ReceiverMethods
+---@param member? integer
+---@param value? VM.Value
+---@param knownNil? boolean
+---@param undeclared? boolean
+---@return VM.Value?
+---@return boolean? knownNil
+local function callbackInput(vm, uri, graph, method, member, value, knownNil, undeclared)
+    if (method or member) and (undeclared or ls.vm.asType(value)?.type == 'any') then
+        local hint = method and ls.vm.speculateReceiver(vm, uri, method)
+                  or member and ls.vm.speculateMemberOwner(vm, uri, graph, member, method)
+        if hint then return hint end
+    end
+    return value, knownNil
 end
 
 --- 从已声明的方法签名或调用上下文中查询未标注形参的入口值。
@@ -719,25 +805,36 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
         local value = vm:withEvaluation(ls.vm.lookupCallbackInput, uri, ast, lookup, index)
         if value ~= nil then return value end
     end
-    local expected = graph.callbackContexts[fn]
-    if expected and (expected.path or expected.source == 'type' or expected.source == 'return') then
-        local signature = vm:withEvaluation(ls.vm.expectedCallback, uri, ast, graph, expected)
-        return signatureInput(vm, signature, graph.methodSignatures[fn] ~= nil, index)
-    end
-    if graph.methodOwners[fn] then
-        local value, knownNil = methodInput(vm, uri, ast, graph, fn, index)
-        if value ~= nil or knownNil then return value, knownNil end
-    end
-    local site = sites[fn]
     local diagnostic = valueCache.diagnostic(vm)
     local method, member
     if not diagnostic then
-        method = graph.parameterMethods?[fn]?[index]
-        member = graph.memberParameters?[fn]?[index]
+        if not graph.propertyBindings then ls.vm.indexPropertyBindings(ast, graph) end
+        member = graph.receiverParameters?[fn]?[index]
+        if member then
+            method = ls.vm.receiverMethods(vm, uri, graph, member)
+            if not method and not graph.memberBindings?[member] and not graph.propertyBindings?[member] then member = nil end
+        end
     end
+    local expected = graph.callbackContexts[fn]
+    if expected and (expected.path or expected.source == 'type' or expected.source == 'return') then
+        local signature, undeclared = vm:withEvaluation(ls.vm.expectedCallback, uri, ast, graph, expected)
+        local value, knownNil = signatureInput(vm, signature, graph.methodSignatures[fn] ~= nil, index)
+        if value ~= nil and ls.vm.isSpeculative(signature) then value = ls.vm.speculate(value) end
+        if not expected.path and expected.source == 'type' then return value, knownNil end
+        return callbackInput(vm, uri, graph, method, member, value, knownNil, undeclared)
+    end
+    local owner
+    if graph.methodOwners[fn] then
+        local value, knownNil
+        value, knownNil, owner = methodInput(vm, uri, ast, graph, fn, index)
+        if value ~= nil or knownNil then return value, knownNil end
+    end
+    local site = sites[fn]
     if not site then
         local value, knownNil = assignedInput(vm, uri, graph, fn, index)
-        if value ~= nil or knownNil then return value, knownNil end
+        if value ~= nil or knownNil then
+            return callbackInput(vm, uri, graph, method, member, value, knownNil)
+        end
         local calls = graph.directCalls?[fn]
         if calls then
             local common = commonArgument(vm, uri, ast, graph, calls, index)
@@ -778,17 +875,17 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
             end
             local callback = vm:withEvaluation(callbackSignature, uri, ast, site, callable, site.position + offset)
             if callback then
-                local value, knownNil = parameterValue(ls.vm.signatureParameterAt(callback, index))
-                if (method or member) and ls.vm.asType(value)?.type == 'any' then
-                    local hint = method and ls.vm.speculateReceiver(vm, uri, method)
-                              or member and ls.vm.speculateMemberOwner(vm, uri, graph, member, method)
-                    if hint then return hint end
-                end
-                if ls.vm.isSpeculative(callee) then
+                local value, knownNil = callbackInput(vm, uri, graph, method, member,
+                    parameterValue(ls.vm.signatureParameterAt(callback, index)))
+                if ls.vm.isSpeculative(callee) or ls.vm.isSpeculative(callback) then
                     if value ~= nil then return ls.vm.speculate(value) end
                     return nil
                 end
                 return value, knownNil
+            end
+            if not diagnostic and ls.vm.isSignature(callable) then
+                local hint = vm:withEvaluation(invokedArgument, uri, callable, site.position + offset, index, method)
+                if hint then return hint end
             end
         end
     end
@@ -802,7 +899,14 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
         local hint = ls.vm.speculateArgument(vm, uri, ast, graph, argument, method)
         if hint then return hint end
     end
-    if member then return ls.vm.speculateMemberOwner(vm, uri, graph, member, method) end
+    if owner then
+        local hint = inputHint.override(vm, uri, ast, graph, fn, index, owner, method)
+        if hint then return hint end
+    end
+    if member then
+        local hint = ls.vm.speculateMemberOwner(vm, uri, graph, member, method)
+        if hint or method or graph.memberBindings?[member] then return hint end
+    end
     local fields = graph.parameterAssignments?[fn]?[index]
     if fields and not method and argument == nil then
         local candidate = assignment.infer(vm, uri, ast, graph, fields)
@@ -822,7 +926,7 @@ function ls.vm.contextSignature(vm, signature)
     if not uri or not ast or not fn or ast.kind[fn] ~= 'function' then
         return signature
     end
-    local graph = vm:getGraph(uri)
+    local graph = vm:getNodeGraph(uri, fn)
     if not graph then
         return signature
     end

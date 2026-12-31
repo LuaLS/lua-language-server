@@ -20,6 +20,7 @@ local function line(text, first, last)
     local start = part:find('%S')
     if not start then return false end
     local finish = part:match('^.*()%S')
+    if not finish then return false end
     local body = part:sub(start, finish)
     if body:find('[\r\n]') then return false end
     local comment = body:find('^%-%-[ \t]') ~= nil
@@ -51,21 +52,22 @@ function M.describe(old, text, first, inserted)
             return nil
         end
     end
-    local limit = math.max(0, first - maxLine)
-    while first > limit and old:byte(first) ~= 10 do first = first - 1 end
-    if first > 0 and old:byte(first) ~= 10 then return nil end
-    if suffix > 0 and (first ~= #old - suffix and old:byte(#old - suffix) ~= 10
-                   or first ~= #text - suffix and text:byte(#text - suffix) ~= 10) then
+    local cursor = first
+    local limit = math.max(0, cursor - maxLine)
+    while cursor > limit and old:byte(cursor) ~= 10 do cursor = cursor - 1 end
+    if cursor > 0 and old:byte(cursor) ~= 10 then return nil end
+    if suffix > 0 and (cursor ~= #old - suffix and old:byte(#old - suffix) ~= 10
+                   or cursor ~= #text - suffix and text:byte(#text - suffix) ~= 10) then
         local last = text:find('\n', #text - suffix + 1, true) or #text
         suffix = #text - last
     end
-    local before = line(old, first, #old - suffix)
-    local after = line(text, first, #text - suffix)
+    local before = line(old, cursor, #old - suffix)
+    local after = line(text, cursor, #text - suffix)
     if before == false or after == false or not before and not after then return nil end
     if before?.comment or after?.comment then
         if suffix > 0 and not (before?.comment and after?.comment) then return nil end
     end
-    return { first = first, suffix = suffix, before = before, after = after }
+    return { first = cursor, suffix = suffix, before = before, after = after }
 end
 
 --- 中间版本的两侧未变字节数一致，才能用首尾两次的范围校验同一行。

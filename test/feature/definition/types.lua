@@ -1638,5 +1638,5 @@ local P = {}
 function P:run() end
 ---@class ChildAssignment: ParentAssignment
 local C = {}
-C.<?<!run!>?> = <!function(self) end!>
+C.<?<!run!>?> = function(self) end
 ]]

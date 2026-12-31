@@ -40,8 +40,8 @@ function M.toArray(self)
             values[#values+1] = value
         end
         table.sort(values, function (a, b)
-            local scoreA = scores[a]
-            local scoreB = scores[b]
+            ---@type number?~, number?~
+            local scoreA, scoreB = scores[a], scores[b]
             if scoreA == scoreB then
                 return self.orders[a] < self.orders[b]
             else
@@ -52,7 +52,7 @@ function M.toArray(self)
     return self.orderedValues
 end
 
----@return fun(): any, number?
+---@return fun(): ...[any, number?~] | ...[nil, nil]
 function M:pairs()
     local values = self:toArray()
     local index = 0

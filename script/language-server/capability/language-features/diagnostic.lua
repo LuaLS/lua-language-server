@@ -126,6 +126,7 @@ ls.capability.register('workspace/diagnostic', function (server, params, task) -
             items[#items+1] = { uri = uri, kind = 'full', items = {} }
         end
     end
+    ---@cast items LSP.WorkspaceDocumentDiagnosticReport[]
     table.sort(items, function (left, right)
         return left.uri < right.uri
     end)

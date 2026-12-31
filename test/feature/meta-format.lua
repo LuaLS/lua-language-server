@@ -8,7 +8,7 @@ return run
 ]=], function (_, uri, scope)
     local rules = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/format.lua'))
     local library = scope.uri / 'check-format.lua'
-    local source = rules .. '\n---@tag $Format ftm\nfunction printf(fmt, ...) end'
+    local source = rules .. '\n---@tag Lua.Format ftm\nfunction printf(fmt, ...) end'
     local file <close> = ls.file.setServerText(library, source)
     assert(scope:awaitSnapshot(library))
     ---@async
@@ -102,9 +102,14 @@ local function run(fmt, ...)
 end
 local show = string.format
 show('%E', <?'abc'?>)
----@tag $Format fmt
+---@tag Lua.Format fmt
 local function log(level, fmt, ...) end
 log('debug', '%% %d', <?false?>)
+---@tag $Format fmt
+---@tag MyLib.Format fmt
+---@tag Format fmt
+local function customLog(fmt, ...) end
+customLog('%d', false)
 local string = { format = function() end }
 string.format('%i', false)
 ]=], function (marks, uri, scope)
@@ -201,6 +206,14 @@ local function pair() return 1, 300 end
 string.pack('BB', <?pair()?>)
 local pack = string.pack
 pack('B', <?-1?>)
+---@tag Lua.Pack encoding
+local function write(buffer, encoding, ...) end
+write({}, 'B', <?256?>)
+---@tag $Pack encoding
+---@tag MyLib.Pack encoding
+---@tag Pack encoding
+local function customWrite(encoding, ...) end
+customWrite('B', 256)
 local string = { pack = function() end }
 string.pack('B', 999)
 ]=], function (marks, uri, scope)

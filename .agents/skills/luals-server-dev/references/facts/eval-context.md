@@ -2,6 +2,31 @@
 
 格式：断言 / 证据 / 代码 / 状态。
 
+## 恢复已打开的标准库声明（2026-12-31）
+
+- 断言：当前项目忽略标准库的生成目录时，恢复已打开的生成文件仍保留该项目的内置声明。源模板与未挂载版本不进入项目。
+- 反例：旧行为下，恢复生成的 `package.lua` 后，主项目的 `require` 悬浮为 `any` 且没有定义，状态栏将生成文件列为独立文件。只省去这个标签页时不复现。
+- 证据：`test/project/ignore.lua`。Windows 自举副本用四个工作线程、中文原生文档链接，启动时依次打开 `script/master.lua`、`script/luals.lua`、生成的 `package.lua` 和 `script/metaprogram/editor.lua`。修复前 779 份报告有 2,647 条警告，其中 1,897 条为 `require` 未定义。修复后跳转恢复，诊断与省去该标签页时的 57 条提示逐项相同。
+- 证据：同时恢复生成版和模板版的 `basic.lua` 与 `package.lua` 时，只有两份模板在独立文件分类下，781 份报告仍只有相同的 57 条提示。实际 Insiders 自举窗口保持生成的 `package.lua` 打开，重启后其编辑上下文只有 `server`，全局诊断完成后面板的 2,647 条警告全部消失。
+- 代码：`script/scope/load.lua` 的 `Scope:buildRoots` 在标准库编译完成后按本次生成清单清除临时忽略标记，保留 `Scope:isIgnored` 对诊断范围的判断。
+- 状态：成立。
+
+## 部分可用的记录与调用（2026-12-31）
+
+- 同一局部记录只有部分字段未知时，追加到局部或实例列表后，排序、泛型调用和遍历仍能读出推测的已知字段。别名改写、捕获传参和撤回写入签名会撤回提示。显式只读的调用保留提示。追加签名同时声明改写记录或允许修改该实参时，不能沿用构造式。
+- 独立实参确定的回调类型在普通单值实参缺失时仍可提供提示。遗漏泛型输入、多个候选和末尾多值未知时没有这项提示。查询前后诊断一致。
+- 默认环境别名写入的实例在追加字段后仍可查方法。改绑为空表后旧方法消失，恢复原声明后重新可见。同一类的其他实例不带新增字段。
+- 带可空值的字典在原文和带标记的测试中都保留空值。未配对的结束标记按原文计入后续偏移。
+- 证据：`test/vm/loop-array.lua`、`test/feature/loop-array.lua`、`test/feature/instance-call-array.lua`、`test/feature/speculative-callback-call.lua`、`test/vm/global-instance.lua`、`test/tools/catch.lua`。
+- 实现见 `script/vm/instance-record.lua`、`script/vm/array-builder.lua`、`script/vm/signature-context.lua`、`script/vm/environment-field.lua` 和 `test/catch.lua`。
+
+## 跨文件诊断一致性（2026-12-31）
+
+- 断言：同一类字段分别声明为整数和字符串时，两份调用文件只有确定的错误随声明变化。推测读取的悬浮随之改变，补全保留字段。交换文件顺序、提前悬浮和补全、重置求值缓存、修改和撤销声明后，按 URI 比较的完整报告均与相应状态的全新工作区一致。
+- 对照：另一个独立的赋值错误仅出现在其中一个文件，用位置断言区别两份报告。支持共享快照的宿主还核对真实诊断线程回传的结果。
+- 证据：`test/feature/diagnostic/consistency.lua`。
+- 代码：`script/feature/diagnostic/init.lua`、`script/feature/diagnostic/parallel.lua`、`script/vm/value-cache.lua`。
+
 ## 共享表同值常量（2026-12-30）
 
 - 断言：重复的固定字段赋值可保留相同整数、字符串和布尔假值。紧随其后的整数反查不覆盖字段名。直接读取与稳定别名保留全部定义。
@@ -19,7 +44,7 @@
 - 断言：至少两个公开类的实例方法接受同一组实参且显式返回同一类时，宽泛接收者保留原类型，调用结果采用共同返回类的推测类型。可空候选保留推测空值。
 - 反例：未定义全局、显式未知、无归属写入、矛盾的声明、非候选已知分支、参数形状不符、递归调用、泛型、重载、多返回、安全调用以及 33 处同名写入均不建立这份证据。
 - 证据：`test/vm/speculative.lua`、`test/feature/speculative-method-result.lua`。两线程 LSP 对 DM44 客户端同一批 148 处子控件读取的回放中，带推测类型的读取从 2 处增加至 115 处。原有明确类型没有退化。初次查询 `AchievementFormUI.lua` 受保护的子控件与再次查询都得到 `UI~`。
-- 代码：`script/vm/speculative-method-result.lua`、`script/vm/speculative.lua`、`script/vm/signature.lua`。
+- 代码：`script/vm/speculative-method-result.lua`、`script/vm/speculative-candidates.lua`、`script/vm/signature.lua`。
 - 状态：成立。
 
 ## 实例悬浮推迟方法求值（2026-12-30）
@@ -202,7 +227,7 @@
 - 断言：回调的外部签名只给出 `any` 时，方法用法仍可提供推测。没有具体入口类型的稳定形参也能从同一函数内唯一的具名成员调用位置推测接收类，支持点号与冒号投影、补全、定义跳转和跨文件签名更新。
 - 反例：自己标注 `any`、具体的调用实参、未完成的成员名、重赋值、重复传入、判型保护、闭包内转交、可选位置、泛型、重载或不可见的文件局部类不使用这一补充。
 - 证据：`test/feature/speculative-argument.lua`。分别断言纯推测写入实例字段、与确定的同类字段合流和对外调用约束。
-- 代码：`script/vm/signature-context.lua`、`script/vm/speculative.lua`。
+- 代码：`script/vm/signature-context.lua`、`script/vm/speculative-use.lua`。
 - 状态：定向测试通过。
 
 ## 实例字段的方法用法与继承（2026-12-30）
@@ -210,7 +235,7 @@
 - 断言：类的不同方法和只读闭包可给同一隐式接收者字段提供互补的调用证据。唯一初始化调用的接收者本身类型宽泛时可恢复字段推测。继承同一写入的子类可以使用可见的推测类。
 - 反例：显式字段、写入注解、重写、动态键、重绑、判型分支、递归、同名冲突和不可见的文件局部类均不采用。子类自行初始化后不复用父类字段推测。
 - 证据：`test/feature/speculative-field.lua` 和 `test/feature/diagnostic/speculative.lua`。DM44 客户端 3336 个字段和局部别名样本中，583 个宽泛结果获得具体提示。新增的 542 个方法跳转均能在目标行找到对应名称。
-- 代码：`script/vm/speculative.lua`、`script/vm/semantic.lua`、`script/vm/class-field.lua`。
+- 代码：`script/vm/speculative-use.lua`、`script/vm/semantic.lua`、`script/vm/class-field.lua`。
 - 状态：定向测试通过。
 
 ## 字面量键与工厂返回值（2026-12-30）
@@ -236,7 +261,7 @@
 - 证据：`test/vm/speculative-class.lua` 覆盖词法绑定、只读捕获、写入撤回、同名类、首参、重载和多返回。`test/feature/diagnostic/speculative.lua` 核对悬浮、补全、跳转、引用、改名和诊断。
 - 反例：未绑定的泛型返回槽不按使用处的方法推测，见 `test/feature/definition/types.lua`。仅推测到的类不能约束字段写入或确定跨实例引用。推测调用的短返回分支补出的空值保留推测标记。已知接收者的字段和实参仍按声明检查。
 - 实测：以 `c03610cec` 为基线，DM44 服务端 `login.lua` 第 19 行的 `cheatData` 由 `any` 变为 `CSCheatData~`。在两个 DM44 工程、两个 ZL1 工程、utility 和 LuaLS 的 2,882 个定向悬浮位置中，479 处由宽泛结果恢复出具体候选。能与工厂表按键对照的 264 处全部吻合。utility 两个解析器的 `decode` 调用未被误认成要求字符串首参的序列化函数。
-- 代码：`script/vm/speculative.lua`、`script/vm/signature-context.lua`、`script/vm/semantic.lua`、`script/vm/method-references.lua`。
+- 代码：`script/vm/speculative-use.lua`、`script/vm/speculative-candidates.lua`、`script/vm/signature-context.lua`、`script/vm/semantic.lua`、`script/vm/method-references.lua`。
 - 状态：已验证。
 
 ## 从实例表的动态写入推测元素类型（2026-12-29）
@@ -1004,7 +1029,7 @@ return result, package.searchpath(42, '?.lua')
 - 证据：Windows x64，VS Code 关闭该标签页后 24 个文件的 52 条 Warning 全部消失。独立 stdio 服务在同一次会话中依次拉取 `workspace/diagnostic`、按磁盘原文发送 `textDocument/didOpen` 后再次拉取、发送 `textDocument/didClose` 后再次拉取。报告的 URI 数为 457、458、457，非 Hint 数为 0、52、0。中间的 52 条与原面板的文件、行、列、诊断码逐项吻合。
 - 证据：分别在 `script/feature/diagnostic/providers/different-requires.lua`、`script/runtime/make-env.lua` 和 `script/tools/path-table.lua` 查询 `type`、`assert` 和 `error`。打开期间三者的定义目标同时包含模板和 `meta/Lua 5.5 auto utf-8/basic.lua`，悬浮均为 `any`。打开前和关闭后都只指向生成版，悬浮恢复函数签名。
 - 代码：`script/scope/scope.lua` 的 `testUri` 和 `watchFiles` 按路径归属发布打开文件。`script/feature/diagnostic/init.lua` 对忽略文件自身的诊断过滤不能阻止发布。`script/vm/environment-field.lua` 的 `evaluateEnvironmentField` 遇到不同来源的函数对象时无法确定唯一值。
-- 状态：已复现，未修复。
+- 状态：2026-12-16 已复现，当时未修复。2026-12-31 [同时恢复生成版和模板版](#恢复已打开的标准库声明2026-12-31)时，两份模板均独立于主项目，未再出现上述误报。
 
 ## 名称依赖和文件诊断复用（2026-12-15）
 
@@ -1395,3 +1420,15 @@ return result, package.searchpath(42, '?.lua')
 ## 局部字段查询及环境写入（2026-12-29）
 
 - `test/vm/cache.lua` 连续读取带有未解析调用的表时复用当前局部结果，发布编辑后取值从 1 变为 2。`test/vm/shared-field.lua` 中沙盒写入不影响共享表起点，签名写入共享环境后不再采用该起点。
+
+## 父类、公开字段与回调转发的编辑提示
+
+- 断言：同一父类方法由注解与工厂共同指向时，同位置同名形参可取得推测类型。两个不同的唯一公开键可在没有方法调用时确定类。回调转发保留可选参数的空值。
+- 反例：两个独立实现、重复读取一个键、仅在填默认值时读取特征字段、别名写入和回调重复调用均不足以推测。先查诊断或先查悬浮时，原始未声明形参在诊断中均为 `any`。
+- 证据：`test/feature/speculative-argument.lua`、`test/feature/speculative-member.lua`、`test/feature/speculative-callback-call.lua`。
+- 代码：`script/vm/speculative-input.lua`、`script/vm/speculative-property.lua`、`script/vm/speculative-use.lua`、`script/vm/signature-context.lua`。
+
+## 非字面量字符串初值
+
+- `test/vm/integer-counter.lua` 先后正序和逆序求值循环内外的读取。字符串形参和返回字符串的函数都能为拼接循环提供 `string~` 初值证据。可空字符串反例未得到该提示。
+- `script/vm/speculative-accumulator.lua` 在核对回边和操作数预算后才求初值。诊断仍跳过这条推测路径。

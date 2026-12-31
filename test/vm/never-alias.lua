@@ -59,7 +59,7 @@ local skip, some, loop, unresolved = nextType(), nextType(), nextType(), nextTyp
 local normal = { 1, n = 1 }
 local stopped = { 2, skip, n = 2 }
 local merged = ls.vm.mergeReturnPacks { normal, stopped }
-lt.assertEquals(#merged.alternatives, 1)
+lt.assertEquals(#assert(merged.alternatives), 1)
 lt.assertEquals(merged[1], 1)
 lt.assertEquals(merged.n, 1)
 for _, other in ipairs {
@@ -71,7 +71,7 @@ for _, other in ipairs {
     { n = 0 },
 } do
     local result = ls.vm.mergeReturnPacks { normal, other }
-    lt.assertEquals(#result.alternatives, 2)
+    lt.assertEquals(#assert(result.alternatives), 2)
 end
 local only = ls.vm.mergeReturnPacks { stopped, { skip, n = 1 } }
-lt.assertEquals(#only.alternatives, 2)
+lt.assertEquals(#assert(only.alternatives), 2)

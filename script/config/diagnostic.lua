@@ -30,7 +30,8 @@ M.legacyGroups = {
     },
     strict = { 'close-non-object', 'deprecated', 'discard-returns', 'invisible' },
     ['type-check'] = {
-        'undefined-field', 'need-check-nil', 'type-not-indexable', 'assign-type-mismatch', 'param-type-mismatch',
+        'undefined-field', 'need-check-nil', 'type-not-indexable', 'type-not-callable', 'type-invalid-operator',
+        'assign-type-mismatch', 'param-type-mismatch',
         'return-type-mismatch', 'missing-return-value', 'redundant-return-value', 'cast-local-type',
         'cast-type-mismatch', 'inject-field', 'invalid-format',
     },

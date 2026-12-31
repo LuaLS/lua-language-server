@@ -4,6 +4,7 @@
 
 ## 当前协作入口
 
+- [GitHub 开放 PR 分诊（2026-12-31）](github-pr-triage-20261231.md)记录 30 个 PR 的原作者、V4 复测证据、修复顺序和待讨论事项。
 - [4.0.0 发布清单](v4-release.md)汇总发布审查、Addon 联调、AI 配置与迁移入口及后续官网维护。
 - [编辑器功能核对](v4-feature-review.md)记录协议、扩展命令和 Addon 重载的实测结果。
 - [Addon 功能盘点](v4-addon-inventory.md)说明管理器操作、包目录、启用范围和配置刷新问题，对照 V3 行为与 V4 目标。
@@ -73,7 +74,7 @@
 
 ## 用户文档与仓库说明
 
-- [V4 使用与迁移手册](../../doc/README.md)与[英文版](../../doc/README.en.md)供使用者和编辑器集成方查阅。分章说明[配置与虚拟工作区](../../doc/configuration.md)、[类型系统](../../doc/type-system.md)和[元编程](../../doc/metaprogramming.md)。
+- [V4 使用手册](../../doc/README.md)与[英文版](../../doc/README.en.md)供使用者和编辑器集成方查阅。分章说明[配置与虚拟工作区](../../doc/configuration.md)、[类型系统](../../doc/types/README.md)和[元编程](../../doc/types/metaprogramming.md)。
 - [发布清单](v4-release.md)记录发布前的文档核对步骤。
 
 - [README](../../README.md)：上游项目介绍和通用功能概览。

@@ -78,14 +78,12 @@ function M.globalName(ast, graph, receiver)
 end
 
 --- 按函数索引可能读到外部表的字段，仅在需要继承回调事实时构建。
----@param build VM.FlowBuild
----@param closure integer
----@return integer[]?
-function M.callbackReads(build, closure)
-    local proofs = build.proofs
-    if not proofs then return nil end
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param proofs VM.ClosureReadProofs
+---@return table<integer, integer[]>
+function M.callbackFields(ast, graph, proofs)
     if not proofs.callbackReads then
-        local ast, graph = build.ast, build.graph
         local reads = {}
         for node, owner in pairs(graph.fieldReadScopes) do
             if owner == ast.root or ast.kind[node] ~= 'field' and ast.kind[node] ~= 'method' then
@@ -101,7 +99,16 @@ function M.callbackReads(build, closure)
         end
         proofs.callbackReads = reads
     end
-    return proofs.callbackReads[closure]
+    return proofs.callbackReads
+end
+
+--- 取单个闭包可能继承的外部字段读点。
+---@param build VM.FlowBuild
+---@param closure integer
+---@return integer[]?
+function M.callbackReads(build, closure)
+    if not build.proofs then return nil end
+    return M.callbackFields(build.ast, build.graph, build.proofs)[closure]
 end
 
 --- 判断已知调用是否改写字段或替换整个全局表。

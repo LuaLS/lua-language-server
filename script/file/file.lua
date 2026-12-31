@@ -8,7 +8,7 @@ local isBinary = require 'file.binary'
 ---@field serverText string
 ---@field package serverContent? string|userdata
 ---@field clientText? string
----@field clientVersion? integer
+---@field clientVersion integer
 local M = Class 'File'
 
 M.clientVersion = -1

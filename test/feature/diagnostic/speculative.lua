@@ -121,7 +121,7 @@ end
         end
     end
     local strict = assert(text:find('function strict', 1, true))
-    lt.assertEquals(foundMismatch, { { 'type-param-mismatch', text:find('false', strict, true) - 1 } })
+    lt.assertEquals(foundMismatch, { { 'type-param-mismatch', assert(text:find('false', strict, true)) - 1 } })
 end)
 
 TEST_FRAME([[
@@ -270,6 +270,75 @@ function Cache:read()
     print(outside, soft)
 end
 ]], { 'type-assumed-initialized/text' }, { inside = 'string | nil', outside = 'string?~', soft = 'string?~' }, initialization)
+
+check([[
+---@param now fun(): string
+---@param (deferred) later fun()
+local function run(now, later) end
+---@param value string
+local function use(value) end
+---@param value integer
+local function count(value) end
+---@param session { name?: string }
+---@param name string?
+local function show(session, name)
+    if not session.name or not name then return end
+    run(function()
+        local inferred = session['name']
+        local stable = name
+        use(inferred)
+        count(session.name)
+        use(stable)
+        if session.name == nil then
+            local missing = session.name
+            print(missing)
+            return ''
+        end
+        local checked = session.name
+        use(checked)
+        return inferred
+    end, function()
+        local delayed = session.name
+        use(delayed)
+    end)
+    local outside = session.name
+    use(outside)
+end
+]], { 'type-param-mismatch/delayed', 'type-param-mismatch/session.name' }, {
+    inferred = 'string?~', stable = 'string', missing = 'nil', checked = 'string',
+    delayed = 'string | nil', outside = 'string',
+}, initialization)
+
+check([[
+---@param cb fun()
+local function run(cb) end
+---@alias Label string?
+---@class State
+---@field text Label
+---@field flag? boolean
+---@field value? integer
+---@field key integer | string
+State = {}
+---@param name string
+local function start(name)
+    State.text = name
+    if State.flag and State.key then
+        run(function()
+            local assigned = State.text
+            local guarded = State.flag
+            local unguarded = State.value
+            local required = State.key
+            print(assigned, guarded, unguarded, required)
+            State.text = name
+            local written = State.text
+            print(written)
+        end)
+    end
+end
+]], {}, {
+    assigned = 'string?~', guarded = 'boolean?~', unguarded = 'integer | nil',
+    required = 'integer | string', written = 'string',
+}, initialization)
 
 local optional = { ['Lua.runtime.nonstandardSymbol'] = { '?.', '?:', '?(', '?[' } }
 
@@ -646,3 +715,145 @@ local function inspect(data)
     return still
 end
 ]], {}, { named = 'string', n = 'integer', still = 'Service~' })
+
+local guards = [[
+---@class Entity
+local Entity = {}
+---@overload fun(self: Hero): true
+---@overload fun(self: Entity): false
+function Entity:isHero() return false end
+---@class Unit: Entity
+local Unit = {}
+---@class Hero: Unit
+---@field score integer
+local Hero = {}
+function Hero:isHero() return true end
+---@class Event
+---@field target Unit
+]]
+check(guards .. [[
+---@type Event~
+local data
+local function handle()
+    local unit = data and data.target or nil
+    if not unit then return end
+    if unit:isHero() then
+        local hero = unit
+        print(hero)
+        local score = unit.score
+        print(score)
+        ---@type string
+        local label = unit.score
+    elseif unit.isCrystal and unit:isCrystal() then
+        local object = unit
+        print(object)
+    else
+        local other = unit
+        print(other)
+    end
+end
+]], {}, { hero = 'Hero~', score = 'integer~', object = 'Unit~', other = 'Unit~' })
+
+check(guards .. [[
+---@type Event
+local data
+local function handle()
+    local unit = data.target
+    if unit:isHero() then
+        local hero = unit
+        print(hero)
+        ---@type string
+        local label = unit.score
+    else
+        local other = unit
+        print(other)
+        local bad = unit.missing
+    end
+end
+]], { 'type-assign-mismatch/unit.score', 'type-undefined-field/missing' }, { hero = 'Hero', other = 'Unit' })
+
+check(guards .. [[
+---@type Unit~
+local unit
+if type(unit) == 'string' then
+    local text = unit
+    print(text)
+    ---@type boolean
+    local flag = unit
+end
+---@type { id: integer }~
+local row
+if row.extra then
+    local id = row.id
+    print(id)
+end
+if row.tag == 'special' then
+    local tagId = row.id
+    print(tagId)
+end
+]], { 'type-assign-mismatch/unit' }, { text = 'string', id = 'integer~', tagId = 'integer~' })
+
+check(guards .. [[
+---@type Entity~
+local entity
+if entity:isHero() then
+    ---@type string
+    local title = entity.score
+    ---@type string
+    local bad = 42
+end
+---@type Unit~?
+local candidate
+if candidate and candidate:isHero() then
+    local present = candidate
+    print(present)
+end
+]], { 'type-assign-mismatch/42' }, { present = 'Hero~' })
+
+check([[
+---@type { id: integer }~
+local row
+if row.tag then
+    ---@type boolean
+    local first = row.id
+    ---@type integer
+    local second = 'err'
+end
+]], { "type-assign-mismatch/'err'" })
+
+check(guards .. [[
+---@class Checks
+local Checks = {}
+---@overload fun(value: Hero): true
+---@overload fun(value: Entity): false
+function Checks.matches(value) return false end
+---@type Checks~
+local checks
+---@type Unit
+local unit
+if checks.matches(unit) then
+    local unchanged = unit
+    print(unchanged)
+    local score = unit.score
+end
+]], { 'type-undefined-field/score' }, { unchanged = 'Unit' })
+
+check([[
+---@type { kind: 'ready', id: integer }~
+local item
+if item.kind == 'busy' then
+    local id = item.id
+    print(id)
+    ---@type string
+    local invalid = 42
+end
+]], { 'type-assign-mismatch/42' }, { id = 'integer~' })
+
+check([[
+---@type ({ kind: 'ready', id: integer } | { kind: 'busy', id: string })~
+local item
+if item.kind == 'busy' then
+    local label = item.id
+    print(label)
+end
+]], {}, { label = 'string~' })

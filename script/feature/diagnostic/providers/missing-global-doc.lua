@@ -44,7 +44,7 @@ local function missingGlobalDocProvider(param, callback)
                             while entry do
                                 checkpoint()
                                 if ast.kind[entry] == 'cat-return-entry' then
-                                    returnCount = returnCount + 1
+                                    returnCount = returnCount + annotationScope.returnWidth(ast, entry)
                                 end
                                 entry = ast.next[entry]
                             end

@@ -27,6 +27,7 @@ VM SHALL 直接提供基础类型及其类型关系。没有加载标准库 meta
 #### Scenario: 标准库的原生对象
 - **WHEN** 查询标准 Lua 或 LuaJIT 的文件句柄，或 LuaJIT 的 FFI 库命名空间和字符串缓冲区实例
 - **THEN** 标准库声明 SHALL 提供 `userdata` 基础类型，保留各自的具体类名和方法。对应的库表 SHALL 仍是 `table`
+- **AND** `ffi.C` 和 `ffi.load` 返回的命名空间对未声明的字符串键 SHALL 回退到 `any`，具名声明仍优先
 - **AND** 禁用字符串缓冲区模块后，文件写入签名 SHALL NOT 引入对该模块的类型引用
 
 #### Scenario: 扩展声明的生命周期

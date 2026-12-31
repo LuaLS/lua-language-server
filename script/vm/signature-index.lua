@@ -372,14 +372,13 @@ local function sortedEntries(expanded)
     ---@param right VM.IndexedTableEntry
     ---@return boolean
     local function comesBefore(left, right)
-        local leftType, rightType = type(left.key), type(right.key)
-        if leftType ~= rightType then
-            return keyTypeOrder[leftType] < keyTypeOrder[rightType]
+        local a, b = left.key, right.key
+        if type(a) ~= type(b) then
+            return keyTypeOrder[type(a)] < keyTypeOrder[type(b)]
         end
-        if leftType == 'boolean' then
-            return left.key == false and right.key == true
-        end
-        return left.key < right.key
+        if type(a) == 'number' and type(b) == 'number' then return a < b end
+        if type(a) == 'string' and type(b) == 'string' then return a < b end
+        return a == false and b == true
     end
     table.sort(entries, comesBefore)
     return entries

@@ -1,5 +1,13 @@
 # 事实台账：注解诊断
 
+## 元编程内置名称查询（2026-12-31）
+
+- 断言：`lua.type` 传入 VM 已知的内置名称时返回 `Node`。`Node:every` 的回调可以从一个分支返回内置节点，另一个分支返回输入节点。
+- 反例：无法解析的类型名仍返回 `Node | nil`。
+- 证据：`test/feature/meta-editor.lua`。
+- 代码：`meta/metaprogram.lua`、`script/vm/annotation.lua`、`script/vm/basic-types.lua`。
+- 状态：定向测试通过。
+
 ## 直接函数字面量实参的签名归属（2026-12-30）
 
 - 断言：紧贴函数字面量实参的独立形参注解优先于上下文，包括显式 `any`。缺省位置仍从上下文推断。形参与返回注解交错时，多个返回槽仍按声明顺序检查。外层包装已声明返回值时，只补充内层形参不会丢失该返回值。
@@ -82,6 +90,20 @@
 - 证据：`test/vm/evaluation.lua`、`test/feature/definition/builtin-tools.lua`、`test/feature/diagnostic-vm.lua`、`test/feature/diagnostic/deprecated-meta.lua`。
 - 代码：`meta/template/tools.lua`、`script/vm/annotation.lua`、`script/vm/type-visibility.lua`、`script/feature/diagnostic/providers/undefined-doc-name.lua`。
 
+## 元编程编辑环境中的宿主声明（2026-12-31）
+
+- 断言：类型参数的值提供 `Node` 成员，定义仍在别名头。事件上下文和同名局部变量按当前块绑定，声明快照不发布到项目 VM。别名体的参数诊断按原文字节偏移报告。
+- 反例：把 `Node:valueType` 的结果传给 `lua.type` 时，求值未完成可能得到空值。类型查找接受该值并返回空值，不能在构造器用例中额外报实参不兼容。
+- 证据：`test/feature/meta-editor.lua`、`test/feature/constructor.lua`、`test/lsp/stdio-restoration.mjs`。
+- 代码：`script/metaprogram/library.lua`、`script/metaprogram/editor.lua`、`script/feature/diagnostic/init.lua`。
+
+## 元编程块内的循环声明和标准库调用（2026-12-31）
+
+- 断言：内置 `Partial` 中的循环变量在声明和引用处均为 `Field`，引用跳回循环头。内置 `Slice` 中的整数转换方法具有 Lua 5.5 标准库签名，赋给局部变量后保留可空的整数类型。
+- 反例：只用补全可见名字查悬浮会漏掉自身声明和循环变量。沙盒能调用整数转换方法，但没有开放随机数生成方法，局部同名表也不会继承标准库成员。
+- 证据：`test/feature/meta-editor.lua`、`test/lsp/stdio-restoration.mjs`。
+- 代码：`script/metaprogram/editor.lua`、`script/metaprogram/library.lua`。
+
 ## 元编程诊断读取实参（2026-12-22）
 
 - 断言：两个固定实参和不定长末尾调用的数量区间为 2 到正无穷。查询第 10 个位置指向末尾调用，前两个位置仍有各自的值。显式空值有节点，越界没有节点。
@@ -125,6 +147,14 @@
 - 反例：不同的类型实参不因简写而匹配。类默认值和显式类型实参优先于接收者。
 - 证据：`test/vm/operator.lua`。同一声明分别用字符串和整数实例求值，交叉组合不匹配。
 - 代码：`script/vm/operator.lua`。
+- 状态：成立。
+
+## 闭包只读遍历外层固定列表（2026-12-31）
+
+- 断言：所有用途均能确定为读取时，跨函数捕获仍可保留纯列表的字面量联合。迭代器工厂和步骤的声明任一改为可写，联合就退回基础类型。恢复只读后重新得到字面量。
+- 反例：其他函数中的元素改写、闭包之后的写入、导出、别名和未知调用均阻止复用初始字面量。向只接受两个值的形参传第三个值仍报错。
+- 证据：`test/feature/captured-list.lua`、`test/feature/stdlib.lua`。Insiders 在 `1.lua` 复核，表内两项始终为字面量，循环变量与实参由 `string` 变为 `'day' | 'week'`，只消除一条 `type-param-mismatch`。
+- 代码：`script/vm/captured-list.lua`、`script/vm/table.lua`。
 - 状态：成立。
 
 ## 泛型迭代器的状态表（2026-12-18）

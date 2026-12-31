@@ -1,6 +1,6 @@
----@alias VM.MethodCandidate { owner: VM.Type, signature: VM.Signature }
+local candidates = require 'vm.speculative-candidates'
+
 ---@alias VM.MethodResultHint { methods: VM.MethodCandidate[], value: VM.Value }
----@alias VM.MethodCandidates async fun(vm: VM, uri: Uri, key: string): VM.MethodCandidate[]?
 
 ---@class VM
 ---@field methodResultHints? table<Uri, table<string, VM.MethodResultHint>>
@@ -31,14 +31,13 @@ end
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param key string
----@param find VM.MethodCandidates
 ---@return VM.MethodResultHint?
-local function commonResult(context, uri, key, find)
+local function commonResult(context, uri, key)
     local vm = context.vm
     local cached = vm.methodResultHints?[uri]?[key]
     if cached then return cached end
     local generation, recursion = vm.generation, context.recursionCount
-    local methods = find(vm, uri, key)
+    local methods = candidates.methods(vm, uri, key)
     if not methods then return nil end
     local common, optional
     for _, method in ipairs(methods) do
@@ -93,9 +92,8 @@ end
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param callee integer
----@param find VM.MethodCandidates
 ---@return VM.ValuePack?
-local function methodResult(context, uri, ast, callee, find)
+function ls.vm.speculateMethodResult(context, uri, ast, callee)
     local receiver = ast.first[callee]
     local key = receiver and ls.vm.getFixedFieldKey(ast, receiver)
     if type(key) ~= 'string' or not context.vm.declarations['field-write:' .. key] then return nil end
@@ -110,7 +108,7 @@ local function methodResult(context, uri, ast, callee, find)
     if not ready then return nil end
     local broad, known = receiverType(value)
     if not broad then return nil end
-    local hint = commonResult(context, uri, key, find)
+    local hint = commonResult(context, uri, key)
     if not hint then return nil end
     local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
     if not complete or not call or call.arguments.variadic then return nil end
@@ -123,5 +121,3 @@ local function methodResult(context, uri, ast, callee, find)
     if not matched then return nil end
     return ls.vm.speculatePack { n = 1, hint.value }
 end
-
-return methodResult

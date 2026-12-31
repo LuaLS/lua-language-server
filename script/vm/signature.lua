@@ -1,6 +1,6 @@
 ---@alias VM.TupleInput { expression: integer, length: integer, branch?: integer, alternatives?: integer }
 ---@alias VM.ArgumentSource { uri: Uri, node: integer }
----@alias VM.SignatureEntry { argumentSource?: VM.ArgumentSource, tupleInput?: VM.TupleInput, bound?: true, name?: string, type: string, value?: VM.Value, inputValue?: VM.Value, optional?: true, deferred?: true, readonly?: true, mutable?: true, variadic?: boolean, repeated?: true, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer|false, pack?: VM.ValuePack, acceptsAsync?: boolean, callbackAsync?: boolean }
+---@alias VM.SignatureEntry { argumentSource?: VM.ArgumentSource, tupleInput?: VM.TupleInput, bound?: true, name?: string, type: string, value?: VM.Value, inputValue?: VM.Value, optional?: true, defaultText?: string, deferred?: true, readonly?: true, mutable?: true, variadic?: boolean, repeated?: true, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer|false, pack?: VM.ValuePack, acceptsAsync?: boolean, callbackAsync?: boolean }
 
 ---@class VM.Signature
 ---@field completionWrite? integer # 仅补全列表使用，详情按此写入重新求值
@@ -428,6 +428,26 @@ local function isGenericTypeNode(ast, typeNode, generics)
     return ast.kind[typeNode] == 'cat-name' and generics[ast.data[typeNode]] ~= nil
 end
 
+--- 从交集的任一侧识别独立的表泛型和记录约束。
+---@async
+---@param ast LuaParser.Ast
+---@param node integer
+---@param generics table<string, true|integer>
+---@return integer? generic
+---@return integer? record
+local function genericRecord(ast, node, generics)
+    if ast.kind[node] ~= 'cat-intersection' then return nil end
+    local first = ast.first[node]
+    local generic = unwrapSignatureType(ast, first)
+    local record = unwrapSignatureType(ast, ast.next[first])
+    if not generic or not record then return nil end
+    if ast.kind[generic] == 'cat-table' then generic, record = record, generic end
+    if ast.kind[record] == 'cat-table' and isGenericTypeNode(ast, generic, generics)
+    and not ls.vm.signatureUsesGeneric(ast, record, ast.data[generic]) then
+        return generic, record
+    end
+end
+
 --- 检查类型子树中是否包含泛型节点。
 ---@param ast LuaParser.Ast
 ---@param typeNode? integer
@@ -554,7 +574,9 @@ function ls.vm.viewSignatureHead(signature, singleQuoted, viewConstraint, viewUn
         end
         local unnamed = name == ''
         if unnamed then name = typeName end
-        if entry.optional then
+        if entry.defaultText then
+            typeName = typeName .. ' = ' .. entry.defaultText
+        elseif entry.optional then
             name = name .. '?'
         end
         if showAttributes then name = parameterLabel(name, entry.readonly, entry.mutable, entry.deferred) end
@@ -723,6 +745,7 @@ return {
     usesGeneric = usesGeneric,
     typeNameParameter = typeNameParameter,
     isGenericTypeNode = isGenericTypeNode,
+    genericRecord = genericRecord,
     containsGeneric = containsGeneric,
     unknownReturnSlots = unknownReturnSlots,
 }

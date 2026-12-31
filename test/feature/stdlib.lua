@@ -556,6 +556,31 @@ local gcOptions = {
     'collect stop restart count step isrunning setpause setstepmul',
 }
 
+---@async
+---@param vm VM
+---@param version string
+---@param dir Uri
+local function checkLibraryTypes(vm, version, dir)
+    local function check(prefix, suffixes, available, source) ---@async
+        for suffix in suffixes:gmatch('%S+') do
+            local name = 'Lua.' .. prefix .. suffix
+            local old = 'Lua.' .. prefix:sub(1, 1) .. prefix:sub(2):lower() .. suffix
+            lt.assertEquals(#vm:getTypeDeclarations(source or 'sample', name), available and 1 or 0, version .. ' ' .. name)
+            lt.assertEquals(#vm:getTypeDeclarations(source or 'sample', old), 0, version .. ' ' .. old)
+        end
+    end
+    check('IO', 'Lib', true)
+    check('OS', 'Lib Date DateParam', true)
+    check('GC', 'Options', true)
+    check('GC', 'Param', version == 'Lua 5.5')
+    check('GC', 'Control', false)
+    check('GC', 'Control', true, dir / 'basic.lua')
+    check('UTF8', 'Results', true)
+    check('UTF8', 'Lib', version == 'Lua 5.3' or version == 'Lua 5.4' or version == 'Lua 5.5')
+    check('FFI', 'Lib Namespace CType CDecl CData Type Callback VLA VLS', version == 'LuaJIT')
+    check('JIT', 'Lib ProfileLib UtilLib Trace Proto LuaFuncInfo CFuncInfo TraceInfo Snap', version == 'LuaJIT')
+end
+
 for index, version in ipairs(runtimes) do
     local vm = ls.vm.create(true)
     local dir = builder.compile(version, 'en-us', 'utf-8')
@@ -566,6 +591,7 @@ for index, version in ipairs(runtimes) do
         vm:publish(uri, ast)
     end
     vm:flushPublications()
+    checkLibraryTypes(vm, version, dir)
     checkMembers(vm, version, index)
     for _, call in ipairs {
         'print(1, t)', 'type(t)', 'next(t)', 'rawget(t, "key")', 'pairs(t)', 'ipairs(t)',
@@ -1026,6 +1052,18 @@ do
     end
     checkJit([[
 local ffi = require 'ffi'
+---@class NativeLib: Lua.FFINamespace
+---@field counter integer
+---@field run fun(): string
+---@type NativeLib
+local lib
+local function counter() return lib.counter end
+local function call() return lib.run() end
+local function variable() return ffi.C.errno end
+return ffi.load('test').symbol
+]], { 'integer', 'string', 'any', 'any' })
+    checkJit([[
+local ffi = require 'ffi'
 local buffer = require 'string.buffer'
 local function namespace() return type(ffi.C) end
 local function loaded() return type(ffi.load('test')) end
@@ -1033,16 +1071,16 @@ local function object() return type(buffer.new()) end
 return type(buffer)
 ]], { '"userdata"', '"userdata"', '"userdata"', '"table"' })
     checkJit([[
----@param info Lua.JitLuaFuncInfo
+---@param info Lua.JITLuaFuncInfo
 local function prototype(info) return info.proto end
----@param trace Lua.JitTrace
+---@param trace Lua.JITTrace
 local function traceId(trace) return type(trace) end
 ---@param obj Lua.StringBuffer | Lua.StringBufferLib
 local function inspect(obj)
     if type(obj) == 'userdata' then return obj end
     return obj
 end
-]], { 'Lua.JitProto', '"number"', 'Lua.StringBuffer', 'Lua.StringBufferLib' })
+]], { 'Lua.JITProto', '"number"', 'Lua.StringBuffer', 'Lua.StringBufferLib' })
     checkJit([[
 local tag = type
 ---@param x string|number|userdata|cdata
@@ -1054,12 +1092,12 @@ local function inspect(x)
 end
 ]], { 'string', 'number', 'userdata', 'cdata' })
     checkJit([[
----@param x Lua.FfiCData|userdata
+---@param x Lua.FFICData|userdata
 local function inspect(x)
     if type(x) == 'cdata' then return x end
     return x
 end
-]], { 'Lua.FfiCData', 'userdata' })
+]], { 'Lua.FFICData', 'userdata' })
     checkJit([[
 ---@param x imaginary|number
 local function inspect(x)

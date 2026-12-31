@@ -2,6 +2,10 @@
 ---@field origin? VM.FieldWrite|false
 ---@field filled? VM.FieldWrite[]
 ---@field updates? VM.FieldWrite[]
+---@field fixed? boolean
+---@field calls? VM.InstanceArrayStep[]
+
+---@alias VM.InstanceArrayStep { node: integer, slot: integer, scope: integer }
 
 ---@class VM.Graph
 ---@field instanceEntries? table<integer, table<string, VM.InstanceEntries>>
@@ -12,7 +16,8 @@
 local valueCache = require 'vm.value-cache'
 local initializer = require 'vm.class-initializer'
 local classCall = require 'vm.generic-class-call'
-local recordWrites = require 'vm.instance-record'
+local records = require 'vm.instance-record'
+local bucket = require 'vm.instance-bucket'
 
 local M = {}
 
@@ -394,7 +399,7 @@ function M.partialEntry(context, uri, ast, write, read)
     if type(node) ~= 'number' then return nil, false end
     local vm = context.vm
     local graph = assert(vm:getBindings(uri))
-    local writes = recordWrites(ast, graph, write, node)
+    local writes = records.writes(ast, graph, write.scope, node)
     if writes == false then return nil, false end
     local value, complete = ls.vm.partialTable(context, uri, ast, node)
     if not complete then return nil, false end
@@ -404,25 +409,28 @@ end
 
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
----@param write VM.FieldWrite
+---@param scope integer
 ---@param node integer
 ---@return integer?
-local function aliasedField(ast, graph, write, node)
+local function aliasedField(ast, graph, scope, node)
     local binding = graph.definitions[node]
-    if not binding or graph.localOwners[binding] ~= write.scope or graph.reassignedLocals[binding]
+    if not binding or graph.localOwners[binding] ~= scope or graph.reassignedLocals[binding]
     or graph.capturedWrites[binding] or graph.castTargets[binding] or graph.declaredTypes[binding]
     or graph.classTypes[binding] or graph.assumedReads?[node] then return nil end
     local origin = graph.declaredInitializers[binding]
     if type(origin) ~= 'number' or graph.assumedReads?[origin] then return nil end
     if ast.kind[origin] == 'field' or ast.kind[origin] == 'index' then return origin end
+    if ast.kind[origin] == 'binary' then return bucket.fallback(ast, graph, origin) end
 end
 
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param node integer
 ---@param origin? VM.FieldWrite|false
 ---@return boolean
-local function readsOrigin(graph, node, origin)
+local function readsOrigin(ast, graph, node, origin)
     if not origin then return false end
+    graph:resolvePendingFlow(ast, node)
     for _, entry in ipairs(graph.fieldReadWrites[node] or {}) do
         if entry.write == origin and not entry.conditional then return true end
     end
@@ -446,6 +454,35 @@ end
 
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
+---@param entries table<integer, table<string, VM.InstanceEntries>>
+local function indexArrayCalls(ast, graph, entries)
+    if not graph.instanceArrayCalls then return end
+    for call, slots in pairs(graph.instanceArrayCalls) do
+        for slot, receiver in pairs(slots) do
+            local scope = graph.fieldReadScopes[receiver] or graph.readOwners[receiver]
+            if not scope then goto continue end
+            local field = receiver
+            if ast.kind[receiver] == 'read' then
+                field = aliasedField(ast, graph, scope, receiver)
+                if not field then goto continue end
+            end
+            local root = ast.first[field]
+            local binding = graph.implicitMethodReads[root] == scope and graph.definitions[root]
+            if not binding or graph.reassignedLocals[binding] then goto continue end
+            local name = ls.vm.getFixedFieldKey(ast, root)
+            if type(name) ~= 'string' then goto continue end
+            local group = entries[binding]?[name]
+            local origin = group?.origin
+            if not group or not origin or origin.scope == scope and not readsOrigin(ast, graph, field, origin) then goto continue end
+            group.calls = group.calls or {}
+            group.calls[#group.calls+1] = { node = call, slot = slot, scope = scope }
+            ::continue::
+        end
+    end
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
 ---@return table<integer, table<string, VM.InstanceEntries>>
 local function indexEntries(ast, graph)
     local entries = {}
@@ -458,7 +495,7 @@ local function indexEntries(ast, graph)
         if not direct then
             if write.effect or write.castActions then goto continue end
             if ast.kind[receiver] == 'read' then
-                local field = aliasedField(ast, graph, write, receiver)
+                local field = aliasedField(ast, graph, write.scope, receiver)
                 if not field then goto continue end
                 owner = field
             elseif ast.kind[receiver] ~= 'field' and ast.kind[receiver] ~= 'index' then
@@ -467,7 +504,14 @@ local function indexEntries(ast, graph)
         end
         local root = direct and owner or ast.first[owner]
         local binding = graph.implicitMethodReads[root] and graph.definitions[root]
-        if not binding or graph.reassignedLocals[binding] then goto continue end
+        if not binding then
+            if not direct and graph.implicitMethodReads[ast.first[root]] then
+                graph:resolvePendingFlow(ast, owner)
+                bucket.index(ast, graph, owner, receiver, write)
+            end
+            goto continue
+        end
+        if graph.reassignedLocals[binding] then goto continue end
         local name = ls.vm.getFixedFieldKey(ast, root)
         if type(name) ~= 'string' then goto continue end
         local fields = entries[binding] or {}
@@ -493,16 +537,20 @@ local function indexEntries(ast, graph)
                 group.origin = false
             end
         elseif initialized[write.scope]?[name] then
-            if owner ~= receiver and not readsOrigin(graph, owner, group.origin) then goto continue end
+            if owner ~= receiver and not readsOrigin(ast, graph, owner, group.origin) then goto continue end
             group.filled = group.filled or {}
             group.filled[#group.filled+1] = write
-        elseif ls.vm.getFixedFieldKey(ast, receiver) == nil
-        and type(write.initializer) == 'number' and ast.kind[write.initializer] ~= 'nil' then
-            group.updates = group.updates or {}
-            group.updates[#group.updates+1] = write
+        elseif type(write.initializer) == 'number' and ast.kind[write.initializer] ~= 'nil' then
+            if ls.vm.getFixedFieldKey(ast, receiver) == nil then
+                group.updates = group.updates or {}
+                group.updates[#group.updates+1] = write
+            else
+                group.fixed = true
+            end
         end
         ::continue::
     end
+    indexArrayCalls(ast, graph, entries)
     graph.instanceEntries = entries
     return entries
 end
@@ -529,6 +577,7 @@ end
 ---@param write VM.FieldWrite
 ---@return VM.FieldWrite[]? filled
 ---@return VM.FieldWrite[]? updates
+---@return VM.InstanceEntries? unique
 function M.entries(ast, graph, write)
     local root = ast.first[write.target]
     local binding = graph.implicitMethodReads[root] and graph.definitions[root]
@@ -538,7 +587,7 @@ function M.entries(ast, graph, write)
     local entries = graph.instanceEntries or indexEntries(ast, graph)
     local group = entries[binding]?[name]
     if not group then return nil end
-    if group.origin == write then return group.filled, group.updates end
+    if group.origin == write then return group.filled, group.updates, group end
     return group.filled
 end
 
@@ -560,10 +609,10 @@ end
 ---@param node integer
 ---@param base table
 ---@param mode? 'iteration'|'argument'
----@return VM.FieldWrite[]?
+---@return VM.InstanceEntries?
 ---@return integer? scope
 ---@return Uri? originUri
-function M.indexUpdates(context, uri, node, base, mode)
+function M.indexSources(context, uri, node, base, mode)
     local vm = context.vm
     local source = vm.tableSources[base]
     if not source or next(base) then return nil end
@@ -571,14 +620,14 @@ function M.indexUpdates(context, uri, node, base, mode)
     local sameFile = originUri == uri
     if not sameFile and not source.exposedField then return nil end
     local ast = assert(vm.files[originUri])
-    local graph = assert(vm:getBindings(originUri))
+    local graph = assert(vm:getNodeGraph(originUri, source.node))
     if not graph.fieldWrites[1] then return nil end
     if not graph.instanceEntries then indexEntries(ast, graph) end
     local origin = graph.instanceOrigins?[source.node]
     if not origin or not sameFile and source.exposedField ~= origin.target then return nil end
     if not sameFile then vm:observeFile(uri, originUri) end
-    local filled, updates = M.entries(ast, graph, origin)
-    if filled or not updates then return nil end
+    local filled, updates, unique = M.entries(ast, graph, origin)
+    if not unique or not filled and not updates and not unique.calls then return nil end
     local scope = sameFile and instanceScope(ast, graph, node) or nil
     local initializing = sameFile and node == origin.target
     if not initializing and scope == origin.scope then return nil end
@@ -593,7 +642,23 @@ function M.indexUpdates(context, uri, node, base, mode)
         local changes, complete = ls.vm.iterationWrites(context, uri, assert(vm.files[uri]), node, base)
         if not complete or changes then return nil end
     end
-    return updates, mode and scope or nil, originUri
+    return unique, mode and scope or nil, originUri
+end
+
+--- 仅取初始化期间没有填充的实例字典登记。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param node integer
+---@param base table
+---@param mode? 'iteration'|'argument'
+---@return VM.FieldWrite[]?
+---@return integer? scope
+---@return Uri? originUri
+function M.indexUpdates(context, uri, node, base, mode)
+    local group, scope, origin = M.indexSources(context, uri, node, base, mode)
+    if group and not group.filled then return group.updates, scope, origin end
+    return nil
 end
 
 --- 识别同文件内有明确类声明且无额外类型约束的全局字段表。

@@ -324,7 +324,8 @@ local function getFieldCompletionMetadata(fields, vm)
             addCompletionSource(sources, uri, node)
         end
     end
-    for _, field in ipairs(fields or {}) do
+    fields = fields or {}
+    for _, field in ipairs(fields) do
         if field.value ~= nil then
             local value = ls.vm.displayValue(field.value)
             if #fields > 1 then value = resolveFunction(vm, value) end

@@ -88,8 +88,10 @@ end
 ---@field mod string[]
 ---@field err string[]
 
+---@param state? fsu.state
+---@return fsu.state
 local function buildState(state)
-    state     = state     or {}
+    if not state then return { add = {}, del = {}, mod = {}, err = {} } end
     state.add = state.add or {}
     state.del = state.del or {}
     state.mod = state.mod or {}

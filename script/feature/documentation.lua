@@ -203,6 +203,24 @@ local function parameterNote(ast, node, value, tail)
     return nil
 end
 
+--- 按字段名节点收集声明中的行尾说明。
+---@param ast LuaParser.Ast
+---@return table<integer, string>
+function M.fieldNotes(ast)
+    local notes = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'cat-field' then
+            local entry = ast.first[node]
+            if ast.kind[entry] == 'cat-visibility' then entry = ast.next[entry] end
+            local name = ast.first[entry]
+            if ast.kind[name] == 'cat-entry-name' then
+                notes[name] = parameterNote(ast, node, ast.next[name], ast.next[entry])
+            end
+        end
+    end
+    return notes
+end
+
 ---@param ast LuaParser.Ast
 ---@param node integer
 ---@return table<string, string>

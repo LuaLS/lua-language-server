@@ -8,6 +8,7 @@ local M = {}
 ---@param read integer
 ---@return boolean
 function M.guardedUse(ast, graph, read)
+    graph:resolvePendingFlow(ast, read)
     if graph.typeReads[read] then return true end
     local comparisons = graph.flowReads[read]?.callComparisons
     if not comparisons then return false end
@@ -36,10 +37,10 @@ local function memberOrigin(ast, graph, binding)
 end
 
 --- 排除直接写入和局部别名写入可能覆盖的字段。
----@generic T
+---@generic T, U
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
----@param bindings table<integer, table<string, true>>
+---@param bindings table<integer, table<string, U>>
 ---@param methods table<integer, table<string, T>>
 function M.discardWrites(ast, graph, bindings, methods)
     local origins = {}
@@ -76,29 +77,39 @@ function M.discardWrites(ast, graph, bindings, methods)
 end
 
 ---@class VM.Graph
----@field propertyKeys? table<integer, table<string, true>>
+---@field propertyKeys? table<integer, table<string, boolean>>
 
---- 按稳定的局部接收者汇集独立字段读取。
+--- 按稳定的局部接收者汇集字段，只有默认值保护的键仅参与相容性检查。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param binding integer
----@return table<string, true>?
+---@return table<string, boolean>?
 function M.readKeys(ast, graph, binding)
     if graph.propertyKeys then return graph.propertyKeys[binding] end
-    local methods = assert(graph.localMethods)
-    ---@type table<integer, table<string, true>>
+    local methods = graph.localMethods
+    local defaults = {}
+    for node in guide.eachKind(ast, 'binary') do
+        if ast.data[node] == 'or' then
+            local left = ast.first[node]
+            while ast.kind[left] == 'paren' do left = ast.first[left] end
+            if ast.kind[left] == 'field' or ast.kind[left] == 'safe-field' then
+                defaults[left] = true
+            end
+        end
+    end
+    ---@type table<integer, table<string, boolean>>
     local list = {}
     for field in guide.eachKind(ast, 'field', 'safe-field') do
         local root = ast.first[field]
         if not root then goto continue end
         local declaration = graph.definitions[root]
-        if methods[declaration] and not graph.fieldWritesByNode[field]
+        if (methods?[declaration] or graph.propertyBindings?[declaration]) and not graph.fieldWritesByNode[field]
         and not M.guardedUse(ast, graph, root) then
             local key = ls.vm.getFixedFieldKey(ast, root)
             if type(key) == 'string' then
                 local fields = list[declaration] or {}
                 list[declaration] = fields
-                fields[key] = true
+                fields[key] = fields[key] or methods?[declaration] ~= nil or not defaults[field]
             end
         end
         ::continue::
@@ -138,19 +149,22 @@ end
 
 --- 用唯一的公开字段声明定位所属类，忽略多处声明的名称。
 ---@param vm VM
----@param fields table<string, true>
+---@param fields table<string, boolean>
+---@param minimum integer
 ---@return VM.PropertyOwner?
-function M.uniqueOwner(vm, fields)
+function M.uniqueOwner(vm, fields, minimum)
     local owners = vm.propertyOwners or indexProperties(vm)
-    local selected
-    for name in pairs(fields) do
+    local selected, count = nil, 0
+    for name, independent in pairs(fields) do
         local owner = owners[name]
         if owner then
             if selected and selected ~= owner then return nil end
             selected = owner
+            if independent then count = count + 1 end
         end
     end
-    return selected
+    if count >= minimum then return selected end
+    return nil
 end
 
 ---@class VM.Graph

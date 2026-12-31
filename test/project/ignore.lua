@@ -97,6 +97,40 @@ do
 end
 
 do
+    local folder = 'file:///ignore-vcs'
+    local nested = folder / 'src'
+    local visited = {}
+    ---@type FileSystem
+    local fs = {}
+    function fs.getType()
+        return 'directory'
+    end
+    function fs.read()
+        return nil
+    end
+    function fs.getChilds(uri)
+        visited[#visited+1] = uri
+        if uri ~= folder and uri ~= nested then return {} end
+        local dirs = { uri / '.git', uri / '.hg', uri / '.svn', uri / 'CVS', uri / '.vscode', uri / '.github' }
+        if uri == folder then dirs[#dirs+1] = nested end
+        return dirs
+    end
+    local scope <close> = ls.scope.create('ignore-vcs', folder, fs)
+    scope.config:set(folder, 'Lua.workspace.useGitIgnore', false)
+    local root = createRoot(scope, folder, fs)
+    root:load(folder, {}, function () end)
+    table.sort(visited)
+    lt.assertEquals(visited, { folder, folder / '.github', nested, nested / '.github' })
+
+    visited = {}
+    scope.config:set(folder, 'Lua.workspace.ignoreDir', { 'src', '.vscode' })
+    local custom = createRoot(scope, folder, fs)
+    custom:load(folder, {}, function () end)
+    table.sort(visited)
+    lt.assertEquals(visited, { folder, folder / '.github', folder / 'CVS' })
+end
+
+do
     local files = {
         ['file:///ignore-root/root.lua']         = '',
         ['file:///ignore-root/meta/x.lua']        = '---@class IgnoredLibraryType',
@@ -203,4 +237,214 @@ do
     scope.roots[#scope.roots+1] = generated
     generated:initGlob({})
     lt.assertEquals(scope:isIgnored(generated.uri / 'basic.lua'), true)
+end
+
+-- 恢复标签页时，项目先匹配忽略目录，随后才知道当前版本生成的标准库路径。
+do
+    local folder = ls.env.META_URI
+    local scope <close> = ls.scope.create('restored-builtin', folder)
+    scope.config:set(folder, 'Lua.runtime.version', 'Lua 5.5')
+    scope:buildRoots({})
+    local builtin = scope.roots[2].uri
+    local generated = builtin / 'package.lua'
+    local template = folder / 'template' / 'package.lua'
+    local version = assert(ls.uri.relativePath(ls.fs.parent(builtin), folder))
+    scope.config:set(folder, 'Lua.workspace.ignoreDir', { '/' .. version, '/template' })
+    ls.file.setClientText(generated, assert(ls.fs.read(generated)), 1)
+    ls.file.setClientText(template, 'TemplateOnly = true', 1)
+
+    scope:buildRoots({})
+    lt.assertEquals(scope:testUri(generated), 'include')
+    lt.assertEquals(scope:testUri(template), nil)
+    assert(scope:awaitSnapshot(generated))
+    assert(not scope:getDocument(template))
+
+    scope.config:set(folder, 'Lua.runtime.version', 'Lua 5.4')
+    scope:buildRoots({})
+    lt.assertEquals(scope:testUri(generated), nil)
+    ls.file.removeByClient(template)
+    ls.file.removeByClient(generated)
+end
+
+-- 后台生成目录和配置的监听范围应和首次扫描一致，显式库使用自己的忽略规则。
+do
+    local folder = ls.env.ROOT_URI / 'test' / 'project'
+    local build = folder / 'build'
+    local nested = build / 'generated'
+    local source = folder / 'source'
+    local visited, changes = {}, {}
+    ---@type FileSystem
+    local fs = {}
+    function fs.getType()
+        return 'directory'
+    end
+    function fs.getChilds(uri)
+        visited[#visited+1] = uri
+        return {}
+    end
+    function fs.read(uri)
+        if uri == folder / '.gitignore' then return '/build/' end
+        return nil
+    end
+    local scope <close> = ls.scope.create('watch-ignore', folder, fs)
+    scope.config:set(folder, 'Lua.workspace.ignoreDir', { '.luarc.json', '/dist/' })
+    local root = createRoot(scope, folder, fs)
+    root:initGlob({})
+    local function record(_, _event, _path, uri)
+        changes[#changes+1] = uri
+    end
+    root._onRCEvent = record
+    root:_expandDirCreate(nested)
+    root:_onWatchEvent('modify', ls.uri.decode(folder / '.luarc.jsonc'))
+    root:_onWatchEvent('rename', ls.uri.decode(nested / '.luarc.json'))
+    root:_onWatchEvent('modify', ls.uri.decode(folder / 'dist' / '.luarc.jsonc'))
+    root:_onWatchEvent('modify', ls.uri.decode(source / '.luarc.json'))
+    lt.assertEquals(visited, {})
+    lt.assertEquals(changes, { folder / '.luarc.jsonc', source / '.luarc.json' })
+
+    local library = New 'Scope.Root' (scope, 'library', build, fs, scope.config)
+    scope.roots[#scope.roots+1] = library
+    library:initGlob({})
+    library._onRCEvent = record
+    library:_expandDirCreate(nested)
+    library:_onWatchEvent('modify', ls.uri.decode(nested / '.luarc.json'))
+    lt.assertEquals(visited, { nested })
+    lt.assertEquals(changes, { folder / '.luarc.jsonc', source / '.luarc.json', nested / '.luarc.json' })
+end
+
+do
+    local base = 'file:///ignore-negation'
+    local sub = base / 'src'
+    local deep = sub / 'deep'
+    local blocked = sub / 'blocked'
+    local dirs = {
+        [base] = { base / 'root.lua', sub },
+        [sub] = { deep, blocked, sub / 'hidden.txt', sub / 'nested.txt' },
+        [deep] = {
+            deep / 'keep.lua',
+            deep / 'literal.lua',
+            deep / 'literala.lua',
+            deep / 'literal%7Ba%2Cb%7D.lua',
+            deep / 'literal%2Ccomma.lua',
+            deep / 'nested.txt',
+        },
+        [blocked] = { blocked / 'drop.lua' },
+    }
+    ---@type FileSystem
+    local fs = {}
+    function fs.getType(uri)
+        return dirs[uri] and 'directory' or 'file'
+    end
+    function fs.getChilds(uri)
+        return dirs[uri]
+    end
+    function fs.read(uri)
+        if uri == base / '.gitignore' then
+            return '*\n!*/\n!*.lua\nblocked/\nliteral{a,b}.lua\nliteral,comma.lua\n'
+        elseif uri == deep / '.gitignore' then
+            return '!nested.txt\n'
+        end
+    end
+    local scope <close> = ls.scope.create('ignore-negation', base, fs)
+    local root = createRoot(scope, base, fs)
+    root:initGlob({})
+    local glob = assert(root.glob)
+    local found = {}
+    glob:scan(base, function (uri)
+        found[#found+1] = uri
+    end)
+    lt.assertEquals(found, {
+        base / 'root.lua', deep / 'keep.lua', deep / 'literal.lua', deep / 'literala.lua', deep / 'nested.txt',
+    })
+    lt.assertEquals(glob:check(sub / 'nested.txt'), true)
+    lt.assertEquals(glob:check(deep / 'nested.txt'), false)
+    local fromBlocked = {}
+    glob:scan(blocked, function (uri)
+        fromBlocked[#fromBlocked+1] = uri
+    end)
+    lt.assertEquals(fromBlocked, {})
+    lt.assertEquals(glob:check(deep / 'new.lua'), false)
+    lt.assertEquals(glob:check(sub / 'hidden.txt'), true)
+    lt.assertEquals(glob:check(blocked / 'new.lua'), true)
+    lt.assertEquals(glob:check(deep / 'literal%2Ccomma.lua'), true)
+    lt.assertEquals(glob:check(deep / 'literal%7Ba%2Cb%7D.lua'), true)
+    lt.assertEquals(ls.glob.glob('literal{a,b}.lua'):check('literala.lua'), true)
+end
+
+do
+    local base = 'file:///named-ignore'
+    local a, b, ext = base / 'A', base / 'B', 'file:///external-sdk'
+    local dirs, files = {}, {}
+    for _, folder in ipairs { base, a, b, ext } do
+        dirs[folder] = { folder / 'keep.lua' }
+        files[folder / 'keep.lua'] = ''
+        for _, name in ipairs { 'test', 'common', 'private' } do
+            local dir = folder / name
+            dirs[folder][#dirs[folder]+1] = dir
+            dirs[dir] = { dir / 'file.lua' }
+            files[dir / 'file.lua'] = ''
+        end
+    end
+    local baseFiles = assert(dirs[base])
+    baseFiles[#baseFiles+1] = a
+    baseFiles[#baseFiles+1] = b
+    ---@type FileSystem
+    local fs = {}
+    function fs.getType(uri)
+        return dirs[uri] and 'directory' or 'file'
+    end
+    function fs.getChilds(uri)
+        return dirs[uri]
+    end
+    function fs.read(uri)
+        return files[uri]
+    end
+    local scope <close> = ls.scope.create('named-ignore', base, fs)
+    local function configure(ignores) ---@async
+        scope.config:applyRC(base / '.luarc.json', {
+            ['workspace.library'] = {
+                A = { path = './A', imports = { 'B' }, ignoreDir = ignores },
+                B = './B',
+                External = { path = '../external-sdk', ignoreDir = { 'test' } },
+            },
+            ['workspace.ignoreDir'] = { 'common' },
+        })
+        scope:buildRoots({})
+    end
+    scope.config:applyRC(ext / '.luarc.json', { ['workspace.ignoreDir'] = { 'private' } })
+    configure({ '/test' })
+    local found = {}
+    for _, root in ipairs(scope.roots) do
+        if root.kind ~= 'builtin' then
+            root:load(root.uri, {}, function (event, _, uri)
+                if event == 'finding' then found[#found+1] = uri end
+            end)
+        end
+    end
+    table.sort(found)
+    local expected = {
+        base / 'keep.lua', base / 'test/file.lua', base / 'private/file.lua',
+        a / 'keep.lua', a / 'private/file.lua',
+        b / 'keep.lua', b / 'test/file.lua', b / 'private/file.lua',
+        ext / 'keep.lua',
+    }
+    table.sort(expected)
+    lt.assertEquals(found, expected)
+    local hidden = a / 'test/file.lua'
+    lt.assertEquals(scope:isIgnored(hidden), true)
+    lt.assertEquals(scope:isIgnored(a / 'nested/test/file.lua'), false)
+    lt.assertEquals(scope:isIgnored(ext / 'nested/test/file.lua'), true)
+    lt.assertEquals(scope:isIgnored(b / 'test/file.lua'), false)
+    scope:checkOpenedUri(hidden)
+    lt.assertEquals(scope:testUri(hidden), nil)
+    local root = assert(scope:findRoot(hidden))
+    root:_expandDirCreate(a / 'test')
+    lt.assertEquals(root.uriSet[hidden], nil)
+    local opened <close> = ls.file.setServerText(hidden, '')
+    opened:setClientText('return 1', 1)
+    configure({})
+    lt.assertEquals(scope:testUri(hidden), 'include')
+    configure({ '/test' })
+    lt.assertEquals(scope:testUri(hidden), nil)
+    lt.assertEquals(scope.config:getLibraryBindings().A.imports, { 'B' })
 end

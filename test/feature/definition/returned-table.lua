@@ -32,7 +32,7 @@ local deleted = first.fetch
         local definitions = ls.feature.definition(uri, offset)
         lt.assertEquals(#definitions, 1)
         lt.assertEquals(definitions[1].uri, source)
-        lt.assertEquals(definitions[1].range[1], text:find('fetch(count)', 1, true) - 1)
+        lt.assertEquals(definitions[1].range[1], assert(text:find('fetch(count)', 1, true)) - 1)
         local function contains(pos) ---@async
             for _, item in ipairs(ls.feature.completion(uri, pos)) do
                 if item.label:match('^[%w_]+') == 'fetch' then return true end
@@ -40,7 +40,7 @@ local deleted = first.fetch
             return false
         end
         lt.assertEquals(contains(offset), true)
-        lt.assertEquals(contains(code:find('first.fetch\n', 1, true) + 6), false)
+        lt.assertEquals(contains(assert(code:find('first.fetch\n', 1, true)) + 6), false)
         local errors = {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
             if diag.code:find('^type%-') then
@@ -49,7 +49,7 @@ local deleted = first.fetch
         end
         lt.assertEquals(errors, {
             [code:find('false', 1, true)] = 'type-param-mismatch/false',
-            [code:find('first.fetch\n', 1, true) + 6] = 'type-undefined-field/fetch',
+            [assert(code:find('first.fetch\n', 1, true)) + 6] = 'type-undefined-field/fetch',
         })
     end
     verify('string')
@@ -109,7 +109,7 @@ local removed = a.rows[1].lookup
         local definitions = ls.feature.definition(uri, offset)
         lt.assertEquals(#definitions, 1)
         lt.assertEquals(definitions[1].uri, source)
-        lt.assertEquals(definitions[1].range[1], text:find('lookup(count)', 1, true) - 1)
+        lt.assertEquals(definitions[1].range[1], assert(text:find('lookup(count)', 1, true)) - 1)
         local count = 0
         for _, item in ipairs(ls.feature.completion(uri, offset)) do
             if item.label:match('^[%w_]+') == 'lookup' then count = count + 1 end
@@ -148,7 +148,7 @@ local count = item and item.threshold
     local offset = assert(code:find('threshold\n', 1, true))
     local definition = ls.feature.definition(uri, offset)
     lt.assertEquals(#definition, 1)
-    lt.assertEquals(definition[1].range[1], code:find('threshold =', 1, true) - 1)
+    lt.assertEquals(definition[1].range[1], assert(code:find('threshold =', 1, true)) - 1)
     local names = {}
     for _, item in ipairs(ls.feature.completion(uri, offset)) do
         names[item.label:match('^[%w_]+')] = true

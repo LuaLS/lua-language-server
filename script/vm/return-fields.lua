@@ -57,7 +57,7 @@ local function guaranteed(vm, uri, graph, node)
     local fn = signature?.node
     if not source or not fn or vm.files[source]?.kind[fn] ~= 'function' then return false end
     vm:observeFile(uri, source)
-    local flow = vm:getGraph(source)?.returnFlows[fn]
+    local flow = vm:getNodeGraph(source, fn)?.returnFlows[fn]
     local proof = flow?.nonNilFields?[key]
     if not proof or proof ~= true and ls.vm.argumentMutated(vm, source, proof) then return false end
     for _, candidate in ipairs(graph.fieldReadWrites[node] or {}) do

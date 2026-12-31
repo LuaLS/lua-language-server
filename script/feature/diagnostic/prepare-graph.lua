@@ -1,4 +1,3 @@
-local nodeCount = require 'parser.shared-snapshot'.nodeCount
 local time = require 'bee.time'
 
 --- 大文件的首次求值也可能来自其他文件的语义诊断。
@@ -11,7 +10,7 @@ local time = require 'bee.time'
 ---@return VM.Graph?
 return function (vm, uri, ast, checkpoint)
     local task = ls.task.getCurrentTask()
-    if not task or nodeCount(ast) < 4096 then
+    if not task or not ls.vm.isLargeGraph(ast) then
         return vm:getGraph(uri)
     end
     if not checkpoint then

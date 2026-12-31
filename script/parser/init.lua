@@ -19,7 +19,7 @@ local compound = {
 }
 local jitSymbols = {
     '+=', '-=', '*=', '/=', '//=', '%=', '^=', '|=', '&=', '<<=', '>>=', '~>>=', '..=', '~=',
-    '||', '&&', '!', '!=', 'continue', '?.', '?.(', '?.[', '??', 'ternary', '~>>',
+    '||', '&&', '!', '!=', 'continue', '?.', '?.:', '?.(', '?.[', '??', 'ternary', '~>>',
     'const', '->', 'number_underscore',
 }
 local identifiers = { name = true, read = true, param = true, ['field-name'] = true, ['label-name'] = true }
@@ -125,9 +125,7 @@ local function parse(text, options, termOnly, destination)
         guide.setRange(ast, ast.root, 0, #text)
     end
 
-    ---@return string? token
-    ---@return Lexer.Type? kind
-    ---@return integer? start
+    ---@return ...[string, Lexer.Type, integer] | ...[nil, nil, nil]
     local function peek()
         local token, kind, start = tokens:peek()
         while kind == 'NL' do
@@ -315,9 +313,7 @@ local function parse(text, options, termOnly, destination)
         return relateAnnotation(annotation, commentId, group)
     end
 
-    ---@return string? token
-    ---@return Lexer.Type? kind
-    ---@return integer? start
+    ---@return ...[string, Lexer.Type, integer] | ...[nil, nil, nil]
     local function expressionPeek()
         local token, kind, start = peek()
         while token == '--' or token == '/*' or (token == '//' and nonstandard['//']) do
@@ -362,7 +358,7 @@ local function parse(text, options, termOnly, destination)
         end
         if token == '<' or token == '>' then
             local following, _, followingStart = tokens:peek(1)
-            if following == token .. '=' and followingStart == position + 1 then
+            if following and position and following == token .. '=' and followingStart == position + 1 then
                 return token .. following, 2
             end
         end
@@ -426,7 +422,7 @@ local function parse(text, options, termOnly, destination)
         local unpacking
         if equal == 'in' and equalStart then
             finish, unpacking = unpackValues(first, target, equalStart)
-        elseif operator then
+        elseif operator and equalStart then
             if operator ~= '=' and not nonstandard[operator] then
                 report('nonstandard-symbol', operator, equalStart)
             end
@@ -443,8 +439,7 @@ local function parse(text, options, termOnly, destination)
             ast.unpackings = ast.unpackings or {}
             ast.unpackings[statement] = unpacking
         end
-        if kind == 'compound-assign' then
-            ---@cast equalStart -nil
+        if kind == 'compound-assign' and operator and equalStart then
             local marker = add('assignment-operator', equalStart, equalStart + #operator, operator)
             ast.first[statement] = marker
             ast.next[marker] = first
@@ -517,7 +512,7 @@ local function parse(text, options, termOnly, destination)
                 ast.first[nodeId] = attr
                 separator, _, separatorStart = expressionPeek()
             end
-            if separator ~= ',' then
+            if separator ~= ',' or not separatorStart then
                 break
             end
             tokens:next()
@@ -556,9 +551,9 @@ local function parse(text, options, termOnly, destination)
     local function closeBlock(nodeId, start, finish, expected)
         local closing, _, closeStart = peek()
         local closed = closing == expected
-        if closed then
+        if closed and closeStart then
             tokens:next()
-            finish = closeStart + #closing
+            finish = closeStart + #expected
         else
             local related
             if expected == 'end' then
@@ -579,6 +574,7 @@ local function parse(text, options, termOnly, destination)
             report(expected == 'do' and 'expected-do' or 'expected-then', token, start)
             if token ~= 'then' and token ~= 'do' then return nil end
         end
+        if not token or not start then return nil end
         tokens:next()
         return start + #token
     end
@@ -684,7 +680,7 @@ local function parse(text, options, termOnly, destination)
         local statement = add(numeric and 'for-numeric' or 'for-in', start, finish)
         ast.first[statement] = first
         local values
-        if numeric or operator == 'in' then
+        if operatorStart and (operator == '=' or operator == 'in') then
             tokens:next()
             values, finish = expressions.list(last, operatorStart + #operator)
             ast.first[statement] = first or values
@@ -815,7 +811,7 @@ local function parse(text, options, termOnly, destination)
         end
         local closing, _, closeStart = expressionPeek()
         local closed = closing == delimiter
-        if closed then
+        if closed and closeStart then
             tokens:next()
             finish = closeStart + 1
         else
@@ -1056,9 +1052,19 @@ local function parse(text, options, termOnly, destination)
     end
 
     local function isContinue()
-        local token, kind = tokens:peek(1)
+        local token, kind, start = tokens:peek(1)
+        if token == '--' or token == '/*' then
+            local restore = tokens:savePoint()
+            local function skip() return 0, 0 end
+            tokens:next()
+            while start and (token == '/*' or token == '--' and text:find('^%[=*%[', start + 3)) do
+                lexer:scanComment(text, tokens, start, token, nonstandard, skip, skip)
+                token, kind, start = tokens:peek()
+            end
+            restore()
+        end
         return not token or kind == 'NL' or token == ';' or token == ')' or blockEnd[token]
-            or token == '--' or token == '/*' or token == '//' and nonstandard['//']
+            or token == '--' or token == '//' and nonstandard['//']
     end
 
     local function startsGlobalDeclaration(token)

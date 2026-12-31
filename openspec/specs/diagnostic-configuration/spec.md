@@ -388,9 +388,50 @@
 
 ### Requirement: 按局部变量名排除未使用提示
 
-服务端 SHALL 按声明所在文档读取 `Lua.diagnostics.unusedLocalExclude`。`unused-local` SHALL 对局部变量名执行 glob 匹配，排除命中的名称，并保留对其他名称的检查。
+服务端 SHALL 按声明所在文档读取 `Lua.diagnostics.unusedLocalExclude`。`unused-local` 和 `unused-function` SHALL 分别对局部变量名和局部函数名执行 glob 匹配，排除命中的名称，并保留对其他名称的检查。
 
 #### Scenario: 通配符与完整名称并用
 - **GIVEN** 排除规则包含 `ll_*` 和 `reserved`
 - **WHEN** 检查未使用的局部变量 `ll_1`、`ll_2`、`ll`、`xx` 和 `reserved`
 - **THEN** `unused-local` SHALL 仅标记 `ll` 和 `xx`
+
+#### Scenario: 局部函数名称排除
+- **WHEN** 设置 `test_*` 并声明两个未使用的局部函数 `test_case` 和 `other`
+- **THEN** `unused-function` SHALL 仅标记 `other`
+
+### Requirement: 不可调用值与不支持的运算
+
+`type-not-callable` 和 `type-invalid-operator` SHALL 属于 `type-check` 组，默认级别为 `Warning`，文件状态为 `Any`。两项检查 SHALL 使用读点已收窄的类型，并遵守诊断开关和不可达代码规则。
+
+#### Scenario: 调用目标的类型
+- **WHEN** 调用已确定不可调用的值，包括省略括号传入字符串时误用的字符串变量
+- **THEN** `type-not-callable` SHALL 标记被调用的表达式，SHALL NOT 标记实参
+- **AND** 函数、可调用类、继承的调用签名及基础类型的调用扩展 SHALL 被接受
+- **AND** 可选链 SHALL 按运行时配置跳过短路分支，普通调用的空值风险交给 `type-need-check-nil`
+- **AND** 对没有类声明的普通表，只有直接构造或直接绑定该构造式时才凭表值判断。通过动态注册表取得的表 SHALL NOT 仅因缺少调用签名而报警
+
+#### Scenario: 运算符和声明
+- **WHEN** 检查算术、位运算、连接、长度、有序比较及相应的复合赋值
+- **THEN** `type-invalid-operator` SHALL 标记不支持的运算符。相等比较和逻辑运算 SHALL NOT 触发此项检查
+- **AND** 原生合法的数值运算及字符串连接 SHALL 继续有效。允许自定义行为的运算 SHALL 复用 `@operator` 的候选选择，所有适用签名都显式返回 `never` 时拒绝这组操作数
+- **AND** 无声明时 SHALL 尊重运行时的隐式转换。允许转换的数字字符串和可能为数字的宽字符串不报错，确定不能转换的字符串字面量仍报错
+- **AND** 残缺的运算、无法求值的操作数和不返回的表达式 SHALL NOT 单独产生此诊断
+
+#### Scenario: 二元运算中的关联读点
+- **WHEN** 两个操作数读取同一个稳定局部绑定，或读取同一次调用返回组中的两个稳定局部变量
+- **THEN** 同一绑定 SHALL 只检查同一成员与自身的组合。同次调用 SHALL 只检查在读点可达的各组，组内各位置仍按联合规则检查，缺项按空值处理
+- **AND** 括号和反向比较 SHALL 保留上述关联。不同绑定的独立来源、不同调用、重赋值、闭包改写或读点类型断言 SHALL NOT 据此建立关联
+
+#### Scenario: 联合、可空和推测成员
+- **WHEN** 运算或调用涉及联合类型
+- **THEN** 默认 SHALL 检查每个明确分支。`Lua.type.weakUnionCheck` 开启时，存在可行组合即可通过。`Lua.type.weakNilCheck` 开启时忽略可空联合的空值分支
+- **AND** 推测成员 SHALL NOT 触发警告，也 SHALL NOT 掩盖其他确定非法的成员。`integer?~` 的整数分支仍参与检查，`integer?` 的空值分支默认也参与检查
+
+### Requirement: 多组返回值的文档覆盖范围
+
+`cats-incomplete-signature` 和 `cats-missing-global` SHALL 使用已声明返回组的最大展开宽度判断文档是否缺项。
+
+#### Scenario: 不同宽度的返回组
+- **WHEN** 一个函数声明成功时返回两项、失败时只返回一项
+- **THEN** 两种返回语句 SHALL 均视作已覆盖。第三项仍缺少文档
+- **AND** 无法确定展开上限或返回项可变长时 SHALL NOT 据此推断缺少文档

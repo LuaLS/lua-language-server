@@ -253,6 +253,7 @@ function M.luarc(messages)
                         properties = {
                             path = { type = 'string', minLength = 1 },
                             imports = { type = 'array', items = { type = 'string' } },
+                            ignoreDir = { type = 'array', items = { type = 'string' } },
                         },
                         additionalProperties = false,
                     },

@@ -24,6 +24,7 @@ local function redundantReturnValueProvider(param, callback)
             end
         end)
         if slots and not unbounded then
+            local maximum = slots
             local parameters = ast.first[node]
             local body = parameters and ast.next[parameters]
             if body then
@@ -31,10 +32,10 @@ local function redundantReturnValueProvider(param, callback)
                 ---@param statement integer
                 local function checkReturn(statement)
                     local values = info.returnValues(ast, statement)
-                    if #values > slots then
+                    if #values > maximum then
                         local message = ~'This function can only return up to {} value(s) but instead it is returning {}.'
-                            % { slots, #values }
-                        for index = slots + 1, #values do
+                            % { maximum, #values }
+                        for index = maximum + 1, #values do
                             checkpoint()
                             local start, finish = guide.getRange(ast, values[index])
                             callback {

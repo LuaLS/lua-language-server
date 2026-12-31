@@ -12,7 +12,7 @@ local function check(code, expected, disabled)
     if not disabled then config = enabled end
     TEST_FRAME(code, function (_, uri, scope)
         local library = uri .. '.library.lua'
-        local source <close> = ls.file.setServerText(library, builtin .. '\nfunction External() end')
+        local source <close> = ls.file.setServerText(library, assert(builtin) .. '\nfunction External() end')
         assert(scope:awaitSnapshot(library))
         local entry = assert(require 'metaprogram.registry'.get(scope.vm).diagnostic[rule][1])
         assert(entry.fn and not entry.failure and not entry.invalidOptions)

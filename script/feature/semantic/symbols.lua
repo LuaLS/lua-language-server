@@ -10,6 +10,7 @@ local mods = require 'feature.semantic.modifiers'.masks
 ---@field parents table<integer, integer>
 ---@field writes Feature.WriteTargets
 ---@field libraries table<string, boolean>
+---@field aliasLocals? Meta.AliasLocals
 
 ---@param value? VM.Value
 ---@return boolean
@@ -88,6 +89,10 @@ return function (state, node)
             return 'method', flags
         end
         return 'property', flags
+    end
+    if state.aliasLocals and kind == 'read' and not graph.definitions[node] then
+        local token = state.aliasLocals[ast.data[node]]
+        if token then return token, flags end
     end
     local global = ls.vm.sharedGlobalName(graph, ast, node)
     if global then flags = flags | globalModifier(state, global) end

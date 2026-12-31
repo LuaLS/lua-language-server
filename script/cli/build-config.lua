@@ -87,8 +87,7 @@ end
 
 --- 根据已有清单和译文生成扩展设置以及中英文目录配置 Schema。
 ---@param inputs table<string, string>
----@return table<string, string>?
----@return string? invalidFile
+---@return ...[table<string, string>] | ...[nil, string]
 function M.build(inputs)
     local files = {}
     files[manifest] = packageText(inputs[manifest])

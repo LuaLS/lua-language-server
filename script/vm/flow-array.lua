@@ -62,6 +62,34 @@ local function subjectOf(build, node)
     return subject
 end
 
+--- 数值循环从正整数递增到同一局部数组的长度时，循环体排除空表来源。
+---@param build VM.FlowBuild
+---@param binding? integer
+---@param first? integer
+---@return VM.FlowKeyedSubject?
+function M.numericLoop(build, binding, first)
+    local ast, graph = build.ast, build.graph
+    if not binding or not first or ast.kind[first] ~= 'integer' or (ast.data[first] or 0) < 1
+    or ast.numberSuffixes[first] or graph.reassignedLocals[binding] or graph.capturedWrites[binding]
+    or graph.castTargets[binding] then return nil end
+    local limit = ast.next[first]
+    if ast.kind[limit] ~= 'unary' or ast.data[limit] ~= '#' then return nil end
+    local step = ast.next[limit]
+    if ast.kind[step] ~= 'block' and (ast.kind[step] ~= 'integer' or (ast.data[step] or 0) < 1
+    or ast.numberSuffixes[step]) then return nil end
+    local operand = ast.first[limit]
+    if not operand or ast.kind[operand] ~= 'read' then return nil end
+    local root = graph.definitions[operand]
+    if not root or graph.reassignedLocals[root] or graph.capturedWrites[root]
+    or graph.castTargets[root] or graph.localOwners[root] ~= graph.localOwners[binding] then return nil end
+    local target = subjectOf(build, operand)
+    if not target then return nil end
+    return {
+        root = root, key = target.key, arrayKeys = target.arrayKeys,
+        arrayBound = { node = first, binding = binding, nextIndex = false, numericLoop = true },
+    }
+end
+
 --- 只记录长度比较中能排除零的分支。
 ---@param build VM.FlowBuild
 ---@param operator string

@@ -36,6 +36,7 @@ local function flush(self)
     while self.first <= self.last do
         local data = self.output[self.first]
         local n = peer:send(data)
+        ---@cast n integer|false|nil
         if n == nil then
             self:close()
             return

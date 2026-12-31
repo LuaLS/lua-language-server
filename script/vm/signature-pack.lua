@@ -74,6 +74,7 @@ local function appendEntries(entries, pack, entry, branch)
                 value = param.value,
                 bound = param.bound,
                 optional = param.optional,
+                defaultText = param.defaultText,
                 inputValue = param.optional and value or nil,
                 deferred = entry?.deferred or param.deferred,
                 readonly = entry?.readonly or param.readonly,
@@ -285,7 +286,7 @@ end
 ---@return integer? index
 ---@return boolean? parameter
 function ls.vm.packPosition(graph, declaration)
-    local slot = graph.returnSlots[declaration] or graph.declaredReturnSlots[declaration]
+    local slot = graph.declaredReturnSlots[declaration] or graph.returnSlots[declaration]
     if slot then return slot.call, slot.index end
     local param = graph.parameters[declaration]
     if param?.grouped then
@@ -364,43 +365,18 @@ function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
     return members:result()
 end
 
---- 将同源的稳定读点按表达式顺序投影到实参或返回值，独立来源不相乘。
 ---@async
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.Ast
----@param first? integer
----@param offset integer
+---@param graph VM.Graph
+---@param origin integer
+---@param parameter boolean?
+---@param positions { target: integer, source: integer, read: integer }[]
 ---@param values VM.ValuePack
----@return VM.ValuePack
-function ls.vm.projectPackReads(vm, uri, ast, first, offset, values)
-    if not ast.next[first] then return values end
-    local reads, current = 0, first
-    while current and reads < 2 do
-        if ast.kind[current] == 'read' then reads = reads + 1 end
-        current = ast.next[current]
-    end
-    if reads < 2 then return values end
-    local graph = vm:getGraph(uri)
-    if not graph then return values end
-    local origin, parameter, positions
-    local node, index = first, offset + 1
-    while node do
-        local decl = ast.kind[node] == 'read' and graph.definitions[node]
-        if decl and not graph.reassignedLocals[decl] and not graph.capturedWrites[decl] and not graph.castReads[node] then
-            local source, slot, param = ls.vm.packPosition(graph, decl)
-            if source and (not origin or source == origin) then
-                origin, parameter = source, param
-                positions = positions or {}
-                positions[#positions+1] = { target = index, source = slot, read = node }
-            end
-        end
-        index = index + 1
-        node = ast.next[node]
-    end
-    if not positions or #positions < 2 then return values end
+---@return VM.ValuePack[]?
+local function projectVariants(vm, uri, graph, origin, parameter, positions, values)
     local variants = alternativesOf(vm, uri, graph, origin, parameter)
-    if not variants then return values end
+    if not variants then return nil end
     local packs = {}
     for _, pack in ipairs(variants) do
         local projected
@@ -424,6 +400,91 @@ function ls.vm.projectPackReads(vm, uri, ast, first, offset, values)
         end
         if projected then packs[#packs+1] = projected end
     end
-    if #packs == 0 then return values end
+    if #packs > 0 then return packs end
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@return integer? declaration
+---@return integer read
+local function stableRead(ast, graph, node)
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    if ast.kind[node] == 'read' and not graph.castReads[node] then
+        local decl = graph.definitions[node]
+        if decl and not graph.reassignedLocals[decl] and not graph.capturedWrites[decl] then
+            return decl, node
+        end
+    end
+    return nil, node
+end
+
+--- 只为同一稳定变量或同次调用的两个返回位置配对。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param first integer
+---@param second integer
+---@param left VM.Union
+---@return VM.ValuePack[]?
+function ls.vm.projectOperandPairs(vm, uri, ast, first, second, left)
+    local graph = vm:getNodeGraph(uri, first)
+    if not graph then return nil end
+    local x, a = stableRead(ast, graph, first)
+    local y, b = stableRead(ast, graph, second)
+    if not x or not y then return nil end
+    if x == y then
+        local pairs = {}
+        for i, member in left:each() do
+            pairs[i] = { n = 2, member, member }
+        end
+        return pairs
+    end
+    local source, other = graph.declaredReturnSlots[x], graph.declaredReturnSlots[y]
+    if not source or not other or source.call ~= other.call then return nil end
+    return projectVariants(vm, uri, graph, source.call, nil, {
+        { target = 1, source = source.index, read = a },
+        { target = 2, source = other.index, read = b },
+    }, { n = 2 })
+end
+
+--- 将同源的稳定读点按表达式顺序投影到实参或返回值，独立来源不相乘。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param first? integer
+---@param offset integer
+---@param values VM.ValuePack
+---@return VM.ValuePack
+function ls.vm.projectPackReads(vm, uri, ast, first, offset, values)
+    if not first or not ast.next[first] then return values end
+    local reads, current = 0, first
+    while current and reads < 2 do
+        if ast.kind[current] == 'read' then reads = reads + 1 end
+        current = ast.next[current]
+    end
+    if reads < 2 then return values end
+    local graph = vm:getNodeGraph(uri, first)
+    if not graph then return values end
+    local origin, parameter, positions
+    local node, index = first, offset + 1
+    while node do
+        local decl = ast.kind[node] == 'read' and graph.definitions[node]
+        if decl and not graph.reassignedLocals[decl] and not graph.capturedWrites[decl] and not graph.castReads[node] then
+            local source, slot, param = ls.vm.packPosition(graph, decl)
+            if source and (not origin or source == origin) then
+                origin, parameter = source, param
+                positions = positions or {}
+                positions[#positions+1] = { target = index, source = slot, read = node }
+            end
+        end
+        index = index + 1
+        node = ast.next[node]
+    end
+    if not origin or not positions or #positions < 2 then return values end
+    local packs = projectVariants(vm, uri, graph, origin, parameter, positions, values)
+    if not packs then return values end
     return ls.vm.mergeReturnPacks(packs)
 end

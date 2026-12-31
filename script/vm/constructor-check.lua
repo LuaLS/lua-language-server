@@ -99,6 +99,34 @@ function M.literalSource(vm, uri, ast, node, value)
     return nil
 end
 
+--- 找到短路结果里直接由右侧构造的表，其他分支仍按已有值检查。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param value table
+---@return table?
+function M.fallbackTable(vm, uri, ast, node, value)
+    local operator = ast.data[node]
+    if operator ~= 'or' and operator ~= '||' and operator ~= '??' then return nil end
+    local right = ast.next[ast.first[node]]
+    while ast.kind[right] == 'paren' do right = ast.first[right] end
+    if ast.kind[right] ~= 'table' then return nil end
+    local members = ls.vm.asUnion(value)
+    if not members then
+        local origin = vm.tableSources[value]
+        if origin and origin.uri == uri and origin.node == right then return value end
+        return nil
+    end
+    for _, member in members:each() do
+        if type(member) == 'table' then
+            local origin = vm.tableSources[member]
+            if origin and origin.uri == uri and origin.node == right then return member end
+        end
+    end
+    return nil
+end
+
 --- 仅当左侧真值唯一确定派生类时，用它构造右侧的字面量兜底。
 ---@async
 ---@param ast LuaParser.Ast

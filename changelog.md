@@ -1,6 +1,54 @@
 # Changelog
 
-## Unreleased
+## 4.0.10 (Preview)
+`2027-01-01`
+
+Happy New Year! 🎉
+
+* `BREAKING` Capitalize FFI, JIT, UTF8, IO, OS and GC in standard library type names. Update annotations such as `Lua.FfiCDecl` to `Lua.FFICDecl`. Runtime module names are unchanged.
+* `BREAKING` Replace `$Format` and `$Pack` with `Lua.Format` and `Lua.Pack` in `@tag` annotations and metaprogram queries. The old names no longer trigger built-in checks.
+
+* `NEW` Document parameter defaults with `@param age integer = 18` or `fun(age: integer = 18)`. Hover, signature help and completion show the default. Your function still needs to supply it at runtime.
+* `NEW` Copy grouped returns from hover into `@return` or a function type, including `...[number, number] | nil`. Use `...: [number, number] | nil` for a variable number of tuples or nil values.
+* `NEW` Check calls to non-callable values (`type-not-callable`) and unsupported operations (`type-invalid-operator`). Declare custom operations with `@operator`.
+* `NEW` Infer the results of `getmetatable` and `debug.getmetatable`, including protected metatables. Operators now recognize metamethods even without `__index`.
+* `NEW` Get completion, signatures and Go to Definition from distinctive field names, chained method calls and registry keys when a type is unknown. A `~` marks a suggestion.
+* `NEW` Infer parameters in overriding methods, callbacks passed through wrappers, and callbacks in tables and returned functions. Known arguments can help even when another argument is unresolved.
+* `NEW` Keep key and element hints through aliases, generic calls, loops and sorting. This covers grouped lists, appends via `@writes`, partially known records, empty table fallbacks and keys taken from values typed as `any`.
+* `NEW` Show likely numeric totals and concatenated strings in loops. Hover keeps the `~` marker through arithmetic and concatenation.
+* `NEW` Explore metaprogramming APIs with field previews, completion details, signature help and Go to Definition. Check calls in custom alias bodies.
+* `NEW` Set `ignoreDir` on a named `workspace.library` entry to exclude files from that library alone.
+* `NEW` Restore `do ... end` snippets for standalone blocks and loops. A completed `for` or `while` header now suggests only `do`.
+
+* `CHG` Run `luals` without arguments in a terminal for [interactive mode](https://github.com/LuaLS/lua-language-server/blob/4.0.10-preview/doc/cli.en.md#interactive-mode). Type `help` for commands and `exit` to quit. Editors using pipes still start LSP.
+* `CHG` Limit workspace symbol searches to 200 results for an empty query and 1,000 otherwise. Exact names come first. Document outlines stay complete.
+* `CHG` Include `CVS` in the default `workspace.ignoreDir` list.
+* `CHG` Stop suggesting the V3 `@module` annotation. Use `@type Lua.Module<'name'>` on variables and fields.
+* `CHG` Hover shows `T?~` and keeps the class preview when an inline callback relies on an earlier check or assignment to an optional field. Parameters marked `deferred` still require a fresh check.
+* `CHG` Reduce first-hover latency in large files and speed up class completion by deferring unrelated function analysis and filtering names before building signatures.
+* `CHG` Typing `(` no longer opens suggestions for calls that take no arguments. Manual completion remains available.
+* `CHG` Raise the `slow-metaprogram` threshold from 50 ms to 500 ms per initialization or callback.
+* `CHG` Browse the reorganized [English guide](https://github.com/LuaLS/lua-language-server/blob/4.0.10-preview/doc/README.en.md) and [中文手册](https://github.com/LuaLS/lua-language-server/blob/4.0.10-preview/doc/README.md), including the V3 migration guide, configuration examples and LuaCats reference.
+
+* `FIX` Avoid impossible operand combinations when comparing a local variable with itself or comparing values returned together by one call.
+* `FIX` Suggest local names at the end of loops and conditional branches, and include `for` variables in loop bodies.
+* `FIX` Find nested table fields by dotted name and include LuaCats aliases and enums in symbol searches. Go to Definition no longer lists the same anonymous function twice.
+* `FIX` Restore `${workspaceFolder}`, `${workspaceFolder:name}`, `${env:NAME}`, `$NAME` and `~` in `workspace.library`. Unresolved variables skip the affected library and log a warning.
+* `FIX` Restore files re-included by `.gitignore`, treat braces and commas in Git patterns literally, and avoid restarting diagnostics when an ignored configuration file changes.
+* `FIX` Restoring an open standard library file on startup could make globals such as `require` appear undefined throughout the project.
+* `FIX` Check optional parameters for possible nil values inside functions and callbacks. Guard them or supply a fallback in the function body.
+* `FIX` Report invalid combinations of grouped returns, count documented results correctly and preserve related return values narrowed before a later reassignment.
+* `FIX` Avoid false nil and operator warnings after optional field checks, repeated index guards, conditional table creation and array length checks. A missing optional field no longer makes the whole record unreachable.
+* `FIX` When earlier arguments identify an overload, highlight the incompatible field name and show the expected values.
+* `FIX` Preserve async markers and signatures on named functions annotated with a function type alias. Apply `diagnostics.unusedLocalExclude` to local functions.
+* `FIX` Preserve methods on global instances after field writes and literal types when iterating over captured lists.
+* `FIX` Keep nullable members available in hover and signature help. Speculative hints now respect branch boundaries, preserve uncertainty through indexing and iteration, and skip invalid list indices.
+* `FIX` Restore signatures for sandboxed functions and hover for metaprogram locals. Returning a built-in type from a metaprogram callback could cause a false type mismatch.
+* `FIX` Correct semantic highlighting for annotation tags, `@meta` comments, custom alias bodies and standard library files outside the workspace.
+* `FIX` Prevent a crash while editing an unfinished table ending in a bracketed key. A block comment after a variable named `continue` no longer causes a syntax error.
+* `FIX` Treat undeclared LuaJIT FFI symbols as `any` because C libraries can also export variables. Correct the LuaJIT `table.clear` example.
+* `FIX` Fix builds with newer GCC versions by updating EmmyLuaCodeStyle.
+* `FIX` Make `?.:` independent of `?.` in `runtime.nonstandardSymbol`. Add `?.:` for optional method calls if you previously enabled them with `?.` alone. The LuaJIT extensions preset still enables both.
 
 ## 4.0.9 (Preview)
 `2026-12-31`
@@ -230,6 +278,6 @@ LuaLS has been rewritten.
 * `NEW` Use [metaprogramming](https://github.com/LuaLS/lua-language-server/blob/main/doc/metaprogramming.en.md) to tell LuaLS how your APIs work.
 * `BREAKING` The server is now called `luals`. Some settings and diagnostics have new names. V3 plugins are not supported in this preview.
 
-Upgrading from V3? See the [migration guide](https://github.com/LuaLS/lua-language-server/blob/main/doc/README.en.md) or [中文迁移指南](https://github.com/LuaLS/lua-language-server/blob/main/doc/README.md).
+Upgrading from V3? See the [migration guide](https://github.com/LuaLS/lua-language-server/blob/main/doc/README.en.md) or [中文迁移指南](https://github.com/LuaLS/lua-language-server/blob/main/doc/migration.md).
 
 [Changelog for V3 and earlier](https://github.com/LuaLS/lua-language-server/blob/master/changelog.md)

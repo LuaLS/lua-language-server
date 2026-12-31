@@ -126,7 +126,7 @@ end
 local function readsExportedTable(vm, uri, ast, node, base, key)
     local receiver = ast.first[node]
     if not receiver or ast.kind[receiver] ~= 'read' then return false end
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getNodeGraph(uri, node))
     local binding = storedTable(ast, graph, receiver, node)
     if not binding and vm.tableSources[base]?.uri == uri then
         binding = returnedTable(ast, graph, receiver, node)

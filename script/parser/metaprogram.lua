@@ -62,10 +62,11 @@ local function parameters(signature)
         local c = signature:sub(i, i)
         if i > #signature or c == ',' and depth == 0 then
             local item = signature:sub(first, i - 1)
-            if item:find('%S') or first > 1 then
+            local start = item:find('%S')
+            if start or first > 1 then
                 local name, rest = item:match('^%s*([%a_][%w_]*)%s*(.-)%s*$')
-                if not name or rest ~= '' and not rest:match('^%??:%s*%S') then return nil, nil end
-                starts[#result+1] = first + item:find('%S') - 1
+                if not start or not name or rest ~= '' and not rest:match('^%??:%s*%S') then return nil, nil end
+                starts[#result+1] = first + start - 1
                 result[#result+1] = name
             end
             first = i + 1

@@ -2444,7 +2444,7 @@ local _ = {
     Foo
     (Bar)
 }
-]], { 'newfield-call' })
+]], { 'newfield-call', 'type-not-callable' })
 
 expectDiagnostics([[
 local Foo = 1
@@ -2452,7 +2452,7 @@ local Bar = 1
 local _ = {
     Foo(Bar)
 }
-]], {})
+]], { 'type-not-callable' })
 
 expectDiagnostics([[
 local Foo = 1
@@ -5103,6 +5103,22 @@ function f()
 end
 f()
 ]], { 'cats-incomplete-signature', 'type-redundant-return-value' }, anyStatus)
+
+expectDiagnostics([[
+---@return ...[integer, string] | nil
+function f()
+    return 1, 'ok'
+end
+f()
+]], {}, anyStatus, 'cats-incomplete-signature')
+
+expectDiagnostics([[
+---@return ...([integer, string] | [nil])
+function f()
+    return 1, 'ok', <?false?>
+end
+f()
+]], { 'cats-incomplete-signature' }, anyStatus, 'cats-incomplete-signature', true)
 
 expectDiagnostics([[
 ---@return integer
@@ -8694,6 +8710,20 @@ end
 ]], {}, anyStatusGlobalDoc)
 
 expectDiagnostics([[
+---@return ...[integer, string] | nil
+function F()
+    return 1, 'ok'
+end
+]], {}, anyStatusGlobalDoc, 'cats-missing-global')
+
+expectDiagnostics([[
+---@return ...[integer, 'spread'] | nil
+function F()
+    return 1, 'spread', <?false?>
+end
+]], { 'cats-missing-global' }, anyStatusGlobalDoc, 'cats-missing-global', true)
+
+expectDiagnostics([[
 --!include print
 ---@param p any
 ---@return integer
@@ -10256,6 +10286,119 @@ local function f()
 end
 f()
 ]], {})
+
+expectDiagnostics([[
+---@return ...[number, number] | nil
+local function position(found)
+    if found then return 1, 2 end
+    return nil
+end
+position(true)
+]], {})
+
+expectDiagnostics([[
+---@return ...[true, table] | ...[false, string]
+local function parse(ok)
+    if ok then return true, {} end
+    return false, 'failed'
+end
+parse(false)
+]], {})
+
+for _, returns in ipairs {
+    '...[true, table] | ...[false, string]',
+    '...([true, table] | [false, string])',
+    '...[true, table] | [false, string]',
+} do
+    local results = expectDiagnostics([[
+---@return {}
+local function parse()
+    return true, <?'failed'?>
+end
+parse()
+]] % { returns }, { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+    assert(results and results[1].message:find('`table`', 1, true))
+end
+
+expectDiagnostics([[
+---@return integer, ...[true, table] | ...[false, string], boolean
+local function parse()
+    return 1, false, <?{}?>, false
+end
+parse()
+]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+
+expectDiagnostics([[
+---@return ...[number, number] | nil
+local function position()
+    return nil, <?2?>
+end
+position()
+]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+
+expectDiagnostics([[
+---@return ...[true, table] | ...[false, string]
+local function parse()
+    return true, <?1?>
+end
+parse()
+]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+
+expectDiagnostics([[
+---@param flag boolean
+---@param data any
+---@return ...[true, table] | ...[false, string]
+local function parse(flag, data)
+    if flag then return true, data end
+    return false, 'failed'
+end
+
+---@param flag boolean
+---@return ...[true, table] | ...[false, string]
+local function forward(flag)
+    if flag then return parse(flag, {}) end
+    local ok, data = parse(flag, {})
+    return ok, data
+end
+forward(false)
+]], {}, nil, 'type-return-mismatch')
+
+expectDiagnostics([[
+---@param flag boolean
+---@return ...[true, table] | ...[false, string]
+local function parse(flag)
+    return flag, 'failed'
+end
+parse(false)
+]], {}, nil, 'type-return-mismatch')
+
+expectDiagnostics([[
+---@param data table | string
+---@return ...[true, table] | ...[false, string]
+local function parse(data)
+    return true, data
+end
+parse({})
+]], {}, nil, 'type-return-mismatch')
+
+expectDiagnostics([[
+---@param data string
+---@return ...[true, table] | ...[false, string]
+local function parse(data)
+    return true, <?data?>
+end
+parse('failed')
+]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+
+expectDiagnostics([[
+---@return true, string
+local function source() return true, 'failed' end
+---@return ...[true, table] | ...[false, string]
+local function forward()
+    return source()
+end
+forward()
+]], {}, nil, 'type-return-mismatch')
 
 expectDiagnostics([[
 ---@return ...[1, 2]
@@ -12936,7 +13079,7 @@ end
         assert(result, err)
         lt.assertEquals(#result, count)
         if count > 0 then
-            lt.assertEquals(result[1], source:find('<?', 1, true) - 1)
+            lt.assertEquals(result[1], assert(source:find('<?', 1, true)) - 1)
         end
     end
     check(false, true, 0)
@@ -13287,3 +13430,54 @@ configure(<?{ id = 1 }?>)
 configure({ id = <?false?>, extra = true })
 ]], { code, code }, nil, code)
 end
+
+expectDiagnostics([[
+local function test_case() end
+<?local function other() end?>
+]], { 'unused-function' }, {
+    ['Lua.diagnostics.unusedLocalExclude'] = { 'test_*' },
+}, 'unused-function', true)
+
+expectDiagnostics([[
+---@alias Task<T> async fun(): T
+---@type Task<string>
+local function loadText() return 'ok' end
+---@alias Wait async fun()
+---@type Wait
+local function wait() end
+local function sync()
+    <?loadText?>()
+    <?wait?>()
+end
+]], { 'await-in-sync', 'await-in-sync' }, anyStatusAwait, 'await-in-sync', true)
+
+for _, weak in ipairs { false, true } do
+    local diagnostics = expectDiagnostics([[
+---@class Player
+---@class Mage
+---@overload fun(c: Player, field: 'hp')
+---@overload fun(c: Mage, field: 'mana')
+local function change(...) end
+---@type Player, Player|Mage
+local player, actor
+change(player, <?'mana'?>)
+change(actor, <?'missing'?>)
+]] .. (weak and "change(actor, 'hp')" or "change(<?actor?>, 'hp')"),
+        weak and { 'type-param-mismatch', 'type-param-mismatch' }
+             or { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' },
+        { ['Lua.type.weakUnionCheck'] = weak }, 'type-param-mismatch', true)
+    assert(diagnostics and diagnostics[1].message:find('hp', 1, true))
+end
+
+expectDiagnostics([[
+---@class A
+---@class B
+---@overload fun(c: A, n: integer, field: 'hp'|'max_hp')
+---@overload fun(c: B, n: integer, field: 'mana'|'cooldown')
+local function set(...) end
+---@type A
+local a
+set(a, 1, <?'mana'?>)
+set(a, <?false?>, 'hp')
+set(a, 1, 'max_hp')
+]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)

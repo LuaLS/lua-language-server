@@ -207,7 +207,7 @@ function M.completion(param, action)
         if not ls.vm.isBasicType(symbol) then push(symbol, kind.Class) end
     end
     local owner, separator = prefix:match('^(.+)([%.:])[^%.:]*$')
-    if not owner then
+    if not owner or not separator then
         if not locals._ENV then
             for symbol in pairs(vm:getGlobalCompletionNames()) do
                 if symbol:sub(1, #prefix) == prefix and vm:getSharedEnvironmentWrites(uri, node, symbol) then

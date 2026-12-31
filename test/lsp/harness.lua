@@ -2,6 +2,7 @@ require 'config'
 require 'scope'
 require 'feature'
 require 'language-server.capability'
+local languageServer = require 'language-server.language-server'
 
 local API = {}
 
@@ -15,10 +16,11 @@ local API = {}
 function API.invoke(method, params, encoding, server)
     local registered = ls.capability.registered[method]
     assert(registered, '未注册 LSP 方法: ' .. method)
-    server = server or {
-        positionEncoding = encoding,
-        client = { capabilities = {} },
-    }
+    if not server then
+        server = languageServer.create()
+        server.positionEncoding = encoding
+        server.client.capabilities = {}
+    end
     local task <close> = ls.task.create({ method = method, params = params })
     registered.callback(server, params, task)
     task:resolve(nil)

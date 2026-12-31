@@ -1,7 +1,7 @@
 ---@class Document.LSPConverter
 local M = Class 'Document.LSPConverter'
 
----@param document Document
+---@param document Document|Meta.ApiDocument
 ---@param encoding? Encoder.Encoding  # 默认 'utf-8'
 function M:__init(document, encoding)
     self.document = document
@@ -39,6 +39,7 @@ function M:range(...)
         }
     end
     local range = ...
+    ---@cast range Range | LSP.Range
     -- fun(range: Range)
     if #range == 2 then
         ---@cast range Range

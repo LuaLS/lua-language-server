@@ -36,6 +36,8 @@ local function accepts(signature, index, actual, vm, uri, node, comparisons)
     return true
 end
 
+---@alias Diagnostic.ReturnSlot { node: integer, value: VM.Value?, complete: boolean, forwarded?: boolean }
+
 --- 收集 `return` 语句贡献的槽位；末位调用按返回值展开。
 ---@async
 ---@param vm VM
@@ -43,7 +45,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param statement integer
 ---@param checkpoint async fun()
----@return { node: integer, value: VM.Value?, complete: boolean }[]
+---@return Diagnostic.ReturnSlot[]
 local function returnSlots(vm, uri, ast, statement, checkpoint)
     local values = info.returnValues(ast, statement)
     local slots = {}
@@ -56,7 +58,7 @@ local function returnSlots(vm, uri, ast, statement, checkpoint)
                 for slotIndex = 1, pack.n do
                     checkpoint()
                     local value, exists = info.packSlot(pack, slotIndex)
-                    slots[#slots+1] = { node = expression, value = value, complete = exists }
+                    slots[#slots+1] = { node = expression, value = value, complete = exists, forwarded = true }
                 end
             else
                 slots[#slots+1] = { node = expression, complete = false }
@@ -88,6 +90,81 @@ local function returnSlots(vm, uri, ast, statement, checkpoint)
 end
 
 ---@async
+---@param vm VM
+---@param uri Uri
+---@param slot Diagnostic.ReturnSlot
+---@param expected VM.Value?
+---@param comparisons table
+---@return boolean
+local function excludes(vm, uri, slot, expected, comparisons)
+    local actual = slot.value
+    if ls.vm.isSpeculative(actual) or ls.vm.isSpeculative(expected) then return false end
+    local kind = ls.vm.asType(actual)?.type
+    if kind == 'any' or kind == 'unknown' or kind == 'never' then return false end
+    if ls.vm.canAssign(vm, uri, slot.node, actual, expected, comparisons) ~= false then return false end
+    local overlap, complete = ls.vm.intersectTypes(actual, expected)
+    return complete and ls.vm.asType(overlap)?.type == 'never'
+end
+
+---@alias Diagnostic.ReturnGroup { first: integer, branches: VM.ValuePack[] }
+
+---@param signature VM.Signature
+---@return table<integer, Diagnostic.ReturnGroup>?
+local function returnGroups(signature)
+    if signature.canInferReturns then return end
+    local groups
+    local first = 1
+    for index, entry in ipairs(signature.returns) do
+        if entry.variadic then break end
+        if entry.spread then
+            local pack = entry.pack
+            if not pack or pack.variadic then break end
+            local branches = pack.alternatives
+            if branches and #branches > 1 then
+                if index < #signature.returns then
+                    for _, branch in ipairs(branches) do
+                        if branch.n ~= pack.n then return groups end
+                    end
+                end
+                groups = groups or {}
+                local group = { first = first, branches = branches }
+                for i = first, first + pack.n - 1 do groups[i] = group end
+            end
+            first = first + pack.n
+        else
+            first = first + 1
+        end
+    end
+    return groups
+end
+
+---@async
+---@param vm VM
+---@param uri Uri
+---@param slot Diagnostic.ReturnSlot
+---@param position integer
+---@param remaining VM.ValuePack[]
+---@param comparisons table
+---@param checkpoint async fun()
+---@return VM.ValuePack[]? kept
+---@return string? expectedView
+local function filterBranches(vm, uri, slot, position, remaining, comparisons, checkpoint)
+    local kept = {}
+    for _, branch in ipairs(remaining) do
+        checkpoint()
+        if not excludes(vm, uri, slot, branch[position], comparisons) then
+            kept[#kept+1] = branch
+        end
+    end
+    if #kept > 0 then return kept end
+    local expected = ls.vm.createUnion()
+    for _, branch in ipairs(remaining) do
+        expected:add(branch[position])
+    end
+    return nil, assignment.typeView(expected:result())
+end
+
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function returnTypeMismatchProvider(param, callback)
@@ -102,6 +179,7 @@ local function returnTypeMismatchProvider(param, callback)
         local value = vm:evaluate(uri, node)
         local signatures = {}
         local singleResult = true
+        local groups
         info.each(value, function (signature)
             local first = signature.returns[1]
             if not first or signature.returns[2] or first.variadic or first.spread then
@@ -109,6 +187,7 @@ local function returnTypeMismatchProvider(param, callback)
             end
             local entries = ls.vm.returnEntries(signature)
             if entries ~= signature.returns then
+                if ls.vm.isSignature(value) then groups = returnGroups(signature) end
                 signature = ls.util.tableMerge({}, signature)
                 signature.returns = entries
             end
@@ -122,8 +201,11 @@ local function returnTypeMismatchProvider(param, callback)
                 ---@param statement integer
                 local function checkReturn(statement)
                     local slots = returnSlots(vm, uri, ast, statement, checkpoint)
+                    local remaining
                     for index, slot in ipairs(slots) do
                         checkpoint()
+                        local group = groups?[index]
+                        if group and group.first == index then remaining = group.branches end
                         if slot.complete then
                             local rejected = true
                             local expectedView, detail, fieldView
@@ -140,7 +222,7 @@ local function returnTypeMismatchProvider(param, callback)
                                     fieldView = fieldView or view
                                 end
                             end
-                            if rejected and singleResult and #signatures > 1 and #slots == 1 then
+                            if rejected and (group or singleResult and #signatures > 1 and #slots == 1) then
                                 local covered = info.acceptsEach(slot.value, function (member) ---@async
                                     for _, signature in ipairs(signatures) do
                                         checkpoint()
@@ -150,14 +232,25 @@ local function returnTypeMismatchProvider(param, callback)
                                     end
                                     return false
                                 end)
-                                if covered then return end
+                                if covered then rejected = false end
                             end
                             if detail then expectedView = fieldView end
+                            if rejected or slot.forwarded then
+                                remaining = nil
+                            elseif group and remaining then
+                                remaining, expectedView = filterBranches(
+                                    vm, uri, slot, index - group.first + 1, remaining, comparisons, checkpoint
+                                )
+                                rejected = remaining == nil
+                                detail = nil
+                            end
                             if rejected and expectedView then
                                 local message = ~'Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead.'
                                     % { index, expectedView, assignment.sourceView(vm, uri, slot.node, slot.value) }
                                 callback(assignment.mismatch(ast, 'return-type-mismatch', slot.node, message, detail or nil))
                             end
+                        else
+                            remaining = nil
                         end
                     end
                 end

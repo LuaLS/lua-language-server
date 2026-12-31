@@ -101,7 +101,7 @@ check([[
 ---@type (fun(x: integer): boolean) | string | nil
 local f
 local result = f?(<??>false)
-]], nil, {})
+]], nil, { 'type-not-callable' })
 
 check([[
 ---@type (fun(x: integer): boolean) | (fun(x: string): string) | nil

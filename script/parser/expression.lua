@@ -14,7 +14,7 @@ local unary = { ['not'] = true, ['#'] = true, ['~'] = true, ['-'] = true, ['!'] 
 local aliases = { ['||'] = true, ['&&'] = true, ['!='] = true, ['!'] = true }
 local rightAssociative = { ['..'] = true, ['^'] = true }
 
----@alias LuaParser.SnapshotPeek fun(): string?, Lexer.Type?, integer?
+---@alias LuaParser.SnapshotPeek fun(): ...[string, Lexer.Type, integer] | ...[nil, nil, nil]
 
 ---@class LuaParser.SnapshotExpressionContext
 ---@field text string
@@ -176,12 +176,12 @@ local function create(context)
                 fieldKind = 'table-index'
                 tokens:next()
                 key = expression()
-                if peek() ~= ']' then
-                    local closing, _, closeStart = peek()
-                    report('expected-close-bracket', closing, closeStart)
-                else
-                    local _, _, closeStart = tokens:next()
+                local closing, _, closeStart = peek()
+                if closing == ']' then
+                    tokens:next()
                     keyFinish = closeStart + 1
+                else
+                    report('expected-close-bracket', closing, closeStart)
                 end
             elseif kind == 'Word' and not isReserved(token) then
                 local offset = 1
@@ -512,7 +512,9 @@ local function create(context)
                 symbol = '?.['
             elseif token == '(' or token == '{' or token == '"' or token == "'" or token == '[' then
                 symbol = '?.('
-            elseif token ~= ':' then
+            elseif token == ':' then
+                symbol = '?.:'
+            else
                 token, start = following, at
             end
             if not nonstandard[symbol] then
@@ -571,14 +573,14 @@ local function create(context)
                 goto continue
             elseif not allowsSuffix then
                 return callee
-            elseif not method
+            elseif not method and position
             and    (token == '.' or token == ':'
                  or (token == '[' and not text:find('^%[=*%[', position + 1))) then
                 ---@cast position -nil
                 callee = fieldAccess(callee, token, position, start, safe)
                 pendingAsync = token == ':' and pendingAsync or nil
                 goto continue
-            elseif token == '(' then
+            elseif token == '(' and position then
                 tokens:next()
                 finish = position + 1
                 if expressionPeek() ~= ')' then
@@ -766,7 +768,7 @@ local function create(context)
                 return left
             end
             local shift = false
-            if operator == '<' or operator == '>' then
+            if operatorStart and (operator == '<' or operator == '>') then
                 local following, _, followingStart = tokens:peek(1)
                 if following == operator and followingStart == operatorStart + 1 then
                     operator = operator .. operator

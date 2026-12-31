@@ -350,8 +350,23 @@ function M.forArguments(param, callee)
     local selected = selectByCount(param, callee, literals)
     local original = selected ~= literals and literals or nil
     param.parameterOverloads = param.parameterOverloads or {}
-    param.parameterOverloads[callee] = { selected = selected, original = original }
+    param.parameterOverloads[callee] = {
+        selected = selected,
+        original = original,
+        beforeLiterals = literals ~= value and value or nil,
+    }
     return selected, original
+end
+
+--- 在字面量预选发生冲突时，恢复同一实参数量可用的重载。
+---@async
+---@param param Feature.Diagnostic.Param
+---@param callee integer
+---@return VM.OverloadSet?
+function M.prefixOverloads(param, callee)
+    local all = param.parameterOverloads?[callee]?.beforeLiterals
+    if not all or all.groupedParameters then return nil end
+    return selectByCount(param, callee, all)
 end
 
 --- 取得值包在指定槽位的值；该槽并非所有返回路径都有时为 `nil, false`。

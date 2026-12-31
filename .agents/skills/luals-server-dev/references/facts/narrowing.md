@@ -3,6 +3,40 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 运算前的局部非空证据（2027-01-01）
+
+- 断言：已判真的条件可以确认相应的条件构造表存在。稳定的两层字段和用固定字段作键的重复读取可以复用判空。确定返回整数的长度初始化和正向数值循环到同一数组长度分别排除初值为空和数组来自空表的情况。
+- 反例：可能为真的兜底、改写条件、判断后换键或换表、跨调用、可空的自定义长度、零起点、错用其他数组的长度、偏移下标和可空元素都不能沿用相同结论。把可空表与假值做逻辑或再赋回时，不得仅根据右值没有空值就当作表。
+- 证据：`test/feature/diagnostic/operations.lua`、`test/vm/narrowing.lua`。
+- 代码：`script/vm/flow-build.lua`、`script/vm/flow-index.lua`、`script/vm/flow-linked.lua`、`script/vm/flow-facts.lua`、`script/vm/flow-array.lua`、`script/vm/field.lua`、`script/vm/semantic-local.lua`。
+- 状态：成立。
+
+## 重赋值前的关联返回值（2027-01-01）
+
+- 断言：同次调用返回词和位置，或同时返回两个空值。词判真后，位置可参与加法。随后将两项清空不影响此前已经成立的关联。
+- 反例：判真前只替换词、循环内能重新写入位置、闭包可能改写词时，都不能排除位置为空。
+- 证据：`test/feature/diagnostic/operations.lua`。`test/parser/snapshot.lua` 另覆盖表键的右方括号是文件最后一个词时，取当前位置后再前移，避免对下一个词的空位置做加法。
+- 代码：`script/vm/flow-facts.lua`、`script/vm/signature-pack.lua`、`script/parser/expression.lua`。
+- 状态：成立。
+
+## 可选记录字段的空值分支（2026-12-31）
+
+- 断言：可选字符串键和必填且值可空的字符串键在判空分支中都可读出 `nil`。与必填且值非空的字符串键组成联合时，只有允许空值的记录保留。以点号判空和固定字符串下标判假得到相同结果。可选键声明为字符串字面量时，不等分支仍可能缺少该键。
+- 反例：直接按字段保存的类型筛选时，可选键的缺省被遗漏，接收者收窄为 `never`，该分支内的读取求值不完整。只有可选键一侧有此问题。
+- 证据：`test/vm/narrowing.lua`、`test/feature/diagnostic/speculative.lua`。固定 758 份报告单独应用可选字段修复后多出 15 条诊断，单独改回调没有变化，两项合用与单独修复可选字段一致。
+- 代码：`script/vm/field-type.lua` 的 `recordFieldValue` 供普通读取、交集运算和 `script/vm/flow-comparison.lua` 的接收者筛选共用。
+- 状态：成立。
+
+## 内联回调的推测空值（2026-12-31）
+
+- 断言：直接传入普通回调前判空，回调内读取可选字符串字段得到 `string?~`。固定字符串下标与点号一致。传给字符串形参和返回字符串均可，传给整数形参仍报告。回调内判空后恢复 `string`，同一条件下捕获的稳定局部变量仍为 `string`。
+- 断言：全局表可空字段先写入非空字符串，回调内读取为 `string?~`，在回调内再次写入后为 `string`。判真的可选布尔字段为 `boolean?~`，没有空值的必填联合不增加空值。
+- 反例：显式延迟形参、缺少外层检查和已知清空不使用这条推测。跨文件为形参加上再撤销 `(deferred)`，按读点查询和完整分析后清空值缓存重查均为 `string?~`、`string | nil`、`string?~`。
+- 证据：DM44 服务端 `ClientManager.lua:121` 的 `character` 在普通回调里由 `CSBaseCharacter~` 变为 `(CSBaseCharacter?)~`，类成员预览逐字相同。`test/feature/hover/package.lua` 校验推测空值不会让另一文件的包内字段或方法出现在预览中。
+- 证据：`test/feature/diagnostic/speculative.lua`、`test/feature/hover/flow.lua`、`test/feature/diagnostic/nil-field.lua`、`test/vm/flow-lazy.lua`。
+- 代码：`script/vm/semantic-narrow.lua`、`script/vm/speculative.lua`、`script/vm/argument-effects.lua`。
+- 状态：成立。
+
 ## 大函数中的比较与可达写入（2026-12-30）
 
 - 断言：外层分支已经确定局部变量等于字面量，短路条件再次判断不等时，不可达的赋值不参与合流。其他分支仍可取各自的字面量。
@@ -19,6 +53,15 @@
 - 反例：只排除空值仍保留假值，真正的动态键写入仍可引入空值，条件分支写入假值后不得沿用原守卫。
 - 证据：`test/vm/field-narrow.lua` 的 `guard-loop` 在修改前两处均得到 `Tab~ | false`，修改后均为 `Tab~`。DM44 客户端 `EnterSceneFormUI.lua` 创建页签的父控件读取从 `false | UI~` 恢复到 `UI~`。
 - 代码：`script/vm/flow.lua`、`script/vm/flow-sources.lua`、`script/vm/semantic.lua`。
+- 状态：成立。
+
+## 局部循环总值的推测（2026-12-31）
+
+- 断言：非字面量整数步长、数字累加、累乘及字符串拼接可在闭合回边上给出带标记的提示。经返回值及后续运算仍保留标记。原本能证明的固定整数计数器不降为推测。
+- 反例：缺少初值、混入不相容的重置、可空或未知操作数、显式类运算符、动态键缺少证据、捕获改写以及递归依赖均不能只凭初值确定结果。条件明确限定为空串或零时仍保留常量。
+- 证据：`test/vm/integer-counter.lua`、`test/feature/integer-counter.lua`。DM44 的 `GetAttrPackDesc` 返回点得到 `string~`，`BattlePassSystem.lua` 中带零兜底的累计需求得到 `number~`。悬浮前后保留独立的错误赋值诊断。
+- 成本：DM44 服务端角色文件的 44 次冷悬浮中，未限制旁支时，战力评分读取耗时 625 ms 且仍为 `any`。只限制节点数后，后续技能查询仍耗时 619 ms。增加多实参方法接收者检查后，评分读取为 24 ms，整批用时 490 ms。另对照 632 个循环位置，悬浮结果一致。时间为本机单轮记录。
+- 代码：`script/vm/local-cycle.lua`、`script/vm/integer-counter.lua`、`script/vm/speculative-accumulator.lua`、`script/vm/expression.lua`、`script/vm/semantic.lua`。
 - 状态：成立。
 
 ## 整数计数器与局部空表兜底（2026-12-30）
@@ -1725,3 +1768,19 @@
 ## 类型比较保存到局部布尔标记（2026-12-29）
 
 - `test/feature/diagnostic/not-indexable.lua` 以自定义重载区分数值和表。直接比较、保存比较结果后取反两处均无诊断，比较后将来源改写为整数的一处仍报告不可索引。
+
+## 推测方法和字段参与条件判断（2026-12-31）
+
+- 断言：通过推测的事件对象取得 `Unit~`，再用该类的布尔重载判断是否为子类，真分支为 `Hero~`，假分支仍为 `Unit~`。未修复时，仅凭推测就报告赋值不匹配和未定义字段各一条。
+- 反例：明确声明的接收者仍按重载收窄并检查字段。独立确定的类型守卫可以把推测值收窄为确定类型。推测的函数不能改变确定实参，推测记录的字段与条件冲突时仍报告同一分支中独立的赋值错误。
+- 证据：`test/feature/diagnostic/speculative.lua`。
+- 代码：`script/vm/semantic.lua`、`script/vm/flow-comparison.lua`。
+- 状态：成立。
+
+## 局部动态键的直接判空（2026-12-31）
+
+- 断言：同一函数按相同的表绑定和键绑定重复读取时，直接判断真值后从 `Entry | false | nil` 保留 `Entry`，直接判断非空后保留 `Entry | false`。先检查缓存再原键返回的例子中，未命中时写入的记录能保留其字段，调用方不再因命中分支报告判空，独立的赋值错误仍报告。
+- 反例：读取另一键、换表、同名遮蔽、任一路径经过调用或字段写入、闭包重绑和断言调用均未继承判断。一次赋值中调用前的读取仍排除空值和假值，调用后的读取恢复所有成员。将条件换成其他键后判空诊断恢复，撤回修改后消失。
+- 证据：`test/feature/dynamic-index-guard.lua`。
+- 代码：`script/vm/flow-index.lua`、`script/vm/flow.lua`。
+- 状态：成立。

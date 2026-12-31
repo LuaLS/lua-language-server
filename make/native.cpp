@@ -192,7 +192,8 @@ int processAlive(lua_State* L) {
 }
 
 int interactiveOutput(lua_State* L) {
-    lua_pushboolean(L, isatty(STDOUT_FILENO) && isatty(STDERR_FILENO));
+    const bool checkInput = lua_toboolean(L, 1);
+    lua_pushboolean(L, isatty(STDOUT_FILENO) && isatty(STDERR_FILENO) && (!checkInput || isatty(STDIN_FILENO)));
     return 1;
 }
 #endif

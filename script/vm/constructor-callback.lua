@@ -52,6 +52,7 @@ end
 function ls.vm.indexCallbackContexts(ast, graph, uses)
     local contexts = graph.callbackContexts
     local path, owners = {}, {}
+    local pendingReturns = graph.pendingFlow and {} or nil
     ---@param node? integer
     ---@param source VM.CallbackSource
     ---@param target integer
@@ -60,6 +61,10 @@ function ls.vm.indexCallbackContexts(ast, graph, uses)
         while ast.kind[node] == 'paren' do node = ast.first[node] end
         local kind = ast.kind[node]
         if kind == 'table' then
+            if pendingReturns and source == 'return' and #path == 0 then
+                local scope = graph.fieldReadScopes[node]
+                if scope then pendingReturns[scope] = true end
+            end
             local sequence = 0
             local field = ast.first[node]
             while field do
@@ -121,6 +126,7 @@ function ls.vm.indexCallbackContexts(ast, graph, uses)
     ---@return boolean
     local function factory(fn)
         if owners[fn] then return true end
+        if pendingReturns?[fn] then graph:resolvePendingFlow(ast, fn) end
         local returns = graph.returnFlows[fn]?.returns
         if not returns then return false end
         for _, statement in ipairs(returns) do
@@ -192,8 +198,9 @@ end
 ---@param uri Uri
 ---@param value? VM.Value
 ---@param path? (string|number|boolean)[]
+---@param hints? { selected?: true }
 ---@return VM.Value?
-local function resolvePath(vm, uri, value, path)
+local function resolvePath(vm, uri, value, path, hints)
     local current, present, _, complete = ls.vm.splitNil(value)
     if not complete or not present then return nil end
     if path then
@@ -204,6 +211,10 @@ local function resolvePath(vm, uri, value, path)
                 local parent = current
                 if union then parent = union[i] end
                 if ls.vm.isSpeculative(parent) then return nil end
+                if hints and union and ls.vm.valueType(parent) == 'function' then
+                    hints.selected = true
+                    goto nextParent
+                end
                 local member, ready, status = ls.vm.evaluateTypeField(vm, parent, key, uri)
                 if not ready or status ~= 'found' then return nil end
                 local nextValue, hasValue, _, known = ls.vm.splitNil(member)
@@ -213,7 +224,9 @@ local function resolvePath(vm, uri, value, path)
                 else
                     current = nextValue
                 end
+                ::nextParent::
             end
+            if fields and fields.n == 0 then return nil end
             if fields then current = fields:result() end
         end
     end
@@ -255,23 +268,26 @@ end
 ---@param graph VM.Graph
 ---@param site VM.CallbackContext
 ---@param merge fun(previous: T?, value: VM.Value?): T?
+---@param hints? { selected?: true }
 ---@return T?
-local function resolve(context, uri, ast, graph, site, merge)
+---@return boolean? undeclared
+local function resolve(context, uri, ast, graph, site, merge, hints)
     local vm = context.vm
     local node = site.node
     if site.source == 'type' then
         local value, ready = ls.vm.evaluateType(vm, uri, node)
-        if ready then return merge(nil, resolvePath(vm, uri, value, site.path)) end
+        if ready then return merge(nil, resolvePath(vm, uri, value, site.path, hints)) end
     elseif site.source == 'field' then
-        local value, ready, direction = ls.vm.getFieldExpectedValue(vm, uri, node)
-        if ready and direction then return merge(nil, resolvePath(vm, uri, value, site.path)) end
+        local value, ready, direction = ls.vm.callbackFieldDeclaration(vm, uri, node)
+        if ready and not direction then return nil, true end
+        if ready then return merge(nil, resolvePath(vm, uri, value, site.path, hints)) end
     elseif site.source == 'argument' then
         local index = assert(site.position)
         local values, ready = signatureOverload.evaluateCallParameterValues(context, uri, ast, node, index, index)
         if not ready or not values then return nil end
         local shared
         for i = 1, values.n do
-            shared = merge(shared, resolvePath(vm, uri, values[i], site.path))
+            shared = merge(shared, resolvePath(vm, uri, values[i], site.path, hints))
             if not shared then return nil end
         end
         return shared
@@ -282,14 +298,22 @@ local function resolve(context, uri, ast, graph, site, merge)
         end
         if not signature or signature.canInferReturns then
             local owner = ls.vm.functionExpectedContext(ast, graph, node)
-            if owner then signature = ls.vm.expectedCallback(context, uri, ast, graph, owner) end
+            if owner then
+                signature = ls.vm.expectedCallback(context, uri, ast, graph, owner)
+            elseif not graph.signatures[node] or signature?.canInferReturns then
+                return nil, true
+            end
         end
         if not signature then return nil end
+        if ls.vm.isSpeculative(signature) then
+            if not hints then return nil end
+            hints.selected = true
+        end
         local index = assert(site.position)
         local shared
         for _, candidate in ipairs(signature.signatures or { signature }) do
             local value = ls.vm.declaredReturnAt(vm, candidate, index)
-            shared = merge(shared, resolvePath(vm, uri, value, site.path))
+            shared = merge(shared, resolvePath(vm, uri, value, site.path, hints))
             if not shared then return nil end
         end
         return shared
@@ -305,6 +329,7 @@ end
 ---@param graph VM.Graph
 ---@param site VM.CallbackContext
 ---@return VM.Signature?
+---@return boolean? undeclared
 function ls.vm.expectedCallback(context, uri, ast, graph, site)
     local outer = context.callbacks
     local cached = outer?[site]
@@ -312,10 +337,16 @@ function ls.vm.expectedCallback(context, uri, ast, graph, site)
     local callbacks = outer or {}
     context.callbacks = callbacks
     callbacks[site] = false
-    local result = resolve(context, uri, ast, graph, site, agreeCallback)
+    ---@type { selected?: true }?
+    local hints = site.path and not context.diagnostic and {} or nil
+    local result, undeclared = resolve(context, uri, ast, graph, site, agreeCallback, hints)
+    if result and hints?.selected then
+        local hint = ls.vm.speculate(result)
+        if ls.vm.isSignature(hint) then result = hint end
+    end
     callbacks[site] = result
     context.callbacks = outer
-    return result
+    return result, undeclared
 end
 
 --- 取得表构造式沿静态字段路径能确定的唯一声明类型。
@@ -329,5 +360,5 @@ function ls.vm.expectedConstructorType(vm, uri, ast, site)
     if site.source == 'field' and not staticField(ast, site.node) then return nil end
     local graph = vm:getGraph(uri)
     if not graph then return nil end
-    return vm:withEvaluation(resolve, uri, ast, graph, site, agreeRecord)
+    return (vm:withEvaluation(resolve, uri, ast, graph, site, agreeRecord))
 end

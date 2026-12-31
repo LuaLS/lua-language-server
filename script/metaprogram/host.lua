@@ -7,19 +7,16 @@ local common = {
 }
 local inputs = {
     diagnostic = {
-        push = 'fun(range: Range, message: string): Diagnostic',
-        callsWithTag = 'fun(name: string): fun(): Call, Tag',
-        callsWithType = 'fun(name: string): fun(): Call, integer',
-        functionsWithTag = 'fun(name: string): fun(): Node, Tag',
-        moduleReturns = 'fun(): fun(): Node',
+        push = true, callsWithTag = true, callsWithType = true,
+        functionsWithTag = true, moduleReturns = true,
     },
-    hover = { offset = 'integer', node = 'Node?', push = 'fun(value: string|Markdown, range?: Range)' },
-    definition = { offset = 'integer', node = 'Node?', push = 'fun(target: Range, origin?: Range)' },
+    hover = { offset = true, node = true, push = true },
+    definition = { offset = true, node = true, push = true },
 }
 local shared = {}
 for _, names in pairs(inputs) do
-    for name, signature in pairs(names) do
-        if name ~= 'push' then shared[name] = signature end
+    for name in pairs(names) do
+        if name ~= 'push' then shared[name] = true end
     end
 end
 inputs['function'] = shared
@@ -83,53 +80,26 @@ end
 
 local limited = { push = inputs.diagnostic.push }
 
---- 取得当前入口可见的宿主名字及其展示签名。
+--- 取得当前入口可见的宿主名字。
 ---@param entry table
----@return table<string, string>?
+---@return table<string, boolean>?
 function M.inputs(entry)
     if entry.block.kind == 'diagnostic' and entry.options?.fileOnly then return limited end
     return inputs[entry.block.kind]
 end
 
---- 为宿主回调生成局部签名，避免向用户块暴露额外的全局名字。
----@async
----@param inner VM
----@return table<string, VM.Value>
-local function signatures(inner)
-    local uri = 'luals-meta:///host.lua'
-    local ast = require('parser').parse([[
----@type fun(range: table, message: string): table
-local diagnostic
----@type fun(value: string|table, range?: table)
-local hover
----@type fun(target: table, origin?: table)
-local definition
-]], { version = 'Lua 5.5' })
-    inner:publish(uri, ast)
-    local result = {}
-    for node, annotation in pairs(assert(inner:getBindings(uri)).declaredTypes) do
-        result[ast.data[node]] = ls.vm.evaluateType(inner, uri, annotation)
-    end
-    return result
-end
-
 --- 按当前块的位置解析宿主输入，显式访问与裸名使用同一签名。
----@async
----@param inner VM
+---@param library Meta.Library
 ---@param state table
----@return fun(uri: Uri, offset: integer, name: string): VM.Value?
-function M.resolver(inner, state)
-    local push = signatures(inner)
-    local records = {}
-    return function (uri, offset, name)
-        if name ~= 'push' and name ~= 'api' then return nil end
+---@return async fun(uri: Uri, offset: integer, name: string): VM.Value?
+function M.resolver(library, state)
+    return function (uri, offset, name) ---@async
         for _, entry in ipairs(state.files[uri] or {}) do
             local b = entry.block
-            if b.bodyStart <= offset and offset <= b.bodyStart + #b.body then
-                local signature = push[b.kind]
-                if not signature or name == 'push' then return signature end
-                records[b.kind] = records[b.kind] or ls.vm.createRecord { { name = 'push', value = signature } }
-                return records[b.kind]
+            if b.kind ~= 'const' and b.bodyStart <= offset and offset <= b.bodyStart + #b.body then
+                local owner = require 'metaprogram.library'.hostType(entry)
+                if name == 'api' then return library:environment(owner) end
+                return library:fields(owner)[name]?.value
             end
         end
         return nil

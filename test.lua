@@ -119,6 +119,7 @@ ls.await.call(function ()
         test.require 'test.lsp.related'
         test.require 'test.lsp.navigation'
         test.require 'test.lsp.completion'
+        test.require 'test.lsp.completion-defaults'
         test.require 'test.lsp.whitespace'
         test.require 'test.lsp.incremental'
         test.require 'test.lsp.value-cache'
@@ -140,10 +141,10 @@ ls.await.call(function ()
     if suc then
         print('测试完成')
     else
-        print('测试失败：\n' .. err)
+        print('测试失败：\n' .. tostring(err))
         local lastUri = rawget(_G, 'LAST_URI')
         if type(lastUri) == 'string' then
-            print('最后处理的文件：' .. lastUri)
+            print('最后处理的文件：' .. tostring(lastUri))
         end
         ---@type string?
         local lastCode = rawget(_G, 'LAST_CODE')

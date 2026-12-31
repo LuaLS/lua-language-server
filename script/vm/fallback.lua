@@ -1,6 +1,7 @@
 ---@class VM.Type
 ---@field original? VM.Type
 ---@field fallback? VM.Type
+---@field metatable? VM.Type|VM.Union|false
 ---@field classOrigin? VM.Type
 
 ---@async
@@ -47,16 +48,52 @@ function ls.vm.readFallback(vm, uri, base, key)
     return members:result(), true, 'found'
 end
 
+local entryValue = require 'vm.signature-compatibility'.entryValue
+
+---@async
+---@param vm VM
+---@param signature VM.Signature
+---@return VM.Type
+local function indexFunction(vm, signature)
+    local uri, fn = signature.uri, signature.node
+    if uri and fn and signature.canInferReturns and not signature.returnsInferred then
+        local ast = vm.files[uri]
+        local graph = vm:getNodeGraph(uri, fn)
+        if ast and graph then vm:withEvaluation(ls.vm.inferFunctionReturns, uri, ast, graph, fn, signature) end
+    end
+    local key = entryValue(signature.parameters[signature.receiver and 1 or 2])
+    return ls.vm.createIndexTable(key, entryValue(signature.returns[1]))
+end
+
 --- 创建保留两层来源的后备类型，具名原型在结果中提供实例身份。
 ---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param original? VM.Value
 ---@param fallback? VM.Value
+---@param metatable? VM.Type|VM.Union|false
 ---@return VM.Type?
-function ls.vm.createFallback(vm, uri, original, fallback)
+function ls.vm.createFallback(vm, uri, original, fallback, metatable)
     local raw, base = ls.vm.asType(original), ls.vm.asType(fallback)
-    if not raw or not base then return raw end
+    if not raw then return nil end
+    if metatable ~= nil then
+        raw = raw.original or raw
+        if ls.vm.isSignature(fallback) then base = indexFunction(vm, fallback) end
+        if base and (base.type == 'any' or base.type == 'unknown') then
+            local any = ls.vm.typeValue('any')
+            base = ls.vm.createIndexTable(any, any)
+        end
+        if not base or not base.classes and base.type ~= 'table' then
+            local result = ls.util.tableMerge(ls.vm.createType(raw.type), raw)
+            result.original = raw
+            result.metatable = metatable
+            local source = vm.tableSources[raw]
+            if source then vm.tableSources[result] = source end
+            return result
+        end
+    elseif not base then
+        return raw
+    end
     local class = base.classOrigin or base.classes and base
     local result = ls.vm.createType(class and class.type or 'table', class and class.classes or nil)
     if class then
@@ -68,6 +105,7 @@ function ls.vm.createFallback(vm, uri, original, fallback)
         base.exportRecord = class.exportRecord
     end
     result.original, result.fallback = raw, base
+    result.metatable = metatable
     local fields, names = {}, {}
     ---@async
     local function collect(typeValue)
@@ -89,6 +127,6 @@ function ls.vm.createFallback(vm, uri, original, fallback)
     end
     collect(raw)
     collect(base)
-    result.fields = fields
+    if fields[1] or not base.indexer or metatable == nil then result.fields = fields end
     return result
 end

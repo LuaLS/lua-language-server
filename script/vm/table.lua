@@ -1,3 +1,5 @@
+local capturedList = require 'vm.captured-list'
+local defaultHint = require 'vm.speculative-default'
 local globalAlias = require 'vm.global-alias'
 
 --- 取得表构造式中单个字段的显式类型和初始化表达式。
@@ -230,7 +232,7 @@ end
 ---@return table?
 function ls.vm.previewTableInitializer(context, uri, node)
     local ast = assert(context.vm.files[uri])
-    local graph = assert(context.vm:getGraph(uri))
+    local graph = assert(context.vm:getNodeGraph(uri, node))
     local declaration = ast.kind[node] == 'name' and node or graph.definitions[node]
     if not declaration or graph.declaredTypes[declaration] or graph.castTargets[declaration]
     or node ~= declaration and graph.reassignedLocals[declaration] then return nil end
@@ -291,12 +293,15 @@ local function literalListElements(ast, node, base)
     return members?:result()
 end
 
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param node integer
 ---@param initializer integer
 ---@return integer?
-local function listRead(ast, graph, node, initializer)
+local function listRead(context, uri, ast, graph, node, initializer)
     local call = ls.vm.isCall(ast.kind[node])
     local arg = node
     if call then arg = ast.next[ast.first[node]] end
@@ -306,8 +311,9 @@ local function listRead(ast, graph, node, initializer)
         if read == initializer then return read end
         local binding = ast.kind[read] == 'read' and graph.definitions[read]
         if binding and graph.declaredInitializers[binding] == initializer
-        and graph.localOwners[binding] == graph.readOwners[read]
-        and not graph.reassignedLocals[binding] and not graph.capturedWrites[binding] then
+        and not graph.reassignedLocals[binding] and not graph.capturedWrites[binding]
+        and (graph.localOwners[binding] == graph.readOwners[read]
+            or ast.first[initializer] and capturedList(context, uri, ast, graph, binding)) then
             return read
         end
         if not call then break end
@@ -326,28 +332,35 @@ end
 ---@return VM.Type?
 function ls.vm.iterationTable(context, uri, ast, node, base, iterator)
     if not node or type(base) ~= 'table' or not ls.vm.isSignature(iterator) then return nil end
+    if not next(iterator.generics) then return nil end
     local source = context.vm.tableSources[base]
-    if not source or not next(iterator.generics) then return nil end
+    local union = not source and ls.vm.asUnion(base)
+    if not source and not union then return nil end
     local signatureAst = context.vm.files[iterator.uri]
     local parameter = iterator.parameters?[1]?.expression
     if not parameter or not signatureAst then return nil end
     local array = signatureAst.kind[parameter] == 'cat-array'
     if not array and not ls.vm.indexTableNodes(signatureAst, parameter, context.vm, iterator.uri) then return nil end
+    if not source then
+        local hint = defaultHint.container(context, uri, node, assert(union), true)
+        if hint and (not array or hint.array) then return hint end
+        return nil
+    end
     local list = source.uri == uri and ast.kind[ast.first[source.node]] == 'table-item'
     local read
     if list then
-        read = listRead(ast, assert(context.vm:getGraph(uri)), node, source.node)
+        read = listRead(context, uri, ast, assert(context.vm:getNodeGraph(uri, node)), node, source.node)
     end
     if source.uri == uri and not next(base) and context.vm.graphs[uri]?.arrayPlans then
-        local cursor = listRead(ast, assert(context.vm:getGraph(uri)), node, source.node)
+        local cursor = listRead(context, uri, ast, assert(context.vm:getNodeGraph(uri, node)), node, source.node)
         local projected = cursor and ls.vm.loopArray(context, uri, cursor, base)
         if projected then return projected end
     end
     local changes, complete = ls.vm.iterationWrites(context, uri, ast, read or node, base)
     if not complete and not read then return nil end
-    if not array and not changes and not next(base) then
+    if not changes and not next(base) then
         local index = ls.vm.instanceIndex(context, uri, node, base, 'iteration')
-        if index then return index end
+        if index and (not array or index.array) then return index end
     end
     local cache = array and 'iterationArray' or 'iterationIndex'
     local stable = complete and not changes and source.uri == uri

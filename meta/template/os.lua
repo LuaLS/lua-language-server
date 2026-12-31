@@ -1,7 +1,7 @@
 ---@meta os
 
 ---#DES 'os'
----@class Lua.OsLib
+---@class Lua.OSLib
 os = {}
 
 ---#DES 'os.clock'
@@ -9,7 +9,7 @@ os = {}
 ---@nodiscard
 function os.clock() end
 
----@class Lua.OsDate: Lua.OsDateParam
+---@class Lua.OSDate: Lua.OSDateParam
 ---#DES 'osdate.year'
 ---@field year  integer
 ---#DES 'osdate.month'
@@ -30,7 +30,7 @@ function os.clock() end
 ---@field isdst boolean
 
 ---#DES 'os.date'
----@overload fun(format: "*t"|"!*t", time?: integer):Lua.OsDate
+---@overload fun(format: "*t"|"!*t", time?: integer):Lua.OSDate
 ---@param format? string
 ---@param time?   integer
 ---@return string
@@ -118,7 +118,7 @@ function os.setlocale(locale, category) end
 ---@return string? localecategory
 function os.setlocale(locale, category) end
 
----@class Lua.OsDateParam
+---@class Lua.OSDateParam
 ---#DES 'osdate.year'
 ---@field year  integer|string
 ---#DES 'osdate.month'
@@ -139,7 +139,7 @@ function os.setlocale(locale, category) end
 ---@field isdst boolean?
 
 ---#DES 'os.time'
----@param date? Lua.OsDateParam
+---@param date? Lua.OSDateParam
 ---@return integer
 ---@nodiscard
 function os.time(date) end

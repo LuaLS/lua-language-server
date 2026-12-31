@@ -89,6 +89,60 @@ local ok, value = read()
 expect(result .. 'if ok then return value end', 'integer')
 expect(result .. 'if ok then return end return value', 'string')
 
+local shorthand = [[
+---@type fun(): ...[true, integer] | ...[false, string]
+local read
+local ok, value = read()
+]]
+expect(shorthand .. 'if ok then return value end', 'integer')
+expect(shorthand .. 'if ok then return end return value', 'string')
+
+expect([[
+---@alias Failure [false, string]
+---@return ...[true, integer] | Failure
+local function parse() end
+local ok, value = parse()
+if not ok then return value end
+]], 'string')
+
+expect([[
+---@alias Failure [false, string]
+---@return ...([true, integer] | [Failure])
+local function parse() end
+local result, value = parse()
+if result ~= true then return value end
+]], 'nil')
+
+expect([[
+---@return ...[true, integer] | string[]
+local function parse() end
+local result = parse()
+if result ~= true then return result end
+]], 'string[]')
+
+expect([[
+---@return ...: [number, number] | nil
+local function repeated() end
+local _, _, third = repeated()
+return third
+]], '[number, number] | nil')
+
+expect([[
+---@generic T
+---@param input T
+---@return ...[true, T] | ...[false, string]
+local function get(input) end
+local ok, value = get(12)
+if ok then return value end
+]], '12')
+
+expect([[
+---@return integer, ...[false, string] | ...[true, integer], boolean
+local function read() end
+local _, _, _, last = read()
+return last
+]], 'boolean')
+
 local readers = [[
 ---@alias Reader (fun(): (true, string)) | (fun(): (false, integer))
 ---@type Reader

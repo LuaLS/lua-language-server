@@ -319,6 +319,18 @@ end
 
 ---@alias VM.FieldStatus 'found'|'missing'|'unknown'
 
+--- 仅给依赖推测键命中的有效字段值传递推测标记。
+---@param key? VM.Value
+---@param value? VM.Value
+---@param status? VM.FieldStatus
+---@return VM.Value?
+local function project(key, value, status)
+    if status ~= 'found' or value == nil or not ls.vm.isSpeculative(key) then return value end
+    local kind = ls.vm.asType(value)?.type
+    if kind == 'any' or kind == 'unknown' then return value end
+    return ls.vm.speculate(value)
+end
+
 --- 依次查询联合键，合并结果或检查各成员的命中状态。
 ---@async evaluate
 ---@param union VM.Union
@@ -340,7 +352,7 @@ local function evaluateFieldKeyUnion(union, queryStatus, evaluate)
         elseif not complete then
             return nil, false, 'unknown'
         else
-            values:add(value)
+            values:add(project(member, value, memberStatus))
         end
     end
     if queryStatus then
@@ -405,6 +417,7 @@ end
 
 return {
     evaluate            = evaluateFieldKey,
+    project             = project,
     evaluateUnion       = evaluateFieldKeyUnion,
     dynamicRawKey       = dynamicRawKey,
     canMatch            = canMatch,

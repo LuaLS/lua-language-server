@@ -164,3 +164,72 @@ end, {
         ['type-return-mismatch'] = 'Any',
     },
 })
+
+TEST_FRAME([=[
+---@param obj? { id: integer, child?: { name: string } }
+local function read(obj)
+    local name = obj?.child?.name
+    if name then return obj.id end
+    return obj.id
+end
+
+---@param obj? { id: integer }
+---@param replacement? { id: integer }
+local function changed(obj, replacement)
+    local id = obj?.id
+    obj = replacement
+    if id then return obj.id end
+end
+
+---@param obj? { id: integer }
+local function changedFlag(obj)
+    local id = obj?.id
+    id = 1
+    if id then return obj.id end
+end
+
+---@param obj? { id: integer }
+local function fallback(obj)
+    local id = obj?.id or 1
+    if id then return obj.id end
+end
+]=], function (_, uri, scope)
+    local text = assert(scope:getDocument(uri)).text
+    local warnings = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-need-check-nil' then
+            warnings[#warnings+1] = select(2, text:sub(1, diag.start):gsub('\n', ''))
+        end
+    end
+    table.sort(warnings)
+    lt.assertEquals(warnings, { 4, 12, 19, 25 })
+end)
+
+TEST_FRAME([=[
+---@class DefaultOptions
+---@field limit integer
+
+---@param options? DefaultOptions
+---@param other? string
+---@param raw { limit: integer }
+local function open(options, other, raw)
+    ---@type DefaultOptions
+    local good = options or { limit = 1 }
+    ---@type DefaultOptions
+    local bad = options or { limit = false }
+    ---@type DefaultOptions
+    local badLeft = other or { limit = 1 }
+    ---@type DefaultOptions
+    local unknown = options or raw
+end
+]=], function (_, uri, scope)
+    local text = assert(scope:getDocument(uri)).text
+    local warnings = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-assign-mismatch' then
+            warnings[#warnings+1] = select(2, text:sub(1, diag.start):gsub('\n', ''))
+        end
+    end
+    table.sort(warnings)
+    lt.assertEquals(warnings, { 10, 12, 14 })
+end, { ['Lua.type.strictClassCheck'] = true })

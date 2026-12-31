@@ -2,7 +2,7 @@
 ---@meta jit
 
 ---@version JIT
----@class Lua.JitLib
+---@class Lua.JITLib
 ---@field version     string
 ---@field version_num number
 ---@field os          'Windows'|'Linux'|'OSX'|'BSD'|'POSIX'|'Other'

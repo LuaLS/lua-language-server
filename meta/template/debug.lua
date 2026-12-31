@@ -81,8 +81,9 @@ function debug.getinfo(thread, level, what) end
 function debug.getlocal(thread, level, index) end
 
 ---#DES 'debug.getmetatable'
----@param (readonly) object any
----@return table? metatable
+---@generic T
+---@param (readonly) object T
+---@return Lua.MetatableOf<T, true> metatable
 ---@nodiscard
 function debug.getmetatable(object) end
 
@@ -167,7 +168,7 @@ function debug.setlocal(thread, level, index, value) end
 ---@overload fun(value: T): T
 ---@param value T
 ---@param (readonly) meta MT
----@return Lua.WithFallback<T, MT['__index']>
+---@return Lua.WithMetatable<T, MT>
 ---#end
 function debug.setmetatable(value, meta) end
 

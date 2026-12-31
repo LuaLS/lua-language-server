@@ -142,10 +142,11 @@ function ls.vm.applyDeferredRootFieldWrites(ast, graph)
             or type(field) ~= 'number' or ast.kind[field] ~= 'field' then goto continue end
             local source, key = fixedTableField(ast, graph, field)
             local original = source == binding and key ~= nil and root.fields[key]
-            if original and type(original.initializer) == 'number'
-            and root.methods[original.initializer] and original.finish <= guide.getRange(ast, field)
-            and not original.conditional and not original.loop then
-                aliases[field] = original.initializer
+            if not original or original.conditional or original.loop then goto continue end
+            local initializer = original.initializer
+            if type(initializer) == 'number' and root.methods[initializer]
+            and original.finish <= guide.getRange(ast, field) then
+                aliases[field] = initializer
             end
             ::continue::
         end

@@ -383,7 +383,7 @@ TEST_FRAME('local x =', function (_, uri, scope)
     for _, item in ipairs(assert(file.lastResults)) do
         assert(not item.fromParser)
     end
-    assert(#file.lastResults > 0)
+    assert(#assert(file.lastResults) > 0)
     assert(file:ensureRefresh():await())
     ls.await.sleep(0.12)
     lt.assertEquals(count, 1)

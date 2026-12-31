@@ -366,4 +366,31 @@ function M.applyTags(tags, state, read)
     read.callComparisons = calls
 end
 
+--- 根据未改写的局部条件判断条件构造的表是否存在。
+---@param build VM.FlowBuild
+---@param point VM.FlowPoint
+---@param binding integer
+---@param truthy integer
+---@param mask integer
+---@return boolean
+function M.createdTable(build, point, binding, truthy, mask)
+    local ast, graph = build.ast, build.graph
+    local value = graph.declaredInitializers[binding]
+    if ast.kind[value] ~= 'binary' or graph.reassignedLocals[binding]
+    or graph.capturedWrites[binding] or graph.castTargets[binding] then return false end
+    if ast.data[value] == 'or' then
+        local left = ast.first[value]
+        if ast.kind[ast.next[left]] ~= 'nil' then return false end
+        value = left
+    end
+    if ast.kind[value] ~= 'binary' or ast.data[value] ~= 'and' then return false end
+    local condition = ast.first[value]
+    if ast.kind[condition] ~= 'read' or ast.kind[ast.next[condition]] ~= 'table' then return false end
+    local flag = graph.definitions[condition]
+    if not flag or graph.localOwners[flag] ~= graph.localOwners[binding]
+    or graph.reassignedLocals[flag] or graph.capturedWrites[flag] or graph.castTargets[flag] then return false end
+    local fact = point.facts?[flag]
+    return fact ~= nil and fact & mask == truthy
+end
+
 return M

@@ -313,3 +313,48 @@ lt.assertEquals(harness.invoke('textDocument/definition', params, encoding), { a
 lt.assertEquals(harness.invoke('textDocument/declaration', params, encoding), { annotated })
 lt.assertEquals(harness.invoke('textDocument/implementation', params, encoding), { implemented })
 harness.invoke('textDocument/didClose', { textDocument = { uri = navigationUri } }, encoding)
+
+do
+    local server = languageServer.create()
+    local root = test.rootUri / 'folder-game'
+    local sdk = test.rootUri / 'folder-tools'
+    local nextSdk = test.rootUri / 'folder-tools-next'
+    server.client.capabilities = {}
+    server.client.params = {
+        workspaceFolders = {
+            { uri = root, name = 'Game' },
+            { uri = sdk, name = 'Team SDK' },
+        },
+    }
+    function server:loadClientConfig()
+        return false
+    end
+    function server:reconcileFolders() end
+    server:initialized()
+    local scope = assert(server.scopes[1])
+    local config = scope.config
+    config:applyClientConfig { ['workspace.library'] = { '${workspaceFolder:Team SDK}/api' } }
+    local function libraries()
+        return config:get(root, 'Lua.workspace.library')
+    end
+    local changes = 0
+    function scope:reload()
+        changes = changes + 1
+    end
+    ---@async
+    local function change(removed, added)
+        harness.invoke('workspace/didChangeWorkspaceFolders', {
+            event = { removed = removed, added = added },
+        }, 'utf-16', server)
+    end
+    lt.assertEquals(libraries(), { sdk / 'api' })
+    change({ { uri = sdk, name = 'Team SDK' } }, {})
+    lt.assertEquals(libraries(), {})
+    change({}, { { uri = nextSdk, name = 'Team SDK' } })
+    lt.assertEquals(libraries(), { nextSdk / 'api' })
+    change({ { uri = nextSdk, name = 'Team SDK' } }, { { uri = nextSdk, name = 'Renamed' } })
+    lt.assertEquals(libraries(), {})
+    change({ { uri = nextSdk, name = 'Renamed' } }, {})
+    lt.assertEquals(changes, 3)
+    scope:remove()
+end

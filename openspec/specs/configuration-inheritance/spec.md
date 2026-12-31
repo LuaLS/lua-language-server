@@ -185,7 +185,7 @@
 
 #### Scenario: 禁用基础库后其他库仍可使用字段回退
 - **WHEN** 项目禁用 `basic` 并保留 `debug`
-- **THEN** `debug.setmetatable` 的返回签名 SHALL 仍可引用公共类型 `Lua.WithFallback`
+- **THEN** `debug.setmetatable` 的返回签名 SHALL 仍可引用公共类型 `Lua.WithMetatable`
 - **AND** 内置全局函数 `setmetatable` SHALL 保持禁用
 
 #### Scenario: 禁用整库和单个函数
@@ -257,6 +257,13 @@
 - **THEN** 两处列表中的名称 SHALL 指向提供公开类型的库。项目本身 SHALL 无需作为库条目登记
 - **AND** 没有指定类型导入范围时 SHALL 保留既有的跨 Root 可见性。显式空列表 SHALL 只保留自身与当前启用的内置类型，显式文件导入仍然生效
 
+#### Scenario: 单独排除命名库中的目录
+- **GIVEN** 项目同时挂载库 A 和 B，仅在 A 的 `workspace.library` 对象条目中添加 `ignoreDir` 字符串数组
+- **WHEN** 扫描项目内或外部的库、处理目录新增或确定已打开文件的归属
+- **THEN** 服务端 SHALL 将条目规则追加到 A 已生效的 `workspace.ignoreDir` 之后，按 A 的根目录匹配。`/test` 只排除根下的同名项，`test` 匹配各层。项目和 B 的同名目录 SHALL 保持原有规则
+- **AND** 对带规则的外部库，首次扫描 SHALL 纳入库根目录配置。重载后已打开文件 SHALL 按新规则重新确定归属
+- **AND** 该设置 SHALL 与 `imports` 独立生效。路径数组、字符串简写、挂载继承范围和 VS Code 的数组设置 SHALL 保持原有行为
+
 #### Scenario: 项目逐库指定直接导入的类型来源
 - **GIVEN** 项目只导入 Game，并在挂载 Game 的条目中指定 Game 导入 Base
 - **WHEN** 解析项目与各库中未显式导入的类型名
@@ -292,6 +299,25 @@
 - **GIVEN** `server/` 是子工作区，已继承 `project/shared/`，`server/src/` 是普通目录
 - **WHEN** `server/src/.luarc.json` 将库列表设为 `["- ...", "./other"]`
 - **THEN** 服务端 SHALL 继续挂载 `project/shared/`，SHALL NOT 因此挂载 `project/server/src/other/`
+
+### Requirement: 外部库路径变量
+
+语言服务 SHALL 在合并 `Lua.workspace.library` 的添加、移除和去重项前展开路径变量。数组、命名库的路径简写和对象中的 `path` SHALL 采用同一规则。展开后仍为相对路径时 SHALL 沿用声明目录。此行为 SHALL NOT 改变其他路径设置或放宽 `${addons}` 的挂载限制。
+
+#### Scenario: 机器相关的库路径
+- **WHEN** 库路径使用 `${env:NAME}`、以 `$NAME` 开头或以独立的 `~` 路径段开头
+- **THEN** 服务端 SHALL 分别读取进程环境变量或当前用户主目录。结果与后缀之间 SHALL 保留正确的路径分隔，根目录展开后仍应指向指定的子目录
+- **AND** 找不到变量、值为空或无法确定主目录时 SHALL 跳过该项并记录警告。其他有效库仍可挂载
+
+#### Scenario: 客户端工作区根与拆分项目
+- **GIVEN** 客户端打开 `game` 并将其拆分为 `client` 和 `server`
+- **WHEN** 子项目配置分别引用 `${workspaceFolder}/lib` 和 `./lib`
+- **THEN** 前者 SHALL 从 `game` 解析，后者 SHALL 从子项目配置所在目录解析。子项目可按展开后的路径移除继承项
+
+#### Scenario: 按客户端给出的文件夹名引用另一个根
+- **WHEN** 库路径指定 `${workspaceFolder:Team SDK}/lua`
+- **THEN** 服务端 SHALL 在客户端的所有工作区根中按显示名唯一匹配，支持自定义名称及尚未开始加载的根。拆分生成的子项目名 SHALL NOT 成为额外的工作区名称
+- **AND** 名称缺失或重名时 SHALL 跳过该项并记录警告。客户端增加、移除或更名该工作区时 SHALL 更新引用该名称的项目，其他项目 SHALL NOT 因该引用重新挂载
 
 ### Requirement: Addon 通过库路径挂载
 

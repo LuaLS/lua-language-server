@@ -231,3 +231,162 @@ expect('Element', 'any', [[
 ---@class(local) Element
 local Element = {}
 ]])
+
+check([[
+---@class Root
+local Root = {}
+---@param target Element
+---@param speed number
+function Root:draw(_, target, speed) end
+---@class Derived: Root
+local Derived = {}
+function Derived:draw(id, target, speed)
+    local inherited = target
+    local rate = speed
+    target:show()
+end
+---@class Renamed: Root
+local Renamed = {}
+function Renamed:draw(id, other, speed)
+    local different = other
+end
+---@class Short: Root
+local Short = {}
+function Short:draw(id, target)
+    local changed = target
+end
+---@class Dot: Root
+local Dot = {}
+function Dot.draw(id, target, speed)
+    local style = target
+end
+---@class Declared: Root
+local Declared = {}
+---@param target any
+function Declared:draw(id, target, speed)
+    local explicit = target
+end
+---@class Mutable: Root
+local Mutable = {}
+function Mutable:draw(id, target, speed)
+    local unstable = target
+    target = nil
+end
+]], {
+    inherited = 'Element~', rate = 'number~', different = 'any', changed = 'any',
+    style = 'any', explicit = 'any', unstable = 'any',
+})
+
+TEST_FRAME(types .. [[
+---@class Child: Parent
+local Child = {}
+function Child:accept(item)
+    local shown = <!item!>
+    item:show()
+end
+Child:accept(false)
+]], function (marks, uri, scope)
+    local parent = uri .. '.parent.lua'
+    local read = assert(scope:getDocument(uri):findSnapshotNode(marks['!'][1][1], 'read'))
+    ---@async
+    local function replace(input, expected)
+        scope.vm:publish(parent, parse([[
+---@class Parent
+local Parent = {{}}
+---@param item {}
+function Parent:accept(item) end
+]] % { input }))
+        local value, ready = scope.vm:evaluate(uri, read)
+        assert(ready)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
+        local guard <close> = require 'vm.value-cache'.beginDiagnostic(scope.vm)
+        local actual, complete = scope.vm:evaluate(uri, read)
+        assert(complete)
+        lt.assertEquals(ls.vm.viewValue(actual), 'any')
+    end
+    replace('Element', 'Element~')
+    replace('Tool', 'Tool~')
+    replace('any', 'any')
+    scope.vm:publish(parent, nil)
+end)
+
+TEST_FRAME([[
+---@class Child: Parent
+local M = Class('Child')
+Extends('Child', 'Parent')
+function M:__init(_, item, data)
+    local observed = <?item?>
+    item:<?show?>()
+end
+]], function (marks, uri, scope)
+    local provider = scope.uri / 'base.lua'
+    scope.vm:publish(provider, parse(types .. [[
+---@class Object
+---@generic T
+---@declareclass T: Object
+---@param name `T`
+---@return T
+function Class(name) end
+---@generic T, P
+---@param name `T`
+---@param base `P`
+---@declareclass T: P
+function Extends(name, base) end
+---@class Actor: Element
+local Actor = Class('Actor')
+---@class Parent
+---@field preview? boolean
+local M = Class('Parent')
+---@param item Actor
+function M:__init(id, item, data)
+    self.selected = item
+end
+]]))
+    local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    lt.assertEquals(hover.items[1].label, '(parameter) item: Actor~')
+    local offset = marks['?'][2][1]
+    local definitions = ls.feature.definition(uri, offset)
+    lt.assertEquals(#definitions, 1)
+    lt.assertEquals(definitions[1].uri, provider)
+    local found = false
+    for _, candidate in ipairs(ls.feature.completion(uri, offset)) do
+        if candidate.label:match('^select') then found = true end
+    end
+    assert(found)
+    scope.vm:publish(provider, nil)
+end, { ['Lua.doc.privateName'] = { '__*' } })
+
+check([[
+---@class Left
+local Left = {}
+---@param item Element
+function Left:pick(item) end
+---@private
+---@param item Element
+function Left:hidden(item) end
+---@param item? Element
+function Left.render(item) end
+---@param item Element
+---@overload fun(item: number)
+function Left:choose(item) end
+---@class Right
+local Right = {}
+---@param item Tool
+function Right:pick(item) end
+---@class Both: Left, Right
+local Both = {}
+function Both:pick(item)
+    local conflict = item
+end
+---@class Only: Left
+local Only = {}
+function Only:hidden(item)
+    local private = item
+end
+function Only.render(item)
+    local optional = item
+end
+function Only:choose(item)
+    local overloaded = item
+end
+]], { conflict = 'any', private = 'any', optional = '(Element?)~', overloaded = 'any' })

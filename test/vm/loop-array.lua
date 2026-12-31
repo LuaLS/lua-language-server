@@ -103,3 +103,54 @@ for i = 1, 4 do list[i] = entry end
 ]], 'integer~', 'prior.id')
 check(fill:rep(33), 'any')
 check(fill, 'Item~')
+
+local record = 'local row = { rank = 1, other = unknown() }\n'
+local append = 'list[#list + 1] = row\n'
+check(record .. append, 'integer~', 'first(list).rank')
+check(record .. 'local prev = first(list)\n' .. append, 'any', 'prev')
+check(record .. 'row = other\n' .. append, 'any')
+check(record .. 'row[key] = false\n' .. append, 'any')
+check(record .. 'local ref = row\nref.rank = false\n' .. append, 'any')
+check(record .. 'local function change() row.rank = false end\n' .. append, 'any')
+check(record .. 'local function fill() ' .. append .. 'end\nfill()', 'any')
+check('---@type any\n' .. record .. append, 'any')
+check('local row = { [key()] = 1, rank = unknown() }\n' .. append, 'any')
+
+check(record .. 'unknown(row)\n' .. append, 'any')
+check(record .. 'local alias = row\nunknown(alias)\n' .. append, 'any')
+check(record .. 'row.rank = "new"\n' .. append, 'any')
+check('local row = { rank = 1, child = first(list) }\n' .. append, 'any')
+check(record .. 'change(row)\n' .. append, 'any')
+check(record .. 'observe(row)\n' .. append, 'integer~', 'first(list).rank')
+
+check(record .. 'local function edit(t) t.rank = false end\nedit(row)\n' .. append, 'any')
+check(record .. '---@param (mutable) t table\nlocal function edit(t) end\nedit(row)\n' .. append, 'any')
+check(record .. '---@writes t["rank"]: string\nlocal function edit(t) end\nedit(row)\n' .. append, 'any')
+check(record .. '---@param (readonly) t table\nlocal function inspect(t) end\ninspect(row)\n' .. append, 'integer~', 'first(list).rank')
+
+check(record .. append .. 'unknown(row)\n', 'any')
+check(record .. 'local function change() unknown(row) end\nchange()\n' .. append, 'any')
+check(record .. 'local alias = row\nlocal function change() unknown(alias) end\nchange()\n' .. append, 'any')
+
+check(record .. 'local alias = row\nobserve(alias)\n' .. append, 'integer~', 'first(list).rank')
+check(record .. 'local alias = row\n' .. append .. 'alias:edit()\n', 'any')
+check(record .. 'local alias\nalias = row\n' .. append .. 'unknown(alias)\n', 'any')
+check(record .. 'local alias = row\nlocal other = alias\n' .. append .. 'unknown(other)\n', 'any')
+
+check(record .. [[
+---@generic T
+---@param array T[]
+---@param value T
+---@writes array[]: T
+---@writes value["rank"]: string
+local function push(array, value) end
+push(list, row)
+]], 'any')
+check(record .. [[
+---@generic T
+---@param array T[]
+---@param (mutable) value T
+---@writes array[]: T
+local function push(array, value) end
+push(list, row)
+]], 'any')

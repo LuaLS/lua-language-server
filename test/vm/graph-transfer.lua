@@ -474,6 +474,7 @@ for _, format in ipairs(formats) do
     local covered = setmetatable({}, createCoverIndex())
     covered[later] = true
     local history = { { write = write, coveredBy = covered }, { write = later } }
+    ---@type VM.FieldWritePrefix
     local view = { history = history, limit = 1 }
     prefix.attach(view)
     graph.fieldWritesByNode = { write, later }

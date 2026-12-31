@@ -14,6 +14,15 @@ local isGenericTypeNode = signatureInfo.isGenericTypeNode
 local containsGeneric = signatureInfo.containsGeneric
 
 ---@param ast LuaParser.Ast
+---@param typeNode? integer
+---@return string?
+local function parameterDefault(ast, typeNode)
+    local node = ast.next[typeNode]
+    if ast.kind[node] == 'cat-param-default' then return ast.data[node] end
+    return nil
+end
+
+---@param ast LuaParser.Ast
 ---@param node? integer
 ---@param name string
 ---@return true?
@@ -263,6 +272,18 @@ local function parameterInput(vm, signature, entry, receiverBindings, seen)
     return value, true
 end
 
+--- 在函数体入口为可省略的形参补上空值分支。
+---@param value? VM.Value
+---@return VM.Value?
+local function optionalInput(value)
+    local kind = ls.vm.asType(value)?.type
+    if kind == 'any' or kind == 'unknown' then return value end
+    local members = ls.vm.createUnion()
+    members:add(value)
+    members:add(nil)
+    return members:result()
+end
+
 --- 从函数类型注解构造签名，保留外层泛型作用域。
 ---@async
 ---@param vm VM
@@ -324,6 +345,7 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGen
                     return nil, false
                 end
                 if kind == 'cat-params' then
+                    if slot.sourceType then slot.defaultText = parameterDefault(ast, slot.sourceType) end
                     slot.deferred = parameterAttribute(ast, entry, 'deferred')
                     slot.readonly = parameterAttribute(ast, entry, 'readonly')
                     slot.mutable = parameterAttribute(ast, entry, 'mutable')
@@ -730,6 +752,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
                 expression = typed.expression,
                 sourceType = typed.sourceType,
                 optional = ast.data[entry] == 'optional' or nil,
+                defaultText = parameterDefault(ast, typeNode),
                 deferred = entry and parameterAttribute(ast, entry, 'deferred') or nil,
                 readonly = entry and parameterAttribute(ast, entry, 'readonly') or nil,
                 mutable = entry and parameterAttribute(ast, entry, 'mutable') or nil,
@@ -947,6 +970,7 @@ end
 return {
     asyncNames = asyncNames,
     parameterInput = parameterInput,
+    optionalInput = optionalInput,
     annotatedSignature = annotatedSignature,
     groupNodes = groupNodes,
     signatureTypeEntry = signatureTypeEntry,

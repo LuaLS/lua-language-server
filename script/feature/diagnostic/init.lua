@@ -27,6 +27,7 @@ local reachability = require 'feature.diagnostic.reachability'
 ---@class Feature.Diagnostic.Param
 ---@field moduleFiles? Feature.ModuleFiles
 ---@field comparisons? table
+---@field unusedNameFilter? Glob
 ---@field uri Uri
 ---@field scope Scope
 ---@field document Document
@@ -35,7 +36,8 @@ local reachability = require 'feature.diagnostic.reachability'
 ---@field positionConverter PositionConverter
 ---@field annotations? Feature.Diagnostic.AnnotationScope
 ---@field getCallable async fun(node: integer): VM.Value?
----@field parameterOverloads? table<integer, { selected: VM.OverloadSet, original?: VM.OverloadSet }>
+---@field unresolvedCallees? table<integer, VM.Value>
+---@field parameterOverloads? table<integer, { selected: VM.OverloadSet, original?: VM.OverloadSet, beforeLiterals?: VM.OverloadSet }>
 ---@field blocks? Feature.Diagnostic.BlockScope
 ---@field unreachable? table<integer, boolean>
 ---@field globals? Feature.Diagnostic.GlobalScope
@@ -237,22 +239,25 @@ local metaChecks = compatibility.canonicalize(compatibility.codes, {
 ---@param param Feature.Diagnostic.Param
 ---@param accept fun(diag: Feature.Diagnostic, inBlock?: boolean)
 ---@param opened boolean
-local function checkBlocks(param, accept, opened)
+---@param inner VM
+---@param base integer
+---@param body? string
+local function checkContext(param, accept, opened, inner, base, body)
     local vm, uri = param.scope.vm, param.uri
-    local entries = vm.meta?.files[uri]
-    if not entries then return end
-    local scope = require 'metaprogram.registry'.editor(vm)
-    local inner = scope.vm
+    local entries = vm.meta?.files[uri] or {}
     local guard <close> = valueCache.beginDiagnostic(inner)
     local ast = inner.files[uri]
+    if not ast then return end
+    local converter = body and require 'tools.position-converter'.parse(body) or param.positionConverter
+    ---@type Feature.Diagnostic.Param
     local checks = {
         scope = {
             vm = inner, config = param.scope.config,
             findRoot = function (_, source) return param.scope:findRoot(source) end,
         },
         comparisons = comparisons(param.scope.config, uri),
-        uri = uri, document = param.document, text = param.text,
-        ast = ast, nodes = indexNodes(ast), errors = ast.errors, positionConverter = param.positionConverter,
+        uri = uri, document = param.document, text = body or param.text,
+        ast = ast, nodes = indexNodes(ast), errors = ast.errors, positionConverter = converter,
         getCallable = function (node) ---@async
             local value = inner:evaluate(uri, node)
             if ls.vm.isSpeculative(value) then return nil end
@@ -260,12 +265,25 @@ local function checkBlocks(param, accept, opened)
         end,
     }
     local report, flush = reachability.reporter(checks, function (diag)
+        if body then
+            diag.start, diag.finish = diag.start + base, diag.finish + base
+            if diag.linkedStart then diag.linkedStart = diag.linkedStart + base end
+            for _, related in ipairs(diag.related or {}) do
+                if related.uri == uri then
+                    related.start, related.finish = related.start + base, related.finish + base
+                end
+            end
+        end
         accept(diag, true)
     end)
-    local ranges = disable.buildRanges(ast, param.positionConverter)
+    local ranges = disable.buildRanges(ast, converter)
     local function emit(diag)
         diag.code = define.canonicalName(diag.code)
-        local row = param.positionConverter:offsetToPosition(diag.start)
+        local row = converter:offsetToPosition(diag.start)
+        if body then
+            if not disable.isDisabled(ranges, row, diag.code, define.isSyntax(diag.code)) then report(diag) end
+            return
+        end
         for _, entry in ipairs(entries) do
             local b = entry.block
             if diag.start >= b.start and diag.start <= b.bodyStart + #b.body then
@@ -276,9 +294,11 @@ local function checkBlocks(param, accept, opened)
             end
         end
     end
-    require('metaprogram.host').checkNames(vm, inner, uri, entries, emit)
-    require('metaprogram.capabilities')(vm, inner, entries, emit)
-    flush()
+    if not body then
+        require('metaprogram.host').checkNames(vm, inner, uri, entries, emit)
+        require('metaprogram.capabilities')(vm, inner, entries, emit)
+        flush()
+    end
     for _, provider in ipairs(providers) do
         local name = provider.code
         if name and metaChecks[define.canonicalName(name)] and acceptsFile(param.scope, uri, name, opened) then
@@ -286,6 +306,19 @@ local function checkBlocks(param, accept, opened)
             flush()
         end
     end
+end
+
+---@async
+---@param param Feature.Diagnostic.Param
+---@param accept fun(diag: Feature.Diagnostic, inBlock?: boolean)
+---@param opened boolean
+local function checkBlocks(param, accept, opened)
+    local vm, uri = param.scope.vm, param.uri
+    if not vm.meta?.files[uri] and not param.ast.customOffsets then return end
+    if not vm.enableCustomAliases and not vm.trustedCustomSnapshots[param.ast] then return end
+    require 'metaprogram.editor'.eachContext(vm, uri, 0, #param.text, function (inner, base, body) ---@async
+        checkContext(param, accept, opened, inner, base, body)
+    end)
 end
 
 ---@async
@@ -316,7 +349,7 @@ local function diagnose(uri, partialPush, moduleFiles)
     local positionConverter = document.positionConverter
 
     -- 多条规则查询同一个调用。未解析出签名也只在本轮文件诊断内复用。
-    local callees = {}
+    local callees, unresolvedCallees = {}, {}
     local beforeQuery = ls.await.step(1)
     ---@async
     ---@param node integer
@@ -327,13 +360,14 @@ local function diagnose(uri, partialPush, moduleFiles)
             return cached or nil
         end
         beforeQuery()
-        local value = scope.vm:evaluate(uri, node)
+        local value, complete = scope.vm:evaluate(uri, node)
         if ls.vm.isSpeculative(value) then
             callees[node] = false
             return nil
         end
         local callable = ls.vm.resolveCallSite(scope.vm, uri, node, value)
         callable = ls.vm.callSiteParameters(scope.vm, uri, snapshot, node, callable)
+        if complete and not callable then unresolvedCallees[node] = value end
         callees[node] = callable or false
         return callable
     end
@@ -351,6 +385,7 @@ local function diagnose(uri, partialPush, moduleFiles)
         nodes    = indexNodes(snapshot),
         comparisons = comparisons(scope.config, uri),
         getCallable = getCallable,
+        unresolvedCallees = unresolvedCallees,
         moduleFiles = moduleFiles,
         positionConverter = positionConverter,
         errors   = snapshot.errors,
@@ -571,6 +606,7 @@ require 'feature.diagnostic.providers.invisible'
 require 'feature.diagnostic.providers.inject-field'
 require 'feature.diagnostic.providers.need-check-nil'
 require 'feature.diagnostic.providers.not-indexable'
+require 'feature.diagnostic.providers.operations'
 require 'feature.diagnostic.providers.assign-type-mismatch'
 require 'feature.diagnostic.providers.param-type-mismatch'
 require 'feature.diagnostic.providers.return-type-mismatch'

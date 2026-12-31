@@ -128,6 +128,19 @@ local function evaluateArrayField(array, key, queryStatus)
     return nil, false, 'unknown'
 end
 
+--- 取具名记录字段的读值，可选键缺省时包含空值。
+---@param field VM.RecordField
+---@return VM.Value?
+function ls.vm.recordFieldValue(field)
+    if not field.optional then
+        return field.value
+    end
+    local values = ls.vm.createUnion()
+    values:add(field.value)
+    values:add(nil)
+    return values:result()
+end
+
 --- 查询记录的精确字段与匹配的动态键。
 ---@async
 ---@param fields VM.RecordField[]
@@ -176,14 +189,7 @@ local function evaluateRecordField(fields, key, queryStatus)
             if queryStatus or field.ambiguous then
                 return nil, false, 'found'
             end
-            local value = field.value
-            if field.optional then
-                local members = ls.vm.createUnion()
-                members:add(value)
-                members:add(nil)
-                value = members:result()
-            end
-            return value, true, 'found'
+            return ls.vm.recordFieldValue(field), true, 'found'
         end
     end
     return nil, true, 'missing'
@@ -401,15 +407,15 @@ local function declaredEntry(abstract, key)
     return nil, nil
 end
 
---- 查询字段写入目标的声明类型。
 ---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
+---@param declarationOnly boolean
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return 'readonly'|'field'|'set'|'element'|nil direction
-function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
+local function fieldExpectedValue(vm, uri, nodeId, declarationOnly)
     return vm:withEvaluation(function (context) ---@async
         local ast = assert(vm.files[uri])
         local receiver = assert(ast.first[nodeId])
@@ -455,6 +461,7 @@ function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
             if status == 'found' then
                 return value, known, directional and 'set' or element and 'element' or 'field'
             end
+            if declarationOnly and status ~= 'missing' then return nil, false end
         end
         local literal = abstract and ls.vm.declaredTableLiteral(context, uri, ast, receiver, abstract)
         local origin = type(base) == 'table' and vm.tableSources[literal or abstract or base]
@@ -468,9 +475,34 @@ function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
             local expected, direction = declaredEntry(abstract, key)
             if direction then return expected, true, direction end
         end
+        if declarationOnly then return nil, type(origin) == 'table' or abstract?.classes ~= nil end
         local expected, known = ls.vm.evaluateTypeField(vm, base, key, uri)
         return expected, known
     end)
+end
+
+--- 查询字段写入目标的声明类型。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+---@return 'readonly'|'field'|'set'|'element'|nil direction
+function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
+    return fieldExpectedValue(vm, uri, nodeId, false)
+end
+
+--- 只查询回调赋值目标的声明，区分无声明的表和未完成求值的目标。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+---@return 'readonly'|'field'|'set'|'element'|nil direction
+function ls.vm.callbackFieldDeclaration(vm, uri, nodeId)
+    return fieldExpectedValue(vm, uri, nodeId, true)
 end
 
 --- 查询类型值中的静态字段类型。

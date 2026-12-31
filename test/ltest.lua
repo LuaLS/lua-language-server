@@ -947,7 +947,7 @@ local function split(str)
 end
 
 local sourcename = debug.getinfo(1, "S").source:match "[/\\]([^/\\]*)%.lua$"
-local sourcepatt = "[/\\]"..sourcename.."%.lua:%d+: "
+local sourcepatt = "[/\\]"..assert(sourcename).."%.lua:%d+: "
 local function pretty_trace(funcName, stackTrace)
     local function isInternalLine(s)
         return s:find(sourcepatt) ~= nil

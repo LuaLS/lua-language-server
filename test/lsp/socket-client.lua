@@ -23,6 +23,7 @@ local function write(message)
     local data = 'Content-Length: ' .. #message .. '\r\n\r\n' .. message
     while #data > 0 do
         local sent = connection:send(data)
+        ---@cast sent integer|false|nil
         assert(sent ~= nil)
         data = data:sub((sent or 0) + 1)
         pause()

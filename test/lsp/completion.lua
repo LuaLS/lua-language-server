@@ -220,6 +220,16 @@ do
         assert(scope.vm:getGraph(uri))
         return ast
     end
+    do
+        local snapshot = base('for _, period in iter() do\n    local legacy = period\n    \nend')
+        edit(2, 4, 4, 'l')
+        assert(query(2, 5).legacy)
+        edit(2, 5, 5, 'e')
+        local item = assert(query(2, 6).legacy)
+        assert(scope.vm.files[uri] == snapshot)
+        assert(scope:awaitSnapshot(uri))
+        lt.assertEquals(query(2, 6).legacy.textEdit, item.textEdit)
+    end
     for _, source in ipairs { 't', 'make()' } do
         for _, trigger in ipairs { '.', ':' } do
             local snapshot = base([[
@@ -394,6 +404,18 @@ local obj = ]] .. source .. '\nreturn obj')
     assert(assert(scope:awaitSnapshot(uri)) ~= ast)
     lt.assertEquals(scope.vm:getMainReturn(uri), 2)
 
+    ast = base('---@class Editing\nlocal t = {}\nfunction t.load() end\nfunction t.save() end\nreturn t.')
+    edit(4, 9, 9, 'l')
+    assert(query(4, 10)['load()'])
+    edit(4, 10, 10, 'o')
+    assert(query(4, 11)['load()'])
+    edit(4, 9, 11, 's')
+    assert(query(4, 10)['save()'])
+    edit(4, 9, 10, '')
+    local restored = query(4, 9, '.')
+    assert(restored['load()'] and restored['save()'])
+    assert(scope.vm.files[uri] == ast)
+
     -- 数字键和字符串键共用同一份来源，两个方向的过滤都不能污染下一次请求。
     ast = base('---@class NumericCompletion\n---@field [123] boolean\n---@field alpha integer\nlocal t = {}\nreturn t.alpha')
     edit(4, 9, 14, '')
@@ -528,9 +550,30 @@ local obj = ]] .. source .. '\nreturn obj')
     local postfix = assert(query(0, 9)['local'])
     assert(postfix.additionalTextEdits and scope.vm.files[uri] == ast)
     lt.assertEquals(postfix.textEdit?.newText, 'local $1 = value$0')
+    ast = base('local data = 1\nreturn ')
+    edit(1, 7, 7, 'd')
+    assert(query(1, 8).data and scope.vm.files[uri] == ast)
     base('if true ')
     edit(0, 8, 8, 'then')
     lt.assertEquals(query(0, 12)['then .. end'].textEdit.newText, 'then\n\t$0\nend')
+    for _, suffix in ipairs { '', '\nend' } do
+        base('local dofile = 1\nwhile ready ' .. suffix)
+        for index, letter in ipairs { 'd', 'o' } do
+            edit(1, 11 + index, 11 + index, letter)
+            local candidates = query(1, 12 + index)
+            local label = suffix == '' and 'do .. end' or 'do'
+            local replacement = assert(candidates[label]?.textEdit)
+            lt.assertEquals(replacement.newText, suffix == '' and 'do\n\t$0\nend' or 'do')
+            local range = assert(replacement.range)
+            lt.assertEquals(range.start.character, 12)
+            lt.assertEquals(range['end'].character, 12 + index)
+            for name in pairs(candidates) do lt.assertEquals(name, label) end
+        end
+    end
+    base('local helper = 1\nlocal function ping() end\nping')
+    edit(2, 4, 4, '()')
+    lt.assertEquals(query(2, 5, '('), {})
+    assert(query(2, 5).helper)
     base('local f = ')
     edit(0, 10, 10, 'function')
     lt.assertEquals(query(0, 18)['function ()'].textEdit.newText, 'function ($1)\n\t$0\nend')

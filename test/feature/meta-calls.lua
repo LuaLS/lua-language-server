@@ -43,7 +43,7 @@ do
 ---@tag MyLib.Copy src,  dst
 ---@tag MyLib.Path src
 ---@tag MyLib.Path dst
----@tag $Format
+---@tag Lua.Format
 function copy(src, dst) end
 ]]
     local definitions = setup(library)
@@ -61,8 +61,10 @@ copy()
     assert(not env.functionsWithTag('MyLib.Copy')())
     assert(not env.callsWithTag('mylib.Copy')())
     assert(not env.callsWithTag('Format')())
-    local _, empty = env.callsWithTag('$Format')()
-    assert(empty.text == '' and empty.code == '$Format')
+    assert(not env.callsWithTag('MyLib.Format')())
+    assert(not env.callsWithTag('$Format')())
+    local _, empty = env.callsWithTag('Lua.Format')()
+    assert(empty.text == '' and empty.code == 'Lua.Format')
     local query = env.callsWithTag('MyLib.Copy')
     local call, tag = query()
     assert(call.code == 'alias(1, 2)' and tag.text == 'src,  dst' and tag.code == tag.text)
@@ -78,14 +80,14 @@ end
 do
     local env = setup([[
 local logger = {}
----@tag $Format fmt
+---@tag Lua.Format fmt
 function logger:printf(level, fmt, ...) end
 logger:printf('info', 'x')
 logger.printf(logger, 'info', 'x')
 logger:printf('info')
 logger:printf('info', nil)
 ]])
-    local iter = env.callsWithTag('$Format')
+    local iter = env.callsWithTag('Lua.Format')
     for _ = 1, 2 do
         local call, tag = iter()
         local min, max = call:argCount()

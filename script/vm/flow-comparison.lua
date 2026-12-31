@@ -445,7 +445,7 @@ function ls.vm.narrowFieldComparisons(vm, graph, nodeId, value)
         if fields then
             for _, field in ipairs(fields) do
                 if field.name == key then
-                    return field.value, true
+                    return ls.vm.recordFieldValue(field), true
                 end
             end
             return nil, true
@@ -514,7 +514,10 @@ function ls.vm.narrowFieldComparisons(vm, graph, nodeId, value)
         end
     end
     if retained.n == 0 then
-        return ls.vm.createType('never'), true
+        for _, member in ipairs(list) do
+            if ls.vm.isSpeculative(member) then retained:add(member) end
+        end
+        if retained.n == 0 then return ls.vm.createType('never'), true end
     end
     return retained:result(), true
 end

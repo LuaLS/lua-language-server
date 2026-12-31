@@ -9,20 +9,35 @@
 ---@alias VM.TableArgumentBuild { steps: VM.TableArgument[], points: VM.FlowPoint[], bits: table<VM.FlowEvent, integer>, bindings: table<integer, integer> }
 ---@alias VM.ReachedTableArguments { steps: VM.TableArgument[], mask: integer, previous?: VM.ReachedTableArguments }
 
+local fieldKey = require 'vm.field-key'
+
 local M = {}
+
+--- 从长度加一的下标中取出被求长的表达式。
+---@param ast LuaParser.Ast
+---@param receiver integer
+---@return integer?
+function M.appendTarget(ast, receiver)
+    local key = ast.next[receiver]
+    if ast.kind[key] ~= 'binary' or ast.data[key] ~= '+' then return nil end
+    local left = ast.first[key]
+    local right = ast.next[left]
+    if ast.kind[left] ~= 'unary' or ast.data[left] ~= '#'
+    or ast.kind[right] ~= 'integer' or ast.data[right] ~= 1 then return nil end
+    return ast.first[left]
+end
 
 --- 判断下标是否由同一列表的长度加一得到。
 ---@param ast LuaParser.Ast
 ---@param receiver integer
+---@param graph? VM.Graph
 ---@return boolean
-function M.isAppendIndex(ast, receiver)
-    local key = ast.next[receiver]
-    if ast.kind[receiver] ~= 'read' or ast.kind[key] ~= 'binary' or ast.data[key] ~= '+' then return false end
-    local left = ast.first[key]
-    local right = ast.next[left]
-    return ast.kind[left] == 'unary' and ast.data[left] == '#'
-       and ast.kind[ast.first[left]] == 'read' and ast.data[ast.first[left]] == ast.data[receiver]
-       and ast.kind[right] == 'integer' and ast.data[right] == 1
+function M.isAppendIndex(ast, receiver, graph)
+    if not graph and ast.kind[receiver] ~= 'read' then return false end
+    local target = M.appendTarget(ast, receiver)
+    if not target then return false end
+    if graph then return fieldKey.samePath(ast, graph, receiver, target) end
+    return ast.kind[target] == 'read' and ast.data[target] == ast.data[receiver]
 end
 
 local function deletesElement(ast, key, value)
@@ -56,7 +71,7 @@ function M.loopIndex(ast, graph, receiver, binding)
     if first then
         if ast.kind[first] ~= 'integer' or ast.data[first] < 1 then return nil end
         local step = ast.next[ast.next[first]]
-        if ast.kind[step] ~= 'block' and (ast.kind[step] ~= 'integer' or ast.data[step] < 1) then return nil end
+        if ast.kind[step] ~= 'block' and (ast.kind[step] ~= 'integer' or (ast.data[step] or 0) < 1) then return nil end
     end
     return key
 end

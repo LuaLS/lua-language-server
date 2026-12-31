@@ -241,7 +241,7 @@ function encode_map.table(t)
             if type(k) == "number" then
                 error("invalid table: sparse array is not supported")
             else
-                error("invalid table: mixed or invalid key types: "..k)
+                error("invalid table: mixed or invalid key types: "..tostring(k))
             end
         end
         statusVisited[t] = nil
@@ -307,7 +307,7 @@ local function decode_error(msg)
 end
 
 local function get_word()
-    return string_match(statusBuf, "^[^ \t\r\n%]},]*", statusPos)
+    return string_match(statusBuf, "^[^ \t\r\n%]},]*", statusPos) or ""
 end
 
 local function next_byte()

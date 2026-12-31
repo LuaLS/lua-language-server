@@ -36,7 +36,7 @@ local function check(code, expected)
         lt.assertEquals(#definitions, expected and 1 or 0, code)
         if expected then
             lt.assertEquals(definitions[1].uri, uri)
-            lt.assertEquals(definitions[1].range[1], types:find('name string', 1, true) - 1, code)
+            lt.assertEquals(definitions[1].range[1], assert(types:find('name string', 1, true)) - 1, code)
         end
     end)
 end
@@ -185,7 +185,7 @@ function Registry.check(zone) end
     local definitions = ls.feature.definition(uri, marks['?'][2][1] + 1)
     lt.assertEquals(#definitions, 1)
     lt.assertEquals(definitions[1].uri, library)
-    lt.assertEquals(definitions[1].range[1], text:find('x1 number', 1, true) - 1)
+    lt.assertEquals(definitions[1].range[1], assert(text:find('x1 number', 1, true)) - 1)
     local source = scope:getDocument(uri).text
     local hover = assert(ls.feature.hover(uri, assert(source:find('n =', 1, true)) - 1))
     assert(hover.value:find('n: integer', 1, true), hover.value)

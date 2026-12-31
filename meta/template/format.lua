@@ -1,7 +1,7 @@
 ---@meta _
 
 --[[@@@diagnostic cats-invalid-format-tag { status = 'Any' }
-    for func, tag in functionsWithTag('$Format') do
+    for func, tag in functionsWithTag('Lua.Format') do
         if not func:paramIndex(tag.text) then
             push(tag, 'Unknown format parameter.')
         end
@@ -167,7 +167,7 @@
         end
     end
 
-    for call, tag in callsWithTag('$Format') do
+    for call, tag in callsWithTag('Lua.Format') do
         checkFormat(call, tag)
     end
 
@@ -199,7 +199,7 @@
         end
     end
 
-    for call, tag in callsWithTag('$Pack') do
+    for call, tag in callsWithTag('Lua.Pack') do
         checkPack(call, tag)
     end
 ]]

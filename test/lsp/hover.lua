@@ -201,6 +201,40 @@ return <?item?>, item:<?zeta?>()
     assert(not has(unlimited, 'alpha') and not has(unlimited, '...(+'))
     set('previewFields', 1)
 end
+do
+    set('previewFields', 2)
+    local preview, file = sample([[
+---@class SummaryPreview
+local Panel = {}
+function Panel:fetch(<?id?>) return { value = 73 } end
+---@return string
+function Panel:title() end
+---@type SummaryPreview
+local <?item?>
+local <?answer?> = item:<?fetch?>(1).value
+local <?title?> = item:title()
+]])
+    local methods = {}
+    for node in require 'parser.guide'.eachKind(assert(scope.vm.files[file]), 'function') do
+        methods[#methods+1] = node
+    end
+    lt.assertEquals(#methods, 2)
+    assert(has(preview(1, 1), 'id'))
+    local graph = assert(scope.vm:getBindings(file))
+    lt.assertEquals(graph.callbackContexts[methods[1]]?.source, 'field')
+    lt.assertEquals(scope.vm.values[file]?[methods[1]], nil)
+    local first = preview(1, 2)
+    assert(has(first, 'fetch: function') and has(first, 'title: function') and not has(first, '...(+'))
+    lt.assertEquals(scope.vm.values[file]?[methods[1]], nil)
+    assert(ls.vm.isSignature(scope.vm.values[file]?[methods[2]]))
+    local result = preview(1, 3)
+    assert(has(result, 'local answer: 73'), result.contents.value)
+    assert(ls.vm.isSignature(scope.vm.values[file]?[methods[1]]))
+    assert(has(preview(1, 4), 'fetch'))
+    assert(has(preview(1, 5), 'local title: string'))
+    lt.assertEquals(preview(1, 2), first)
+    set('previewFields', 1)
+end
 local nested = sample([[
 ---@type { inner: { z: integer, a: string } }
 local <?nested?>

@@ -168,7 +168,7 @@ local function constructorContext(vm, uri, ast, sources, tableNode)
                 if value ~= current then goto continue end
                 local target = targets[index]
                 if not target then return nil end
-                local graph = vm:getGraph(uri)
+                local graph = vm:getBindings(uri)
                 local annotation = graph?.declaredTypes[target]
                                 or graph?.fieldWritesByNode[target]?.declaredType
                                 or graph?.declaredTypes[graph?.definitions[target]]
@@ -467,7 +467,7 @@ end
 ---@return Feature.CustomCallback?
 local function globalArgumentHover(context, uri, ast, callee, index)
     local vm = context.vm
-    local graph = vm:getGraph(uri)
+    local graph = vm:getNodeGraph(uri, callee)
     local name = graph and ls.vm.sharedGlobalName(graph, ast, callee)
     if not name then
         return nil
@@ -613,7 +613,7 @@ function ls.feature.helper.customLocalHover(vm, uri, ast, sources, offset)
     if not node then
         return nil
     end
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getBindings(uri))
     for _, source in ipairs(sources) do
         if ast.kind[source] == 'local' then
             local name = ast.first[source]
@@ -670,7 +670,7 @@ end
 ---@return Uri? aliasUri
 ---@return integer? aliasNode
 function ls.feature.helper.customLocalDefinition(vm, uri, node)
-    local graph = vm:getGraph(uri)
+    local graph = vm:getNodeGraph(uri, node)
     local binding = graph?.definitions[node]
     local declared = binding and graph?.declaredTypes[binding]
     if not graph or not binding or not declared then

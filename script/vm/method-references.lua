@@ -367,7 +367,9 @@ local function independentWrite(vm, uri, node)
            and not graph.capturedWrites[binding] and not graph.castTargets[binding]
     end
     if graph.environments[receiver] ~= true then return false end
-    for _, target in ipairs(vm.fileDeclarations[uri]?['global:' .. ast.data[receiver]] or {}) do
+    local name = ast.data[receiver]
+    if not name then return false end
+    for _, target in ipairs(vm.fileDeclarations[uri]?['global:' .. name] or {}) do
         if graph.classTypes[target] and graph.globalWrites?[target] then return true end
     end
     return false

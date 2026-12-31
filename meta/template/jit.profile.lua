@@ -1,7 +1,7 @@
 ---#LIBRARY('JIT', true)
 ---@meta jit.profile
 
----@class Lua.JitProfileLib
+---@class Lua.JITProfileLib
 local profile = {}
 
 ---@param mode string

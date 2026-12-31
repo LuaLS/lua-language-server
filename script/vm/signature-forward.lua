@@ -55,7 +55,7 @@ end
 ---@param vm? VM
 ---@param ast LuaParser.Ast
 ---@param signature VM.Signature
----@param node? integer
+---@param node? integer|false
 ---@param seen? table<Uri, table<integer, true?>>
 ---@return integer? callback
 ---@return string? fallback

@@ -2,6 +2,67 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 运算符的关联读点（2027-01-01）
+
+- 断言：整数或字符串的稳定局部变量与自身比较、同次调用的两个整数或两个字符串比较，均无运算警告。括号、逆序、条件过滤不丢失关联。
+- 证据：`test/feature/diagnostic/operations.lua` 覆盖同一绑定、遮蔽、两次独立调用、不同宽度的返回组、组内联合、重赋值、闭包改写和两种宽松开关。
+- 反例：一组返回整数和字符串，另一组反过来时，所有真实组合都非法。即使开启宽松联合检查也会报警。无类型约束的闭包改写可能使读点类型未知，不能据此要求报警。
+- 代码：`script/vm/operation-check.lua`、`script/vm/signature-pack.lua`。
+- 状态：成立（2027-01-01）。
+
+## 标准库缩写类型名（2027-01-01）
+
+- 断言：六组共 27 个标准库类型按全大写缩写声明，旧预览版拼法不可见。
+- 证据：`test/feature/stdlib.lua` 核对 Lua 5.1 至 5.5 和 LuaJIT 各版本的实际声明，含 `Lua.GCControl` 的文件局部性、`Lua.GCParam` 的版本限制和 JIT 模块入口。`test/feature/definition/builtin-tools.lua` 验证禁用运行时库时 `Lua.UTF8Results` 仍可求值并定位到工具声明。
+- 状态：成立（2027-01-01）。
+
+## 可选形参与默认值（2027-01-01）
+
+- 断言：具名整数形参在名字后加问号、类型后加问号、类型后写默认值时，均允许省略和显式空值。函数入口仍可空，赋值或保护后按读点收窄。默认文本不参与类型推断或检查。
+- 证据：`test/feature/parameter-default.lua` 的三个形参未保护时各有一条运算错误，传入三个不相容的字符串时各有一条实参错误。回调的两处可选参数同样报告运算错误。`test/vm/function-context.lua` 验证未绑定泛型回调的输入仍为 `any`。
+- 反例：`test/feature/diagnostic/nil-signature.lua` 在严格类检查下对右侧直接构造的表保留构造宽限，错误字段、不相容的左侧类型和引用已有记录仍各报告一次。可选链结果判真时只确认稳定的根对象非空，判假、重写根、重写结果和其他真值兜底均不沿用。
+- 代码：`script/parser/parameter-default.lua`、`script/vm/signature-declaration.lua`、`script/vm/signature-context.lua`、`script/vm/flow-build.lua`、`script/vm/constructor-check.lua`。
+- 状态：成立（2027-01-01）。
+
+## 标准库格式检查的标签名（2027-01-01）
+
+- 断言：`Lua.Format` 和 `Lua.Pack` 按完整名称匹配，自定义函数可用标签参数指定格式串形参，包含格式串不在首位的情形。
+- 反例：旧名、无前缀名称和 `MyLib.` 前缀下的同名标签均不触发内置检查。未标注的同名函数不触发检查。
+- 证据：`test/feature/meta-format.lua`、`test/feature/meta-calls.lua`、`test/parser/snapshot.lua`。
+- 代码：`meta/template/string.lua`、`meta/template/format.lua`、`script/metaprogram/tag.lua`。
+- 状态：成立。下文历史基线沿用当时的标签名。
+
+## 元表与运算元方法（2027-01-01）
+
+- 断言：只设置 `__add` 也能让两个表相加。两张表首项分别为 1、2，元方法返回两项之和时得到 3，读取实例自身的 `__add` 仍为空。声明优先，右侧提供方法时不翻转参数。
+- 反例：缺少减法、加法字段为假值、只在后备表中提供加法，均不支持对应运算。元表有保护值 `false` 时，公开查询返回假值，调试库仍能查到真实元表。
+- 证据：`test/vm/metatable.lua`、`test/feature/hover/stdlib.lua`。
+- 代码：`script/vm/metamethod.lua`、`script/vm/operation-check.lua`、`script/vm/fallback.lua`、`meta/template/tools-lua.lua`。
+- 状态：成立。
+
+## 调用目标和运算符（2027-01-01）
+
+- 断言：省略括号的字符串调用定位到被调用者。运算符定位跳过中间的空白和注释。运行时允许的隐式数值转换可被显式返回 `never` 的运算符声明禁止，原生数值运算仍成立。
+- 反例：`nil~` 不会触发运算警告。`integer?~` 与布尔值相加仍报错。启用 `weakNilCheck` 会跳过可空联合的空值，直接对空值运算仍报错。动态注册表返回的普通表可能另有调用元方法，缺少签名不能证明它不可调用。
+- 证据：`test/feature/diagnostic/operations.lua`、`test/config/compatibility.lua`。`test/feature/diagnostic-vm.lua` 另验证两项文档诊断按返回组最大宽度计数，字符串字面量 `spread` 只占一项。
+- 代码：`script/vm/operation-check.lua`、`script/vm/operator.lua`、`script/feature/diagnostic/providers/operations.lua`、`script/feature/diagnostic/annotation-scope.lua`。
+- 状态：成立。
+
+## 遍历未定字段得到的字典键（2026-12-31）
+
+- 断言：用已声明的迭代器遍历宽泛对象的字段后，首项键的来源未能求值时，按该键读取已声明的数组或字典仍能提供带推测标记的元素。判真后可以调用成员方法，原有的独立赋值错误仍然报告。
+- 反例：首项键明确为字符串或泛型键受字符串约束时，不能据此从整数字典取到成员。跨函数读取、不同循环槽位、未定义的迭代器、未知调用产生的输入及重绑输入均不能提供该提示。
+- 证据：`test/feature/speculative-index.lua`。ZL1 和 DM44 客户端的云端单位同步代码原来只能在悬浮预览中显示单位类型，内层调用结果均为 `any`。经实际迭代器声明复核后，两个返回值分别为 `(Cloud.Buff?)~` 与 `(Cloud.Skill?)~`。
+- 代码：`script/vm/speculative-receiver.lua`、`script/vm/field.lua`。
+
+## 空表兜底的编辑提示和诊断（2026-12-31）
+
+- 断言：可空数组或字典以空表兜底时，直接传参和仅使用一次的局部量可为泛型调用与遍历提供元素提示。悬浮保留原容器联合、推测标记和显式空值。
+- 反例：非空或变量兜底、显式标注、重绑、额外读写、跨函数使用、不可确定的迭代状态和多个容器来源均不取此提示。悬浮前后保留同一条确定的赋值错误，推测字段不引入错误。
+- 证据：`test/feature/empty-default.lua`、`test/feature/speculative-nullable.lua`。
+- 代码：`script/vm/speculative-default.lua`、`script/vm/signature-binding.lua`、`script/vm/table.lua`。
+- 状态：定向测试通过。
+
 ## 空值约束与单返回重载
 
 - 断言：显式 `nil` 槽位接收空值，传入数字、布尔假值或返回字符串分别报告参数或返回类型不匹配。其他签名可以接受合法输入。
@@ -402,13 +463,54 @@
 - 证据：`test/feature/diagnostic-vm.lua`、`test/feature/partial-signature.lua`、`test/feature/stdlib.lua`、`test/vm/evaluation.lua`。
 - 代码：`script/vm/flow-append.lua`、`script/vm/signature-context.lua`、`script/vm/field.lua`。
 
+## 按名称登记的实例（2026-12-31）
+
+- 断言：同名公开方法由登记表及字面量键区分类，链式调用得到 `string~` 或 `integer~`。局部变量在判空前显示 `(Page?)~`，判真后显示 `Page~`。工厂、继承和显式类绑定一致时仍能选中该类。
+- 反例：没有后续用途、动态键、取名方法明确返回数字、私有类或方法、同名独立声明、重赋值和额外写入不据此猜测。编辑器查询前后诊断一致，按推测导航不增加跨对象引用或重命名位置。
+- 证据：`test/feature/speculative-registry.lua`。
+- 代码：`script/vm/speculative-registry.lua`、`script/vm/speculative-receiver.lua`、`script/vm/speculative-candidates.lua`。
+- 状态：成立。
+
+## 未定下标的元素提示（2026-12-31）
+
+- 断言：用 `any` 形参的具名字段或其稳定局部副本按键读取已声明的数组和字典，元素提示为 `(Row?)~`。字段和方法分别提示 `integer~` 和 `string~`。替换和撤回外部声明后字段提示随之改变。悬浮、补全、签名和跳转前后都只报告独立的赋值错误，推测调用不参与方法改名。
+- 反例：已知整数键保持 `Row`，明确不匹配的字符串键保持 `nil`。未知调用、捕获改写、重绑、跨函数读键、缺失字段名和多种容器的联合均不能由此取得成员结果。
+- 证据：`test/feature/speculative-index.lua`。
+- 代码：`script/vm/field.lua`、`script/vm/speculative-receiver.lua`。
+- 状态：成立。
+
+## 可空接收者的成员提示（2026-12-31）
+
+- 断言：可空对象在判空前读取公开字段和调用方法分别得到 `string~`、`boolean~`。可选调用仍返回 `boolean | nil`，判空后恢复 `string`、`boolean`。普通局部读取的两条 `type-need-check-nil` 在悬浮、补全、签名与定义查询前后一致。
+- 反例：只有空值、同时含假值或其他类、读取私有和缺失字段时不推测。修改父类方法的返回值后结果随之更新，移除声明后撤回。
+- 传播：推测键、数组、元组、记录、字典和泛型类的投影保留 `~`。两种实参顺序下的相同确定候选均优先，固定的整数返回槽与迭代序号不受影响。空缓存按推测键读取仍为空值，判空填充后可读取实际元素。
+- 证据：`test/feature/speculative-nullable.lua`。
+- 代码：`script/vm/field.lua`、`script/vm/speculative-receiver.lua`、`script/vm/signature-binding.lua`。
+- 状态：成立。
+
+## 链式调用的首个返回值（2026-12-31）
+
+- 断言：宽泛返回值上的唯一公开方法使本次调用得到 `Basket~`，方法结果显示 `string~`。另一次独立调用和点号读取仍为 `any`。联合中的 `false`、`nil` 和第二个返回值 `integer` 完整保留。
+- 反例：确定的返回类仍按自己的方法求值。显式 `unknown`、无绑定的泛型和私有方法不提供推测。另一个文件增加同名方法后撤回结果，撤销声明后恢复。错误实参不因查询推测方法而新增类型诊断。
+- 证据：`test/feature/speculative-chain.lua`。
+- 代码：`script/vm/speculative-receiver.lua`、`script/vm/signature-context.lua`、`script/vm/signature-instance.lua`。
+- 状态：成立。
+
+## 外部回调签名与形参用法（2026-12-31）
+
+- 断言：嵌套表、表实参、字段赋值与返回值中的回调，其形参在外部签名为 `any` 时通过方法得到 `Basket~`，沿公开字段的方法调用得到 `Account~`。确认目标表字段或外层返回值没有声明时也可推测。两个类都提供 `get` 时，独立读取 `serial` 能将候选缩小到继承该方法的 `Special~`。
+- 反例：直接标注的 `any`、函数类型别名、具体的回调类型、`unknown`、冲突签名及未绑定泛型保留原结果。仅有字段读取、判型保护、重绑、显式转换和别名改写字段不能提供上述证据。悬浮、补全与定义跳转后，诊断不采用推测结果。
+- 证据：`test/feature/speculative-member.lua`、`test/feature/diagnostic/speculative.lua`。
+- 代码：`script/vm/constructor-callback.lua`、`script/vm/field-type.lua`、`script/vm/signature-context.lua`、`script/vm/speculative-use.lua`、`script/vm/speculative-candidates.lua`。
+- 状态：成立。
+
 ## 从方法调用推测用户类（2026-12-22）
 
 - 断言：未注解形参只调用 `getAbility`，唯一可见候选为 `Unit` 时，悬浮显示 `Unit~`。重复调用同一个方法保留结果。`Player` 也提供同名方法时，单方法读点回退为 `any`，同时调用 `getOwner` 的读点仍显示 `Unit~`。补全包含其他方法，参数提示保留声明的类型，方法返回的字符串显示为 `string~`。传入错误类型时，只有显式声明为 `Unit` 的对照函数报告 `type-param-mismatch`。
 - 证据：`test/vm/speculative-class.lua`、`test/feature/diagnostic/speculative.lua`。
 - 可选链：推测接收者的可空方法返回值经过可选索引后，求值和悬浮均显示 `integer[]~ | nil~`，显式声明接收者时为 `integer[] | nil`。只有后者继续索引时报告 `type-need-check-nil`。可选调用同样保留短路空值的标记。
 - 反例：两个类同时匹配、私有方法、只有 `@field` 声明均不推测用户类。局部类所在文件得到 `Unit~`，其他文件得到 `any`，交换查询顺序结果不变。两个方法名各有 33 个写入点时放弃推测且未绑定额外来源文件。只有一个名字超限时仍能通过另一个名字找到符合的类。
-- 代码：`script/vm/speculative.lua`、`script/vm/declaration-archive.lua`、`script/vm/vm.lua`、`script/vm/union.lua`、`script/vm/field.lua`、`script/vm/signature.lua`、`script/feature/hover/preview.lua`。
+- 代码：`script/vm/speculative-use.lua`、`script/vm/speculative-candidates.lua`、`script/vm/declaration-archive.lua`、`script/vm/vm.lua`、`script/vm/union.lua`、`script/vm/field.lua`、`script/vm/signature.lua`、`script/feature/hover/preview.lua`。
 - 状态：成立。
 
 ## 未注解数组的推测空值（2026-12-24）
@@ -440,7 +542,7 @@
 - 证据：`test/feature/diagnostic/class-return.lua` 覆盖显式继承表的类及子类、表构造、首次登记、宽泛表和工厂返回。修改前将大数类显式标为表会在第 147、229、237 行报错，修改后原声明与显式继承表的副本均无警告。
 - 反例：元数据中用于声明方法的空表不构成原生实例。`@type` 初始化、随后对同一变量赋表以及给原生类形参传表仍报错。星号结尾的别名与其目标类型相容。
 - 实测：本机 lua-debug 的 Lua 5.1 至 5.5 和 LuaJIT 2.1 均将标准输出识别为 `userdata`。LuaJIT 的 FFI 命名空间、字符串缓冲区也是 `userdata`。缓冲区可作为 `put`、`putf` 格式参数和文件写入的数据，直接用于 `set` 和 `encode` 失败。见 `test/feature/stdlib.lua` 和 `test/feature/stdlib-io.lua`。
-- 边界：LuaJIT 的函数原型是单个内部 `proto` 值。保留 `Lua.JitProto` 名字并用 `unknown` 表达其基础类型，不新增内核标签。跟踪编号使用整数别名。参见 [LuaJIT 的实现](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lib_jit.c)与[缓冲区文档](https://luajit.org/ext_buffer.html)。
+- 边界：LuaJIT 的函数原型是单个内部 `proto` 值。保留 `Lua.JITProto` 名字并用 `unknown` 表达其基础类型，不新增内核标签。跟踪编号使用整数别名。参见 [LuaJIT 的实现](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lib_jit.c)与[缓冲区文档](https://luajit.org/ext_buffer.html)。
 
 ## 宽泛 userdata 与原生类
 
@@ -892,7 +994,7 @@
 
 - 断言：日期表输出的八个数值字段均为整数，不从输入参数引入字符串。格式化日期文本仍为字符串。
 - 证据：本机 Lua 5.1 至 5.5、LuaJIT 2.1 及项目自带的 Lua 5.4，分别在三个时间戳上取本地和 UTC 日期表。每个运行时的 48 个结果均为数值且无小数部分，提供 `math.type` 的运行时均返回 `integer`。六个年月日时分秒字段全部传数字字符串时，七个运行时均能调用 `os.time`。
-- 代码与回归：`meta/template/os.lua` 的 `Lua.OsDate` 与 `Lua.OsDateParam`，`test/feature/stdlib.lua` 的六版本返回值检查。修改前第一个年份检查得到 `integer | string`。
+- 代码与回归：`meta/template/os.lua` 的 `Lua.OSDate` 与 `Lua.OSDateParam`，`test/feature/stdlib.lua` 的六版本返回值检查。修改前第一个年份检查得到 `integer | string`。
 
 ## 泛型返回约束与异步回调别名（2026-12-18）
 
@@ -987,3 +1089,37 @@
 - `shape` 子类继承的泛型父类实参不匹配时，按类身份和泛型实参拒绝。若先开放结构比较，两个没有字段的泛型实例会误判为相容。
 - 固定数字键的正反例覆盖元组、局部表、直接构造、元表回退、泛型继承、可选项以及数字键与字符串键混用。直接构造时错误值的诊断落在具体表达式上。已有对象缺少必填项时有诊断，局部类变量分步补齐仍通过。
 - 同一测试的反向比较将数字字段类赋给元组。第二项为整数时可以赋给整数槽，不能赋给字符串槽，可选的第三项不能满足必填布尔槽。
+
+## 实例字段的末尾追加（2026-12-31）
+
+- 同一实例空表通过本表的长度加一追加类实例后，跨文件的稳定别名显示推测数组，泛型提取的元素保留推测标记。按未定局部变量加一读取保留推测空值，先悬浮再诊断也不会用该元素约束写入。
+- 另一个表的长度、固定键混写、接收者重绑和递归值不能证明数组。泛型调用看不到当前方法稍后的追加。显式数组声明仍优先。
+- 证据：`test/feature/instance-array.lua`。
+- 代码：`script/vm/instance-field.lua`、`script/vm/class-table.lua`。
+
+## 回调调用点与配置表联合（2026-12-31）
+
+- 配置表或函数二选一时，表内回调能取得带推测标记的成员类型。闭包里唯一一次直接调用传入类实例后，使用方可以从回调形参跳到对应方法。先悬浮再切换诊断求值，形参仍为 `any`，返回编辑器求值后仍能得到类提示。
+- 明确标注、多个调用、捕获改写、递归、跨文件不可见的局部类，以及多个表分支中的回调声明冲突都不会引入该推测。
+- 证据：`test/feature/speculative-callback-call.lua`。
+- 代码：`script/vm/ast.lua`、`script/vm/constructor-callback.lua`、`script/vm/signature-context.lua`。
+
+## 实例字典的分组列表（2026-12-31）
+
+- 实例方法为同一个键建表并在末尾追加后，跨文件按键读取的列表仍可空，数组泛型、排序回调和双层遍历得到推测元素。追加局部记录时保留记录内的类方法及定义位置。
+- 键被遮蔽、改写、闭包捕获改写，或使用其他列表的长度、通过重绑的别名追加时，泛型没有取得该元素。移除可靠写入后旧提示消失。
+- 证据：`test/feature/instance-bucket.lua`。
+- 代码：`script/vm/instance-bucket.lua`、`script/vm/instance-field.lua`、`script/vm/signature-binding.lua`。
+
+## 从写入契约提取实例数组元素（2026-12-31）
+
+- 直接传入实例字段和传入稳定别名都能按选中签名的数组效果取出元素。插入位置参数和重载换位不会把下标误当成元素。只追加的实例列表跨文件读零或负数会放弃推测，按任意整数写入的字典仍能读这两个键。
+- 声明换成普通函数或被撤回后旧元素提示消失。还未执行的同方法写入、闭包内调用、被改写的别名、重载冲突和自引用都不会给出元素提示。独立声明的数组元素仍按原类型显示。
+- 证据：`test/feature/instance-call-array.lua`。
+- 代码：`script/vm/signature-writes.lua`、`script/vm/array-builder.lua`、`script/vm/class-table.lua`、`script/vm/instance-field.lua`。
+
+## 重载字面量与函数类型别名
+
+- `test/feature/diagnostic-vm.lua` 同时检查 `weakUnionCheck` 的两个取值。已知玩家类型时，法力值字段名自身报错，期望值包含生命值字段。实参为玩家和法师的联合时，只有默认设置拒绝只支持玩家的名字。中间有一个合法整数实参仍定位到名字。
+- 同步函数中调用声明为普通和泛型异步函数别名的两个局部函数，各产生一处 `await-in-sync`。`test/feature/hover.lua` 同时检查具体化的返回值和异步标记。
+- `test/feature/stdlib.lua` 中，LuaJIT 的 `ffi.C` 和 `ffi.load` 所得命名空间均保留 `userdata`，两个未声明符号均显示为 `any`。

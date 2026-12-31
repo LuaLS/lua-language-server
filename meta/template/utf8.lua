@@ -3,7 +3,7 @@
 
 ---@version 5.3, 5.4, 5.5
 ---#DES 'utf8'
----@class Lua.Utf8Lib
+---@class Lua.UTF8Lib
 ---#DES 'utf8.charpattern'
 ---@field charpattern string
 utf8 = {}
@@ -36,7 +36,7 @@ function utf8.codes(s, lax) end
 ---@param s    S
 ---@param i?   I
 ---@param j?   J
----@return ...Lua.Utf8Results<S, I, J, false, false>
+---@return ...Lua.UTF8Results<S, I, J, false, false>
 ---@nodiscard
 function utf8.codepoint(s, i, j) end
 ---#else
@@ -45,7 +45,7 @@ function utf8.codepoint(s, i, j) end
 ---@param i?   I
 ---@param j?   J
 ---@param lax? L
----@return ...Lua.Utf8Results<S, I, J, L, false>
+---@return ...Lua.UTF8Results<S, I, J, L, false>
 ---@nodiscard
 function utf8.codepoint(s, i, j, lax) end
 ---#end
@@ -56,7 +56,7 @@ function utf8.codepoint(s, i, j, lax) end
 ---@param s    S
 ---@param i?   I
 ---@param j?   J
----@return ...Lua.Utf8Results<S, I, J, false, true>
+---@return ...Lua.UTF8Results<S, I, J, false, true>
 ---@nodiscard
 function utf8.len(s, i, j) end
 ---#else
@@ -65,7 +65,7 @@ function utf8.len(s, i, j) end
 ---@param i?   I
 ---@param j?   J
 ---@param lax? L
----@return ...Lua.Utf8Results<S, I, J, L, true>
+---@return ...Lua.UTF8Results<S, I, J, L, true>
 ---@nodiscard
 function utf8.len(s, i, j, lax) end
 ---#end

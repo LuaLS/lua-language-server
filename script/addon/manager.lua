@@ -77,7 +77,7 @@ local function option(project, args, store, output, report)
     else
         pkg, err = store:get(name, 'local')
     end
-    if not pkg then return false, name .. ': ' .. err end
+    if not pkg then return false, name .. ': ' .. (err or 'Package unavailable.') end
     if id and not pkg.features[id] then return false, name .. '.' .. id .. ': unknown option' end
     if (args.reset or args.value ~= nil) and not id then return false, 'Missing option name.' end
     if args.reset and id then

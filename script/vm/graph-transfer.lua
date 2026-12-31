@@ -2,7 +2,6 @@ local native = require 'luals.native'
 local serialization = require 'bee.serialization'
 local compactColumns = require 'vm.graph-cache'
 local prefix = require 'vm.flow-write-prefix'
-local nodeCount = require 'parser.shared-snapshot'.nodeCount
 
 local M = {}
 
@@ -10,7 +9,7 @@ local M = {}
 ---@param ast LuaParser.Ast
 ---@return boolean
 function M.canDefer(ast)
-    return nodeCount(ast) < 4096
+    return not ls.vm.isLargeGraph(ast)
 end
 
 ---@param graph VM.Graph

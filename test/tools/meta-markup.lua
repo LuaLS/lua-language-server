@@ -54,7 +54,7 @@ assert(not render(forged))
 local code = '  ```\r\n````\r![x](https://example.org)\n'
 local block = md.block(code, 'lua')
 local doc = md.concat(md.concat('a', block), link)
-assert(render(doc) == 'a\n\n`````lua\n  ```\n````\n![x](https://example.org)\n\n`````\n\n' .. render(link))
+assert(render(doc) == 'a\n\n`````lua\n  ```\n````\n![x](https://example.org)\n\n`````\n\n' .. assert(render(link)))
 assert(render(doc, true) == 'a\n\n' .. code .. '\n\nprint')
 assert(render(md.code('a\rb')) == '```\na\nb\n```')
 assert(render(md.code('```a`')) == '```` ```a` ````')

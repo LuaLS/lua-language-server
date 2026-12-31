@@ -24,6 +24,26 @@ local function prefixGrowth(original, current, offset, trigger)
     return added
 end
 
+---@param items CompletionItem[]
+---@param snippets boolean
+---@return TextEdit?
+local function sharedEdit(items, snippets)
+    local first
+    local count = 0
+    for _, item in ipairs(items) do
+        if snippets or item.insertTextFormat ~= 2 then
+            local edit = item.textEdit
+            if not edit or item.textEditText then return nil end
+            if first and (first.start ~= edit.start or first.finish ~= edit.finish) then
+                return nil
+            end
+            first = edit
+            count = count + 1
+        end
+    end
+    if count > 1 then return first end
+end
+
 ---@async
 ls.capability.register('textDocument/completion', function (server, params, task)
     ---@cast params LSP.CompletionParams
@@ -39,7 +59,8 @@ ls.capability.register('textDocument/completion', function (server, params, task
     and scope.config:get(configUri, 'editor.acceptSuggestionOnEnter') ~= 'off' then
         return
     end
-    local capabilities = server.client.capabilities.textDocument?.completion?.completionItem
+    local completion = server.client.capabilities.textDocument?.completion
+    local capabilities = completion?.completionItem
     local snippets = capabilities?.snippetSupport == true
     local incomplete = false
     local onIncomplete
@@ -158,6 +179,9 @@ ls.capability.register('textDocument/completion', function (server, params, task
         return projected
     end
 
+    local defaults = completion?.completionList?.itemDefaults
+    local edit = defaults and ls.util.arrayHas(defaults, 'editRange') and sharedEdit(items, snippets) or nil
+
     -- 将 CompletionItem[] 转换为 LSP.CompletionItem[]（用正确编码的 range 替换字节偏移）
     ---@param item CompletionItem
     ---@return LSP.CompletionItem
@@ -167,7 +191,12 @@ ls.capability.register('textDocument/completion', function (server, params, task
 
         ---@type LSP.TextEdit?
         local lspTE
-        if te then
+        local insertText = item.insertText
+        local textEditText = item.textEditText
+        if edit and te then
+            insertText = nil
+            if te.newText ~= item.label then textEditText = te.newText end
+        elseif te then
             lspTE = { range = range(te.start, te.finish), newText = te.newText }
         end
 
@@ -191,11 +220,11 @@ ls.capability.register('textDocument/completion', function (server, params, task
             preselect           = item.preselect,
             sortText            = item.sortText,
             filterText          = item.filterText,
-            insertText          = item.insertText,
+            insertText          = insertText,
             insertTextFormat    = item.insertTextFormat,
             insertTextMode      = item.insertTextMode,
             textEdit            = lspTE,
-            textEditText        = item.textEditText,
+            textEditText        = textEditText,
             additionalTextEdits = lspAtes,
             commitCharacters    = item.commitCharacters,
             command             = item.command,
@@ -218,9 +247,14 @@ ls.capability.register('textDocument/completion', function (server, params, task
         return
     end
 
-    if  batch.labelDetails and batch.documentation
-    and (incomplete or trigger == '.' or trigger == ':' or params.context?.triggerKind == 3) then
-        task:resolve { items = lspItems, isIncomplete = true }
+    local retrigger = batch.labelDetails and batch.documentation
+                  and (incomplete or trigger == '.' or trigger == ':' or params.context?.triggerKind == 3)
+    if edit or retrigger then
+        task:resolve {
+            items = lspItems,
+            isIncomplete = retrigger,
+            itemDefaults = edit and { editRange = range(edit.start, edit.finish) } or nil,
+        }
     else
         task:resolve(lspItems)
     end

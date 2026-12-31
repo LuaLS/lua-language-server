@@ -10,12 +10,12 @@ arg = {}
 ---@narrow v
 function assert(v, ...) end
 
----@alias(local) Lua.GcControl
+---@alias(local) Lua.GCControl
 ---|>"collect"      # ---#DESTAIL 'cgopt.collect'
 ---| "stop"         # ---#DESTAIL 'cgopt.stop'
 ---| "restart"      # ---#DESTAIL 'cgopt.restart'
 
----@alias Lua.GcOptions Lua.GcControl
+---@alias Lua.GCOptions Lua.GCControl
 ---| "count"        # ---#DESTAIL 'cgopt.count'
 ---#if VERSION >= 5.5 then
 ---| "step"         # ---#DESTAIL 'cgopt.step>5.5'
@@ -38,7 +38,7 @@ function assert(v, ...) end
 ---#else
 ---| "param"        # ---#DESTAIL 'cgopt.param'
 
----@alias Lua.GcParam 'minormul'|'majorminor'|'minormajor'|'pause'|'stepmul'|'stepsize'
+---@alias Lua.GCParam 'minormul'|'majorminor'|'minormajor'|'pause'|'stepmul'|'stepsize'
 ---#end
 
 ---#if VERSION >= 5.5 then
@@ -46,7 +46,7 @@ function assert(v, ...) end
 ---#else
 ---#DES 'collectgarbage'
 ---#end
----@overload fun(opt?: Lua.GcControl): integer
+---@overload fun(opt?: Lua.GCControl): integer
 ---@overload fun(opt: 'step', size?: integer): boolean
 ---#if VERSION == 5.2 then
 ---@overload fun(opt: 'setmajorinc', value?: integer): integer
@@ -60,7 +60,7 @@ function assert(v, ...) end
 ---@overload fun(opt: 'generational', minormul?: integer, majormul?: integer): 'incremental'|'generational'
 ---#elseif VERSION >= 5.5 then
 ---@overload fun(opt: 'incremental'|'generational'): 'incremental'|'generational'
----@overload fun(opt: 'param', name: Lua.GcParam, value: integer): integer
+---@overload fun(opt: 'param', name: Lua.GCParam, value: integer): integer
 ---#end
 function collectgarbage(opt, ...) end
 
@@ -82,7 +82,7 @@ function collectgarbage(opt) end
 
 ---#if VERSION >= 5.5 then
 ---@param opt 'param'
----@param name Lua.GcParam
+---@param name Lua.GCParam
 ---@param value? nil
 ---@return integer
 ---@nodiscard
@@ -123,8 +123,9 @@ function getfenv(f) end
 ---#if not DISABLED 'string' then
 ---@overload fun(object: string): table
 ---#end
----@param (readonly) object any
----@return table? metatable
+---@generic T
+---@param (readonly) object T
+---@return Lua.MetatableOf<T> metatable
 ---@nodiscard
 function getmetatable(object) end
 
@@ -336,10 +337,10 @@ function setfenv(f, table) end
 
 ---#DES 'setmetatable'
 ---@generic T: table, MT: table|nil, V
----@overload fun<K>(table: T, (readonly) metatable: { __index: fun(self: T, key: K): V }): Lua.WithFallback<T, { [K]: V }>
+---@overload fun<K>(table: T, (readonly) metatable: MT & { __index: fun(self: T, key: K): V }): Lua.WithMetatable<T, MT, { [K]: V }>
 ---@param table      T
 ---@param (readonly) metatable  MT
----@return Lua.WithFallback<T, MT['__index']>
+---@return Lua.WithMetatable<T, MT>
 function setmetatable(table, metatable) end
 
 ---#DES 'tonumber'

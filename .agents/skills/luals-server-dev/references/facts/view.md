@@ -3,6 +3,41 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 循环体和分支末尾的补全（2027-01-01）
+
+- 断言：循环体和条件分支末尾的局部名在词尾仍能补全。空行连续输入 `l`、`e` 与新快照都提供 `legacy`。泛型和数值循环都能补全循环变量。
+- 反例：循环头和块外仍使用外层绑定，分支局部名不进入后续条件或其他分支。循环体内再次声明同名局部变量后，查询返回新声明。
+- 证据：`test/feature/completion-vm.lua`、`test/lsp/completion.lua`。原样 stdio 回放中，词尾补全从 19 项变为 20 项，新增 `legacy`，原有 `legacyBoundary` 保留。
+- 代码：`script/vm/ast.lua`。
+- 状态：成立（2027-01-01）。
+
+## 库路径展开（2027-01-01）
+
+- 断言：`workspace.library` 的环境变量、主目录和工作区变量先展开再合并。普通相对路径按配置目录解析，命名工作区按客户端显示名匹配。
+- 证据：`test/config/init.lua` 覆盖两种环境变量、主目录、根目录分隔符、拆分项目继承、去重和移除。`test/project/addons.lua` 核对挂载目录、命名库来源、忽略规则和 Addon 路径限制。`test/lsp/capability.lua` 在移除、重新添加和重命名目标工作区后分别更新一次引用方，无关名称变化不触发重载。
+- 反例：变量未定义、名称缺失或重名时跳过该库。未处理分隔符时，文件系统根拼接 `/lib` 曾错误地挂载根目录本身。`workspace.shared` 不扩展工作区变量。
+- 代码：`script/config/library-path.lua`、`script/config/config.lua`、`script/language-server/language-server.lua` 和 `script/language-server/capability/workspace/did-change-configuration.lua`。
+- 状态：成立（2027-01-01）。
+
+## 符号搜索和目录过滤（2027-01-01）
+
+- 断言：文件大纲与工作区符号使用相同的静态名称和选择范围。空查询最多 200 项，非空最多 1,000 项，优先保留完整名称匹配。文件大纲不截断。
+- 证据：`test/lsp/stdio-restoration.mjs` 的 symbols 场景覆盖完整大纲、结果截断、取消和编辑。自举工程双线程 stdio 回放中，空串从 75,125 项、14,969,560 字节降到 200 项、36,601 字节，首次 1,534 → 5 ms，重复 1,067 → 4 ms。查询 `a` 从 31,424 项、6,325,227 字节降到 1,000 项、194,027 字节，488 → 376 ms。含传输与本地解析，不含编辑器渲染。
+- 取舍：空查询不再预热所有符号。同序列中接着查询 `M.symbols` 和 `ls.vm.createType`，分别从 24、34 ms 变为 65、102 ms。另一次回放预热后为 44、35 ms。测量为单次样本。
+- 编辑器复核：Insiders 工作区搜索找到 `relatedMessages.REDEFINED_LABEL`，原始 LSP 文件大纲对应子项的选择范围与搜索结果相同。VS Code 桥接的文件符号命令只展示了五个顶层项，未操作快速选择框。
+- 反例：动态键不拼接路径，含点号的单个字符串键不拆层。`test/config/init.lua` 和 `test/project/ignore.lua` 验证默认列表仅含 `.vscode` 和 `CVS`，自定义列表可让 `CVS` 参与扫描。两种情况下扫描器均排除 `.git`、`.svn` 和 `.hg`，保留 `.github`。
+- 代码：`script/feature/outline.lua`、`script/language-server/capability/language-features/outline.lua`、`script/config/template.lua`、`script/scope/load.lua`。
+- 状态：成立。
+
+## 无参调用和循环头的补全（2026-12-31）
+
+- 断言：只有确定无参的调用在左括号自动触发时不提供候选。完整循环头的分隔符位置只提供 `do`，已有结束符时保留普通关键字。
+- 证据：`test/feature/completion-trigger.lua`、`test/feature/completion-vm.lua`、`test/lsp/completion.lua`。隔离工作区回放 32 个 stdio 请求，四处无参调用自动触发从 67 项降到 0 项，手动仍有 67 项。两类 `for` 和 `while` 只缺分隔符时输入 `d` 从 8 项降到 1 项。18 个编辑位置各查两次，立即查询和同步后查询的候选标签一致。
+- 编辑器复核：Insiders 测试工作区 `1.lua` 第 11 行的泛型循环已有块体和 `end`。在第 39、40 列请求补全，重启前分别有 11 项、6 项，重启后均只返回普通关键字 `do`。工作区发布 35 份诊断后，问题面板未新增错误、警告或信息。
+- 反例：点号调用仍需填写接收者。混合重载、可选参数、变参、未知目标或分组括号保留名称补全。条件或迭代表达式内的 `d` 仍能匹配变量。缩进较浅的 `end` 需要核对是否属于外层块。
+- 代码：`script/feature/completion/empty-call.lua`、`script/feature/completion/keyword.lua`。
+- 状态：成立。
+
 ## 嵌套表构造式的字段补全与定义跳转（2026-12-27）
 
 - `test/feature/constructor-fields.lua` 的赋值、实参和返回表沿静态字段、数组位置、固定索引或可空字段定位到同一个 `name` 声明。字段的显式类型优先。两个等价记录给出两处定义，动态键和冲突类型不生成属性或定义。

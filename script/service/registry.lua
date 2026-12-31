@@ -28,7 +28,8 @@ function M.root()
         local created = fs.create_directories(root)
         if platform.os ~= 'windows' then
             if created then fs.permissions(root, 448) end
-            if fs.permissions(root) & 63 ~= 0 then return false end
+            local permissions = fs.permissions(root)
+            if not permissions or permissions & 63 ~= 0 then return false end
         end
         return true
     end)
@@ -74,6 +75,7 @@ function M.nextId(root, kind)
             return nil, 'Invalid sequence: ' .. path
         end
     end
+    ---@cast last integer
     local id = last + 1
     local file = io.open(path .. '.next', 'wb')
     if not file then return nil, 'Cannot allocate a LuaLS session number.' end

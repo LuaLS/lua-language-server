@@ -48,4 +48,36 @@ function M.groupAbove(scope, row)
     return scope.groupByLastRow[row - 1]
 end
 
+---@param ast LuaParser.Ast
+---@param node? integer
+---@return number
+local function spreadWidth(ast, node)
+    if not node then return math.huge end
+    local kind = ast.kind[node]
+    local child = ast.first[node]
+    if kind == 'cat-paren' then return spreadWidth(ast, child) end
+    if kind == 'cat-union' and child then
+        return math.max(spreadWidth(ast, child), spreadWidth(ast, ast.next[child]))
+    end
+    if kind ~= 'cat-tuple' then return math.huge end
+    local width = 0
+    while child do
+        width = width + 1
+        child = ast.next[child]
+    end
+    return width
+end
+
+--- 计算返回注解覆盖的最大槽数，无法确定展开宽度时不报告缺少文档。
+---@param ast LuaParser.Ast
+---@param entry integer
+---@return number
+function M.returnWidth(ast, entry)
+    if ast.data[entry] == 'variadic' then return math.huge end
+    if ast.data[entry] ~= 'spread' then return 1 end
+    local value = ast.first[entry]
+    if ast.kind[value] == 'cat-entry-name' then value = ast.next[value] end
+    return spreadWidth(ast, value)
+end
+
 return M

@@ -171,8 +171,8 @@
 
 ## 元编程慢执行诊断（2026-12-15）
 
-- 断言：单次初始化或回调的协程运行时间超过 50,000 μs 时报告 `slow-metaprogram`，默认等级为 Information。每个入口的每个阶段只报告一次峰值及超限次数。普通回调的范围覆盖正文首个非空行，初始化覆盖块头名称。别名声明后有空行和缩进时，修复前范围为空，修复后选中第一行正文内容。
-- 反例：A 运行 2 ms、恢复 B 运行 10 ms、A 再运行 3 ms 时，A 的 wall 为 15 ms，运行时间为 5 ms。单次运行正好 50 ms、仅 wall 超限或多次短调用合计超过阈值均不报告。取消挂起的回调不计次。
+- 断言：单次初始化或回调的协程运行时间超过 500,000 μs 时报告 `slow-metaprogram`，默认等级为 Information。每个入口的每个阶段只报告一次峰值及超限次数。普通回调的范围覆盖正文首个非空行，初始化覆盖块头名称。别名声明后有空行和缩进时，修复前范围为空，修复后选中第一行正文内容。
+- 反例：A 运行 2 ms、恢复 B 运行 10 ms、A 再运行 3 ms 时，A 的 wall 为 15 ms，运行时间为 5 ms。单次运行正好 500 ms、仅 wall 超限或连续 7 次各运行 120.784 ms 均不报告。单次运行 500.001 ms 时报告。取消挂起的回调不计次。
 - 展示：模拟三次执行累计运行 63 ms、含等待合计 153 ms，中文 CodeLens 分别显示 CPU 耗时 63 ms 和真实时间 153 ms。查看未执行的别名显示零次，未创建执行入口。移动同一别名保留次数，修改正文或更名后归零。
 - 证据：`test/vm/clock.lua`、`test/feature/metaprogram.lua`、`test/feature/meta-resources.lua`、`test/lsp/capability.lua`、`test/lsp/stdio-completion.mjs`、`test/lsp/stdio-restoration.mjs`。
 - 代码：`script/tools/await.lua` 通知切出的协程与切入的协程，`script/metaprogram/performance.lua` 统一累计单调时钟的微秒差值并生成 CodeLens 和诊断。
@@ -359,3 +359,8 @@
 ## 未使用局部变量名排除（2026-12-21）
 
 - [诊断用例](../../../../../test/feature/diagnostic-vm.lua)中，`ll_*` 与 `reserved` 排除 `ll_1`、`ll_2` 和 `reserved`。五个未使用的局部变量只剩 `xx` 和 `ll` 两处提示。没有下划线的 `ll` 不匹配 `ll_*`。
+
+## 局部函数名称排除与软关键字
+
+- `test_*` 排除了未使用的局部函数 `test_case`，未匹配的 `other` 仍有覆盖整个声明的 `unused-function`。证据见 `test/feature/diagnostic-vm.lua`。
+- `continue` 与赋值或调用之间的 Lua 长注释和扩展块注释不再使同名变量变成循环控制语句。`test/parser/snapshot.lua` 的六个注释只各记录一次，两个循环仍各保留一条控制语句。

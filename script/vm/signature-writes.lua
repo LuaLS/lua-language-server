@@ -7,8 +7,9 @@ local valueCache = require 'vm.value-cache'
 ---@field effects? VM.WriteEffect[]
 ---@class VM.Graph
 ---@field arrayCalls? table<integer, table<integer, integer>>
+---@field instanceArrayCalls? table<integer, table<integer, integer>>
 ---@field callWrites? table<integer, VM.FieldWrite[]>
----@field callMemberWrites? table<integer, true>
+---@field callMemberWrites? table<integer, integer>
 ---@field definiteCalls? table<VM.FieldWrite, boolean>
 ---@field confirmedGlobals? table<integer, VM.FieldWrite>
 ---@class VM
@@ -215,6 +216,19 @@ local function matchesName(vm, name, effect)
         or vm:getDeclarations('write-alias:' .. name) ~= nil
 end
 
+---@param calls? table<integer, table<integer, integer>>
+---@param call integer
+---@param position integer
+---@param receiver integer
+---@return table<integer, table<integer, integer>>
+local function addArrayCall(calls, call, position, receiver)
+    calls = calls or {}
+    local slots = calls[call] or {}
+    slots[position] = receiver
+    calls[call] = slots
+    return calls
+end
+
 ---@param ast LuaParser.Ast
 ---@param call integer
 ---@param effect VM.WriteEffect
@@ -250,11 +264,12 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
                 local binding = ast.kind[receiver] == 'read' and graph.definitions[receiver]
                 local init = binding and graph.declaredInitializers[binding]
                 if ast.kind[init] == 'table' then
-                    local arrays = graph.arrayCalls or {}
-                    local slots = arrays[call] or {}
-                    slots[effect.receiver] = binding
-                    arrays[call] = slots
-                    graph.arrayCalls = arrays
+                    graph.arrayCalls = addArrayCall(graph.arrayCalls, call, effect.receiver, binding)
+                elseif ast.kind[receiver] == 'field' or ast.kind[init] == 'field' then
+                    local field = binding and init or receiver
+                    if graph.implicitMethodReads[ast.first[field]] then
+                        graph.instanceArrayCalls = addArrayCall(graph.instanceArrayCalls, call, effect.receiver, receiver)
+                    end
                 end
                 goto continue
             end
@@ -471,24 +486,10 @@ function ls.vm.callResultOrigin(ast, graph, read)
     return nil
 end
 
----@param vm VM
----@param uri Uri
----@param value VM.Type
----@return boolean
-local function hasTableArgument(vm, uri, value)
-    local args = value.aliases and value.arguments
-    if not args then return false end
-    for i = 1, args.n do
-        if vm.tableSources[args[i]]?.uri == uri then return true end
-    end
-    return false
-end
-
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
----@param origin integer
----@return boolean
-local function hasMemberWrite(ast, graph, origin)
+---@return table<integer, integer>
+local function memberWrites(ast, graph)
     local origins = graph.callMemberWrites
     if not origins then
         origins = {}
@@ -497,12 +498,56 @@ local function hasMemberWrite(ast, graph, origin)
             local key = ls.vm.getFixedFieldKey(ast, receiver)
             if ast.kind[receiver] == 'read' and type(key) == 'string' then
                 local source = ls.vm.callResultOrigin(ast, graph, receiver)
-                if source then origins[source] = true end
+                if not source then
+                    source = graph.declaredInitializers[graph.definitions[receiver]]
+                    if source and ast.kind[source] ~= 'table' then source = nil end
+                end
+                if source then origins[source] = math.max(origins[source] or 0, write.finish) end
             end
         end
         graph.callMemberWrites = origins
     end
-    return origins[origin] == true
+    return origins
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param origin integer
+---@param value VM.Type
+---@return boolean written
+---@return integer? changedAfter
+local function argumentWrites(vm, uri, ast, graph, origin, value)
+    local args = value.aliases and value.arguments
+    if not args or not graph.fieldWrites[1] then return false end
+    local writes, start
+    for i = 1, args.n do
+        local source = vm.tableSources[args[i]]
+        if source and source.uri == uri then
+            writes = writes or memberWrites(ast, graph)
+            if writes[source.node] then
+                start = start or guide.getRange(ast, origin)
+                if writes[source.node] > start then return writes[origin] ~= nil, start end
+            end
+        end
+    end
+    return writes ~= nil and writes[origin] ~= nil
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param source VM.TableSource
+---@param origin? integer
+---@return VM.Value?
+---@return boolean
+local function refreshTable(context, uri, ast, node, source, origin)
+    local original, ready = ls.vm.evaluateNode(context, uri, source.node)
+    if not ready or not original or context.vm.tableSources[original] ~= source then return nil, false end
+    return ls.vm.evaluateTableValue(context, uri, ast, original, nil, nil, node, nil, origin)
 end
 
 --- 在调用结果的局部读点，用原表的可达写入重新构造匿名记录。
@@ -516,12 +561,11 @@ end
 ---@return VM.Value?
 ---@return boolean complete
 function ls.vm.recordAfterCallWrites(context, uri, ast, graph, node, value)
-    local direct = graph.fieldWrites[1] and hasTableArgument(context.vm, uri, value)
-    local effects = graph.callWrites and graph.fieldReadWrites[node]
-    if not direct and not effects then return value, true end
     local origin = ls.vm.callResultOrigin(ast, graph, node)
     if not origin then return value, true end
-    local written = direct and hasMemberWrite(ast, graph, origin)
+    local vm = context.vm
+    local written, changedAfter = argumentWrites(vm, uri, ast, graph, origin, value)
+    local effects = graph.callWrites and graph.fieldReadWrites[node]
     if not written and effects then
         for _, candidate in ipairs(effects) do
             local write = candidate.write
@@ -532,18 +576,31 @@ function ls.vm.recordAfterCallWrites(context, uri, ast, graph, node, value)
             end
         end
     end
-    if not written then return value, true end
+    if not written and not changedAfter then return value, true end
     local record = ls.vm.asType(ls.vm.expandAliases(value))
-    if not record or record.classes then return value, true end
-    local vm = context.vm
-    local source = vm.tableSources[record.original or record]
-    if not source or source.uri ~= uri then return value, true end
-    local original, ready = ls.vm.evaluateNode(context, uri, source.node)
-    if not ready or not original or vm.tableSources[original] ~= source then return value, true end
-    local current, complete = ls.vm.evaluateTableValue(context, uri, ast, original, nil, nil, node, nil, origin)
-    if not complete or not current then return nil, false end
-    if record.fallback then
-        local result = ls.vm.createFallback(vm, uri, current, record.fallback)
+    if not record then return value, true end
+    local current = record.original or record
+    local mt, base = record.metatable, record.fallback
+    if changedAfter and mt then
+        local source = vm.tableSources[mt]
+        if source and source.uri == uri and (graph.callMemberWrites?[source.node] or 0) > changedAfter then
+            local updated, complete = refreshTable(context, uri, ast, node, source)
+            mt = ls.vm.asType(updated)
+            if not complete or not mt then return nil, false end
+            base = ls.vm.evaluateTypeField(vm, mt, '__index', uri)
+        end
+    end
+    if written and not record.classes then
+        local source = vm.tableSources[current]
+        if not source or source.uri ~= uri then return value, true end
+        local updated, complete = refreshTable(context, uri, ast, node, source, origin)
+        if not complete or not updated then return nil, false end
+        current = updated
+    elseif mt == record.metatable then
+        return value, true
+    end
+    if base or mt ~= nil then
+        local result = ls.vm.createFallback(vm, uri, current, base, mt)
         return result, result ~= nil
     end
     return current, true
@@ -567,7 +624,7 @@ local function globalWriteGraph(vm, source, ast, calls, name)
                     graph = graph or assert(vm:getBindings(source))
                     if (graph.fieldReadScopes[receiver] or ast.root) == ast.root
                     and matchesName(vm, candidateName(ast, graph, ast.first[call]), effect) then
-                        return vm:getGraph(source)
+                        return vm:getNodeGraph(source, ast.root)
                     end
                 end
             end

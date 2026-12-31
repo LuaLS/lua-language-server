@@ -796,10 +796,17 @@ ls.feature.provider.definition(function (param, action) ---@async
     ---@type Range
     local originRange = { originStart, originFinish }
     local kind = param.snapshot.kind[nodeId]
-    local writes
-    if ls.vm.asUnion(value) and (classMemberKinds[kind] or kind == 'index' or kind == 'safe-index') then
+    local binding = kind == 'read' and graph?.definitions[nodeId] or kind == 'name' and nodeId or nil
+    local writeIndex
+    if classMemberKinds[kind] or kind == 'index' or kind == 'safe-index' then
         local key = param.snapshot.data[param.snapshot.next[param.snapshot.first[nodeId]]]
-        if type(key) == 'string' then writes = param.vm:getDeclarations('field-write:' .. key) end
+        if type(key) == 'string' then writeIndex = 'field-write:' .. key end
+    end
+    local function hasName(uri, ast, name)
+        local left, right = guide.getRange(ast, name)
+        return action.has(function (location)
+            return location.uri == uri and location.range[1] == left and location.range[2] == right
+        end)
     end
     eachValueSource(value, kind == 'read' or declarationKinds[kind] == true, function (uri, source)
         local ast = param.vm.files[uri]
@@ -809,16 +816,18 @@ ls.feature.provider.definition(function (param, action) ---@async
         if param.classMemberWithImplementation == nodeId and ast.kind[source] == 'cat-function' then
             return
         end
-        if writes?[uri] and ast.kind[source] == 'function' then
-            local graph = param.vm:getGraph(uri)
-            for _, target in ipairs(writes[uri]) do
-                if graph?.globalFieldWritesByNode?[target]?.initializer == source then
-                    local name = ast.next[ast.first[target]]
-                    if not name then break end
-                    local left, right = guide.getRange(ast, name)
-                    if action.has(function (location)
-                        return location.uri == uri and location.range[1] == left and location.range[2] == right
-                    end) then return end
+        if ast.kind[source] == 'function' then
+            if binding and uri == param.uri and graph?.declaredInitializers[binding] == source
+            and hasName(uri, ast, binding) then return end
+            local writes = writeIndex and param.vm.fileDeclarations[uri]?[writeIndex]
+            if writes then
+                local targets = param.vm:getBindings(uri)
+                for _, target in ipairs(writes) do
+                    if targets?.fieldWritesByNode[target]?.initializer == source
+                    or targets?.globalFieldWritesByNode?[target]?.initializer == source then
+                        local name = ast.next[ast.first[target]]
+                        if name and hasName(uri, ast, name) then return end
+                    end
                 end
             end
         end

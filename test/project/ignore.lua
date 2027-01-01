@@ -448,3 +448,60 @@ do
     lt.assertEquals(scope:testUri(hidden), nil)
     lt.assertEquals(scope.config:getLibraryBindings().A.imports, { 'B' })
 end
+
+do
+    local base = 'file:///encoded-ignore'
+    local folder = base / 'space%20here'
+    local child = folder / '%5Bchild%5D'
+    local addon = base / '%5Baddon%5D'
+    local module = base / '%5Bmodule%5D'
+    local bracket = base / '%5Bexample%5D'
+    local chinese = base / '%E6%B5%8B%E8%AF%95'
+    local dirs = {
+        [base] = { bracket, base / 'e', base / 'p1', base / 'px', base / '%255Bexample%255D', chinese, folder, addon, module },
+        [bracket] = { bracket / 'bad.lua' },
+        [chinese] = { chinese / 'bad.lua' },
+        [addon] = { addon / 'bad.lua' },
+        [module] = { module / 'bad.lua' },
+        [folder] = { child, folder / 'good.lua', folder / 'file%20name.lua', folder / '%5Ba%5D.lua' },
+        [child] = { child / 'bad.lua' },
+    }
+    ---@type FileSystem
+    local fs = {}
+    function fs.getType(uri)
+        return dirs[uri] and 'directory' or 'file'
+    end
+    function fs.getChilds(uri)
+        return dirs[uri]
+    end
+    function fs.read(uri)
+        if uri == base / '.gitmodules' then
+            return 'path = [module]\n'
+        end
+        if uri == folder / '.gitignore' then
+            return 'file name.lua\n\\[a\\].lua\n'
+        end
+    end
+    local scope <close> = ls.scope.create('encoded-ignore', base, fs)
+    scope.config:set(base, 'Lua.workspace.ignoreSubmodules', true)
+    scope.excludedProjects = { child }
+    scope.addonIgnores = { '/%5Baddon%5D/' }
+    scope.config:set(base, 'Lua.workspace.ignoreDir', { '\\[example\\]/', '测试', 'p[0-9]' })
+    local root = createRoot(scope, base, fs)
+    root:initGlob({})
+    local glob = assert(root.glob)
+    local found = {}
+    glob:scan(base, function (uri)
+        found[#found+1] = uri
+    end)
+    lt.assertEquals(found, { base / 'e', base / 'px', base / '%255Bexample%255D', folder / 'good.lua' })
+    lt.assertEquals(glob:check(bracket), true)
+    lt.assertEquals(glob:check(bracket / 'new.lua'), true)
+    lt.assertEquals(glob:check(folder / 'file%20name.lua'), true)
+    lt.assertEquals(glob:check(folder / '%5Ba%5D.lua'), true)
+    lt.assertEquals(glob:check(base / '%255Bexample%255D'), false)
+    lt.assertEquals(glob:check(child / 'new.lua'), true)
+    lt.assertEquals(glob:check(addon / 'new.lua'), true)
+    lt.assertEquals(glob:check(module / 'new.lua'), true)
+    lt.assertEquals(ls.glob.glob('\\[example\\]'):check('%5Bexample%5D'), false)
+end

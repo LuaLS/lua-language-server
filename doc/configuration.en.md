@@ -287,6 +287,8 @@ When a `Game` function returns an object from `Base`, you still get suggestions 
 
 💡 Add `"ignoreDir": ["/test"]` next to a library's `path` to ignore only `test` at the library root. Use `"test"` to ignore directories with that name at any depth in the library.
 
+Ignore patterns match file names directly. Write spaces and non-ASCII characters as they appear on disk. To ignore a directory named `[example]`, escape the brackets with `"workspace.ignoreDir": ["\\[example\\]/"]` in JSON or `\[example\]/` in `.gitignore`.
+
 ## Addons
 
 An addon bundles declarations with analysis settings. Install one with [`luals addon`](cli.en.md#manage-declaration-packages) and add its name to `workspace.addons` to enable it.

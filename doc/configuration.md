@@ -287,6 +287,8 @@ game/
 
 💡 在库的 `path` 旁边加上 `"ignoreDir": ["/test"]`，就可以只忽略这个库根目录下的 `test`。写成 `"test"` 则会忽略库内各层的同名目录。
 
+忽略规则匹配实际文件名。空格和中文可以直接写，字面方括号要转义。例如，忽略名为 `[example]` 的目录，在 JSON 里写 `"workspace.ignoreDir": ["\\[example\\]/"]`，在 `.gitignore` 里写 `\[example\]/`。
+
 ## Addon
 
 声明包（Addon）可以同时提供类型声明和配套的分析设置。用 [`luals addon`](cli.md#管理声明包) 安装声明包后，在 `workspace.addons` 里填入包名即可启用。

@@ -1437,3 +1437,10 @@ return result, package.searchpath(42, '?.lua')
 
 - 证据：`test/vm/global-class.lua` 的 Panel.options 用例。只发布一个原表和一个扩展文件即可复现，移除再重新发布扩展文件时，跨文件读取与补全同步变化。局部重绑、捕获改写或同名遮蔽时不传播。
 - 代码：`script/vm/declarations.lua` 索引顶层静态候选，`script/vm/global-alias.lua` 按词法绑定核实来源，`script/vm/environment-field.lua` 按唯一根表合并。
+
+## 目录模式按实际文件名匹配
+
+- 断言：文件系统的 URI 保持原样，扫描与单文件检查使用解码一次的名称匹配模式。目录形态、下层忽略规则和回调路径仍按原 URI 查询。
+- 反例：转义的字面方括号原来无法匹配 URI 编码的方括号。百分号自身被编码时不能再解码第二次。普通 glob 及字符范围继续按原语义匹配。拆分工程、子模块与声明包路径视为字面路径。
+- 证据：`test/project/ignore.lua`、`test/project/addons.lua`。
+- 代码：`script/scope/load.lua`、`script/tools/glob.lua`、`script/tools/uri.lua`。

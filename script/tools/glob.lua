@@ -18,6 +18,10 @@ M.__index = M
 ---@field type? fun(path: string):('file'|'directory'|nil)
 ---@field list? fun(path: string):string[]?
 ---@field patterns? fun(path: string):string[]?
+---@field decodeName? fun(name: string):string
+
+---@class Glob.Parts: string[]
+---@field decoded? table<integer, string>
 
 ---@param pat string
 ---@param start integer
@@ -261,6 +265,7 @@ end
 ---@overload fun(self: Glob.Instance, key: 'type', func: fun(path: string):('file'|'directory'|nil))
 ---@overload fun(self: Glob.Instance, key: 'list', func: fun(path: string):string[]?)
 ---@overload fun(self: Glob.Instance, key: 'patterns', func: fun(path: string):string[]?)
+---@overload fun(self: Glob.Instance, key: 'decodeName', func: fun(name: string):string)
 function M:setInterface(key, func)
     if type(func) ~= 'function' then
         return
@@ -404,13 +409,13 @@ end
 
 ---@private
 ---@param self Glob.Instance
----@param paths string[]
+---@param paths Glob.Parts
 ---@param pathIndex integer
 ---@param pattern table
 ---@param patIndex integer
 ---@return boolean
 function M.checkPatternSlice(self, paths, pathIndex, pattern, patIndex)
-    local path = paths[pathIndex]
+    local path = paths.decoded and paths.decoded[pathIndex] or paths[pathIndex]
     local pat  = pattern.symbols[patIndex]
     if pat == nil then
         if self.options.fullPath and pathIndex < #paths then
@@ -457,7 +462,7 @@ function M.checkPatternSlice(self, paths, pathIndex, pattern, patIndex)
 end
 
 ---@private
----@param paths string[]
+---@param paths Glob.Parts
 ---@param pattern table
 ---@param start integer
 ---@return boolean
@@ -488,7 +493,7 @@ function M:checkPattern(paths, pattern, start)
 end
 
 ---@param self Glob.Instance
----@param paths string[]
+---@param paths Glob.Parts
 ---@return 'accepted'|'refused'|'unknown'
 function M.status(self, paths)
     local status = 'unknown'
@@ -545,6 +550,19 @@ function M.status(self, paths)
 end
 
 ---@param self Glob.Instance
+---@param paths Glob.Parts
+---@param part string
+local function addPart(self, paths, part)
+    local index = #paths + 1
+    paths[index] = part
+    local decodeName = self.interface.decodeName
+    if decodeName and part:find('%', 1, true) then
+        paths.decoded = paths.decoded or {}
+        paths.decoded[index] = decodeName(part)
+    end
+end
+
+---@param self Glob.Instance
 ---@param path string
 ---@return boolean
 function M.check(self, path)
@@ -558,9 +576,10 @@ function M.check(self, path)
     end
 
     if self.options.asGitIgnore then
+        ---@type Glob.Parts
         local paths = {}
         for p in path:gmatch('[^/\\]+') do
-            paths[#paths+1] = p
+            addPart(self, paths, p)
             local status = self:status(paths)
             if status == 'accepted' then
                 return true
@@ -568,9 +587,10 @@ function M.check(self, path)
         end
         return false
     else
+        ---@type Glob.Parts
         local paths = {}
         for p in path:gmatch('[^/\\]+') do
-            paths[#paths+1] = p
+            addPart(self, paths, p)
         end
 
         return self:status(paths) == 'accepted'
@@ -580,7 +600,7 @@ end
 ---@private
 ---@param self Glob.Instance
 ---@param path string
----@return string[]
+---@return Glob.Parts
 function M.toPaths(self, path)
     local root = self.options.root
     if root then
@@ -591,9 +611,10 @@ function M.toPaths(self, path)
         end
     end
 
+    ---@type Glob.Parts
     local paths = {}
     for p in path:gmatch('[^/\\]+') do
-        paths[#paths+1] = p
+        addPart(self, paths, p)
     end
     return paths
 end

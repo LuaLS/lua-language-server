@@ -3818,3 +3818,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ### 2027-01-01 · #2885 悬浮中的混合联合
 
 - [混合联合中的基础类型](../skills/luals-server-dev/references/facts/view.md#混合联合中的基础类型)核对两个别名、类型引用和局部变量共六处。原有签名不变，候选列表补回可取的基础类型。
+
+### 2027-01-01 · #2152 忽略目录的实际文件名
+
+- [目录模式按实际文件名匹配](../skills/luals-server-dev/references/facts/eval-context.md#目录模式按实际文件名匹配)覆盖扫描和单文件判定。Windows stdio 的转义方括号、中文、空格、井号、百分号案例均排除对应文件，同层对照文件仍保留诊断。

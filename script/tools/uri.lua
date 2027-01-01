@@ -17,6 +17,13 @@ end
 ---@class Uri.API
 local M = {}
 
+--- 解码 URI 片段中的百分号转义，不转换分隔符。
+---@param component string
+---@return string
+function M.decodeComponent(component)
+    return (normalize(component))
+end
+
 -- c:\my\files               --> file:///c%3A/my/files
 -- /usr/home                 --> file:///usr/home
 -- \\server\share\some\path  --> file://server/share/some/path

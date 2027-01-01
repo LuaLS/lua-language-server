@@ -91,6 +91,11 @@
 - **WHEN** 依次配置 `*`、`!*/`、`!*.lua` 和 `blocked/`
 - **THEN** 根目录和多层子目录中的 Lua 文件 SHALL 可见，其他文件和 `blocked` 子树 SHALL 继续排除。子目录的规则仅作用于其自身范围
 
+#### Scenario: 目录忽略规则匹配实际名称
+- **WHEN** 工作区、库或子目录的忽略模式涉及含空格、中文、百分号或方括号的文件名
+- **THEN** 扫描及单文件检查 SHALL 按解码一次的路径片段匹配。模式 `\[example\]/` SHALL 匹配字面目录 `[example]`，未转义的方括号 SHALL 保留字符组语义
+- **AND** 目录类型、子目录规则和返回的文件地址 SHALL 使用原始 URI，自动排除的子项目、声明包和子模块路径 SHALL 按字面匹配
+
 #### Scenario: Git 规则使用花括号和逗号
 - **WHEN** `.gitignore` 指定 `literal{a,b}.lua`
 - **THEN** SHALL 仅排除包含这些字面字符的文件，配置中的普通 glob SHALL 保留分组语义

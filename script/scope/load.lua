@@ -64,7 +64,11 @@ function Root:__init(scope, kind, uri, fs, config)
     self._watcher = nil
 end
 
-local gitLiteral = { ['{'] = '%7B', ['}'] = '%7D', [','] = '%2C' }
+---@param path string
+---@return string
+local function literalDirectory(path)
+    return (path:gsub('[%[%]{},\\]', '\\%0'):gsub('[*?]', '[%0]'))
+end
 
 --- 初始化根目录的文件扫描器及忽略规则。
 ---@param options Scope.Load.Options
@@ -74,11 +78,13 @@ function Root:initGlob(options)
     end
     local ignores = {}
     if self.kind == 'workspace' then
-        if self.scope.addonIgnores then ls.util.arrayMerge(ignores, self.scope.addonIgnores) end
+        for _, path in ipairs(self.scope.addonIgnores or {}) do
+            ignores[#ignores+1] = literalDirectory(ls.uri.decodeComponent(path))
+        end
         for _, child in ipairs(self.scope.excludedProjects) do
             local path = ls.uri.relativePath(child, self.uri)
             if path then
-                ignores[#ignores+1] = '/' .. path .. '/'
+                ignores[#ignores+1] = '/' .. literalDirectory(ls.uri.decodeComponent(path)) .. '/'
             end
         end
     end
@@ -98,6 +104,7 @@ function Root:initGlob(options)
     ignores[#ignores+1] = '.DS_Store'
     self.glob = ls.glob.gitignore(ignores)
     self.glob:setOption('root', self.uri)
+    self.glob:setInterface('decodeName', ls.uri.decodeComponent)
     self.glob:setOption('ignoreCase', ls.env.IGNORE_CASE)
     self.glob:setInterface('type', function (uri)
         return self.fs.getType(uri)
@@ -129,7 +136,7 @@ function Root:initGlob(options)
                     local path = ls.util.trim(line)
                     if  #path > 0
                     and not ls.util.stringStartWith(path, '#') then
-                        patterns[#patterns+1] = path:gsub('[{},]', gitLiteral)
+                        patterns[#patterns+1] = path:gsub('[{},]', '\\%0')
                     end
                 end
             end
@@ -144,7 +151,7 @@ function Root:initGlob(options)
                     if ls.util.stringStartWith(trimmedLine, 'path = ') then
                         local path = trimmedLine:sub(8)
                         if #path > 0 then
-                            patterns[#patterns+1] = path
+                            patterns[#patterns+1] = literalDirectory(path)
                         end
                     end
                 end

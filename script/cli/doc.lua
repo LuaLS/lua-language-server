@@ -1,6 +1,7 @@
 local fs = require 'bee.filesystem'
 local project = require 'cli.project'
 local guide = require 'parser.guide'
+local enumKeys = require 'vm.enum-keys'
 local M = {}
 
 ---@class (shape) CLI.Doc.Section
@@ -49,12 +50,10 @@ local function describe(value, view)
     return { type = 'type', view = view or ls.vm.viewValue(value, true) }
 end
 
----@async
-local function description(scope, uri, node)
-    local completion = require 'feature.completion.metadata'
-    local metadata = completion.getGlobalCompletionMetadata { { uri = uri, node = node } }
-    completion.resolve(scope, metadata, false, true)
-    local raw = metadata.documentation
+---@param raw? string
+---@return string? desc
+---@return string? raw
+local function splitComment(raw)
     if not raw then
         return nil
     end
@@ -66,6 +65,14 @@ local function description(scope, uri, node)
         end
     end
     return #lines > 0 and table.concat(lines, '\n') or nil, raw
+end
+
+---@async
+local function description(scope, uri, node)
+    local completion = require 'feature.completion.metadata'
+    local metadata = completion.getGlobalCompletionMetadata { { uri = uri, node = node } }
+    completion.resolve(scope, metadata, false, true)
+    return splitComment(metadata.documentation)
 end
 
 ---@async
@@ -109,6 +116,70 @@ end
 local function position(document, offset)
     local line, column = document.positionConverter:offsetToPosition(offset)
     return { line, column }
+end
+
+---@param ast LuaParser.Ast
+---@param document Document
+---@param field integer
+---@param previous integer
+---@return string? desc
+---@return string? raw
+local function enumComment(ast, document, field, previous)
+    local first, last = guide.getRange(ast, field)
+    local text = document.text
+    local trailing = text:match('^[ \t]*[,;]?[ \t]*(%-%-[^\r\n]*)', last + 1)
+    if trailing then return splitComment(trailing) end
+    local gap = text:sub(previous + 1, first):gsub('\r\n?', '\n')
+    local lines = {}
+    for line in gap:gsub('^[^\n]*\n', ''):gmatch('([^\n]*)\n') do
+        local comment = line:match('^[ \t]*(%-%-.*)')
+        if comment then
+            lines[#lines+1] = comment
+        else
+            lines = {}
+        end
+    end
+    return splitComment(#lines > 0 and table.concat(lines, '\n') or nil)
+end
+
+---@async
+---@param section CLI.Doc.Section
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param document Document
+---@param file string
+---@param body integer
+local function addEnumFields(section, vm, uri, ast, document, file, body)
+    local constructor = ast.data[body]
+    if not constructor then return end
+    local value, complete = vm:evaluate(uri, constructor)
+    if not complete or type(value) ~= 'table' then return end
+    local source = vm.tableSources[value]
+    if not source then return end
+    local keys = {}
+    for _, key in ipairs(enumKeys(value, source) or {}) do
+        keys[source.fields[key]] = key
+    end
+    local previous = guide.getRange(ast, constructor)
+    local field = ast.first[constructor]
+    while field do
+        local origin = ast.kind[field] == 'table-index' and ast.first[field] or field
+        local key = keys[origin]
+        local first, last = guide.getRange(ast, field)
+        if key ~= nil then
+            local member = value[key]
+            if ast.kind[body] == 'cat-enum-keys' then member = key end
+            local desc, raw = enumComment(ast, document, field, previous)
+            section.fields[#section.fields+1] = {
+                name = type(key) == 'string' and key or '[' .. tostring(key) .. ']',
+                type = 'doc.field', file = file, start = position(document, first), finish = position(document, last),
+                desc = desc, rawdesc = raw, extends = describe(member),
+            }
+        end
+        previous = last
+        field = ast.next[field]
+    end
 end
 
 ---@async
@@ -199,6 +270,19 @@ local function collect(sections, root, scope, uri, document)
             end
             local first, last = guide.getRange(ast, node)
             local desc, raw = description(scope, uri, node)
+            if kind == 'alias' then
+                local alias = require 'vm.generic'.declarationBody(ast, node)
+                local body = alias and ast.next[alias]
+                if alias and body and (ast.kind[body] == 'cat-enum-keys' or ast.kind[body] == 'cat-enum-values') then
+                    first, last = guide.getRange(ast, alias)
+                    local target = ast.next[node]
+                    if ast.data[body] and target and not ast.annotationGroups[target] then
+                        local extra, block = description(scope, uri, target)
+                        if extra then desc, raw = extra, block end
+                    end
+                    addEnumFields(section, vm, uri, ast, document, file, body)
+                end
+            end
             local entry = {
                 name = name, type = category, file = file,
                 start = position(document, first), finish = position(document, last),

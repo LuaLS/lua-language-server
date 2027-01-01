@@ -117,6 +117,24 @@ try {
         '---@class Scale',
         '--- @operator unm: Scale',
         'local Scale = {}',
+        '---@enum Level',
+        '---Available levels.',
+        'local Level = {',
+        '    low = 1, --Low level.',
+        '    high = 2, --High level.',
+        '    unknown = 0,',
+        '    --- Not attached.',
+        '',
+        '    other = 3,',
+        '    --- Quoted key.',
+        '    ["odd-key"] = -1,',
+        '}',
+        '---@enum (key) LevelKey',
+        '---可用的键。',
+        'LevelKey = {',
+        '    low = 1, -- 低',
+        '    high = 2, -- 高',
+        '}',
         'local Hidden = 1',
         'Hidden = 2',
         'App = {}',
@@ -148,7 +166,31 @@ try {
     assert.equal(named('Scale').operators.length, 1)
     assert.equal(named('Scale').operators[0].rawdesc, '--- @operator unm: Scale')
     assert.equal(named('Profile').operators, undefined)
+    const level = named('Level')
+    const enumField = (section, name) => section.fields.find(field => field.name === name)
+    assert.equal(level.desc, 'Available levels.')
+    assert.equal(level.defines[0].type, 'doc.alias')
+    assert.match(level.defines[0].extends.view, /1/)
+    const at = api.split('\n').indexOf('---@enum Level')
+    assert.deepEqual(level.defines[0].start, [at, 9])
+    assert.deepEqual(level.defines[0].finish, [at, 14])
+    assert.equal(enumField(level, 'low').desc, 'Low level.')
+    assert.equal(enumField(level, 'low').rawdesc, '--Low level.')
+    assert.deepEqual(enumField(level, 'low').start, [at + 3, 4])
+    assert.equal(enumField(level, 'high').desc, 'High level.')
+    assert.equal(enumField(level, 'high').extends.view, '2')
+    assert.equal(enumField(level, 'unknown').desc, undefined)
+    assert.equal(enumField(level, 'other').desc, undefined)
+    assert.equal(enumField(level, 'odd-key').desc, 'Quoted key.')
+    const keyLevel = docs.find(d => d.name === 'LevelKey' && d.type === 'global.type')
+    assert.ok(docs.some(d => d.name === 'LevelKey' && d.type === 'global.variable'))
+    assert.equal(keyLevel.desc, '可用的键。')
+    assert.equal(enumField(keyLevel, 'low').desc, '低')
+    assert.equal(enumField(keyLevel, 'low').extends.view, "'low'")
+    assert.equal(enumField(keyLevel, 'high').desc, '高')
     const md = load('api docs/doc.md')
+    assert.ok(md.includes('Available levels.'))
+    assert.ok(md.includes('High level.'))
     assert.match(md, /---@operator add\(Vector2f \| number\): Vector2f/)
     assert.equal(md.match(/---@operator mul/g).length, 2)
     run(['--doc-update=api docs'])

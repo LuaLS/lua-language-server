@@ -253,3 +253,71 @@ choices("['category'] = 'other'", { 'active', 'enabled' })
 choices("category = 'other', enabled = true", { 'active', 'count?', 'name' })
 choices("category = 'named', [key] = 1", { 'active', 'count?', 'enabled', 'name' })
 choices("category = 'other', category = 'named'", { 'active', 'count?', 'enabled', 'name' })
+
+local registryTypes = [[
+---@class Entry<T>
+---@field callback fun(self: T, id: string) # Handle one item
+---@class Registry<T>
+---@field entries Entry<T>[] # Registered items
+--- In priority order
+---@class MyObject
+---@field name string
+---@param options Registry<MyObject>
+local function register(options) end
+]]
+
+for _, prefix in ipairs {
+    '---@type Registry<MyObject>\nlocal registry = ',
+    'register ',
+    '---@return Registry<MyObject>\nlocal function build() return ',
+} do
+    TEST_FRAME(registryTypes .. prefix .. [[
+{
+    <?entries?> = {
+        { <?callback?> = function(<?self?>, id) end }
+    }
+}
+]] .. (prefix:find('build') and 'end' or ''), function (marks, uri)
+        local entries = assert(ls.feature.hover(uri, marks['?'][1][1] + 1))
+        lt.assertEquals(entries.items[1].label, '(field) entries: Entry<MyObject>[]')
+        lt.assertEquals(entries.items[1].description, 'Registered items\nIn priority order')
+        local callback = assert(ls.feature.hover(uri, marks['?'][2][1] + 1))
+        lt.assertEquals(callback.items[1].description, 'Handle one item')
+        lt.assertEquals(callback.items[2].label, 'function (self: MyObject, id: string)')
+        local receiver = assert(ls.feature.hover(uri, marks['?'][3][1] + 1))
+        lt.assertEquals(receiver.items[1].label, '(parameter) self: MyObject')
+    end)
+end
+
+TEST_FRAME(registryTypes .. [[
+---@type Registry<MyObject>
+local registry = {
+    ---@type boolean
+    <?entries?> = false
+}
+local raw = { <?entries?> = 12 }
+]], function (marks, uri)
+    local typed = assert(ls.feature.hover(uri, marks['?'][1][1] + 1))
+    lt.assertEquals(typed.items[1].label, '(field) entries: boolean')
+    lt.assertEquals(typed.items[1].description, nil)
+    local raw = assert(ls.feature.hover(uri, marks['?'][2][1] + 1))
+    lt.assertEquals(raw.items[1].label, '(field) entries: 12')
+    lt.assertEquals(raw.items[1].description, nil)
+end)
+
+TEST_FRAME(registryTypes .. [[
+---@class OtherRegistry
+---@field entries string[] # Other items
+---@type Registry<MyObject> | OtherRegistry
+local unknown = { <?entries?> = {} }
+---@overload fun(value: Registry<MyObject>)
+---@overload fun(value: OtherRegistry)
+local function load(...) end
+load { <?entries?> = {} }
+]], function (marks, uri)
+    for _, mark in ipairs(marks['?']) do
+        local entries = assert(ls.feature.hover(uri, mark[1] + 1))
+        lt.assertEquals(entries.items[1].label, '(field) entries: {}')
+        lt.assertEquals(entries.items[1].description, nil)
+    end
+end)

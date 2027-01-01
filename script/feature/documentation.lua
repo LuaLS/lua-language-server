@@ -286,6 +286,31 @@ local function parameterLines(ast, text, node, first)
     return #lines > 0 and table.concat(lines, '\n') or nil
 end
 
+--- 按字段名节点读取所属字段的行尾和续行说明。
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param name integer
+---@return string?
+function M.fieldDescription(scope, uri, name)
+    local ast = scope.vm.files[uri]
+    local doc = scope.documents[uri]
+    if not ast or not doc or doc.ast ~= ast then return nil end
+    local comment = ast.comments[previousComment(ast, guide.getRange(ast, name))]
+    if not comment then return nil end
+    for node = comment + 1, name - 1 do
+        if ast.kind[node] == 'cat-field' and ast.annotationComments[node] == comment then
+            local entry = ast.first[node]
+            if ast.kind[entry] == 'cat-visibility' then entry = ast.next[entry] end
+            if ast.first[entry] ~= name then return nil end
+            local first = parameterNote(ast, node, ast.next[name], ast.next[entry])
+            local text = parameterLines(ast, doc.text, node, first)
+            if text then return require 'feature.symbol-link'.render(scope, uri, name, text) end
+            return nil
+        end
+    end
+end
+
 ---@param ast LuaParser.Ast
 ---@param text string
 ---@param node integer

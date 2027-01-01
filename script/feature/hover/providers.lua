@@ -809,7 +809,7 @@ local function nameItems(param, nodeId)
     ---@type Feature.Hover.Item[]
     local items = {}
     local value, complete, name
-    local declaration
+    local declaration, description
     local localWrite = graph.localWriteTargets[nodeId]
     if kind == 'read' then
         if graph.globalWrites?[nodeId] or localWrite then
@@ -833,6 +833,15 @@ local function nameItems(param, nodeId)
         end
     elseif kind == 'table-name' then
         value, complete = vm:evaluateTableFieldForNavigation(uri, nodeId)
+        local member = ls.feature.helper.constructorMember(param, nodeId)
+        if member then
+            description = docs.fieldDescription(param.scope, member.uri, member.node)
+            if ast.kind[ast.first[nodeId]] == 'table' then
+                local nonNil, present, _, ready = ls.vm.splitNil(member.value)
+                local declared = ready and present and ls.vm.asType(nonNil)
+                if declared and (declared.classes or declared.array) then value, complete = declared, true end
+            end
+        end
         name = tostring(ast.data[nodeId])
     else
         return items
@@ -901,7 +910,7 @@ local function nameItems(param, nodeId)
     else
         label = '{} {}: {}' % { prefix, name, typeText }
     end
-    items[1] = { label = label }
+    items[1] = { label = label, description = description }
     local read = graph.flowReads[nodeId]
     if read and (read.implies or read.impliedBy or read.tagTest or read.callComparisons) then
         items[1].description = linkedDescription(param, read, name)

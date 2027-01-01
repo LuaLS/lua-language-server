@@ -2,6 +2,8 @@ local guide = require 'parser.guide'
 local lexer = require 'parser.lexer'.new()
 local assignment = require 'feature.diagnostic.assignment'
 local info = require 'feature.diagnostic.signature-info'
+local canInitialize = require 'vm.member-access'
+local classField = require 'vm.class-field'
 
 ---@class Feature.Helper
 ls.feature.helper = {}
@@ -145,8 +147,9 @@ end
 ---@param ast LuaParser.Ast
 ---@param sources integer[]
 ---@param tableNode integer
+---@param direct? boolean
 ---@return VM.CallbackContext?
-local function constructorContext(vm, uri, ast, sources, tableNode)
+local function constructorContext(vm, uri, ast, sources, tableNode, direct)
     local current = tableNode
     local path = {}
     local tables = { tableNode }
@@ -184,7 +187,7 @@ local function constructorContext(vm, uri, ast, sources, tableNode)
             end
             return nil
         elseif ls.vm.isCall(kind) then
-            if #path == 0 then return nil end
+            if #path == 0 and not direct then return nil end
             local index = ls.vm.constructorArgumentIndex(ast, source, current)
             if index then return { source = 'argument', node = source, position = index, path = path, tables = tables } end
             return nil
@@ -222,6 +225,40 @@ function ls.feature.helper.getTableAssignmentType(vm, uri, ast, sources, tableNo
     if not site then return nil, false end
     local expected = ls.vm.expectedConstructorType(vm, uri, ast, site)
     return expected, expected ~= nil
+end
+
+--- 查询表构造式中可见且有唯一声明的具名字段。
+---@async
+---@param param Feature.Hover.Param
+---@param node integer
+---@return { value: VM.Value?, uri: Uri, node: integer }?
+function ls.feature.helper.constructorMember(param, node)
+    local vm, ast, uri = param.vm, param.snapshot, param.uri
+    if ast.tableFieldAnnotations[node] then return nil end
+    for _, source in ipairs(param.sources) do
+        if ast.kind[source] == 'table' then
+            local site = constructorContext(vm, uri, ast, param.sources, source, true)
+            if not site then return nil end
+            local expected = ls.vm.expectedConstructorType(vm, uri, ast, site)
+            local value, ready = ls.vm.expandAliases(expected)
+            local owner = ready and ls.vm.asType(value)
+            local name = ast.data[node]
+            if not owner or not owner.classes then return nil end
+            if not canInitialize(vm, uri, source, owner, name) then return nil end
+            local field = classField.record(vm, owner.classes, name, owner.arguments, nil, 'declarations', true, owner.prototype)
+            if not field or field.ambiguous or field.accessor or field.readonly then return nil end
+            local definitions = ls.vm.fieldSources(field)
+            if not definitions then return nil end
+            local from, keys = next(definitions)
+            if not from or not keys or #keys ~= 1 or next(definitions, from) then return nil end
+            local key = keys[1]
+            local declaration = vm.files[from]
+            if declaration and declaration.kind[key] == 'cat-entry-name' and declaration.data[key] == name then
+                return { value = field.value, uri = from, node = key }
+            end
+            return nil
+        end
+    end
 end
 
 ---@alias Feature.CustomModule { uri: Uri, path: string, searcher: string, name?: string, documentation?: table }

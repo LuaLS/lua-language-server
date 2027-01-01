@@ -176,8 +176,8 @@ ls.capability.register('textDocument/codeAction', function (server, params, task
     local converter = document:makeLSPConverter(server.positionEncoding)
     local first, last = converter:at(params.range.start), converter:at(params.range['end'])
     local actions = {}
+    local only = params.context?.only
     local function add(title, kind, range, text, diagnostic)
-        local only = params.context.only
         if only and not ls.util.arrayHas(only, kind) and not (kind == 'refactor.rewrite' and ls.util.arrayHas(only, 'refactor')) then
             return
         end
@@ -187,8 +187,8 @@ ls.capability.register('textDocument/codeAction', function (server, params, task
         }
     end
     local allErrors, disable
-    local quickfix = not params.context.only or ls.util.arrayHas(params.context.only, 'quickfix')
-    for _, diag in ipairs(params.context.diagnostics) do
+    local quickfix = not only or ls.util.arrayHas(only, 'quickfix')
+    for _, diag in ipairs(params.context?.diagnostics or {}) do
         if not quickfix then break end
         if type(diag.code) ~= 'string' or diag.source and diag.source ~= 'Lua' then goto continue end
         local start, finish = converter:at(diag.range.start), converter:at(diag.range['end'])

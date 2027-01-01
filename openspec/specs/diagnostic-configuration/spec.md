@@ -369,6 +369,11 @@
 
 对于支持源码抑制的 Lua 诊断，语言服务 SHALL 在 `textDocument/codeAction` 的 `quickfix` 中提供禁用本行和禁用本文件的编辑。编辑 SHALL 使用当前诊断名称，不修改工作区配置，不为其他来源或未知名称写入注解。
 
+#### Scenario: 客户端没有附带诊断列表
+- **WHEN** 客户端发送空的代码操作上下文，或仅提供 `only` 筛选器
+- **THEN** 语言服务 SHALL 将缺失的诊断列表视为空列表，不产生诊断快速修复，也不抛出内部错误
+- **AND** 与诊断无关的选区操作 SHALL 继续遵循范围和 `only` 的筛选条件
+
 #### Scenario: 只禁用目标行
 - **WHEN** 选择针对某行的禁用操作
 - **THEN** 编辑 SHALL 在该行前按原缩进插入 `---@diagnostic disable-next-line: 名称`。若上一行已有指定名称的单行禁用注解，SHALL 追加名称，保留原有禁用效果

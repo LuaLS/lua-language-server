@@ -499,6 +499,11 @@ await session('utf-16', 'pull', async ({ request, change, textDocument, folder }
     assert.equal(hint.severity, 4)
     assert.equal(hint.tags, undefined)
     assert.deepEqual(hint.range, { start: pos(5, 10), end: pos(5, 15) })
+    const cursor = { start: pos(5, 11), end: pos(5, 11) }
+    for (const context of [{}, { only: ['source'] }, { diagnostics: [] }]) {
+        const items = await request('textDocument/codeAction', { textDocument, range: cursor, context })
+        assert.equal(items?.length ?? 0, 0)
+    }
     const fixes = await actions(hint)
     assert.equal(fixes.length, 2)
     for (const action of fixes) {

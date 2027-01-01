@@ -282,6 +282,18 @@ function M.workspaceSymbols(scopes, query)
     return exact
 end
 
+---@param text string
+---@param start integer
+---@return boolean
+local function followsCode(text, start)
+    for i = start, 1, -1 do
+        local c = text:byte(i)
+        if c == 10 or c == 13 then return false end
+        if c ~= 32 and c ~= 9 and c ~= 11 and c ~= 12 then return true end
+    end
+    return false
+end
+
 --- 查找多行语法块、相邻注释以及成对的区域标记。
 ---@param ast LuaParser.Ast
 ---@param text string
@@ -318,6 +330,9 @@ function M.folds(ast, text)
             elseif #stack > 0 then
                 add(table.remove(stack), finish, 'region')
             end
+        elseif ast.data[node] == 'line' and not aliases[node] and followsCode(text, start) then
+            add(first, last, 'comment')
+            first, last, aliasEnd = nil, nil, nil
         else
             if not last or aliases[node] or aliasEnd and start >= aliasEnd
             or not text:sub(last + 1, start):match('^[ \t]*\r?\n[ \t]*$') then

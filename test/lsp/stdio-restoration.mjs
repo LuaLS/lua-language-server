@@ -815,6 +815,13 @@ await session('utf-16', 'symbols', async ({ request, notify, change, textDocumen
         '-- one', '', '-- two',
     ].join('\r\n'), 5)
     assert.deepEqual(await comments(), [[0, 1], [3, 5], [7, 9], [10, 11]])
+    const head = ['--[[ API', '- Description', '--]]', 'function f() -- Used by me']
+    change([...head, '    -- More detail', '    return 1', 'end'].join('\r\n'), 6)
+    assert.deepEqual(await comments(), [[0, 2]])
+    const folds = await request('textDocument/foldingRange', { textDocument })
+    assert.ok(folds.some(fold => fold.startLine === 3 && fold.endLine === 6))
+    change([...head, '    -- First', '    -- Second', '    return 1', 'end'].join('\n'), 7)
+    assert.deepEqual(await comments(), [[0, 2], [4, 5]])
     console.log('qualified document symbols and bounded workspace searches passed')
 })
 

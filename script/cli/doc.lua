@@ -9,6 +9,7 @@ local M = {}
 ---@field desc? string
 ---@field defines table[]
 ---@field fields table[]
+---@field operators? table[]
 ---@field DOC? string
 
 local function sourcePath(dir)
@@ -111,6 +112,36 @@ local function position(document, offset)
 end
 
 ---@async
+---@param section CLI.Doc.Section
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param document Document
+---@param file string
+---@param class integer
+local function addOperators(section, vm, uri, ast, document, file, class)
+    local group = ast.annotationGroups[class]
+    local node = ast.next[class]
+    while group and node and ast.annotationGroups[node] == group and ast.kind[node] ~= 'class' do
+        if ast.kind[node] == 'cat-operator' and ast.data[node] then
+            local info = ls.vm.operatorInfo(ast, node)
+            local first, last = guide.getRange(ast, node)
+            local start, finish = guide.getRange(ast, ast.annotationComments[node] or node)
+            local signature = ls.vm.evaluateFunctionType(vm, uri, info.signature)
+            local operators = section.operators or {}
+            section.operators = operators
+            operators[#operators+1] = {
+                name = info.name, type = 'doc.operator', file = file,
+                start = position(document, first), finish = position(document, last),
+                rawdesc = document.text:sub(start + 1, math.max(last, finish)),
+                extends = describe(signature),
+            }
+        end
+        node = ast.next[node]
+    end
+end
+
+---@async
 ---@param sections table<string, CLI.Doc.Section>
 ---@param root Uri
 ---@param scope Scope
@@ -141,6 +172,7 @@ local function collect(sections, root, scope, uri, document)
                 section = sectionFor('global.type', name)
                 if kind == 'class' then
                     view = name
+                    addOperators(section, vm, uri, ast, document, file, node)
                     local classes = vm:getBoundClasses(uri, uri, node)
                     addFields(section, vm:getClassFieldValues(classes, nil, 'global-and-methods', nil, true), scope, uri)
                 else
@@ -207,6 +239,13 @@ local function render(sections, path)
         end
         for _, entry in ipairs(section.defines) do
             signature(entry)
+        end
+        if section.operators then
+            local annotations = {}
+            for i, operator in ipairs(section.operators) do
+                annotations[i] = operator.rawdesc
+            end
+            lines[#lines+1] = '```lua\n' .. table.concat(annotations, '\n') .. '\n```'
         end
         table.sort(section.fields, function (a, b)
             if a.name == b.name then return a.extends.view < b.extends.view end

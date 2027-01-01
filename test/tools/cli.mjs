@@ -108,6 +108,15 @@ try {
         '---@param id integer',
         '---@return string',
         'function Lookup(id) return tostring(id) end',
+        '---@class Vector2f',
+        '---@operator unm: Vector2f',
+        '---@operator add(Vector2f | number): Vector2f',
+        '---@operator mul(number): Vector2f',
+        '---@operator mul(number, Vector2f): Vector2f',
+        'Vector2f = {}',
+        '---@class Scale',
+        '--- @operator unm: Scale',
+        'local Scale = {}',
         'local Hidden = 1',
         'Hidden = 2',
         'App = {}',
@@ -128,6 +137,23 @@ try {
     assert.ok(named('Profile').fields.some(f => f.name === 'save'))
     assert.match(named('Status').defines[0].extends.view, /integer/)
     assert.ok(named('App')?.fields.some(f => f.name === 'start'), JSON.stringify(named('App')))
+    const operators = named('Vector2f').operators
+    assert.deepEqual(operators.map(op => op.name), ['unm', 'add', 'mul', 'mul'])
+    assert.ok(operators.every(op => op.type === 'doc.operator' && op.file === 'example.lua'))
+    assert.equal(operators[0].extends.returns[0].view, 'Vector2f')
+    assert.match(operators[1].extends.args[0].view, /number/)
+    assert.equal(operators[3].extends.args.length, 2)
+    assert.deepEqual(operators[1].start, [api.split('\n').findIndex(line => line.includes('@operator add')), 4])
+    assert.equal(operators[0].rawdesc, '---@operator unm: Vector2f')
+    assert.equal(named('Scale').operators.length, 1)
+    assert.equal(named('Scale').operators[0].rawdesc, '--- @operator unm: Scale')
+    assert.equal(named('Profile').operators, undefined)
+    const md = load('api docs/doc.md')
+    assert.match(md, /---@operator add\(Vector2f \| number\): Vector2f/)
+    assert.equal(md.match(/---@operator mul/g).length, 2)
+    run(['--doc-update=api docs'])
+    assert.deepEqual(JSON.parse(load('api docs/doc.json')), docs)
+    assert.equal(load('api docs/doc.md'), md)
     assert.ok(!named('Hidden'))
     assert.equal(named('Lookup')?.desc, 'Looks up a user.')
     const fn = named('Lookup').defines[0]

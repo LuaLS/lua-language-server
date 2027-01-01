@@ -450,6 +450,12 @@ LSP 代理 SHALL 在客户端会话期间复用与后台服务的长连接，SHA
 
 `--doc` SHALL 导出项目的全局声明和公开类型，生成 `doc.json`、`doc.md`，支持 `--doc-out-path` 指定目录。文档 SHALL 保存原项目路径以供更新。导出格式以 V4 的声明和类型信息为准，不要求兼容 V3 的 `doc.json` 字段结构或自定义导出脚本。
 
+#### Scenario: 导出类的运算符声明
+
+- **WHEN** 公开类的注解组含有一个或多个 `@operator` 声明
+- **THEN** JSON 类型的 `operators` SHALL 按声明顺序保留每个运算符的名称、源文件、范围、原始注解和显式签名，允许同名重载
+- **AND** Markdown SHALL 在所属类下显示这些注解，不得混入相邻类的声明
+
 #### Scenario: 类方法保留可再处理的原始链接
 - **WHEN** 项目导出存在唯一可见定义的类方法，方法注释包含 `@see` 或 `lua://` 链接
 - **THEN** JSON 字段的 `rawdesc` SHALL 保留原始注释和链接，`desc` 与 Markdown SHALL 保留说明文字中的链接

@@ -219,7 +219,7 @@ end
     metaRoot.uriSet[baseUri] = true
     assert(scope:awaitSnapshot(baseUri))
     local file = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
     assert(scope:awaitSnapshot(uri))
     local errors = {}
     local missing = {}
@@ -309,7 +309,7 @@ return values, table.<?create?>(<?'invalid'?>, 2)
         metaRoot.uriSet[tableUri] = true
         assert(scope:awaitSnapshot(tableUri))
         local file = assert(ls.file.get(uri))
-        ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+        ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
         assert(scope:awaitSnapshot(uri))
 
         local missing, mismatches = {}, {}
@@ -395,7 +395,7 @@ collectgarbage('not-an-opt')
 
     local file = ls.file.get(uri)
     if file then
-        ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+        ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
     end
     local mismatches = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
@@ -446,7 +446,7 @@ end
 
     local file = ls.file.get(uri)
     if file then
-        ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+        ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
     end
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         assert(diag.code ~= 'type-param-mismatch', 'param-type-mismatch should NOT fire: {}' % { diag.message })

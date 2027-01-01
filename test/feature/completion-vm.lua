@@ -7196,7 +7196,7 @@ return M
         lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Function)
     end
     -- 另一个文件给共享表添加无法求值的字段，保留来源唯一的模块成员。
-    targetFile:setServerText('---@class Arithmetic\n' .. targetFile.serverText)
+    targetFile:setServerText('---@class Arithmetic\n' .. assert(targetFile.serverText))
     assert(scope:awaitSnapshot(target))
     local owner = workspace.uri / 'owner.lua'
     local ownerFile <close> = ls.file.setServerText(owner, [[

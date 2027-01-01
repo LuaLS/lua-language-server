@@ -407,15 +407,17 @@ local function declaredEntry(abstract, key)
     return nil, nil
 end
 
+--- 查询写入约束，并区分明确声明的具名字段与可删除的索引条目。
 ---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
----@param declarationOnly boolean
+---@param declarationOnly? boolean
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return 'readonly'|'field'|'set'|'element'|nil direction
-local function fieldExpectedValue(vm, uri, nodeId, declarationOnly)
+---@return boolean? named
+local function fieldWriteTarget(vm, uri, nodeId, declarationOnly)
     return vm:withEvaluation(function (context) ---@async
         local ast = assert(vm.files[uri])
         local receiver = assert(ast.first[nodeId])
@@ -435,10 +437,13 @@ local function fieldExpectedValue(vm, uri, nodeId, declarationOnly)
             abstract = ls.vm.asType(ls.vm.evaluateType(vm, source, class))
         end
         if abstract?.classes then
-            local blocked, directional, element
+            local blocked, directional, element, named
             local value, known, status = evaluateClassField(vm, abstract.classes, key, false, abstract.arguments, {
                 source = 'declarations',
                 writing = true,
+                onRequired = function ()
+                    named = type(key) == 'string'
+                end,
                 onDirection = function (direction)
                     if direction == 'element' then
                         element = true
@@ -456,10 +461,10 @@ local function fieldExpectedValue(vm, uri, nodeId, declarationOnly)
             local refined = abstract.refinement?.fields
             if not directional and refined then
                 local expected, ready, match = evaluateRecordField(refined, key)
-                if match == 'found' then return expected, ready, 'field' end
+                if match == 'found' then return expected, ready, 'field', type(key) == 'string' end
             end
             if status == 'found' then
-                return value, known, directional and 'set' or element and 'element' or 'field'
+                return value, known, directional and 'set' or element and 'element' or 'field', named
             end
             if declarationOnly and status ~= 'missing' then return nil, false end
         end
@@ -473,7 +478,7 @@ local function fieldExpectedValue(vm, uri, nodeId, declarationOnly)
         if abstract and not abstract.classes and not abstract.inferredFields
         and (abstract.declaredContainer or abstract.typeSources or ls.vm.hasNeverFallback(abstract)) then
             local expected, direction = declaredEntry(abstract, key)
-            if direction then return expected, true, direction end
+            if direction then return expected, true, direction, direction == 'field' and type(key) == 'string' end
         end
         if declarationOnly then return nil, type(origin) == 'table' or abstract?.classes ~= nil end
         local expected, known = ls.vm.evaluateTypeField(vm, base, key, uri)
@@ -490,7 +495,8 @@ end
 ---@return boolean complete
 ---@return 'readonly'|'field'|'set'|'element'|nil direction
 function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
-    return fieldExpectedValue(vm, uri, nodeId, false)
+    local value, known, direction = fieldWriteTarget(vm, uri, nodeId, false)
+    return value, known, direction
 end
 
 --- 只查询回调赋值目标的声明，区分无声明的表和未完成求值的目标。
@@ -502,7 +508,8 @@ end
 ---@return boolean complete
 ---@return 'readonly'|'field'|'set'|'element'|nil direction
 function ls.vm.callbackFieldDeclaration(vm, uri, nodeId)
-    return fieldExpectedValue(vm, uri, nodeId, true)
+    local value, known, direction = fieldWriteTarget(vm, uri, nodeId, true)
+    return value, known, direction
 end
 
 --- 查询类型值中的静态字段类型。
@@ -653,6 +660,7 @@ function M:getClassFieldViews(classes, arguments, includeWrites, classBinding, h
 end
 
 return {
+    fieldWriteTarget      = fieldWriteTarget,
     evaluateRecordField   = evaluateRecordField,
     evaluateAbstractField = evaluateAbstractField,
     evaluateValueField    = evaluateValueField,

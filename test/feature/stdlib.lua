@@ -991,7 +991,8 @@ end
         local ioLib <close> = test.openBuiltin(scope, dir / 'io.lua')
         local osLib <close> = test.openBuiltin(scope, dir / 'os.lua')
         local file = assert(ls.file.get(uri))
-        ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+        local serverText = assert(file.serverText)
+        ls.file.setClientText(uri, serverText, file.clientVersion + 1)
         assert(scope:awaitSnapshot(uri))
         ---@async
         local function checkOptions(position, options)
@@ -1026,12 +1027,12 @@ end
         checkOptions(3, index == 6 and tags .. ' cdata' or tags)
         if index == 5 then checkOptions(2, 'minormul majorminor minormajor pause stepmul stepsize') end
         local issues, mismatches = {}, {}
-        local first = assert(file.serverText:find('local function inspect', 1, true))
+        local first = assert(serverText:find('local function inspect', 1, true))
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
             if diag.code == 'redundant-parameter' or diag.code == 'missing-parameter' then
-                issues[#issues+1] = file.serverText:sub(diag.start + 1, diag.finish)
+                issues[#issues+1] = serverText:sub(diag.start + 1, diag.finish)
             elseif diag.code == 'type-param-mismatch' and diag.start >= first then
-                mismatches[#mismatches+1] = file.serverText:sub(diag.start + 1, diag.finish)
+                mismatches[#mismatches+1] = serverText:sub(diag.start + 1, diag.finish)
             end
         end
         table.sort(mismatches)

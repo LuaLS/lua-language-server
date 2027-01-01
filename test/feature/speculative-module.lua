@@ -27,7 +27,7 @@ local function withModule(text, check, duplicate)
         root.uriSet[source] = true
         if duplicate then root.uriSet[other] = true end
         local target = assert(ls.file.get(uri))
-        ls.file.setClientText(uri, target.serverText, target.clientVersion + 1)
+        ls.file.setClientText(uri, assert(target.serverText), target.clientVersion + 1)
         local file <close> = ls.file.setServerText(source, library)
         local extra <close> = duplicate and ls.file.setServerText(other, library) or nil
         assert(scope:awaitSnapshot(source))

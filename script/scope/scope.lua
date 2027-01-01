@@ -19,7 +19,8 @@ require 'file'
 ---@field loadCancelled? boolean
 ---@field clientRevision? integer
 ---@field vm VM
----@field visiblePathCache Scope.VisiblePathCache
+---@field (get) visiblePathCache Scope.VisiblePathCache
+---@field (set) visiblePathCache Scope.VisiblePathCache?
 local M = Class 'Scope'
 
 ---@type Scope[]

@@ -62,7 +62,7 @@ local function checkRuntime(version, options, text, expected, expectedUnknown)
         local lib <close> = test.openBuiltin(scope, dir / 'table.lua')
         local debugger <close> = test.openBuiltin(scope, dir / 'debug.lua')
         local file = assert(ls.file.get(uri))
-        ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+        ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
         assert(scope:awaitSnapshot(uri))
         local actual, unknown = {}, {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do

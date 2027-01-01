@@ -212,6 +212,51 @@ Catalog.Map.other = 'map'
 ]], { "type-assign-mismatch/'array'", "type-assign-mismatch/'map'" })
 
 check([[
+---@class ScoreBase
+---@field score integer
+---@field optional? integer
+---@field nullable integer?
+---@class Scores: ScoreBase
+---@field [string] integer
+---@param player Scores
+---@param record { score: integer, optional?: integer, nullable: integer?, [string]: integer }
+---@param key string
+---@param list integer[]
+---@param map table<string, integer>
+local function clear(player, record, key, list, map)
+    local empty = nil
+    player.score = nil
+    player['score'] = empty
+    player.optional = nil
+    player.nullable = nil
+    player.other = nil
+    player[key] = nil
+    record.score = nil
+    record['score'] = empty
+    record.optional = nil
+    record.nullable = nil
+    record.other = nil
+    record[key] = nil
+    list[1] = nil
+    map.name = nil
+end
+---@type ScoreBase
+local placeholder = nil
+---@type integer
+placeholder.score = nil
+---@type ScoreBase
+local initial = { score = nil }
+---@type integer
+local n = 1
+n = nil
+local flexible = { score = 1 }
+flexible.score = nil
+]], {
+    'type-assign-mismatch/nil', 'type-assign-mismatch/empty',
+    'type-assign-mismatch/nil', 'type-assign-mismatch/empty',
+})
+
+check([[
 ---@type integer[]
 local list = { 1, 2, 3 }
 list[1] = nil

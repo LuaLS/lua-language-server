@@ -1,7 +1,8 @@
 ---@async
 local function check(marks, uri, valid)
     local file = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    local serverText = assert(file.serverText)
+    ls.file.setClientText(uri, serverText, file.clientVersion + 1)
     local expected, actual = {}, {}
     for _, range in ipairs(marks['?'] or {}) do
         expected[#expected+1] = { range[1], range[2] }
@@ -13,11 +14,11 @@ local function check(marks, uri, valid)
                        or issue.code == 'type-param-mismatch'
                        or issue.code == 'missing-parameter'
                        or issue.code == 'redundant-parameter') then
-            lt.assertEquals(issue.code, nil, file.serverText:sub(1, issue.finish) .. ' ' .. issue.message)
+            lt.assertEquals(issue.code, nil, serverText:sub(1, issue.finish) .. ' ' .. issue.message)
         end
     end
     table.sort(actual, function (a, b) return a[1] < b[1] end)
-    lt.assertEquals(actual, expected, file.serverText)
+    lt.assertEquals(actual, expected, serverText)
 end
 
 TEST_FRAME([[

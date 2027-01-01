@@ -729,6 +729,7 @@ end
 ---    prototype?: boolean,
 ---    globalClass?: integer,
 ---    onDirection?: fun(direction: string),
+---    onRequired?: fun(),
 ---    source?: VM.ClassFieldSource,
 ---    onDefinitions?: fun(locations: VM.Declarations),
 ---    aliasVisits?: table<Uri, table<integer, true?>>,
@@ -978,6 +979,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                         goto continue
                     end
                 end
+                if not optional then options?.onRequired?() end
                 if onOptional then
                     onOptional(optional == true)
                 elseif complete and optional then

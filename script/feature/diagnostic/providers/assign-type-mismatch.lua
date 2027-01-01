@@ -2,6 +2,7 @@ local assignment = require 'feature.diagnostic.assignment'
 local meta = require 'feature.diagnostic.meta'
 local readonly = require 'feature.diagnostic.readonly-parameter'
 local namespaceField = require 'vm.namespace-field'
+local fieldWriteTarget = require 'vm.field-type'.fieldWriteTarget
 
 ---@async
 ---@param vm VM
@@ -128,16 +129,18 @@ local function assignTypeMismatchProvider(param, callback)
                     beforeQuery()
                     checkAssignment(param, callback, value, declared, comparisons)
                 end
-                if not declared and value and ast.first[current] and graph.fieldWritesByNode[current]
+                local write = graph.fieldWritesByNode[current]
+                if not declared and value and ast.first[current] and write
                 and not namespaceField(param.scope.vm, param.uri, current) then
                     beforeQuery()
                     local vm = param.scope.vm
-                    local expected, known, direction = ls.vm.getFieldExpectedValue(vm, param.uri, current)
+                    local expected, known, direction, named = fieldWriteTarget(vm, param.uri, current)
                     local blocked = direction == 'readonly'
                     if blocked or known and direction then
                         local actual, complete = vm:evaluate(param.uri, value)
                         local ok, mismatch
-                        if not blocked and complete and (direction == 'set' or actual ~= nil) then
+                        if not blocked and complete
+                        and (actual ~= nil or direction == 'set' or named and not write.declaredType) then
                             local assigned = actual
                             if direction == 'element' and (ls.vm.asUnion(actual) or ls.vm.asType(actual)?.aliases) then
                                 local present, hasValue, hasNil = ls.vm.splitNil(actual)

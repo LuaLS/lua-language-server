@@ -76,7 +76,8 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field localWriteTargets table<integer, true>
 ---@field outerLocals? table<string, integer|false>
 ---@field localOwners table<integer, integer>
----@field readOwners table<integer, integer>
+---@field (get) readOwners table<integer, integer>
+---@field (set) readOwners table<integer, integer>?
 ---@field methodOwners table<integer, integer>
 ---@field functionParents table<integer, integer>
 ---@field functionOwner integer

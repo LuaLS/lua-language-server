@@ -17,7 +17,7 @@ function Consume(...) end
         assert(scope:awaitSnapshot(globalsUri), '解析失败')
         local file = ls.file.get(uri)
         if file then
-            ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+            ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
         end
         local diagnostics = ls.feature.diagnostic(uri)
         scope.vm:publish(globalsUri, nil)
@@ -471,7 +471,9 @@ local t = {}
     end
     check('return <?t?>', { 'type-missing-fields' })
     expectDiagnostics('---@meta\n' .. prefix .. 'return t', {}, nil, 'type-missing-fields')
-    expectDiagnostics(prefix .. 't.x = nil\nreturn <?t.x?>', { 'type-missing-fields' }, nil, nil, true)
+    expectDiagnostics(prefix .. 't.x = <?nil?>\nreturn <?t.x?>', {
+        'type-missing-fields', 'type-assign-mismatch',
+    }, nil, nil, true)
     check('local a = t\nreturn <?a.x?>', { 'type-missing-fields' })
     check('t.x = 3\nreturn t')
     check('t.x = nil\nt.x = 3\nreturn t')
@@ -566,7 +568,8 @@ return options
     assert(options:find('"collect"', 1, true))
 
     local file = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    local serverText = assert(file.serverText)
+    ls.file.setClientText(uri, serverText, file.clientVersion + 1)
     assert(scope:awaitSnapshot(uri), '解析更新后的诊断用例失败')
     local mismatches = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
@@ -576,7 +579,7 @@ return options
     end
     lt.assertEquals(#mismatches, 1)
     local mismatch = assert(mismatches[1])
-    assert(file.serverText:sub(mismatch.start, mismatch.finish):find('not-an-opt', 1, true))
+    assert(serverText:sub(mismatch.start, mismatch.finish):find('not-an-opt', 1, true))
 
     scope.vm:publish(aliasUri, nil)
     scope.vm:flushPublications()
@@ -602,7 +605,8 @@ package.searchpath(<?42?>, package.path)
 io.open(<?42?>)
 ]], function (catched, uri, scope)
     local file = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    local serverText = assert(file.serverText)
+    ls.file.setClientText(uri, serverText, file.clientVersion + 1)
     assert(scope:awaitSnapshot(uri), '解析更新后的诊断用例失败')
     local ast = assert(scope.vm.files[uri])
     ---@async
@@ -634,7 +638,7 @@ io.open(<?42?>)
     local mismatchDetails = {}
     for index, diag in ipairs(mismatches) do
         mismatchDetails[index] = '{}: {}' % {
-            file.serverText:sub(diag.start, diag.finish),
+            serverText:sub(diag.start, diag.finish),
             diag.message,
         }
     end
@@ -761,7 +765,7 @@ TEST_FRAME([[
 ]], function (catched, uri, scope)
     local file = ls.file.get(uri)
     if file then
-        ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+        ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
     end
     local root = New 'Scope.Root' (scope, 'workspace', scope.uri, scope.fs, scope.config)
     root:initGlob { ignores = { '*.lua' } }
@@ -913,7 +917,7 @@ if true then
 ]], function (_, uri)
         local file = ls.file.get(uri)
         if file then
-            ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+            ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
         end
         return ls.feature.diagnostic(uri)
     end)
@@ -1555,7 +1559,7 @@ local _ENV = { Existing = nil }
 ---@cast Existing integer
 ]], function (_, uri, scope)
     local file = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
     assert(scope:awaitSnapshot(uri))
     local function count()
         local total = 0
@@ -1968,7 +1972,7 @@ end
     local root = scope.roots[1]
     local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools-lua.lua')
     local target = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, target.serverText, target.clientVersion + 1)
+    ls.file.setClientText(uri, assert(target.serverText), target.clientVersion + 1)
     local source = root.uri / 'callbacks.lua'
     root.uriSet[source] = true
     root.uriSet[uri] = true
@@ -2019,7 +2023,7 @@ info.name = <?false?>
     local globals <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
     local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools-lua.lua')
     local target = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, target.serverText, target.clientVersion + 1)
+    ls.file.setClientText(uri, assert(target.serverText), target.clientVersion + 1)
     local source = root.uri / 'info.lua'
     root.uriSet[source] = true
     root.uriSet[uri] = true
@@ -2064,7 +2068,7 @@ return info.<!naem!>, ns.core.<!naem!>
     local globals <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
     local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools-lua.lua')
     local target = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, target.serverText, target.clientVersion + 1)
+    ls.file.setClientText(uri, assert(target.serverText), target.clientVersion + 1)
     local source = root.uri / 'info.lua'
     root.uriSet[source] = true
     root.uriSet[uri] = true
@@ -2105,7 +2109,7 @@ return read
     local globals <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
     local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools-lua.lua')
     local target = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, target.serverText, target.clientVersion + 1)
+    ls.file.setClientText(uri, assert(target.serverText), target.clientVersion + 1)
     local source = root.uri / 'lookup.lua'
     root.uriSet[source] = true
     root.uriSet[uri] = true
@@ -9668,7 +9672,7 @@ TEST_FRAME([[
 CheckInput('bad')
 ]], function (_, uri, scope)
     local file = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
     local source = scope.uri / 'input.lua'
     local sourceFile <close> = ls.file.setServerText(source, 'local input = {}')
     local function mismatches()
@@ -12257,7 +12261,7 @@ end
 ]])
     assert(scope:awaitSnapshot(otherUri))
     local file = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
     assert(scope:awaitSnapshot(uri))
 
     local diagnostics = {}
@@ -12565,7 +12569,7 @@ TEST_FRAME('function CrossFileObject:f() end', function (_, uri, scope)
     local source <close> = ls.file.setServerText(other, 'function CrossFileObject:f() end')
     assert(scope:awaitSnapshot(other))
     local file = assert(ls.file.get(uri))
-    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    ls.file.setClientText(uri, assert(file.serverText), file.clientVersion + 1)
     for _, diag in ipairs(ls.feature.diagnostic(uri) or {}) do
         assert(diag.code ~= 'duplicate-set-field', diag.message)
     end

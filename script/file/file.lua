@@ -5,7 +5,7 @@ local isBinary = require 'file.binary'
 
 ---@class File: Class.Base, GCHost
 ---@field binary? boolean
----@field serverText string
+---@field serverText? string
 ---@field package serverContent? string|userdata
 ---@field clientText? string
 ---@field clientVersion integer

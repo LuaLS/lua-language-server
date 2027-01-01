@@ -1151,3 +1151,8 @@
 
 - 证据：`test/feature/diagnostic/closed-table.lua` 的 Options 与 Either 用例分别覆盖赋值、参数、返回、嵌套字段和可区分的联合。整数索引不能接收额外字符串键，继承字段和普通类仍接受。
 - 代码：`script/vm/constructor-check.lua` 根据原始表键位置检查显式声明。`script/vm/type.lua` 在每个联合候选内检查，包括无法枚举出完整记录的索引类。
+
+## 必填具名字段的空值写入
+
+- 证据：`test/feature/diagnostic/closed-table.lua` 的 ScoreBase 和行内记录各报告两处，点号赋空与字符串下标赋空值局部引用均定位到右侧。
+- 反例：同一接收者的可选、可空字段与字典索引可清空，数组和普通字典可删除元素，声明占位和未注解字段不新增诊断。类声明中的索引和具名字段共用查询出口，只有具名声明提供必填依据。

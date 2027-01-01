@@ -100,8 +100,10 @@ dirMT['kv'] = { __index = function (t, k)
 end }
 
 ---@class PathTable.Dir
----@field childDirs table<any, PathTable.Dir>
----@field values table<any, any>
+---@field (get) childDirs table<any, PathTable.Dir>
+---@field (set) childDirs table<any, PathTable.Dir>?
+---@field (get) values table<any, any>
+---@field (set) values table<any, any>?
 ---@field fields any[] | false
 
 M.weakMode = ''

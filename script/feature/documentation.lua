@@ -96,6 +96,16 @@ function M.candidateNote(scope, uri, node)
     if document.text:find('^%-%-%-[ \t]*|', start + 1) then return ast.data[node] end
 end
 
+---@param text string
+---@param start integer
+---@return boolean
+local function startsLine(text, start)
+    while start > 0 and (text:byte(start) == 32 or text:byte(start) == 9) do
+        start = start - 1
+    end
+    return start == 0 or text:byte(start) == 10 or text:byte(start) == 13
+end
+
 ---@param ast LuaParser.Ast
 ---@param text string
 ---@param node integer
@@ -110,9 +120,12 @@ local function commentRange(ast, text, node, runs)
         return nil
     end
     local _, lastFinish = guide.getRange(ast, comments[lastIndex])
+    local indexed
     if lastFinish <= nodeStart then
         local gap = text:sub(lastFinish + 1, nodeStart)
-        if not isAdjacentCommentGap(gap) and not isCommentBeforeFunction(gap) then
+        indexed = gap:find('^[ \t]*\r?\n[ \t]*%[[ \t]*$')
+              and type(require 'vm.field-key'.literalOf(ast, node)) == 'number'
+        if not indexed and not isAdjacentCommentGap(gap) and not isCommentBeforeFunction(gap) then
             return nil
         end
     end
@@ -122,6 +135,13 @@ local function commentRange(ast, text, node, runs)
     local firstIndex = lastIndex
     while adjacent(ast, text, firstIndex) do
         firstIndex = firstIndex - 1
+    end
+    if indexed and firstIndex > 0 then
+        local start = guide.getRange(ast, comments[firstIndex])
+        if not startsLine(text, start) then
+            firstIndex = firstIndex + 1
+            if firstIndex > lastIndex then return nil end
+        end
     end
     return firstIndex, lastIndex
 end
@@ -137,10 +157,7 @@ function M.hasDescription(ast, text, node)
     for index = first, last do
         local start, finish = guide.getRange(ast, ast.comments[index])
         if text:sub(start + 1, finish):find('^%-%-%-+%s*[^%s@|%-]') then
-            while start > 0 and (text:byte(start) == 32 or text:byte(start) == 9) do
-                start = start - 1
-            end
-            if start == 0 or text:byte(start) == 10 or text:byte(start) == 13 then
+            if startsLine(text, start) then
                 return true
             end
         end

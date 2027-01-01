@@ -693,6 +693,21 @@ end
 
 ---@async
 ---@param param Feature.Hover.Param
+---@param field integer
+---@return string?
+local function numericFieldDescription(param, field)
+    local definitions = param.vm:getFieldDefinitions(param.uri, field, true)
+    if not definitions then return nil end
+    local source, nodes = next(definitions)
+    if not source or #nodes ~= 1 or next(definitions, source) then return nil end
+    local ast = param.vm.files[source]
+    local key = nodes[1]
+    if not ast or not ast.next[key] then return nil end
+    return docs.markdown(param.scope, source, key)
+end
+
+---@async
+---@param param Feature.Hover.Param
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]
 local function fieldItems(param, nodeId)
@@ -761,6 +776,9 @@ local function fieldItems(param, nodeId)
         items[1] = {
             label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, typeText },
         }
+        if ast.kind[nodeId] ~= 'field-name' then
+            items[1].description = numericFieldDescription(param, fieldNode)
+        end
         if complete then
             pushSignatures(items, value, param, fieldNode, candidate)
             choices.value(items[1], param, name, uri, nil, value)

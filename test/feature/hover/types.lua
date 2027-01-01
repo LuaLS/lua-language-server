@@ -72,6 +72,33 @@ local value = <?Item?>
     end
 end)
 
+TEST_FRAME([[
+local statuses = {
+    [100] = 'Continue', -- Not for 200.
+    -- Attached docs
+    -- Continued
+    [200] = { message = 'OK' },
+    [404] = 'Missing',
+    --- Negative key
+    [-1] = 'Invalid',
+}
+local ok = statuses[<?200?>]
+local missing = statuses[<?404?>]
+local invalid = statuses[<?-1?>]
+statuses[200] = {}
+local changed = statuses[<?200?>]
+local computed = statuses[<?100?> + 100]
+]], function (marks, uri)
+    local expected = { 'Attached docs\nContinued', nil, 'Negative key', nil }
+    for i = 1, 4 do
+        local mark = marks['?'][i]
+        local hover = assert(ls.feature.hover(uri, mark[2] - 1), i)
+        lt.assertEquals(hover.items[1].description, expected[i], i)
+    end
+    local computed = ls.feature.hover(uri, marks['?'][5][1])
+    lt.assertEquals(computed?.items[1]?.description, nil)
+end)
+
 TEST_HOVER([[
 ---@class <?Box?><T>
 ---@field value T

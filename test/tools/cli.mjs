@@ -96,7 +96,13 @@ try {
         '---@class Profile',
         '---@field id integer',
         'local Profile = {}',
+        '--- See [Lookup](lua://Lookup)',
+        '---@see Lookup',
         'function Profile:save() end',
+        'function Profile.blank() end',
+        '--- @see Lookup',
+        '--- Uses [Lookup](lua://Lookup)',
+        'function Profile.read() end',
         '---@alias Status string|integer',
         '--- Looks up a user.',
         '---@param id integer',
@@ -111,6 +117,13 @@ try {
     run(['--doc=api', '--doc-out-path', 'api docs'])
     const docs = JSON.parse(load('api docs/doc.json'))
     const named = name => docs.find(d => d.name === name)
+    const method = name => named('Profile').fields.find(f => f.name === name)
+    assert.equal(method('save')?.desc, 'See [Lookup](lua://Lookup)')
+    assert.ok(method('save').rawdesc.includes('@see Lookup'))
+    assert.ok(method('read').rawdesc.includes('lua://Lookup'))
+    assert.ok(method('read').rawdesc.includes('@see Lookup'))
+    assert.equal(method('blank').desc, undefined)
+    assert.ok(load('api docs/doc.md').includes('See [Lookup](lua://Lookup)'))
     assert.ok(named('Profile')?.fields.some(f => f.name === 'id' && f.extends.view === 'integer'), JSON.stringify(named('Profile')))
     assert.ok(named('Profile').fields.some(f => f.name === 'save'))
     assert.match(named('Status').defines[0].extends.view, /integer/)

@@ -19,6 +19,7 @@
 * `FIX` Warn about unguarded access to explicitly nullable globals, including tables with separately declared methods.
 * `FIX` Narrow the fallback branch of an `and`/`or` expression when a direct call always returns a truthy first value.
 * `FIX` Report assignments of `nil` to required, non-nullable named fields of classes and records.
+* `FIX` Preserve class method comments, including `@see` and `lua://` links, in exported JSON documentation.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

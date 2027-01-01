@@ -68,16 +68,38 @@ local function description(scope, uri, node)
 end
 
 ---@async
-local function addFields(section, views)
+---@param scope Scope
+---@param uri Uri
+---@param className string
+---@param fieldName string
+---@return string? desc
+---@return string? raw
+local function methodDescription(scope, uri, className, fieldName)
+    local sources = scope.vm:getClassFieldDefinitions(uri, className, fieldName)
+    if not sources then return nil end
+    local source, nodes = next(sources)
+    if not source or #nodes ~= 1 or next(sources, source) then return nil end
+    return description(scope, source, nodes[1])
+end
+
+---@async
+local function addFields(section, views, scope, uri)
     local names = {}
     for _, field in ipairs(section.fields) do
         names[field.name] = true
     end
     for _, field in ipairs(views or {}) do
         if not names[field.name] then
-            section.fields[#section.fields+1] = {
-                type = 'doc.field', name = field.name, extends = describe(field.value, field.view),
-            }
+            local entry = { type = 'doc.field', name = field.name }
+            if scope then
+                entry.extends = describe(nil, field.view or ls.vm.viewValue(field.value))
+                if type(field.name) == 'string' and ls.vm.isFunctionSignature(field.value) then
+                    entry.desc, entry.rawdesc = methodDescription(scope, uri, section.name, field.name)
+                end
+            else
+                entry.extends = describe(field.value, field.view)
+            end
+            section.fields[#section.fields+1] = entry
             names[field.name] = true
         end
     end
@@ -120,7 +142,7 @@ local function collect(sections, root, scope, uri, document)
                 if kind == 'class' then
                     view = name
                     local classes = vm:getBoundClasses(uri, uri, node)
-                    addFields(section, vm:getClassFieldViews(classes, nil, 'global-and-methods', nil, true))
+                    addFields(section, vm:getClassFieldValues(classes, nil, 'global-and-methods', nil, true), scope, uri)
                 else
                     value = ls.vm.evaluateNamedType(vm, uri, name)
                     local expanded, complete = ls.vm.expandAliases(value)

@@ -1,20 +1,19 @@
 local guide = require 'parser.guide'
-local textUtil = require 'feature.diagnostic.text'
 local annotationScope = require 'feature.diagnostic.annotation-scope'
 local documentation = require 'feature.documentation'
 local M = {}
 local noExports = {}
 
 ---@param param Feature.Diagnostic.Param
+---@param graph VM.Graph
 ---@param node integer
 ---@return table<string, true> params
 ---@return number width
 ---@return boolean hasSignature
-local function signature(param, node)
+local function signature(param, graph, node)
     local ast = param.ast
     local annotations = annotationScope.get(param)
-    local start = guide.getRange(ast, node)
-    local group = annotationScope.groupAbove(annotations, textUtil.rowOf(param, start))
+    local group = annotationScope.functionGroup(ast, graph, node)
     local params, width = {}, 0
     local hasSignature = false
     for _, annotation in ipairs(annotations.groups[group] or {}) do
@@ -52,7 +51,7 @@ function M.check(param, callback, graph, node, code, entry)
     local ast = param.ast
     local parameters = ast.first[node]
     if not parameters then return end
-    local params, width, hasSignature = signature(param, entry?.declaration or node)
+    local params, width, hasSignature = signature(param, graph, node)
     if code == 'cats-incomplete-signature' and not hasSignature then return end
     local function report(id, message)
         local start, finish = guide.getRange(ast, id)

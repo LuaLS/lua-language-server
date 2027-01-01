@@ -4988,6 +4988,33 @@ expectDiagnostics([[
 ---@class A : number
 ]], {})
 
+expectDiagnostics([[
+---@generic T
+---@param arg T
+---@return fun(): fun(): T
+local function pool(arg) return function() return function() return arg end end end
+local result = pool(5.2)()()
+print(result)
+]], {}, nil, 'cats-undefined-param')
+
+expectDiagnostics([[
+---@param x integer
+local function f(x) end local function g(y) end
+]], {}, nil, 'cats-undefined-param')
+
+expectDiagnostics([[
+---@param <?typo?> integer
+local function f(x) return function(typo) return x + typo end end
+]], { 'cats-undefined-param' }, nil, 'cats-undefined-param', true)
+
+expectDiagnostics([[
+local function take(cb) end
+take(
+    ---@param <?missing?> integer
+    function(x) end
+)
+]], { 'cats-undefined-param' }, nil, 'cats-undefined-param', true)
+
 -- 注解和函数之间的单独 CR 也算一次换行。
 expectDiagnostics('--- 前缀\r\n---@param <?y?> number\rlocal function f(x) end\r\nf(1)',
     { 'cats-undefined-param' }, nil, nil, true)
@@ -5097,6 +5124,17 @@ expectDiagnostics([[
 ]], {})
 
 local anyStatus = { ['Lua.diagnostics.neededFileStatus'] = { ['cats-incomplete-signature'] = 'Any' } }
+
+expectDiagnostics([[
+---@param x integer
+---@return fun(y: integer): integer
+local function f(x) return function(y) return x + y end end
+]], {}, anyStatus, 'cats-incomplete-signature')
+
+expectDiagnostics([[
+---@param x integer
+local function f(x, <?missing?>) end local function g(y) end
+]], { 'cats-incomplete-signature' }, anyStatus, 'cats-incomplete-signature', true)
 
 expectDiagnostics([[
 ---@param p0 any

@@ -48,6 +48,15 @@ function M.groupAbove(scope, row)
     return scope.groupByLastRow[row - 1]
 end
 
+--- 只取绑定给当前函数的注解，同一行可包含多个函数。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@return integer?
+function M.functionGroup(ast, graph, node)
+    return ast.annotationGroups[graph.signatures[node]]
+end
+
 ---@param ast LuaParser.Ast
 ---@param node? integer
 ---@return number

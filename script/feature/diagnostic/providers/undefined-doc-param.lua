@@ -1,5 +1,4 @@
 local guide = require 'parser.guide'
-local textUtil = require 'feature.diagnostic.text'
 local annotationScope = require 'feature.diagnostic.annotation-scope'
 
 --- 收集方法声明对应的函数节点。
@@ -29,6 +28,8 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function undefinedDocParamProvider(param, callback)
     local ast = param.ast
+    local graph = param.scope.vm:getGraph(param.uri)
+    if not graph then return end
     local annotations = annotationScope.get(param)
     local methods = collectMethodFunctions(ast, param.nodes)
     local checkpoint = ls.await.step(500)
@@ -70,9 +71,7 @@ local function undefinedDocParamProvider(param, callback)
             checkAsync(node, paramSet)
         elseif kind == 'function' then
             local parameters = ast.first[node]
-            local start = guide.getRange(ast, node)
-            local row = textUtil.rowOf(param, start)
-            local group = annotationScope.groupAbove(annotations, row)
+            local group = annotationScope.functionGroup(ast, graph, node)
             local attached = ast.asyncFunctions[node]
             if parameters and (group or attached) then
                 local paramSet = {}

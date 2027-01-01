@@ -322,3 +322,11 @@
 
 - 证据：`test/parser/snapshot.lua`、`test/feature/completion-vm.lua`、`test/feature/diagnostic-vm.lua` 覆盖带符号的十六进制数字、小数与后续联合成员，按值匹配并按原拼写补全。普通十进制整数联合保留原有默认候选规则。
 - 代码：`script/parser/cats.lua` 使用运行时代码同一数字扫描入口，原拼写与数值不同时单独保存。
+
+## 同一行的函数签名归属（2027-01-01）
+
+- 断言：同一行书写多层嵌套函数或相邻函数，`cats-undefined-param` 和 `cats-incomplete-signature` 只检查绑定到当前函数的签名。内层函数没有参数注解时不借用外层声明。
+- 反例：注解写成内层的形参名、直接函数实参标注不存在的参数、外层漏写第二个参数均仍报告在对应位置。调用无参函数多传参数仍有 `redundant-parameter`。
+- 证据：`test/feature/diagnostic-vm.lua` 中 `local function pool(arg)` 及相邻的参数和签名测试。#3001 的单行示例在修复前报参数 `arg` 未定义，将内层函数换行即可消失。
+- 代码：`script/feature/diagnostic/annotation-scope.lua`、`script/feature/diagnostic/providers/undefined-doc-param.lua`、`script/feature/diagnostic/signature-doc.lua`。
+- 状态：定向测试通过。

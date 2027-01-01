@@ -138,17 +138,16 @@ function ls.vm.classCallOverloads(vm, value)
                         template?.generics, nil, template?.defaults) then
                         return nil, false
                     end
-                    if template and ast.kind[node] == 'cat-function' then
-                        for i = first, #signatures do
-                            classCall.attach(signatures[i], template, ast)
+                    for i = first, #signatures do
+                        local signature = signatures[i]
+                        if not ls.vm.isMethodSignature(vm, signature) then
+                            signature.boundCall = true
                         end
-                    end
-                    if factory and not isCall then
-                        for i = first, #signatures do
-                            local signature = signatures[i]
-                            if signature.returns[1]?.type == abstract.type then
-                                signature.constructorView = true
-                            end
+                        if template and ast.kind[node] == 'cat-function' then
+                            classCall.attach(signature, template, ast)
+                        end
+                        if factory and not isCall and signature.returns[1]?.type == abstract.type then
+                            signature.constructorView = true
                         end
                     end
                 end

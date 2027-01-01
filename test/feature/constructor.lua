@@ -334,3 +334,65 @@ function Button:register(cb) end
     end
     scope.roots = {}
 end)
+
+TEST_FRAME([[
+---@class Handler
+---@overload fun(owner: table, name: string): integer
+local Handler = {}
+---@class Action
+---@operator call(table): boolean
+local Action = {}
+local host = {}
+host.use = Handler
+host.try = Action
+host:use('ok')
+host:use()
+host:use(false)
+host:use('ok', 333)
+host.use(host,'ok')
+host.use(42, 'ok')
+host:try { flag = 1 }
+host:try()
+host.try({ })
+---@param target table
+---@param env table
+---@param id integer
+local function invoke(target, env, id) end
+host.meta = setmetatable({}, { __call = invoke })
+host:meta(1)
+host:meta('bad')
+host:meta()
+host:meta(1, true)
+host.meta(host, 1)
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local dir = scope.roots[2].uri
+    local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
+    local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
+    local text = assert(scope:getDocument(uri)).text
+    local found = {
+        ['missing-parameter'] = {},
+        ['redundant-parameter'] = {},
+        ['type-param-mismatch'] = {},
+    }
+    for _, issue in ipairs(ls.feature.diagnostic(uri)) do
+        local targets = found[issue.code]
+        if targets then
+            targets[#targets+1] = text:sub(issue.start+1, issue.finish)
+        end
+    end
+    for code, expected in pairs {
+        ['missing-parameter'] = { 'host:meta()', 'host:use()' },
+        ['redundant-parameter'] = { '333', 'true', '{ flag = 1 }' },
+        ['type-param-mismatch'] = { "'bad'", '42', 'false' },
+    } do
+        table.sort(found[code])
+        lt.assertEquals(found[code], expected, code)
+    end
+end, {
+    ['Lua.diagnostics.neededFileStatus'] = {
+        ['missing-parameter'] = 'Any',
+        ['redundant-parameter'] = 'Any',
+        ['type-param-mismatch'] = 'Any',
+    },
+})

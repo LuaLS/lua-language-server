@@ -1181,3 +1181,10 @@
 - 断言：从稳定局部别名及唯一的共享环境初始化位置恢复类声明后，三次错误写入分别报告 `type-assign-mismatch`。跨文件把字段从布尔改成字符串后诊断消失，改回布尔后恢复。
 - 反例：普通初值允许改写。别名绑定到新表、局部同名环境、共享环境直接写入多个表时不从旧来源恢复约束。
 - 证据：`test/feature/diagnostic/closed-table.lua`，查询位于 `script/vm/field-type.lua` 和 `script/vm/global-source.lua`。
+
+## 通过冒号调用字段中的可调用表
+
+- 实测：#2576 通过冒号调用只有一个表参数的类重载时，签名帮助已显示空参数列表。诊断却漏掉多传的表，且在省略该表时误报缺参。
+- 断言：隐藏元表的调用对象后，冒号左侧的对象占用对外签名第一槽。类重载、类调用运算符和实际元表三种来源合计两处缺参、三处多传、三处类型错误，均核对诊断文本范围。
+- 反例：点号调用不消耗首槽。只把调用声明的签名副本标为已绑定，不修改普通函数字段和被引用的原函数。
+- 证据：`test/feature/constructor.lua`、`script/feature/diagnostic/signature-info.lua`、`script/vm/signature-overload.lua`。

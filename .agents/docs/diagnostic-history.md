@@ -3822,3 +3822,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ### 2027-01-01 · #2152 忽略目录的实际文件名
 
 - [目录模式按实际文件名匹配](../skills/luals-server-dev/references/facts/eval-context.md#目录模式按实际文件名匹配)覆盖扫描和单文件判定。Windows stdio 的转义方括号、中文、空格、井号、百分号案例均排除对应文件，同层对照文件仍保留诊断。
+
+### 2027-01-01 · #2576 可调用表的冒号调用
+
+- [通过冒号调用字段中的可调用表](../skills/luals-server-dev/references/facts/type-check.md#通过冒号调用字段中的可调用表)按实际调用方式对齐诊断与签名帮助。原帖重放时将函数末尾的第二个 return 改为 end，冒号调用标出多传的表，点号传表和冒号无显式实参均通过。

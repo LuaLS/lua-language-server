@@ -47,7 +47,7 @@ function M.parameterOffset(vm, signature, method)
     if ls.vm.isMethodSignature(vm, signature) then
         return (method and 1 or 0) - (ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0)
     end
-    return method and hasDeclaredReceiverParameter(vm, signature) and 1 or 0
+    return method and (signature.boundCall or hasDeclaredReceiverParameter(vm, signature)) and 1 or 0
 end
 
 --- 遍历值中的全部函数签名。

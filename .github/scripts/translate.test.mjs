@@ -100,3 +100,27 @@ test('keep a translated reply even when the model omitted the quotation', async 
         text.slice(text.indexOf('Oui')).replace('Oui, vous pouvez utiliser', 'Yes, you can use'))
     assert.deepEqual(posts, ['**Sumneko Lua translate bot** · [Original](' + url + ')\n\nYes, you can use `x`.'])
 })
+
+test('skip English copy edits that only fix contractions', async t => {
+    const source = "So your going to remove the hook? Oh thats sad. See https://example.org/issues/2\n\nI think its helpful."
+    const posts = await replay(t, source, text =>
+        text.replace('your', 'you’re').replace('thats', "that's").replace('its', "it's"))
+    assert.deepEqual(posts, [])
+})
+
+test('skip corrected contractions even when a quoted question was dropped', async t => {
+    const source = "> What happens next?\r\n\r\nThats a good point. I dont know."
+    assert.deepEqual(await replay(t, source, () => "That's a good point. I don't know."), [])
+})
+
+test('keep a translated aside in otherwise unchanged English', async t => {
+    const source = '谢谢！\n\nHere is how I use the API. See https://example.org/issues/3'
+    const posts = await replay(t, source, text => text.replace('谢谢！', 'Thanks!'))
+    assert.equal(posts.length, 1)
+    assert.ok(posts[0].endsWith('Thanks!\n\nHere is how I use the API. See https://example.org/issues/3'))
+})
+
+test('keep short translations even when one letter changes', async t => {
+    const posts = await replay(t, 'un', () => 'an')
+    assert.equal(posts.length, 1)
+})

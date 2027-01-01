@@ -1,5 +1,7 @@
 return {
     ["(one-based)"] = "(從 1 開始計數)", -- AI:en-us:a30ea4f8cd02ecf5:0c565f83c67e3234
+    ["All tests passed."] = "測試完成。", -- AI:en-us:db8df8d6040e16fb:c87f8f4a09fe6592
+    ["CPU time: load {%.3f}s, evaluation {%.3f}s, completed {}/{}"] = "載入 CPU 時間：{%.3f}s，求值 CPU 時間：{%.3f}s，求值完成：{}/{}", -- AI:en-us:915ab3c2f87e03ba:a0b6663b106c1624
     ["Cannot create"] = "無法建立", -- AI:en-us:607e128dc3ea2cc7:2cc1195df7f8d847
     ["Check a Lua workspace"] = "檢查 Lua 工作區", -- AI:en-us:5a1749ba81257225:178f11b89fdcb17f
     ["Check once from disk, without a session"] = "不經工作階段，直接從磁碟檢查一次",
@@ -7,13 +9,18 @@ return {
     ["Checked {} files, {} diagnostics{}"] = "已檢查 {} 個檔案，{} 個診斷{}", -- AI:en-us:e565a855f209e363:715b8d111289bf7a
     ["Checking {}/{}"] = "正在檢查 {}/{}", -- AI:en-us:fd787e2a32718b0d:ba754a570c2fe891
     ["Close one CLI session"] = "關閉一個 CLI 工作階段",
+    ["Configured libraries: {} files, {} syntax errors"] = "已設定的函式庫載入完成：{} 個檔案，語法錯誤：{}", -- AI:en-us:7dc95bec50a94f16:299ed69ac2b4484f
     ["Connect to the LSP client's TCP listener at 127.0.0.1:<port>"] = "連接到 LSP 客戶端位于 127.0.0.1:<port> 的 TCP 監聽器", -- AI:en-us:ff559e4f251c7418:7f4a698e5efcf44e
     ["Copy it to a new or empty directory"] = "將其複製到新的或空的目錄", -- AI:en-us:42c2e167d3a09397:a99f591c84974b26
     ["Default"] = "預設", -- AI:en-us:21b111cbfe6e8fca:09f725209f4b3f7e
     ["Diagnostic language"] = "診斷語言", -- AI:en-us:c6b35db55a6ff872:4591831313f7c1f4
+    ["Diagnostics in configured libraries: {}"] = "已設定的函式庫診斷：{} 筆", -- AI:en-us:e4798c4931ec01f5:5e362df93b4e27e1
     ["Disable in this project, keeping files and options"] = "在此專案中停用，保留檔案與選項", -- AI:en-us:29f0b4231a2440f6:409dbf21e9f1ba52
     ["Document changed during diagnosis:"] = "診斷期間文件已變更：", -- AI:en-us:4ff973da7f2e2bb0:f7c5355ae1354e00
     ["Documentation directory (default: current directory)"] = "文件目錄（預設：當前目錄）",
+    ["Done"] = "測試完畢", -- AI:en-us:11a6767d5674c7e4:9dd4c4b49a28ac6d
+    ["Elapsed time: load {%.3f}s, evaluation {%.3f}s"] = "載入耗時：{%.3f}s，求值耗時：{%.3f}s", -- AI:en-us:97f82686eae3ab3d:5ed72b3e906dce34
+    ["Empty callback: average recorded {%.3f} μs, average including timing and loop {%.3f} μs"] = "空回呼平均記錄 {%.3f} μs，含計時和迴圈平均 {%.3f} μs", -- AI:en-us:347db662e1dca3ee:c525ea29cd91b2c1
     ["Enable a package or restore the project"] = "啟用套件或還原專案", -- AI:en-us:17745d61d8dc148b:58b9449ea895899a
     ["Error, Warning (default), Information or Hint"] = "錯誤、警告（預設）、信息或提示", -- AI:en-us:57d4e9f29fe58b40:65a7bbd01c3cbb6b
     ["Expected --option <key>=<value>"] = "預期為 --option <key>=<value>", -- AI:en-us:4fed73fed42fe6e7:02033f15ba6e55b8
@@ -47,12 +54,18 @@ return {
     ["Invalid package name:"] = "無效的套件名稱：", -- AI:en-us:adc0cc3bcd979b0a:56f21a85f6965405
     ["Invalid session number."] = "無效的工作階段編號。", -- AI:en-us:4094b54936be1392:d64ad9297cb31504
     ["Invalid workspace folder:"] = "無效的工作區資料夾：", -- AI:en-us:37e079fd173022ef:7847f216e616bd5d
+    ["Large text-merger test: {%.3f} s"] = "text-merger 大型測試：{%.3f} 秒", -- AI:en-us:0e1b8f4f5b8bf079:6a5a531810efbcbc
+    ["Last file: {}"] = "最後處理的檔案：{}", -- AI:en-us:391c3dae1b8b57dc:c88219c4e05699a9
     ["List candidates at a one-based cursor position"] = "以從 1 開始的游標位置列出候選項", -- AI:en-us:45843116fbc71229:14163fdc6c4ed1ee
     ["Listen on a local socket at <log-path>/unix/<id>"] = "在本機通訊端 <log-path>/unix/<id> 上監聽", -- AI:en-us:d90e7ee8cba20fa4:26b5cc7a30ad344d
+    ["Load CPU time: {%.3f}s. Diagnostics evaluate on demand without a separate evaluation pass."] = "載入 CPU 時間：{%.3f}s。略過完整預先求值，由診斷按需求值。", -- AI:en-us:069e4e45a4a28cad:db04aedf95ab77b0
     ["Load a base configuration"] = "載入基礎配置",
+    ["Load elapsed time: {%.3f}s"] = "載入耗時：{%.3f}s", -- AI:en-us:867a9eb0bdbc9742:d180e25c82e45ba8
     ["Log and report directory"] = "日志和報告目錄", -- AI:en-us:31758b861a308b56:c8a2c4c90917e390
     ["Logging threshold"] = "日志記錄閾值", -- AI:en-us:5278d5fc34ad368e:500c8cce173e43da
     ["Lua 5.1 through Lua 5.5 or LuaJIT (default: Lua 5.5)"] = "Lua 5.1 至 Lua 5.5 或 LuaJIT（預設：Lua 5.5）", -- AI:en-us:ddd490a235a17d91:34556f5f1a9dd3aa
+    ["Lua heap after GC (MiB): before loading {%.2f}, after loading {%.2f}, after diagnostics {%.2f}"] = "Lua 堆積（GC 後，MiB）：載入前 {%.2f}，載入後 {%.2f}，診斷後 {%.2f}", -- AI:en-us:e6a46e5a77c0f04e:0c9319c57e8e2676
+    ["Lua heap after GC (MiB): before loading {%.2f}, after loading {%.2f}, after evaluation {%.2f}, after diagnostics {%.2f}"] = "Lua 堆積（GC 後，MiB）：載入前 {%.2f}，載入後 {%.2f}，求值後 {%.2f}，診斷後 {%.2f}", -- AI:en-us:39303f46b1342b90:a44e0350b60fbc6b
     ["Lua heap limit for project commands and tests"] = "項目命令和測試的 Lua 堆記憶體限制",
     ["Manage API declarations (addon --help)"] = "管理 API 宣告套件 (addon --help)", -- AI:en-us:3ae78807afa30779:598c51a5a9ad11ac
     ["Missing log, meta or locale option value"] = "缺少 log、meta 或 locale 選項值", -- AI:en-us:1b2a5642bbb9b370:085254c759dbde51
@@ -65,6 +78,7 @@ return {
     ["No matching session found."] = "找不到符合的工作階段。", -- AI:en-us:0d6b0c0c5c74a6c4:5f18e7ca6c912a4f
     ["No matching session."] = "沒有符合的工作階段。", -- AI:en-us:51b54aed968d4fc6:ac1a1490ee5120b2
     ["No result."] = "沒有結果。", -- AI:en-us:5251d2b5fa35d560:582aa07c69f18759
+    ["No tests matched \"{}\". Check the suite name."] = "沒有符合「{}」的測試，請檢查測試套件名稱。", -- AI:en-us:7c780caf9d980abb:15163b68c6920fbd
     ["Number of parser workers (default: 2)"] = "解析器工作進程數（預設：2）", -- AI:en-us:ef48976044459d1e:ffdcb3990bd7795c
     ["Only API declarations are installed, not runtime libraries."] = "僅安裝 API 宣告，不安裝執行階段程式庫。", -- AI:en-us:6346e568bef479f1:98c15168343b1953
     ["Package unavailable."] = "套件無法使用。", -- AI:en-us:a61adf78d76e3b17:7c061edd4d00eb99
@@ -73,6 +87,9 @@ return {
     ["Paths are relative to the current directory. Installing without a name does not edit the project. Omit --path to use a shared copy or reference --from."] = "路徑相對於目前目錄。不安裝名稱不會編輯專案。省略 --path 以使用共用複本，或參照 --from。", -- AI:en-us:1d5a4bd9727c50a1:958abf5a97d90bcb
     ["Preview insertion without changing the file"] = "預覽插入內容而不更改文件", -- AI:en-us:7ca1b919b83a8a26:0a8a729b23f9c659
     ["Print the server version"] = "打印伺服器版本",
+    ["Project loaded: {} files, {%.3f}s CPU, {%.3f}s elapsed including the standard library. Starting VM evaluation."] = "專案載入完成：{} 個檔案，含標準函式庫共用 CPU {%.3f}s，耗時 {%.3f}s。開始 VM 求值。", -- AI:en-us:de06e325ff24480e:054305129262566d
+    ["Project loaded: {} files, {%.3f}s CPU, {%.3f}s elapsed including the standard library. Starting workspace diagnostics."] = "專案載入完成：{} 個檔案，含標準函式庫共用 CPU {%.3f}s，耗時 {%.3f}s。開始工作區診斷。", -- AI:en-us:774f915f84fb8de0:e0b9687924764976
+    ["Project: {}, {} Lua files, {} source bytes, {} syntax errors"] = "專案：{}，Lua 檔案：{}，原始碼：{} 位元組，語法錯誤：{}", -- AI:en-us:d366cb2e8e7efea7:e09afde000a73505
     ["Provide an option name and only one of value, --value or --reset"] = "請提供選項名稱，且僅提供值、--value 或 --reset 其中之一", -- AI:en-us:e53131e8397f8486:b97c0d146516e2ef
     ["Read an asynchronous diagnostic"] = "讀取異步診斷", -- AI:en-us:584c4f4b918b3d42:93bc126ec08ddcdc
     ["Reference a local package"] = "參照本機套件", -- AI:en-us:c4e9b077a2c78acc:6175cd3e6e294a8f
@@ -81,6 +98,7 @@ return {
     ["Repeated --option"] = "重複的 --option", -- AI:en-us:62cf24be1bb89b71:02a325432ccf8e8a
     ["Run luals addon --help for usage."] = "執行 luals addon --help 查看用法。", -- AI:en-us:1395e3dbdd29591d:03c4e6803d468230
     ["Run tests in a source checkout"] = "在源程式碼檢出目錄中運行測試", -- AI:en-us:20f814064b0cc509:4aea2a786b77d73c
+    ["Running tests..."] = "測試中...", -- AI:en-us:067dbfeb92b94e8c:b8dde98ce29d015c
     ["Search the local official index"] = "搜尋本機官方索引", -- AI:en-us:ccace486a30d51f9:025bc6906a3ebb9f
     ["Search workspace symbols"] = "搜索工作區符號", -- AI:en-us:42603566d052570c:23210fb7dc8d881e
     ["Select a session, including an editor window"] = "選擇一個工作階段，包括編輯器窗口",
@@ -94,11 +112,17 @@ return {
     ["Specify a session only once."] = "工作階段只能指定一次。", -- AI:en-us:28e14d2196f24aa1:49fdb559819e2d3e
     ["Specify only one command at a time."] = "一次只能指定一個命令。", -- AI:en-us:4425fd0c69547f85:5f51eeb226039b1c
     ["Specify only one of --socket and --listen-local."] = "--socket 與 --listen-local 只能指定其中一個。", -- AI:en-us:6578bbae10e67433:363d504a534f268f
+    ["Standard library: {} files, {} bytes, {} syntax errors, {%.3f}s elapsed including generation"] = "標準函式庫載入完成：{} 個檔案，{} 位元組，語法錯誤：{}，含產生檔案共耗時 {%.3f}s", -- AI:en-us:fc927320f97c032e:9144b31f14b4c70a
+    ["Starting LuaLS tests"] = "開始測試 LuaLS", -- AI:en-us:e2701c76bdd248f5:38b3c328ff4c6ad5
     ["Stop CLI sessions now, preserving editor sessions"] = "立即停止 CLI 工作階段，保留編輯器工作階段",
     ["Stopped {} CLI sessions."] = "已停止 {} 個 CLI 工作階段。", -- AI:en-us:b0d7605d78558d54:143195c2bf4ac573
     ["Suppress normal output"] = "抑制正常輸出", -- AI:en-us:a047cd2e456ac61e:f40cdc45f05ed83e
     ["Task {}  {}"] = "工作 {}  {}", -- AI:en-us:3d58c5c2ba5f32f8:044e579651c6fdc2
+    ["Test filter: {}"] = "測試篩選條件：{}", -- AI:en-us:410a870ba87151e4:2867c8245e247fa2
+    ["Testing {}..."] = "正在測試 {}...", -- AI:en-us:2eb8994eb72ddb94:0566973533570e46
+    ["Tests failed."] = "測試失敗。", -- AI:en-us:2890c217990cfdb4:74ccf4fa11c25b6b
     ["Too many arguments."] = "引數過多。", -- AI:en-us:dd8395a8f1513e07:97ecce439545113f
+    ["Tuple union: {} groups, {} candidates, {} μs to evaluate, Lua heap change {%.1f} KiB"] = "元組聯集 {} 組，候選項 {} 個，求值 {} μs，Lua 堆積變化 {%.1f} KiB", -- AI:en-us:4e930efb5eda022f:23b2c7d772dce0f0
     ["Type 'help' for commands or 'exit' to quit."] = "輸入 'help' 查看命令，或輸入 'exit' 結束。", -- AI:en-us:3fd6c95b48e2550b:e9d31a56a65e5e50
     ["Unable to locate LuaLS."] = "找不到 LuaLS。", -- AI:en-us:43de1124a5102ddf:5b9bacd2f70dfb2f
     ["Unable to start LuaLS."] = "無法啟動 LuaLS。", -- AI:en-us:91db68d01c5b7d84:6d3563e714776c23
@@ -115,9 +139,12 @@ return {
     ["Use --name=value or --name value. Without arguments, start the interactive CLI in a terminal or LSP over pipes."] = "使用 --name=值 或 --name 值。無參數時，會在終端機中啟動互動式 CLI，或透過管道提供 LSP。", -- AI:en-us:7c764d84072e8f7a:4d0d2e9dcc21fdbb
     ["Use --project <directory> to select a project. Editors can also pass --workspace <root> to restrict the selection to that workspace's projects."] = "使用 --project <directory> 選取專案。編輯器也可傳入 --workspace <root>，將選取範圍限制在該工作區的專案。", -- AI:en-us:4a1d340634bf8e1c:ca829e2e26be05b3
     ["Use luals open <path> to start a background session."] = "使用 luals open <path> 啟動背景工作階段。", -- AI:en-us:b14fe458695b4461:a5799924cddc003c
+    ["Wall clock: smallest nonzero step {} μs, average including the loop {%.3f} μs"] = "wall 時鐘最小非零步長 {} μs，含迴圈平均 {%.3f} μs", -- AI:en-us:af9ec72af7a2b947:2384a87c4bed3ab5
+    ["Workspace diagnostics: {} in project, {} in standard library, {%.3f}s CPU, {%.3f}s elapsed"] = "工作區診斷：專案 {} 筆，標準函式庫 {} 筆，CPU {%.3f}s，耗時 {%.3f}s", -- AI:en-us:460044e53cbcdd49:2f9afca1bfdeacc6
     ["Write JSON to a file (default: <log-path>/check.json)"] = "將 JSON 寫入文件（預設：<log-path>/check.json）", -- AI:en-us:e58df33da7e01216:792aff1bf7f0c1c6
     ["Write a single JSON value"] = "寫入單個 JSON 值", -- AI:en-us:697b9ea1ebd31358:604ee970139c4517
     ["Write the Lua syntax tree as Graphviz DOT"] = "將 Lua 語法樹寫為 Graphviz DOT", -- AI:en-us:b6ab5e6622665453:0aa63f78f87b261d
     ["Wrong number of arguments for"] = "參數數量錯誤，用於", -- AI:en-us:ee5c52e54f0c74a5:7c2a828e1ccd2099
     ["pretty (default) or json"] = "pretty (預設) 或 json", -- AI:en-us:a7dfc29b602837c8:0f9c955e63193dc7
+    ["{} average: {%.2f} ns"] = "{} 平均耗時：{%.2f} ns", -- AI:en-us:78620ed9c9b13b1e:f528582095f2af01
 }

@@ -1,7 +1,7 @@
 local tm    = require 'tools.text-merger'
 --local tm2   = require 'tools.text-merger2'
 
-print('正在测试：text-merger')
+print(test.message('Testing {}...') % { 'text-merger' })
 
 local function TEST(source)
     return function (expect)
@@ -244,7 +244,7 @@ end
 local c1 = os.clock()
 local t1 = tm.create(text):applyChanges(changes):getText()
 local c2 = os.clock()
-print('text-merger Large test time: {%.3f} secs' % { c2 - c1 })
+print(test.message('Large text-merger test: {%.3f} s') % { c2 - c1 })
 
 -- local c3 = os.clock()
 -- local t2 = tm2(text, nil, changes)

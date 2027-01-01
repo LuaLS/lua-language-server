@@ -1,5 +1,7 @@
 return {
     ["(one-based)"] = "(base um)", -- AI:en-us:a30ea4f8cd02ecf5:f2b6ea819743903c
+    ["All tests passed."] = "Todos os testes passaram.", -- AI:en-us:db8df8d6040e16fb:0c37710da3b4c68e
+    ["CPU time: load {%.3f}s, evaluation {%.3f}s, completed {}/{}"] = "Tempo de CPU: carga {%.3f}s, avaliação {%.3f}s, concluídas {}/{}", -- AI:en-us:915ab3c2f87e03ba:9f50f340f68231fb
     ["Cannot create"] = "Não é possível criar", -- AI:en-us:607e128dc3ea2cc7:1bd7177e273eea63
     ["Check a Lua workspace"] = "Verificar um workspace Lua", -- AI:en-us:5a1749ba81257225:97de7bdcb4c0ad51
     ["Check once from disk, without a session"] = "Verificar uma vez no disco, sem uma sessão", -- AI:en-us:df906cb0f2251b8e:c5a2a352cb6015a3
@@ -7,13 +9,18 @@ return {
     ["Checked {} files, {} diagnostics{}"] = "Verificados {} arquivos, {} diagnósticos{}", -- AI:en-us:e565a855f209e363:890e11fae03e8e97
     ["Checking {}/{}"] = "Verificando {}/{}", -- AI:en-us:fd787e2a32718b0d:b851759c6f193850
     ["Close one CLI session"] = "Fechar uma sessão da CLI", -- AI:en-us:4e060164e5fd5020:809b4378aa76c10d
+    ["Configured libraries: {} files, {} syntax errors"] = "Bibliotecas configuradas: {} arquivos, {} erros de sintaxe", -- AI:en-us:7dc95bec50a94f16:eeee30d36b9105d4
     ["Connect to the LSP client's TCP listener at 127.0.0.1:<port>"] = "Conectar ao listener TCP do cliente LSP em 127.0.0.1:<port>", -- AI:en-us:ff559e4f251c7418:b9645f03ecf15875
     ["Copy it to a new or empty directory"] = "Copiá-lo para um diretório novo ou vazio", -- AI:en-us:42c2e167d3a09397:8318dbc716b22659
     ["Default"] = "Padrão", -- AI:en-us:21b111cbfe6e8fca:0758c00e6ea0ca61
     ["Diagnostic language"] = "Idioma dos diagnósticos", -- AI:en-us:c6b35db55a6ff872:098e9f39e85558d8
+    ["Diagnostics in configured libraries: {}"] = "Diagnósticos nas bibliotecas configuradas: {}", -- AI:en-us:e4798c4931ec01f5:9072288d7015d5f1
     ["Disable in this project, keeping files and options"] = "Desabilitar neste projeto, mantendo arquivos e opções", -- AI:en-us:29f0b4231a2440f6:5cc0f0a979fff483
     ["Document changed during diagnosis:"] = "Documento alterado durante o diagnóstico:", -- AI:en-us:4ff973da7f2e2bb0:c5ac4e5d1576a689
     ["Documentation directory (default: current directory)"] = "Diretório de documentação (padrão: diretório atual)", -- AI:en-us:706b114211eb6316:0dd219000dfb5d68
+    ["Done"] = "Concluído", -- AI:en-us:11a6767d5674c7e4:2801cb53f1fa6f08
+    ["Elapsed time: load {%.3f}s, evaluation {%.3f}s"] = "Tempo decorrido: carga {%.3f}s, avaliação {%.3f}s", -- AI:en-us:97f82686eae3ab3d:3027287b63eb5675
+    ["Empty callback: average recorded {%.3f} μs, average including timing and loop {%.3f} μs"] = "Callback vazio: média registrada {%.3f} μs, média com medição e laço {%.3f} μs", -- AI:en-us:347db662e1dca3ee:6e1f642c07920a10
     ["Enable a package or restore the project"] = "Habilitar um pacote ou restaurar o projeto", -- AI:en-us:17745d61d8dc148b:db3c6b619a29b2be
     ["Error, Warning (default), Information or Hint"] = "Erro, Aviso (padrão), Informação ou Dica", -- AI:en-us:57d4e9f29fe58b40:6ee090bc2c52bf54
     ["Expected --option <key>=<value>"] = "Esperado --option <key>=<value>", -- AI:en-us:4fed73fed42fe6e7:8ba2534adc9356ef
@@ -47,12 +54,18 @@ return {
     ["Invalid package name:"] = "Nome de pacote inválido:", -- AI:en-us:adc0cc3bcd979b0a:7d117ac085274be7
     ["Invalid session number."] = "Número de sessão inválido.", -- AI:en-us:4094b54936be1392:43adf5c1fbabf062
     ["Invalid workspace folder:"] = "Pasta de espaço de trabalho inválida:", -- AI:en-us:37e079fd173022ef:c19ed15317a48ffe
+    ["Large text-merger test: {%.3f} s"] = "Teste grande de text-merger: {%.3f} s", -- AI:en-us:0e1b8f4f5b8bf079:e585fc0d5ff57e19
+    ["Last file: {}"] = "Último arquivo processado: {}", -- AI:en-us:391c3dae1b8b57dc:0a7f9079330037fc
     ["List candidates at a one-based cursor position"] = "Listar candidatos em uma posição de cursor baseada em um", -- AI:en-us:45843116fbc71229:63414716f84e4416
     ["Listen on a local socket at <log-path>/unix/<id>"] = "Escute em um socket local em <log-path>/unix/<id>", -- AI:en-us:d90e7ee8cba20fa4:7aa769b1a9b75e00
+    ["Load CPU time: {%.3f}s. Diagnostics evaluate on demand without a separate evaluation pass."] = "Tempo de CPU de carga: {%.3f}s. O diagnóstico avalia sob demanda, sem avaliação prévia.", -- AI:en-us:069e4e45a4a28cad:38cf3306ceb615be
     ["Load a base configuration"] = "Carregar uma configuração base", -- AI:en-us:dc118af046345808:08b4c13b6fe7114f
+    ["Load elapsed time: {%.3f}s"] = "Tempo de carregamento: {%.3f}s", -- AI:en-us:867a9eb0bdbc9742:94669931043bbe91
     ["Log and report directory"] = "Diretório de logs e relatórios", -- AI:en-us:31758b861a308b56:042cf7b8765885cd
     ["Logging threshold"] = "Limite de registro", -- AI:en-us:5278d5fc34ad368e:15469a64297150e2
     ["Lua 5.1 through Lua 5.5 or LuaJIT (default: Lua 5.5)"] = "Lua 5.1 até Lua 5.5 ou LuaJIT (padrão: Lua 5.5)", -- AI:en-us:ddd490a235a17d91:58afb06eff9aabaa
+    ["Lua heap after GC (MiB): before loading {%.2f}, after loading {%.2f}, after diagnostics {%.2f}"] = "Heap de Lua após o GC (MiB): antes da carga {%.2f}, após a carga {%.2f}, após o diagnóstico {%.2f}", -- AI:en-us:e6a46e5a77c0f04e:c738e308e38d1af9
+    ["Lua heap after GC (MiB): before loading {%.2f}, after loading {%.2f}, after evaluation {%.2f}, after diagnostics {%.2f}"] = "Heap de Lua após o GC (MiB): antes da carga {%.2f}, após a carga {%.2f}, após a avaliação {%.2f}, após o diagnóstico {%.2f}", -- AI:en-us:39303f46b1342b90:60f5edfe489cae70
     ["Lua heap limit for project commands and tests"] = "Limite de heap Lua para comandos de projeto e testes", -- AI:en-us:d37be1c4c61f1ec3:8ebbdd746ff94b3a
     ["Manage API declarations (addon --help)"] = "Gerenciar declarações de API (addon --help)", -- AI:en-us:3ae78807afa30779:36fa77a6ae8dfd2d
     ["Missing log, meta or locale option value"] = "Valor de opção log, meta ou locale ausente", -- AI:en-us:1b2a5642bbb9b370:7628eda4ac4cd154
@@ -65,6 +78,7 @@ return {
     ["No matching session found."] = "Nenhuma sessão correspondente encontrada.", -- AI:en-us:0d6b0c0c5c74a6c4:2d2fdcc739dbc574
     ["No matching session."] = "Nenhuma sessão correspondente.", -- AI:en-us:51b54aed968d4fc6:49b28a7fedec6936
     ["No result."] = "Nenhum resultado.", -- AI:en-us:5251d2b5fa35d560:9e582d5e5556bec7
+    ["No tests matched \"{}\". Check the suite name."] = "Nenhum teste corresponde a “{}”. Confira o nome da suíte de testes.", -- AI:en-us:7c780caf9d980abb:7387e568f1744e42
     ["Number of parser workers (default: 2)"] = "Número de workers do analisador (padrão: 2)", -- AI:en-us:ef48976044459d1e:d6ad4c0c37b44eba
     ["Only API declarations are installed, not runtime libraries."] = "Apenas declarações de API são instaladas, não bibliotecas de runtime.", -- AI:en-us:6346e568bef479f1:40ebb977f8e5afef
     ["Package unavailable."] = "Pacote indisponível.", -- AI:en-us:a61adf78d76e3b17:f753ed45909e3aab
@@ -73,6 +87,9 @@ return {
     ["Paths are relative to the current directory. Installing without a name does not edit the project. Omit --path to use a shared copy or reference --from."] = "Os caminhos são relativos ao diretório atual. Instalar sem um nome não edita o projeto. Omita --path para usar uma cópia compartilhada ou referenciar --from.", -- AI:en-us:1d5a4bd9727c50a1:13b1bfc674faf0d4
     ["Preview insertion without changing the file"] = "Visualizar inserção sem alterar o arquivo", -- AI:en-us:7ca1b919b83a8a26:de1b832e58d5a4f6
     ["Print the server version"] = "Imprimir a versão do servidor", -- AI:en-us:9efb83cac9ece7df:d15dcbd331cc6a1a
+    ["Project loaded: {} files, {%.3f}s CPU, {%.3f}s elapsed including the standard library. Starting VM evaluation."] = "Projeto carregado: {} arquivos, {%.3f}s de CPU e {%.3f}s no total com a biblioteca padrão. Iniciando a avaliação da VM.", -- AI:en-us:de06e325ff24480e:e03f1c1c9eb4e5a9
+    ["Project loaded: {} files, {%.3f}s CPU, {%.3f}s elapsed including the standard library. Starting workspace diagnostics."] = "Projeto carregado: {} arquivos, {%.3f}s de CPU e {%.3f}s no total com a biblioteca padrão. Iniciando o diagnóstico da área de trabalho.", -- AI:en-us:774f915f84fb8de0:62604ae90eb486b9
+    ["Project: {}, {} Lua files, {} source bytes, {} syntax errors"] = "Projeto: {}, {} arquivos Lua, {} bytes de código-fonte, {} erros de sintaxe", -- AI:en-us:d366cb2e8e7efea7:ec72b67c74f61137
     ["Provide an option name and only one of value, --value or --reset"] = "Forneça um nome de opção e apenas um de valor, --value ou --reset", -- AI:en-us:e53131e8397f8486:21fbebba6f3c8bb9
     ["Read an asynchronous diagnostic"] = "Ler um diagnóstico assíncrono", -- AI:en-us:584c4f4b918b3d42:aebf1ee38c0e837f
     ["Reference a local package"] = "Referenciar um pacote local", -- AI:en-us:c4e9b077a2c78acc:5f4475602145d51b
@@ -81,6 +98,7 @@ return {
     ["Repeated --option"] = "--option repetido", -- AI:en-us:62cf24be1bb89b71:4fd0a3f792eda654
     ["Run luals addon --help for usage."] = "Execute luals addon --help para ver as instruções.", -- AI:en-us:1395e3dbdd29591d:957646241960be68
     ["Run tests in a source checkout"] = "Executar testes em um checkout de código-fonte", -- AI:en-us:20f814064b0cc509:3990ecbe88e01fb2
+    ["Running tests..."] = "Executando testes...", -- AI:en-us:067dbfeb92b94e8c:3cb87a6ef14ae9e7
     ["Search the local official index"] = "Pesquisar no índice oficial local", -- AI:en-us:ccace486a30d51f9:3c0a12048cf35593
     ["Search workspace symbols"] = "Pesquisar símbolos do workspace", -- AI:en-us:42603566d052570c:9781f662ed3a1bc5
     ["Select a session, including an editor window"] = "Selecionar uma sessão, incluindo uma janela do editor", -- AI:en-us:637606a2e6fa0855:8cc6ec8542226aa3
@@ -94,11 +112,17 @@ return {
     ["Specify a session only once."] = "Especifique uma sessão apenas uma vez.", -- AI:en-us:28e14d2196f24aa1:95544dc9ee3d8f4d
     ["Specify only one command at a time."] = "Especifique apenas um comando por vez.", -- AI:en-us:4425fd0c69547f85:fcd47ca47eb8c011
     ["Specify only one of --socket and --listen-local."] = "Especifique apenas um de --socket e --listen-local.", -- AI:en-us:6578bbae10e67433:e3c3416a28fa3e4a
+    ["Standard library: {} files, {} bytes, {} syntax errors, {%.3f}s elapsed including generation"] = "Biblioteca padrão: {} arquivos, {} bytes, {} erros de sintaxe, {%.3f}s no total com a geração", -- AI:en-us:fc927320f97c032e:a5445e79eb9f1ac0
+    ["Starting LuaLS tests"] = "Iniciando os testes do LuaLS", -- AI:en-us:e2701c76bdd248f5:5c9a183d9085729c
     ["Stop CLI sessions now, preserving editor sessions"] = "Parar sessões da CLI agora, preservando sessões do editor", -- AI:en-us:daedf1e1b974512c:f05d64638c13e5ae
     ["Stopped {} CLI sessions."] = "Sessões CLI {} interrompidas.", -- AI:en-us:b0d7605d78558d54:f84938fc9b698864
     ["Suppress normal output"] = "Suprimir a saída normal", -- AI:en-us:a047cd2e456ac61e:c3a3cf6d2b1c246c
     ["Task {}  {}"] = "Tarefa {}  {}", -- AI:en-us:3d58c5c2ba5f32f8:76e872f0d949dae3
+    ["Test filter: {}"] = "Filtro de testes: {}", -- AI:en-us:410a870ba87151e4:19f690e2291b815a
+    ["Testing {}..."] = "Testando {}...", -- AI:en-us:2eb8994eb72ddb94:a9eb49c4855e115f
+    ["Tests failed."] = "Os testes falharam.", -- AI:en-us:2890c217990cfdb4:e38d06dd8442457f
     ["Too many arguments."] = "Argumentos demais.", -- AI:en-us:dd8395a8f1513e07:0265963904364bad
+    ["Tuple union: {} groups, {} candidates, {} μs to evaluate, Lua heap change {%.1f} KiB"] = "União de tuplas: {} grupos, {} candidatos, avaliação em {} μs, variação do heap de Lua de {%.1f} KiB", -- AI:en-us:4e930efb5eda022f:71a90e30347e31fb
     ["Type 'help' for commands or 'exit' to quit."] = "Digite 'help' para ver comandos ou 'exit' para sair.", -- AI:en-us:3fd6c95b48e2550b:231bf3fecb07939f
     ["Unable to locate LuaLS."] = "Não foi possível localizar LuaLS.", -- AI:en-us:43de1124a5102ddf:8ef2575f23d9d852
     ["Unable to start LuaLS."] = "Não foi possível iniciar LuaLS.", -- AI:en-us:91db68d01c5b7d84:6a24b9cc191f64d4
@@ -115,9 +139,12 @@ return {
     ["Use --name=value or --name value. Without arguments, start the interactive CLI in a terminal or LSP over pipes."] = "Use --name=valor ou --name valor. Sem argumentos, inicie a CLI interativa em um terminal ou LSP por pipes.", -- AI:en-us:7c764d84072e8f7a:09566ed9e8b122cc
     ["Use --project <directory> to select a project. Editors can also pass --workspace <root> to restrict the selection to that workspace's projects."] = "Use --project <directory> para selecionar um projeto. Editores também podem passar --workspace <root> para restringir a seleção aos projetos desse workspace.", -- AI:en-us:4a1d340634bf8e1c:d1ecf86183b918a9
     ["Use luals open <path> to start a background session."] = "Use luals open <path> para iniciar uma sessão em segundo plano.", -- AI:en-us:b14fe458695b4461:6fcef06e55d8bd7c
+    ["Wall clock: smallest nonzero step {} μs, average including the loop {%.3f} μs"] = "Relógio de tempo real: menor intervalo não nulo {} μs, média com o laço {%.3f} μs", -- AI:en-us:af9ec72af7a2b947:2ab36d13e305897b
+    ["Workspace diagnostics: {} in project, {} in standard library, {%.3f}s CPU, {%.3f}s elapsed"] = "Diagnósticos: {} no projeto, {} na biblioteca padrão, {%.3f}s de CPU e {%.3f}s no total", -- AI:en-us:460044e53cbcdd49:4baaf14585382900
     ["Write JSON to a file (default: <log-path>/check.json)"] = "Gravar JSON em um arquivo (padrão: <log-path>/check.json)", -- AI:en-us:e58df33da7e01216:bd03d776b4970265
     ["Write a single JSON value"] = "Gravar um único valor JSON", -- AI:en-us:697b9ea1ebd31358:c484d4f996a33e0f
     ["Write the Lua syntax tree as Graphviz DOT"] = "Gravar a árvore de sintaxe Lua como Graphviz DOT", -- AI:en-us:b6ab5e6622665453:4ff1e7018ef0fe1f
     ["Wrong number of arguments for"] = "Número errado de argumentos para", -- AI:en-us:ee5c52e54f0c74a5:6f4d99a231aa78a6
     ["pretty (default) or json"] = "pretty (padrão) ou json", -- AI:en-us:a7dfc29b602837c8:483669b0c51197f3
+    ["{} average: {%.2f} ns"] = "Média de {}: {%.2f} ns", -- AI:en-us:78620ed9c9b13b1e:d1f79acb1f0c143f
 }

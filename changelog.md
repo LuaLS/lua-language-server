@@ -48,6 +48,7 @@
 * `FIX` Avoid a startup error when a client sends a string for a map setting such as `files.exclude`. [#2944](https://github.com/LuaLS/lua-language-server/issues/2944)
 * `FIX` Show parameter descriptions in function and parameter hovers, keeping wrapped prose together. [#2333](https://github.com/LuaLS/lua-language-server/issues/2333)
 * `FIX` Avoid false missing argument warnings when calling a named function through a field with a colon. [#2434](https://github.com/LuaLS/lua-language-server/issues/2434)
+* `FIX` Honor the CLI language when displaying test progress, results and invalid suite names. [#3139](https://github.com/LuaLS/lua-language-server/issues/3139)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

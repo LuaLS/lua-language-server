@@ -1,5 +1,7 @@
 return {
     ["(one-based)"] = "（从 1 开始）", -- AI:en-us:a30ea4f8cd02ecf5:0dd9c6b5e0fe5d32
+    ["All tests passed."] = "测试完成。", -- AI:en-us:db8df8d6040e16fb:56480a4b2826c8bb
+    ["CPU time: load {%.3f}s, evaluation {%.3f}s, completed {}/{}"] = "加载 CPU：{%.3f}s，求值 CPU：{%.3f}s，求值完成：{}/{}", -- AI:en-us:915ab3c2f87e03ba:76282f448bea7dfc
     ["Cannot create"] = "无法创建", -- AI:en-us:607e128dc3ea2cc7:dfc731414359edd2
     ["Check a Lua workspace"] = "检查 Lua 工作区", -- AI:en-us:5a1749ba81257225:a2dcdbe01353e12f
     ["Check once from disk, without a session"] = "不经会话，直接从磁盘检查一次", -- AI:en-us:df906cb0f2251b8e:b1ea8db3bb430428
@@ -7,13 +9,18 @@ return {
     ["Checked {} files, {} diagnostics{}"] = "已检查 {} 个文件，{} 个诊断{}", -- AI:en-us:e565a855f209e363:02379a9a1ac81fd6
     ["Checking {}/{}"] = "正在检查 {}/{}", -- AI:en-us:fd787e2a32718b0d:c08fd88db83317fe
     ["Close one CLI session"] = "关闭一个 CLI 会话", -- AI:en-us:4e060164e5fd5020:0913e580578f4c0d
+    ["Configured libraries: {} files, {} syntax errors"] = "配置库加载完成：{} 个文件，语法错误：{}", -- AI:en-us:7dc95bec50a94f16:976011ddc57fac5e
     ["Connect to the LSP client's TCP listener at 127.0.0.1:<port>"] = "连接到 LSP 客户端位于 127.0.0.1:<port> 的 TCP 监听器", -- AI:en-us:ff559e4f251c7418:2631d731648a156a
     ["Copy it to a new or empty directory"] = "将其复制到新目录或空目录", -- AI:en-us:42c2e167d3a09397:e22f1d06518787c1
     ["Default"] = "默认", -- AI:en-us:21b111cbfe6e8fca:844b8cc8dff7c1d8
     ["Diagnostic language"] = "诊断语言", -- AI:en-us:c6b35db55a6ff872:5641f4bc5098a79c
+    ["Diagnostics in configured libraries: {}"] = "配置库诊断：{} 条", -- AI:en-us:e4798c4931ec01f5:991cf6adb7046486
     ["Disable in this project, keeping files and options"] = "在此项目中禁用，保留文件和选项", -- AI:en-us:29f0b4231a2440f6:607d940b7b1825ac
     ["Document changed during diagnosis:"] = "诊断期间文档已更改：", -- AI:en-us:4ff973da7f2e2bb0:f37c43d47f8eb825
     ["Documentation directory (default: current directory)"] = "文档目录（默认：当前目录）", -- AI:en-us:706b114211eb6316:bbb56b4e5737b434
+    ["Done"] = "测试完毕", -- AI:en-us:11a6767d5674c7e4:44158bc31ded4bbb
+    ["Elapsed time: load {%.3f}s, evaluation {%.3f}s"] = "加载墙钟：{%.3f}s，求值墙钟：{%.3f}s", -- AI:en-us:97f82686eae3ab3d:5271d731c07a2815
+    ["Empty callback: average recorded {%.3f} μs, average including timing and loop {%.3f} μs"] = "空回调平均记录 {%.3f} μs，含计时和循环平均 {%.3f} μs", -- AI:en-us:347db662e1dca3ee:64c726de41dfc3c7
     ["Enable a package or restore the project"] = "启用包或恢复项目", -- AI:en-us:17745d61d8dc148b:55656e43aa051bf6
     ["Error, Warning (default), Information or Hint"] = "Error、Warning（默认）、Information 或 Hint", -- AI:en-us:57d4e9f29fe58b40:1c9ef465c9d59adf
     ["Expected --option <key>=<value>"] = "应为 --option <key>=<value>", -- AI:en-us:4fed73fed42fe6e7:c9bd8f4e524ad426
@@ -47,12 +54,18 @@ return {
     ["Invalid package name:"] = "无效的包名称：", -- AI:en-us:adc0cc3bcd979b0a:cebd07df3e8ceece
     ["Invalid session number."] = "无效的会话编号。", -- AI:en-us:4094b54936be1392:c0a2517d50418272
     ["Invalid workspace folder:"] = "无效的工作区文件夹：", -- AI:en-us:37e079fd173022ef:0ea2c6b3e2f3345d
+    ["Large text-merger test: {%.3f} s"] = "text-merger 大规模测试：{%.3f} 秒", -- AI:en-us:0e1b8f4f5b8bf079:fb2999ec964fb235
+    ["Last file: {}"] = "最后处理的文件：{}", -- AI:en-us:391c3dae1b8b57dc:2a7b20156c004c7f
     ["List candidates at a one-based cursor position"] = "列出指定一基光标位置的候选项", -- AI:en-us:45843116fbc71229:232ba7ff829c3c6a
     ["Listen on a local socket at <log-path>/unix/<id>"] = "在本地套接字 <log-path>/unix/<id> 上监听", -- AI:en-us:d90e7ee8cba20fa4:12e439c524199166
+    ["Load CPU time: {%.3f}s. Diagnostics evaluate on demand without a separate evaluation pass."] = "加载 CPU：{%.3f}s；全量预求值跳过，由完整诊断按需求值", -- AI:en-us:069e4e45a4a28cad:7483ae42f6d9409b
     ["Load a base configuration"] = "加载基础配置", -- AI:en-us:dc118af046345808:78607c1b3e47521f
+    ["Load elapsed time: {%.3f}s"] = "加载墙钟：{%.3f}s", -- AI:en-us:867a9eb0bdbc9742:57e638268ab225ec
     ["Log and report directory"] = "日志与报告目录", -- AI:en-us:31758b861a308b56:c3af3c4c337bdf71
     ["Logging threshold"] = "日志记录阈值", -- AI:en-us:5278d5fc34ad368e:033d2b30df351be4
     ["Lua 5.1 through Lua 5.5 or LuaJIT (default: Lua 5.5)"] = "Lua 5.1 至 Lua 5.5 或 LuaJIT（默认：Lua 5.5）", -- AI:en-us:ddd490a235a17d91:e559a2272ca76962
+    ["Lua heap after GC (MiB): before loading {%.2f}, after loading {%.2f}, after diagnostics {%.2f}"] = "Lua 堆（GC 后，MiB）：加载前 {%.2f}，加载后 {%.2f}，诊断后 {%.2f}", -- AI:en-us:e6a46e5a77c0f04e:58ac31acac2c9bc9
+    ["Lua heap after GC (MiB): before loading {%.2f}, after loading {%.2f}, after evaluation {%.2f}, after diagnostics {%.2f}"] = "Lua 堆（GC 后，MiB）：加载前 {%.2f}，加载后 {%.2f}，求值后 {%.2f}，诊断后 {%.2f}", -- AI:en-us:39303f46b1342b90:37a41354255461a8
     ["Lua heap limit for project commands and tests"] = "项目命令和测试的 Lua 堆内存限制", -- AI:en-us:d37be1c4c61f1ec3:ebcafe66aa871689
     ["Manage API declarations (addon --help)"] = "管理 API 声明包 (addon --help)", -- AI:en-us:3ae78807afa30779:d042eb7b2527da05
     ["Missing log, meta or locale option value"] = "缺少 log、meta 或 locale 选项值", -- AI:en-us:1b2a5642bbb9b370:c1767f377037d949
@@ -65,6 +78,7 @@ return {
     ["No matching session found."] = "未找到匹配的会话。", -- AI:en-us:0d6b0c0c5c74a6c4:6f53fba0bb1ee560
     ["No matching session."] = "没有匹配的会话。", -- AI:en-us:51b54aed968d4fc6:341458a99237c4d8
     ["No result."] = "无结果。", -- AI:en-us:5251d2b5fa35d560:62540573133c9e71
+    ["No tests matched \"{}\". Check the suite name."] = "没有测试匹配“{}”，请检查测试套件名。", -- AI:en-us:7c780caf9d980abb:f8881579851e5eb5
     ["Number of parser workers (default: 2)"] = "解析器工作线程数（默认：2）", -- AI:en-us:ef48976044459d1e:16f01b5239e14472
     ["Only API declarations are installed, not runtime libraries."] = "仅安装 API 声明，不安装运行时库。", -- AI:en-us:6346e568bef479f1:e72e8ef28a6fb421
     ["Package unavailable."] = "包不可用。", -- AI:en-us:a61adf78d76e3b17:1a7a757db39b6c74
@@ -73,6 +87,9 @@ return {
     ["Paths are relative to the current directory. Installing without a name does not edit the project. Omit --path to use a shared copy or reference --from."] = "路径相对于当前目录。不指定名称进行安装不会编辑项目。省略 --path 以使用共享副本或引用 --from。", -- AI:en-us:1d5a4bd9727c50a1:990cb2ef684ae309
     ["Preview insertion without changing the file"] = "预览插入内容，而不更改文件", -- AI:en-us:7ca1b919b83a8a26:74d3d316847571d4
     ["Print the server version"] = "打印服务器版本", -- AI:en-us:9efb83cac9ece7df:7ae114dcf586b047
+    ["Project loaded: {} files, {%.3f}s CPU, {%.3f}s elapsed including the standard library. Starting VM evaluation."] = "项目加载完成：{} 个文件，含标准库总计 CPU {%.3f}s，墙钟 {%.3f}s；开始 VM 求值", -- AI:en-us:de06e325ff24480e:33d114446ff3829f
+    ["Project loaded: {} files, {%.3f}s CPU, {%.3f}s elapsed including the standard library. Starting workspace diagnostics."] = "项目加载完成：{} 个文件，含标准库总计 CPU {%.3f}s，墙钟 {%.3f}s；开始工作区诊断", -- AI:en-us:774f915f84fb8de0:2133a9f77eac7687
+    ["Project: {}, {} Lua files, {} source bytes, {} syntax errors"] = "项目：{}，Lua 文件：{}，源码：{} 字节，语法错误：{}", -- AI:en-us:d366cb2e8e7efea7:2302d0d34de9c9ac
     ["Provide an option name and only one of value, --value or --reset"] = "请提供选项名称，并且只提供 value、--value 或 --reset 中的一项", -- AI:en-us:e53131e8397f8486:b3f55a661ac23871
     ["Read an asynchronous diagnostic"] = "读取异步诊断", -- AI:en-us:584c4f4b918b3d42:a6cde98ded3b93e2
     ["Reference a local package"] = "引用本地包", -- AI:en-us:c4e9b077a2c78acc:b5dee681d3070acb
@@ -81,6 +98,7 @@ return {
     ["Repeated --option"] = "重复的 --option", -- AI:en-us:62cf24be1bb89b71:18d6cbe9319b8b6f
     ["Run luals addon --help for usage."] = "运行 luals addon --help 查看用法。", -- AI:en-us:1395e3dbdd29591d:1d836051a157ec19
     ["Run tests in a source checkout"] = "在源代码检出中运行测试", -- AI:en-us:20f814064b0cc509:2eaf8589d94e4716
+    ["Running tests..."] = "测试中...", -- AI:en-us:067dbfeb92b94e8c:7b6187c41e88b70c
     ["Search the local official index"] = "搜索本地官方索引", -- AI:en-us:ccace486a30d51f9:0b24c276aacae72e
     ["Search workspace symbols"] = "搜索工作区符号", -- AI:en-us:42603566d052570c:1d659ae3fdaba260
     ["Select a session, including an editor window"] = "选择一个会话，包括编辑器窗口", -- AI:en-us:637606a2e6fa0855:ff0ff9e4dc0994f1
@@ -94,11 +112,17 @@ return {
     ["Specify a session only once."] = "会话只能指定一次。", -- AI:en-us:28e14d2196f24aa1:1e667d51f685ecc8
     ["Specify only one command at a time."] = "一次只能指定一个命令。", -- AI:en-us:4425fd0c69547f85:f2b54c2065196d5f
     ["Specify only one of --socket and --listen-local."] = "只能指定 --socket 和 --listen-local 中的一个。", -- AI:en-us:6578bbae10e67433:51fe1fa47c81d238
+    ["Standard library: {} files, {} bytes, {} syntax errors, {%.3f}s elapsed including generation"] = "标准库加载完成：{} 个文件，{} 字节，语法错误：{}，含生成墙钟 {%.3f}s", -- AI:en-us:fc927320f97c032e:e4000e35157c31e9
+    ["Starting LuaLS tests"] = "开始测试 LuaLS", -- AI:en-us:e2701c76bdd248f5:ba357303f0eda953
     ["Stop CLI sessions now, preserving editor sessions"] = "立即停止 CLI 会话，保留编辑器会话", -- AI:en-us:daedf1e1b974512c:3d50dc31676dd34b
     ["Stopped {} CLI sessions."] = "已停止 {} 个 CLI 会话。", -- AI:en-us:b0d7605d78558d54:fc7efc23da40ffb0
     ["Suppress normal output"] = "禁止正常输出", -- AI:en-us:a047cd2e456ac61e:80b3a7206c9ade42
     ["Task {}  {}"] = "任务 {}  {}", -- AI:en-us:3d58c5c2ba5f32f8:c38edaf22c8e97a6
+    ["Test filter: {}"] = "测试过滤器：{}", -- AI:en-us:410a870ba87151e4:5aabcdc3005cec1e
+    ["Testing {}..."] = "正在测试 {}...", -- AI:en-us:2eb8994eb72ddb94:a47f04ff144fc1ce
+    ["Tests failed."] = "测试失败。", -- AI:en-us:2890c217990cfdb4:45dd484389a95faf
     ["Too many arguments."] = "参数过多。", -- AI:en-us:dd8395a8f1513e07:83538db68b77bc48
+    ["Tuple union: {} groups, {} candidates, {} μs to evaluate, Lua heap change {%.1f} KiB"] = "元组联合 {} 组，候选 {} 个，求值 {} μs，Lua 堆变化 {%.1f} KiB", -- AI:en-us:4e930efb5eda022f:a1bd62d0678df162
     ["Type 'help' for commands or 'exit' to quit."] = "输入 'help' 查看命令，或输入 'exit' 退出。", -- AI:en-us:3fd6c95b48e2550b:cda005ac9cdc7b2e
     ["Unable to locate LuaLS."] = "无法定位 LuaLS。", -- AI:en-us:43de1124a5102ddf:db4311b0dc31261a
     ["Unable to start LuaLS."] = "无法启动 LuaLS。", -- AI:en-us:91db68d01c5b7d84:d77a0bdd3e19861d
@@ -115,9 +139,12 @@ return {
     ["Use --name=value or --name value. Without arguments, start the interactive CLI in a terminal or LSP over pipes."] = "使用 --name=value 或 --name value。没有参数时，在终端中启动交互式 CLI，或通过管道提供 LSP。", -- AI:en-us:7c764d84072e8f7a:2d2f0d934c0de5da
     ["Use --project <directory> to select a project. Editors can also pass --workspace <root> to restrict the selection to that workspace's projects."] = "使用 --project <directory> 选择项目。编辑器还可以传递 --workspace <root> 将选择限制为该工作区的项目。", -- AI:en-us:4a1d340634bf8e1c:5c966d19e6d2bbc3
     ["Use luals open <path> to start a background session."] = "使用 luals open <path> 启动后台会话。", -- AI:en-us:b14fe458695b4461:a316cb73611be9f8
+    ["Wall clock: smallest nonzero step {} μs, average including the loop {%.3f} μs"] = "wall 时钟最小非零步长 {} μs，含循环平均 {%.3f} μs", -- AI:en-us:af9ec72af7a2b947:fadc81b91ce0ec62
+    ["Workspace diagnostics: {} in project, {} in standard library, {%.3f}s CPU, {%.3f}s elapsed"] = "工作区诊断：项目 {} 条，标准库 {} 条，CPU {%.3f}s，墙钟 {%.3f}s", -- AI:en-us:460044e53cbcdd49:1f590e5d2ebded56
     ["Write JSON to a file (default: <log-path>/check.json)"] = "将 JSON 写入文件（默认：<log-path>/check.json）", -- AI:en-us:e58df33da7e01216:29cdf814806a0121
     ["Write a single JSON value"] = "写入单个 JSON 值", -- AI:en-us:697b9ea1ebd31358:4ae378bd137a9044
     ["Write the Lua syntax tree as Graphviz DOT"] = "将 Lua 语法树写为 Graphviz DOT", -- AI:en-us:b6ab5e6622665453:70a033ac300a00b8
     ["Wrong number of arguments for"] = "参数数量错误，针对", -- AI:en-us:ee5c52e54f0c74a5:9422ed726a79b75a
     ["pretty (default) or json"] = "pretty（默认）或 json", -- AI:en-us:a7dfc29b602837c8:38c8dd5b5a4d6819
+    ["{} average: {%.2f} ns"] = "{} 平均耗时：{%.2f} ns", -- AI:en-us:78620ed9c9b13b1e:b75f1789a0c26ee4
 }

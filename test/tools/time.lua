@@ -6,7 +6,7 @@ do
             local _ = os.clock()
         end
     end, function (duration)
-        print('os.clock 平均耗时：{%.2f} ns' % { duration * 1000 })
+        print(test.message('{} average: {%.2f} ns') % { 'os.clock', duration * 1000 })
     end)
 end
 
@@ -16,7 +16,7 @@ do
             local _ = time.monotonic()
         end
     end, function (duration)
-        print('time.monotonic 平均耗时：{%.2f} ns' % { duration * 1000 })
+        print(test.message('{} average: {%.2f} ns') % { 'time.monotonic', duration * 1000 })
     end)
 end
 
@@ -26,6 +26,6 @@ do
             local _ = time.thread()
         end
     end, function (duration)
-        print('time.thread 平均耗时：{%.2f} ns' % { duration * 1000 })
+        print(test.message('{} average: {%.2f} ns') % { 'time.thread', duration * 1000 })
     end)
 end

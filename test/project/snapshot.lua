@@ -90,7 +90,7 @@ local workspace, meta = scope.roots[1], scope.roots[2]
 local metaUris, metaBytes, metaErrors = loadDirectory(scope, meta)
 assert(#metaUris > 0, meta.uri)
 local metaWallTime = (time.monotonic() - metaStart) / 1000
-print('标准库加载完成：{} 个文件，{} 字节，语法错误：{}，含生成墙钟 {%.3f}s' % {
+print(test.message('Standard library: {} files, {} bytes, {} syntax errors, {%.3f}s elapsed including generation') % {
     #metaUris, metaBytes, metaErrors, metaWallTime,
 })
 io.flush()
@@ -103,18 +103,18 @@ for _, library in ipairs(scope.roots) do
     end
 end
 if libraryCount > 0 then
-    print('配置库加载完成：{} 个文件，语法错误：{}' % { libraryCount, libraryErrors })
+    print(test.message('Configured libraries: {} files, {} syntax errors') % { libraryCount, libraryErrors })
 end
 local uris, bytes, errors = loadDirectory(scope, workspace)
 assert(#uris > 0, root)
 local loadTime = os.clock() - start
 local loadWallTime = (time.monotonic() - wallStart) / 1000
 if root == fixtureRoot then
-    print('项目加载完成：{} 个文件，含标准库总计 CPU {%.3f}s，墙钟 {%.3f}s；开始 VM 求值' % {
+    print(test.message('Project loaded: {} files, {%.3f}s CPU, {%.3f}s elapsed including the standard library. Starting VM evaluation.') % {
         #uris, loadTime, loadWallTime,
     })
 else
-    print('项目加载完成：{} 个文件，含标准库总计 CPU {%.3f}s，墙钟 {%.3f}s；开始工作区诊断' % {
+    print(test.message('Project loaded: {} files, {%.3f}s CPU, {%.3f}s elapsed including the standard library. Starting workspace diagnostics.') % {
         #uris, loadTime, loadWallTime,
     })
 end
@@ -167,28 +167,28 @@ if root == fixtureRoot then
     lt.assertEquals(value, 42)
 end
 
-print('项目：{}，Lua 文件：{}，源码：{} 字节，语法错误：{}' % { root, #uris, bytes, errors })
+print(test.message('Project: {}, {} Lua files, {} source bytes, {} syntax errors') % { root, #uris, bytes, errors })
 if root == fixtureRoot then
-    print('加载 CPU：{%.3f}s，求值 CPU：{%.3f}s，求值完成：{}/{}' % {
+    print(test.message('CPU time: load {%.3f}s, evaluation {%.3f}s, completed {}/{}') % {
         loadTime, evaluationTime, complete, total,
     })
-    print('加载墙钟：{%.3f}s，求值墙钟：{%.3f}s' % { loadWallTime, evaluationWallTime })
+    print(test.message('Elapsed time: load {%.3f}s, evaluation {%.3f}s') % { loadWallTime, evaluationWallTime })
 else
-    print('加载 CPU：{%.3f}s；全量预求值跳过，由完整诊断按需求值' % { loadTime })
-    print('加载墙钟：{%.3f}s' % { loadWallTime })
+    print(test.message('Load CPU time: {%.3f}s. Diagnostics evaluate on demand without a separate evaluation pass.') % { loadTime })
+    print(test.message('Load elapsed time: {%.3f}s') % { loadWallTime })
 end
-print('工作区诊断：项目 {} 条，标准库 {} 条，CPU {%.3f}s，墙钟 {%.3f}s' % {
+print(test.message('Workspace diagnostics: {} in project, {} in standard library, {%.3f}s CPU, {%.3f}s elapsed') % {
     workspaceDiagnosticCount, metaDiagnosticCount, diagnosticTime, diagnosticWallTime,
 })
 if libraryCount > 0 then
-    print('配置库诊断：{} 条' % { libraryDiagnosticCount })
+    print(test.message('Diagnostics in configured libraries: {}') % { libraryDiagnosticCount })
 end
 if root == fixtureRoot then
-    print('Lua 堆（GC 后，MiB）：加载前 {%.2f}，加载后 {%.2f}，求值后 {%.2f}，诊断后 {%.2f}' % {
+    print(test.message('Lua heap after GC (MiB): before loading {%.2f}, after loading {%.2f}, after evaluation {%.2f}, after diagnostics {%.2f}') % {
         before, loaded, evaluated, diagnosed,
     })
 else
-    print('Lua 堆（GC 后，MiB）：加载前 {%.2f}，加载后 {%.2f}，诊断后 {%.2f}' % {
+    print(test.message('Lua heap after GC (MiB): before loading {%.2f}, after loading {%.2f}, after diagnostics {%.2f}') % {
         before, loaded, diagnosed,
     })
 end

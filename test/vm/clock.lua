@@ -24,7 +24,7 @@ do
         previous = current
     end
     local elapsed = clock.wall() - start
-    print('wall 时钟最小非零步长 {} μs，含循环平均 {%.3f} μs' % { step, elapsed / count })
+    print(test.message('Wall clock: smallest nonzero step {} μs, average including the loop {%.3f} μs') % { step, elapsed / count })
 end
 
 local performance = require 'metaprogram.performance'
@@ -49,7 +49,7 @@ do
     lt.assertEquals(entry.callback.count, count)
     lt.assertEquals(entry.callback.running, entry.callback.wall)
     assert(entry.callback.running >= 0 and entry.callback.running <= elapsed)
-    print('空回调平均记录 {%.3f} μs，含计时和循环平均 {%.3f} μs' % {
+    print(test.message('Empty callback: average recorded {%.3f} μs, average including timing and loop {%.3f} μs') % {
         entry.callback.running / count, elapsed / count,
     })
 end

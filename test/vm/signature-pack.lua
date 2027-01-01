@@ -416,7 +416,7 @@ return send
         lt.assertEquals(ready, true)
         lt.assertEquals(#value.parameters, count * 2)
         lt.assertEquals(#value.parameterAlternatives, math.min(2 ^ count, 128))
-        print('元组联合 {} 组，候选 {} 个，求值 {} μs，Lua 堆变化 {%.1f} KiB' % {
+        print(test.message('Tuple union: {} groups, {} candidates, {} μs to evaluate, Lua heap change {%.1f} KiB') % {
             count, #value.parameterAlternatives, elapsed, delta,
         })
     end

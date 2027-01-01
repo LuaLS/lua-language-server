@@ -10,8 +10,8 @@ const output = join(cwd, 'tmp', 'config')
 const names = ['package.json', ...['', '.zh-cn', '.zh-tw', '.es-419', '.pt-br', '.ja-jp'].flatMap(suffix =>
     ['luarc' + suffix + '.schema.json', 'package.nls' + suffix + '.json'])].sort()
 
-function run(args, expected = 0) {
-    const result = spawnSync(executable, args, { cwd, encoding: 'utf8', timeout: 10000 })
+function run(args, expected = 0, workingDirectory = cwd) {
+    const result = spawnSync(executable, args, { cwd: workingDirectory, encoding: 'utf8', timeout: 10000 })
     assert.ifError(result.error)
     assert.equal(result.status, expected, result.stderr)
     assert.doesNotMatch(result.stderr, /stack traceback/)
@@ -20,6 +20,19 @@ function run(args, expected = 0) {
 }
 
 try {
+    const success = run(['--test', 'tools.locale', '--locale=en-US'], 0, resolve()).stdout
+    assert.match(success, /Test filter: test\.tools\.locale/)
+    assert.match(success, /\[test\.tools\.locale\] Running tests/)
+    assert.match(success, /All tests passed\./)
+    const summary = run(['--test', 'project.snapshot', '--locale=en-US'], 0, resolve()).stdout
+    assert.match(summary, /Workspace diagnostics: \d+ in project/)
+    assert.match(summary, /Lua heap after GC \(MiB\)/)
+    assert.doesNotMatch(summary, /[\u4e00-\u9fff]/)
+    const multilingual = run(['--test', 'feature.meta-editor', '--locale=ja'], 0, resolve()).stdout
+    assert.match(multilingual, /すべてのテストに合格しました。/)
+    const failure = run(['--locale', 'ja', '--test', 'missing-suite'], 1, resolve()).stdout
+    assert.match(failure, /「test\.missing-suite」に一致するテストがありません/)
+    assert.doesNotMatch(failure, /stack traceback|测试失败/)
     assert.match(run(['--help', '--locale=zh-TW']).stdout, /管理 API 宣告套件 \(addon --help\)/)
     assert.match(run(['addon', 'help', '--locale', 'ja']).stdout, /--json +エディター/)
     assert.match(run(['status', '--locale=es-MX', '--task'], 2).stderr, /entero positivo para --task/)

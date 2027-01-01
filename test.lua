@@ -10,6 +10,10 @@ test = {}
 test.arg = {}
 test.failures = {}
 
+test.message = require 'cli.messages'.get
+ls.args.LOCALE = 'auto'
+ls.locale.select()
+
 require 'master'
 require 'filesystem'
 require 'vm'
@@ -23,7 +27,7 @@ do
     if type(testTarget) == 'string' then
         -- 去掉 .lua 后缀，替换斜杠为点
         test.filter = 'test.' .. testTarget:gsub('%.lua$', ''):gsub('[/\\]', '.')
-        print('测试过滤器：' .. test.filter)
+        print(test.message('Test filter: {}') % { test.filter })
     end
 end
 
@@ -68,7 +72,7 @@ function test.require(modname)
     if not selected and test.filter:sub(1, #modname + 1) ~= modname .. '.' then
         return
     end
-    print(('[%s] 测试中...'):format(modname))
+    print('[{}] {}' % { modname, test.message('Running tests...') })
     local start = os.clock()
     testRequire(modname)
     if selected then
@@ -76,9 +80,9 @@ function test.require(modname)
     end
     local elapsed = os.clock() - start
     if elapsed > 0.05 then
-        print(('[%s] 测试完毕 (%.2fs)'):format(modname, elapsed))
+        print('[{}] {} ({%.2f}s)' % { modname, test.message('Done'), elapsed })
     else
-        print(('[%s] 测试完毕'):format(modname))
+        print('[{}] {}' % { modname, test.message('Done') })
     end
 end
 
@@ -100,7 +104,7 @@ ls.await.call(function ()
         ---@diagnostic disable-next-line
         lt = require 'test.ltest'
 
-        print('开始测试（基础工具、快照和进程内 LSP 测试）')
+        print(test.message('Starting LuaLS tests'))
         test.require 'test.tools'
         test.require 'test.parser.lexical'
         test.require 'test.parser.guide'
@@ -127,7 +131,7 @@ ls.await.call(function ()
         test.require 'test.lsp.hover'
         test.require 'test.feature'
         if test.filter and not test.loadedAnyFile then
-            error('过滤器 "' .. test.filter .. '" 没有匹配到任何测试文件，请检查路径是否正确')
+            test.failures[#test.failures+1] = test.message('No tests matched "{}". Check the suite name.') % { test.filter }
         end
     end, function (e)
         return debug.traceback(e, 2)
@@ -139,12 +143,12 @@ ls.await.call(function ()
         err = table.concat(test.failures, '\n')
     end
     if suc then
-        print('测试完成')
+        print(test.message('All tests passed.'))
     else
-        print('测试失败：\n' .. tostring(err))
+        print(test.message('Tests failed.') .. '\n' .. tostring(err))
         local lastUri = rawget(_G, 'LAST_URI')
         if type(lastUri) == 'string' then
-            print('最后处理的文件：' .. tostring(lastUri))
+            print(test.message('Last file: {}') % { lastUri })
         end
         ---@type string?
         local lastCode = rawget(_G, 'LAST_CODE')

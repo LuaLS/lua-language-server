@@ -1,5 +1,7 @@
 return {
     ["(one-based)"] = "(1 始まり)", -- AI:en-us:a30ea4f8cd02ecf5:844a5eb4eb472ec4
+    ["All tests passed."] = "すべてのテストに合格しました。", -- AI:en-us:db8df8d6040e16fb:f2f3a2ff5704a9a5
+    ["CPU time: load {%.3f}s, evaluation {%.3f}s, completed {}/{}"] = "CPU 時間：読み込み {%.3f}s、評価 {%.3f}s、完了 {}/{}", -- AI:en-us:915ab3c2f87e03ba:2939d6d314dcbbfe
     ["Cannot create"] = "作成できません:", -- AI:en-us:607e128dc3ea2cc7:b0dbab76bf1a951e
     ["Check a Lua workspace"] = "Lua ワークスペースをチェック", -- AI:en-us:5a1749ba81257225:4fe5123402fce815
     ["Check once from disk, without a session"] = "セッションなしでディスクから一度確認", -- AI:en-us:df906cb0f2251b8e:46993398068b147b
@@ -7,13 +9,18 @@ return {
     ["Checked {} files, {} diagnostics{}"] = "{} 個のファイルをチェックし、{} 件の診断{}", -- AI:en-us:e565a855f209e363:0011107dcd459358
     ["Checking {}/{}"] = "{}/{} を確認中", -- AI:en-us:fd787e2a32718b0d:d59267fa4e80f5aa
     ["Close one CLI session"] = "CLI セッションを 1 つ閉じる", -- AI:en-us:4e060164e5fd5020:c313b566da6b3adb
+    ["Configured libraries: {} files, {} syntax errors"] = "設定されたライブラリ：{} ファイル、構文エラー {} 件", -- AI:en-us:7dc95bec50a94f16:d9e31d8fed37df8f
     ["Connect to the LSP client's TCP listener at 127.0.0.1:<port>"] = "127.0.0.1:<port> の LSP クライアントの TCP リスナーに接続", -- AI:en-us:ff559e4f251c7418:8fd3d3c7034571a5
     ["Copy it to a new or empty directory"] = "新しいまたは空のディレクトリにコピー", -- AI:en-us:42c2e167d3a09397:44ddfeedb41df3e9
     ["Default"] = "デフォルト", -- AI:en-us:21b111cbfe6e8fca:29236e14bb30a64d
     ["Diagnostic language"] = "診断メッセージの言語", -- AI:en-us:c6b35db55a6ff872:be9f5858b5d3e051
+    ["Diagnostics in configured libraries: {}"] = "設定されたライブラリの診断：{} 件", -- AI:en-us:e4798c4931ec01f5:9b75e11218948f15
     ["Disable in this project, keeping files and options"] = "このプロジェクトで無効化し、ファイルとオプションは保持", -- AI:en-us:29f0b4231a2440f6:78a0b1da5bfe21f3
     ["Document changed during diagnosis:"] = "診断中にドキュメントが変更されました:", -- AI:en-us:4ff973da7f2e2bb0:f7a9630841e0eb6f
     ["Documentation directory (default: current directory)"] = "ドキュメントディレクトリ（デフォルト: カレントディレクトリ）", -- AI:en-us:706b114211eb6316:4b4434b9d28cbce5
+    ["Done"] = "完了", -- AI:en-us:11a6767d5674c7e4:1031639454032f27
+    ["Elapsed time: load {%.3f}s, evaluation {%.3f}s"] = "経過時間：読み込み {%.3f}s、評価 {%.3f}s", -- AI:en-us:97f82686eae3ab3d:9dea34841975d43a
+    ["Empty callback: average recorded {%.3f} μs, average including timing and loop {%.3f} μs"] = "空のコールバック：記録した平均 {%.3f} μs、計測とループを含む平均 {%.3f} μs", -- AI:en-us:347db662e1dca3ee:842680a563fa8d08
     ["Enable a package or restore the project"] = "パッケージを有効化するかプロジェクトを復元", -- AI:en-us:17745d61d8dc148b:9638020358a6a091
     ["Error, Warning (default), Information or Hint"] = "エラー、警告（デフォルト）、情報、ヒント", -- AI:en-us:57d4e9f29fe58b40:aeb55cb09e3e440e
     ["Expected --option <key>=<value>"] = "--option <key>=<value> が必要です", -- AI:en-us:4fed73fed42fe6e7:c9026505383ddbda
@@ -47,12 +54,18 @@ return {
     ["Invalid package name:"] = "無効なパッケージ名:", -- AI:en-us:adc0cc3bcd979b0a:b41365961e5f92e1
     ["Invalid session number."] = "セッション番号が無効です。", -- AI:en-us:4094b54936be1392:683ad55c959170b8
     ["Invalid workspace folder:"] = "無効なワークスペースフォルダ:", -- AI:en-us:37e079fd173022ef:a9e3f0707ab8226a
+    ["Large text-merger test: {%.3f} s"] = "text-merger 大規模テスト：{%.3f} 秒", -- AI:en-us:0e1b8f4f5b8bf079:4401b9d677160189
+    ["Last file: {}"] = "最後に処理したファイル：{}", -- AI:en-us:391c3dae1b8b57dc:2a535579b2963d56
     ["List candidates at a one-based cursor position"] = "1 始まりのカーソル位置で候補を一覧表示", -- AI:en-us:45843116fbc71229:88daf3ad0e4c4579
     ["Listen on a local socket at <log-path>/unix/<id>"] = "<log-path>/unix/<id> のローカルソケットで listen", -- AI:en-us:d90e7ee8cba20fa4:040fb45b46038e18
+    ["Load CPU time: {%.3f}s. Diagnostics evaluate on demand without a separate evaluation pass."] = "読み込み CPU 時間：{%.3f}s。事前の一括評価を省略し、診断時に必要に応じて評価します。", -- AI:en-us:069e4e45a4a28cad:0c1d86d62a74c4b0
     ["Load a base configuration"] = "基本設定を読み込む", -- AI:en-us:dc118af046345808:d8c6e03bfd7c6145
+    ["Load elapsed time: {%.3f}s"] = "読み込みの経過時間：{%.3f}s", -- AI:en-us:867a9eb0bdbc9742:8520b764e0e6812f
     ["Log and report directory"] = "ログとレポートのディレクトリ", -- AI:en-us:31758b861a308b56:2b42df28fbea3867
     ["Logging threshold"] = "ログしきい値", -- AI:en-us:5278d5fc34ad368e:bbbb2e59969369a1
     ["Lua 5.1 through Lua 5.5 or LuaJIT (default: Lua 5.5)"] = "Lua 5.1～Lua 5.5 または LuaJIT（デフォルト: Lua 5.5）", -- AI:en-us:ddd490a235a17d91:73a47325f39fd914
+    ["Lua heap after GC (MiB): before loading {%.2f}, after loading {%.2f}, after diagnostics {%.2f}"] = "GC 後の Lua ヒープ（MiB）：読み込み前 {%.2f}、読み込み後 {%.2f}、診断後 {%.2f}", -- AI:en-us:e6a46e5a77c0f04e:f66c9c57c99d1ddb
+    ["Lua heap after GC (MiB): before loading {%.2f}, after loading {%.2f}, after evaluation {%.2f}, after diagnostics {%.2f}"] = "GC 後の Lua ヒープ（MiB）：読み込み前 {%.2f}、読み込み後 {%.2f}、評価後 {%.2f}、診断後 {%.2f}", -- AI:en-us:39303f46b1342b90:78b5cf2f135c1d50
     ["Lua heap limit for project commands and tests"] = "プロジェクトコマンドとテスト用の Lua ヒープ上限", -- AI:en-us:d37be1c4c61f1ec3:120bd6f4a309c984
     ["Manage API declarations (addon --help)"] = "API 宣言を管理 (addon --help)", -- AI:en-us:3ae78807afa30779:db21c908c3c08160
     ["Missing log, meta or locale option value"] = "log、meta または locale オプションの値がありません", -- AI:en-us:1b2a5642bbb9b370:912196bb37c5e415
@@ -65,6 +78,7 @@ return {
     ["No matching session found."] = "一致するセッションが見つかりませんでした。", -- AI:en-us:0d6b0c0c5c74a6c4:686ce833c6376e1b
     ["No matching session."] = "一致するセッションがありません。", -- AI:en-us:51b54aed968d4fc6:db384b519908bfd1
     ["No result."] = "結果はありません。", -- AI:en-us:5251d2b5fa35d560:e5a07e8f7aabe457
+    ["No tests matched \"{}\". Check the suite name."] = "「{}」に一致するテストがありません。テストスイート名を確認してください。", -- AI:en-us:7c780caf9d980abb:72107b080f5a8a18
     ["Number of parser workers (default: 2)"] = "パーサーワーカー数（デフォルト: 2）", -- AI:en-us:ef48976044459d1e:33b762599d45b466
     ["Only API declarations are installed, not runtime libraries."] = "インストールされるのは API 宣言のみで、ランタイムライブラリは含まれません。", -- AI:en-us:6346e568bef479f1:f214c25acffcf6b9
     ["Package unavailable."] = "パッケージを利用できません。", -- AI:en-us:a61adf78d76e3b17:c482a793818f2545
@@ -73,6 +87,9 @@ return {
     ["Paths are relative to the current directory. Installing without a name does not edit the project. Omit --path to use a shared copy or reference --from."] = "パスは現在のディレクトリからの相対パスです。名前を指定せずにインストールするとプロジェクトは編集されません。共有コピーを使うか、--from を参照するには --path を省略します。", -- AI:en-us:1d5a4bd9727c50a1:2f4044829a9639e0
     ["Preview insertion without changing the file"] = "ファイルを変更せずに挿入をプレビュー", -- AI:en-us:7ca1b919b83a8a26:6d38bcb3d8e53fb8
     ["Print the server version"] = "サーバーのバージョンを表示", -- AI:en-us:9efb83cac9ece7df:6c030885a2f71e42
+    ["Project loaded: {} files, {%.3f}s CPU, {%.3f}s elapsed including the standard library. Starting VM evaluation."] = "プロジェクト読み込み完了：{} ファイル、標準ライブラリを含む CPU 時間 {%.3f}s、経過時間 {%.3f}s。VM の評価を開始します。", -- AI:en-us:de06e325ff24480e:92cf446880237b79
+    ["Project loaded: {} files, {%.3f}s CPU, {%.3f}s elapsed including the standard library. Starting workspace diagnostics."] = "プロジェクト読み込み完了：{} ファイル、標準ライブラリを含む CPU 時間 {%.3f}s、経過時間 {%.3f}s。ワークスペースの診断を開始します。", -- AI:en-us:774f915f84fb8de0:5f3f582e88f2bea1
+    ["Project: {}, {} Lua files, {} source bytes, {} syntax errors"] = "プロジェクト：{}、Lua ファイル {} 件、ソース {} バイト、構文エラー {} 件", -- AI:en-us:d366cb2e8e7efea7:20dd3b032e150022
     ["Provide an option name and only one of value, --value or --reset"] = "オプション名と、値、--value、--reset のいずれか 1 つを指定してください", -- AI:en-us:e53131e8397f8486:b4184b8967be7fca
     ["Read an asynchronous diagnostic"] = "非同期診断を読む", -- AI:en-us:584c4f4b918b3d42:60d01f99bb75f6b8
     ["Reference a local package"] = "ローカルパッケージを参照", -- AI:en-us:c4e9b077a2c78acc:4fcc8c2bac9f35ef
@@ -81,6 +98,7 @@ return {
     ["Repeated --option"] = "--option が重複しています", -- AI:en-us:62cf24be1bb89b71:19430feb9e3d05fb
     ["Run luals addon --help for usage."] = "使い方は luals addon --help で確認できます。", -- AI:en-us:1395e3dbdd29591d:a398280b69668d80
     ["Run tests in a source checkout"] = "ソースチェックアウトでテストを実行", -- AI:en-us:20f814064b0cc509:a20f1bff9b773815
+    ["Running tests..."] = "テスト実行中...", -- AI:en-us:067dbfeb92b94e8c:90a85278a715f844
     ["Search the local official index"] = "ローカルの公式インデックスを検索", -- AI:en-us:ccace486a30d51f9:ea4d0aa684b50bf1
     ["Search workspace symbols"] = "ワークスペースシンボルを検索", -- AI:en-us:42603566d052570c:076b24ccedb6ec59
     ["Select a session, including an editor window"] = "エディターウィンドウを含むセッションを選択", -- AI:en-us:637606a2e6fa0855:a53be3ef034bda4a
@@ -94,11 +112,17 @@ return {
     ["Specify a session only once."] = "セッションは一度だけ指定してください。", -- AI:en-us:28e14d2196f24aa1:20b5607deae46ace
     ["Specify only one command at a time."] = "一度に 1 つのコマンドのみ指定してください。", -- AI:en-us:4425fd0c69547f85:6001d469d7af85ba
     ["Specify only one of --socket and --listen-local."] = "--socket と --listen-local のいずれか 1 つだけを指定してください。", -- AI:en-us:6578bbae10e67433:91b851e9e61692b6
+    ["Standard library: {} files, {} bytes, {} syntax errors, {%.3f}s elapsed including generation"] = "標準ライブラリ：{} ファイル、{} バイト、構文エラー {} 件、生成を含む経過時間 {%.3f}s", -- AI:en-us:fc927320f97c032e:ce5010c480e20f19
+    ["Starting LuaLS tests"] = "LuaLS のテストを開始します", -- AI:en-us:e2701c76bdd248f5:e109d7ead9266d9b
     ["Stop CLI sessions now, preserving editor sessions"] = "エディターセッションを保持して CLI セッションを今すぐ停止", -- AI:en-us:daedf1e1b974512c:5460abfbbdbcecb0
     ["Stopped {} CLI sessions."] = "{} CLI セッションを停止しました。", -- AI:en-us:b0d7605d78558d54:22dd52120c8b17d4
     ["Suppress normal output"] = "通常の出力を抑制", -- AI:en-us:a047cd2e456ac61e:1e02c4eedb8f78cd
     ["Task {}  {}"] = "タスク {}  {}", -- AI:en-us:3d58c5c2ba5f32f8:beeed84876675a92
+    ["Test filter: {}"] = "テストフィルター：{}", -- AI:en-us:410a870ba87151e4:0e0232040db4faf2
+    ["Testing {}..."] = "{} をテストしています...", -- AI:en-us:2eb8994eb72ddb94:3fa49a8662774635
+    ["Tests failed."] = "テストに失敗しました。", -- AI:en-us:2890c217990cfdb4:ff472eed1ca3063d
     ["Too many arguments."] = "引数が多すぎます。", -- AI:en-us:dd8395a8f1513e07:d2a53bcd5571f7cd
+    ["Tuple union: {} groups, {} candidates, {} μs to evaluate, Lua heap change {%.1f} KiB"] = "タプルの共用体：{} グループ、候補 {} 件、評価 {} μs、Lua ヒープの変化 {%.1f} KiB", -- AI:en-us:4e930efb5eda022f:82964c25318c9b50
     ["Type 'help' for commands or 'exit' to quit."] = "コマンド一覧には 'help'、終了するには 'exit' と入力してください。", -- AI:en-us:3fd6c95b48e2550b:fd7bc9fa060ea802
     ["Unable to locate LuaLS."] = "LuaLS が見つかりません。", -- AI:en-us:43de1124a5102ddf:4712ef520e41b8a9
     ["Unable to start LuaLS."] = "LuaLS を開始できません。", -- AI:en-us:91db68d01c5b7d84:0ca4bf3306905aa5
@@ -115,9 +139,12 @@ return {
     ["Use --name=value or --name value. Without arguments, start the interactive CLI in a terminal or LSP over pipes."] = "--name=value または --name value を使用。引数なしの場合、ターミナルでは対話型 CLI、またはパイプ経由で LSP を開始。", -- AI:en-us:7c764d84072e8f7a:15febe7c828ff723
     ["Use --project <directory> to select a project. Editors can also pass --workspace <root> to restrict the selection to that workspace's projects."] = "--project <directory> を使用してプロジェクトを選択。エディターでは --workspace <root> を渡して選択をそのワークスペースのプロジェクトに制限することも可能。", -- AI:en-us:4a1d340634bf8e1c:9b657b6840a2a109
     ["Use luals open <path> to start a background session."] = "バックグラウンドセッションを開始するには luals open <path> を使用してください。", -- AI:en-us:b14fe458695b4461:1b82e5916e9d725a
+    ["Wall clock: smallest nonzero step {} μs, average including the loop {%.3f} μs"] = "実時間クロックの最小非ゼロ間隔 {} μs、ループを含む平均 {%.3f} μs", -- AI:en-us:af9ec72af7a2b947:89717a116ab88971
+    ["Workspace diagnostics: {} in project, {} in standard library, {%.3f}s CPU, {%.3f}s elapsed"] = "ワークスペースの診断：プロジェクト {} 件、標準ライブラリ {} 件、CPU 時間 {%.3f}s、経過時間 {%.3f}s", -- AI:en-us:460044e53cbcdd49:4779535b4ca1893a
     ["Write JSON to a file (default: <log-path>/check.json)"] = "JSON をファイルに書き込む（デフォルト: <log-path>/check.json）", -- AI:en-us:e58df33da7e01216:701455103487c421
     ["Write a single JSON value"] = "単一の JSON 値を書き込む", -- AI:en-us:697b9ea1ebd31358:da45143f7eda2aa9
     ["Write the Lua syntax tree as Graphviz DOT"] = "Lua 構文木を Graphviz DOT として書き出す", -- AI:en-us:b6ab5e6622665453:d897ffca760de1cb
     ["Wrong number of arguments for"] = "引数の数が正しくありません:", -- AI:en-us:ee5c52e54f0c74a5:2cb3815235d40f92
     ["pretty (default) or json"] = "pretty (デフォルト) または json", -- AI:en-us:a7dfc29b602837c8:1bbfd362a3a52b90
+    ["{} average: {%.2f} ns"] = "{} の平均時間：{%.2f} ns", -- AI:en-us:78620ed9c9b13b1e:23f0c6e7c22a81f4
 }

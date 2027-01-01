@@ -1,6 +1,24 @@
 local assignment = require 'feature.diagnostic.assignment'
 local info = require 'feature.diagnostic.signature-info'
 
+---@alias Diagnostic.ArgumentSlot { node: integer, value: VM.Value?, complete: boolean }
+
+---@async
+---@param slot? Diagnostic.ArgumentSlot
+---@return VM.Value?
+local function arrayElement(slot)
+    if not slot or not slot.complete or ls.vm.isSpeculative(slot.value) then return nil end
+    local value, complete = ls.vm.expandAliases(slot.value)
+    local target = ls.vm.asType(value)
+    if not complete or not target or target.appended then return nil end
+    if target.array then return target.array[1] end
+    if target.classes then
+        local element, found = ls.vm.classArrayElement(target)
+        if found then return element end
+    end
+    return nil
+end
+
 --- 判断签名是否接受该实参。
 ---@async
 ---@param vm VM
@@ -12,8 +30,10 @@ local info = require 'feature.diagnostic.signature-info'
 ---@return boolean accepted
 ---@return string? expectedView
 ---@return VM.FieldMismatch?
----@param argument integer
-local function accepts(vm, uri, signature, index, actual, comparisons, argument)
+---@param slots Diagnostic.ArgumentSlot[]
+---@param position integer
+local function accepts(vm, uri, signature, index, actual, comparisons, slots, position)
+    local argument = slots[position].node
     if index == 0 and not signature.receiver then return true end
     local entry = signature.checkedInputs?[index]
                or index == 0 and signature.receiver or ls.vm.signatureParameterAt(signature, index)
@@ -29,6 +49,17 @@ local function accepts(vm, uri, signature, index, actual, comparisons, argument)
             if known then
                 local ok, mismatch = ls.vm.canAssign(vm, uri, argument, actual, expect, comparisons)
                 if ok == false then return false, assignment.typeView(expect, view or 'nil'), mismatch end
+            end
+        end
+    end
+    if signature.effects then
+        for _, effect in ipairs(signature.effects) do
+            if effect.element and effect.value == index then
+                local element = arrayElement(slots[position + effect.receiver - index])
+                if element ~= nil and not ls.vm.isSpeculative(element) then
+                    local ok, mismatch = ls.vm.canAssign(vm, uri, argument, actual, element, comparisons)
+                    if ok == false then return false, assignment.typeView(element), mismatch end
+                end
             end
         end
     end
@@ -57,14 +88,14 @@ end
 ---@return boolean accepted
 ---@return string? expectedView
 ---@return VM.FieldMismatch?
----@param argument integer
+---@param slots Diagnostic.ArgumentSlot[]
 ---@param hasNext boolean
 ---@param getAlternatives? async fun(): VM.Signature[]
-local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint, argument, hasNext, getAlternatives)
+local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint, slots, hasNext, getAlternatives)
     ---@async
     local function acceptsSignature(signature, actualValue)
         local parameterIndex = index + info.parameterOffset(vm, signature, methodCall)
-        return accepts(vm, uri, signature, parameterIndex, actualValue, comparisons, argument)
+        return accepts(vm, uri, signature, parameterIndex, actualValue, comparisons, slots, index)
     end
     ---@async
     ---@param value? VM.Value
@@ -78,6 +109,10 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
         local count = 0
         for _, signature in ipairs(candidates or signatures) do
             checkpoint()
+            if candidates and signature.effects
+            and info.omitsArrayValue(signature, #slots + info.parameterOffset(vm, signature, methodCall)) then
+                goto continue
+            end
             local accepted, view, detail = acceptsSignature(signature, value)
             if accepted then
                 if not narrow then return true end
@@ -90,6 +125,7 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
                     fieldView = fieldView or view
                 end
             end
+            ::continue::
         end
         if count > 0 then
             for i = count + 1, #signatures do signatures[i] = nil end
@@ -132,7 +168,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param arguments integer[]
 ---@param checkpoint async fun()
----@return { node: integer, value: VM.Value?, complete: boolean }[]
+---@return Diagnostic.ArgumentSlot[]
 local function argumentSlots(vm, uri, ast, arguments, checkpoint)
     local slots = {}
     for index, argument in ipairs(arguments) do
@@ -186,7 +222,7 @@ local function groupedMismatch(vm, uri, ast, callee, slots, signatures, method, 
             local expected
             for _, signature in ipairs(candidates) do
                 local position = index + info.parameterOffset(vm, signature, method)
-                local accepted, view = accepts(vm, uri, signature, position, actual, comparisons, slot.node)
+                local accepted, view = accepts(vm, uri, signature, position, actual, comparisons, slots, index)
                 if accepted then
                     matches[#matches+1] = signature
                 else
@@ -248,7 +284,7 @@ end
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callee integer
----@param slots { node: integer, value: VM.Value?, complete: boolean }[]
+---@param slots Diagnostic.ArgumentSlot[]
 ---@param index integer
 ---@param method boolean
 ---@param comparisons table
@@ -265,7 +301,7 @@ local function prefixCandidates(param, callee, slots, index, method, comparisons
         if not slot.complete or ls.vm.asUnion(slot.value) or ls.vm.isSpeculative(slot.value)
         or kind == 'boolean' or kind == 'any' or kind == 'unknown' then return nil end
         local accepted, expected = acceptsAcrossSignatures(vm, uri, candidates, position, slot.value,
-            method, comparisons, checkpoint, slot.node, position < #slots)
+            method, comparisons, checkpoint, slots, position < #slots)
         if not accepted then
             if position > index and expected and type(slot.value) ~= 'table' then return candidates end
             return nil
@@ -322,7 +358,7 @@ local function paramTypeMismatchProvider(param, callback)
                                 methodCall,
                                 comparisons,
                                 checkpoint,
-                                slot.node,
+                                slots,
                                 index < #slots,
                                 getAlternatives
                             )

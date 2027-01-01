@@ -280,6 +280,21 @@ function M.expandedReturns(vm, uri, ast, argument)
     return count, varying
 end
 
+--- 判断调用是否省略了数组写入声明绑定的必填值。
+---@param signature VM.Signature
+---@param count integer
+---@return boolean
+function M.omitsArrayValue(signature, count)
+    if not signature.effects then return false end
+    for _, effect in ipairs(signature.effects) do
+        if effect.element and effect.value and effect.value > count
+        and not signature.parameters[effect.value]?.optional then
+            return true
+        end
+    end
+    return false
+end
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callee integer
@@ -311,7 +326,7 @@ local function selectByCount(param, callee, overloads)
         checkpoint()
         local lastSlot = count + M.parameterOffset(vm, signature, method)
         if lastSlot <= 0 or ls.vm.signatureParameterAt(signature, lastSlot) then
-            if open or M.minParameters(signature) <= lastSlot then
+            if open or M.minParameters(signature) <= lastSlot and not M.omitsArrayValue(signature, lastSlot) then
                 matches[#matches+1] = signature
                 if not open and ls.vm.omitsGenericArgument(signature, lastSlot) then omittedGeneric = true end
             else

@@ -1168,3 +1168,9 @@
 - 证据：`test/vm/metatable.lua` 中的 identity 同时保留原表的 false、调用结果 11 和真实元表。缺失的 name 返回同名字符串，整数 9 和布尔键 false 分别返回自身。替换索引函数后读取 name 返回 7。冒号方法显式声明的键泛型也能返回具体键。
 - 反例：原始读取缺失键得到 nil，显式返回 string 时保留 string。`test/feature/diagnostic/intersection-input.lua` 中同一个记录里的 count 类型冲突仍定位在 bad。
 - 对照：`test/vm/intersection-input.lua` 在两种交集顺序下保留普通工厂的两个返回槽。`test/feature/hover/stdlib.lua` 保留从独立整数索引反推键形参的结果，去掉函数索引重载时该形参退化为 any。
+
+## 声明数组的元素写入实参
+
+- 断言：数组元素写入效果绑定唯一的泛型实参时，按目标数组的元素类型检查该值。位置重载不能靠省略必填写入值接收不相容的整数，联合拆分后也一样。
+- 反例：另一条同长度重载允许该值时不报错。无写入效果的泛型、未标注的初始列表和追加列表、推测数组不从现有元素获得硬约束。
+- 证据：`test/feature/diagnostic-composite-types.lua` 对照直接写入、带位置的重载、别名、继承数组的类、显式约束和联合。#2095 的标准库示例在值处得到 `type-param-mismatch`，后续读取仍是字符串。

@@ -165,3 +165,72 @@ local function update(obj)
     obj.depth = <?'front'?>
 end
 ]], { param, param, assign, assign })
+
+check([[
+---@generic T
+---@overload fun(list: T[], value: T)
+---@param list T[]
+---@param pos integer
+---@param value T
+---@writes list[]: T
+local function push(list, pos, value) end
+---@alias Names string[]
+---@type Names
+local names = {}
+local alias = names
+push(names, <?123?>)
+push(alias, 1, <?false?>)
+---@type string|integer
+local mixed
+push(names, <?mixed?>)
+push(names, 'ok')
+push(alias, 1, 'ok')
+---@class MoreNames: string[]
+---@type MoreNames
+local more
+push(more, <?123?>)
+local items = {}
+push(items, 'first')
+push(items, 2)
+local initial = { 'a' }
+push(initial, 'b')
+push(initial, 3)
+---@generic T
+---@param list T[]
+---@param value T
+local function compare(list, value) end
+compare(names, 123)
+---@type any
+local unknown
+push(names, unknown)
+---@type string[]~
+local guessed
+push(guessed, 1)
+]], { param, param, param, param })
+
+check([[
+---@generic T
+---@overload fun(list: string[], count: integer)
+---@param list T[]
+---@param value T
+---@writes list[]: T
+local function append(list, value) end
+---@type string[]
+local names
+append(names, 42)
+append(names, 'abc')
+append(names, <?false?>)
+]], { param })
+
+check([[
+---@generic T: number
+---@param list T[]
+---@param value T
+---@writes list[]: T
+local function push(list, value) end
+---@type integer[]
+local list
+push(list, 1)
+push(list, <?1.5?>)
+push(list, <?'str'?>)
+]], { param, param })

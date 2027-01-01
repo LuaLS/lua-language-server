@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* `NEW` Add static Linux x64 and ARM64 packages for Alpine and other musl systems. The `-musl` builds cannot load external `.so` modules.
+
+* `FIX` Restore glibc 2.17 compatibility for the standalone Linux x64 and ARM64 packages.
+
 ## 4.0.10 (Preview)
 `2027-01-01`
 

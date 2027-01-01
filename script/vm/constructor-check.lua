@@ -1,3 +1,4 @@
+local classCall = require 'vm.generic-class-call'
 local M = {}
 
 ---@class VM.FieldMismatch
@@ -157,11 +158,9 @@ end
 function M.assignmentClass(vm, uri, node, value)
     local origin = type(value) == 'table' and vm.tableSources[value]
     if not origin or origin.uri == uri and origin.node == node then return nil end
-    local graph = vm:getBindings(origin.uri)
-    local binding = graph?.tableClassBindings[origin.node]
-    local class = binding and graph?.classTypes[binding]
-    if not class then return nil end
-    return ls.vm.evaluateNamedType(vm, origin.uri, vm.files[origin.uri].data[class]), origin
+    local source, class = classCall.owner(vm, value)
+    if not source or not class then return nil end
+    return classCall.tableType(vm, source, class), origin
 end
 
 --- 判断目标是否明确允许无字段约束的表。
@@ -325,9 +324,11 @@ function M.field(compare, source, key, value, expected, strict, seen, depth)
     while ast.kind[child] == 'paren' do child = ast.first[child] end
     if ast.kind[child] == 'table' and type(value) == 'table' and seen.sources[value]?.node == child then
         seen.constructing[value] = true
-    elseif type(value) == 'table'
-    and (ast.kind[child] == 'read' or ast.kind[child] == 'field' or ls.vm.isCall(ast.kind[child])) then
-        value = ls.vm.recordInputAtRead(seen.vm, seen.uri, child, value, expected) or value
+    elseif type(value) == 'table' then
+        if ast.kind[child] == 'read' or ast.kind[child] == 'field' or ls.vm.isCall(ast.kind[child]) then
+            value = ls.vm.recordInputAtRead(seen.vm, seen.uri, child, value, expected) or value
+        end
+        value = M.assignmentClass(seen.vm, seen.uri, child, value) or value
     end
     local result, cause = compare(value, expected, strict, seen, depth)
     if result == false and (type(key) == 'string' or type(key) == 'number' or type(key) == 'boolean') then

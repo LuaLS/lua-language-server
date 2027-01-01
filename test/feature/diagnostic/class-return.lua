@@ -836,3 +836,73 @@ local after = Test('read')
     lt.assertEquals(calls, { text:find("Test('read')", 1, true), (text:find("Test('read')", pos, true)) })
     scope.roots = {}
 end)
+
+checkMode([[
+---@class Base
+---@field label string
+local Base = {}
+---@class Bag<T>: Base
+---@field item T
+local Bag = {}
+---@class Numbers: Bag<number>
+local Numbers = {}
+---@class Strings: Bag<string>
+local Strings = {}
+---@class Other
+---@field label string
+local Other = {}
+---@type Base
+local parent = Bag
+---@type Base[]
+local list = { Base, Bag, Numbers }
+---@type { nested: Base }
+local named = { nested = Numbers }
+---@type { [string]: Base }
+local dictionary = { entry = Numbers }
+---@type Bag<number>[]
+local valid = { Numbers }
+---@type Bag<number>[]
+local wrong = { Strings }
+---@type Base[]
+local unrelated = { Numbers, Other }
+---@param items Base[]
+local function consume(items) end
+consume({Base, Bag, Numbers})
+consume({Other})
+---@return Base[]
+local function make() return { Numbers, Bag, Base } end
+---@return Base[]
+local function fail() return { Other } end
+]], {
+    'type-assign-mismatch/Strings',
+    'type-assign-mismatch/Other',
+    'type-param-mismatch/Other',
+    'type-return-mismatch/Other',
+})
+
+TEST_FRAME([[
+---@type Parent[]
+local classes = { Child, NotChild }
+]], function (_, uri, scope)
+    local declarations = uri .. '.classes.lua'
+    local source <close> = ls.file.setServerText(declarations, [[
+---@class Parent
+---@field value integer
+Parent = {}
+---@class Child: Parent
+Child = {}
+---@class NotChild
+NotChild = {}
+]])
+    assert(scope:awaitSnapshot(declarations))
+    local found = {}
+    local text = assert(scope:getDocument(uri)).text
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-assign-mismatch' then
+            found[#found+1] = text:sub(diag.start + 1, diag.finish)
+        end
+    end
+    lt.assertEquals(found, { 'NotChild' })
+    scope.vm:publish(declarations, nil)
+    scope.vm:flushPublications()
+end)

@@ -290,7 +290,14 @@ local function start() end
 
 ## Marking an API as deprecated
 
-Use `@deprecated` to mark an API as deprecated. Tell callers what to use instead in a documentation comment.
+Mark an API with `@deprecated`. Add a message on the same line to tell callers what to use instead. LuaLS includes it in the deprecation diagnostic.
+
+```lua
+---@deprecated Use Player.login instead.
+function Player:signIn() end
+```
+
+For a clickable link in the hover, put the replacement in a documentation comment.
 
 ```lua
 ---Use [Player.login](lua://Player.login) instead.

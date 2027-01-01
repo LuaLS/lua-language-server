@@ -3846,3 +3846,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-01 见证函数的接收者（#2434）
 
 具名函数用作字段类型时，签名帮助已扣除冒号接收者，诊断只认显式点号声明。把具名局部和全局函数纳入现有声明索引，保留丢弃返回值和错误实参的检查。见[检查台账](../skills/luals-server-dev/references/facts/type-check.md)。
+
+## 2027-01-02 弃用说明（#2202）
+
+4.0.11-preview 在收集弃用标记时只保存布尔值。快照索引现在同时保留声明的首行说明，按读点可见定义合并。五组回放的 20 条弃用诊断均保留原来的位置和诊断码。出现互相矛盾的建议时只给出通用提示。见[绑定台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md)。

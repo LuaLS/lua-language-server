@@ -290,7 +290,14 @@ local function start() end
 
 ## 标记已弃用的接口
 
-用 `@deprecated` 标记已弃用的接口。可以在文档注释里告诉调用者该用哪个新接口。
+用 `@deprecated` 标记已弃用的接口。在同一行写明替代方法，调用者就能在弃用提示里看到这段说明。
+
+```lua
+---@deprecated 请改用 Player.login。
+function Player:signIn() end
+```
+
+如果希望调用者能在悬浮窗口里点击链接跳转，可以把替代方法写在文档注释里。
 
 ```lua
 ---请改用 [Player.login](lua://Player.login)。

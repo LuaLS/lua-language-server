@@ -51,6 +51,7 @@
 * `FIX` Honor the CLI language when displaying test progress, results and invalid suite names. [#3139](https://github.com/LuaLS/lua-language-server/issues/3139)
 * `FIX` Hover now shows comments on named class, enum and alias alternatives, even when there are no literal choices. [#2284](https://github.com/LuaLS/lua-language-server/issues/2284)
 * `FIX` Show inline alias descriptions on hover when a parameter has no description of its own. [#1627](https://github.com/LuaLS/lua-language-server/issues/1627)
+* `FIX` Include replacement advice written after `@deprecated` in the diagnostic. [#2202](https://github.com/LuaLS/lua-language-server/issues/2202)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

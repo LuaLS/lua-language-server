@@ -13,13 +13,34 @@ local function isAnnotation(kind)
     return kind == 'class' or kind:sub(1, 3) == 'cat'
 end
 
+---@alias Feature.Deprecation true|string
+
+---@param ast LuaParser.Ast
+---@param node integer
+---@return Feature.Deprecation
+local function deprecation(ast, node)
+    local payload = ast.first[node]
+    if ast.kind[payload] ~= 'cat-payload' then return true end
+    local text = ast.data[payload]:gsub('^#[ \t]+', ''):gsub('[ \t]+$', '')
+    if text == '' or text == '#' then return true end
+    return text
+end
+
+---@param previous? Feature.Deprecation
+---@param current Feature.Deprecation
+---@return Feature.Deprecation
+local function combine(previous, current)
+    if previous and previous ~= current then return true end
+    return current
+end
+
 --- 收集标记了 `deprecated` 的声明名。
 ---@async
 ---@param ast LuaParser.Ast
 ---@param blocks Feature.Diagnostic.BlockScope
----@return table<integer, true> locals
----@return table<integer, true> globals
----@return table<integer, true> fields
+---@return table<integer, Feature.Deprecation> locals
+---@return table<integer, Feature.Deprecation> globals
+---@return table<integer, Feature.Deprecation> fields
 local function collectDeprecated(ast, blocks)
     local checkpoint = ls.await.step(500)
     local locals = {}
@@ -28,13 +49,14 @@ local function collectDeprecated(ast, blocks)
 
     ---@async
     ---@param statement integer
-    local function mark(statement)
+    ---@param detail Feature.Deprecation
+    local function mark(statement, detail)
         local kind = ast.kind[statement]
         if kind == 'cat-field' then
             local entry = ast.first[statement]
             local name = entry and ast.first[entry]
             if name and ast.kind[name] == 'cat-entry-name' then
-                fields[name] = true
+                fields[name] = detail
             end
         elseif kind == 'local' or kind == 'global' then
             local name = ast.first[statement]
@@ -44,24 +66,24 @@ local function collectDeprecated(ast, blocks)
             while name and ast.kind[name] == 'name' do
                 checkpoint()
                 if kind == 'local' then
-                    locals[name] = true
+                    locals[name] = detail
                 else
-                    globals[name] = true
+                    globals[name] = detail
                 end
                 name = ast.next[name]
             end
         elseif kind == 'local-function' then
-            locals[ast.first[statement]] = true
+            locals[ast.first[statement]] = detail
         elseif kind == 'function-declaration' or kind == 'global-function' then
             local target = ast.first[statement]
             if ast.kind[target] == 'read' then
-                globals[target] = true
+                globals[target] = detail
             elseif ast.kind[target] == 'field' or ast.kind[target] == 'method'
             or ast.kind[target] == 'safe-field' or ast.kind[target] == 'safe-method' then
                 local receiver = ast.first[target]
                 local name = receiver and ast.next[receiver]
                 if name then
-                    fields[name] = true
+                    fields[name] = detail
                 end
             end
         elseif kind == 'assign' then
@@ -72,7 +94,7 @@ local function collectDeprecated(ast, blocks)
                     break
                 end
                 if ast.kind[target] == 'read' then
-                    globals[target] = true
+                    globals[target] = detail
                 end
                 target = ast.next[target]
             end
@@ -93,16 +115,17 @@ local function collectDeprecated(ast, blocks)
                     deprecated, deprecatedClass = nil, nil
                 end
                 if kind == 'cat-deprecated' then
-                    deprecated = true
+                    deprecated = deprecation(ast, statement)
                 elseif kind == 'class' then
                     deprecatedClass, deprecated = deprecated, nil
                 elseif kind == 'cat-field' and deprecated and group then
-                    mark(statement)
+                    mark(statement, deprecated)
                     deprecated = nil
                 end
             else
-                if group and (deprecated or deprecatedClass and not ast.detachedStatements?[statement]) then
-                    mark(statement)
+                local detail = deprecated or not ast.detachedStatements?[statement] and deprecatedClass
+                if group and detail then
+                    mark(statement, detail)
                 end
                 group, deprecated, deprecatedClass = nil, nil, nil
             end
@@ -113,9 +136,9 @@ local function collectDeprecated(ast, blocks)
 end
 
 ---@alias Feature.DeprecatedIndex {
----    locals: table<integer, true>,
----    globals: table<integer, true>,
----    fields: table<integer, true>,
+---    locals: table<integer, Feature.Deprecation>,
+---    globals: table<integer, Feature.Deprecation>,
+---    fields: table<integer, Feature.Deprecation>,
 ---    methods: table<string, table<string, true>>,
 ---}
 
@@ -166,29 +189,33 @@ end
 --- 节点编号只在定义所属的 AST 内有效。
 ---@async
 ---@param definitions VM.Declarations
----@param fieldsBySource table<Uri, table<integer, true>>
+---@param fieldsBySource table<Uri, table<integer, Feature.Deprecation>>
 ---@param checkpoint async fun()
----@return boolean
-local function hasDeprecatedField(definitions, fieldsBySource, checkpoint)
+---@return Feature.Deprecation?
+local function fieldDeprecation(definitions, fieldsBySource, checkpoint)
+    local found
+    local unmarked = false
     for source, nodes in pairs(definitions) do
         local fields = fieldsBySource[source]
-        if fields then
-            for _, node in ipairs(nodes) do
-                checkpoint()
-                if fields[node] then
-                    return true
-                end
+        for _, node in ipairs(nodes) do
+            checkpoint()
+            local detail = fields?[node]
+            if detail then
+                found = combine(found, detail)
+            else
+                unmarked = true
             end
+            if found == true or found and unmarked then return true end
         end
     end
-    return false
+    return found
 end
 
 ---@class Feature.WorkspaceDeprecated
 ---@field generation integer
----@field fields table<Uri, table<integer, true>>
+---@field fields table<Uri, table<integer, Feature.Deprecation>>
 ---@field names table<string, true>
----@field globals table<string, table<Uri, table<integer, true>>>
+---@field globals table<string, table<Uri, table<integer, Feature.Deprecation>>>
 ---@field methods table<string, table<string, Uri|true>>
 
 ---@type table<VM, Feature.WorkspaceDeprecated>
@@ -277,15 +304,15 @@ end
 ---@param uri Uri
 ---@param node integer
 ---@param name string
----@param sources table<Uri, table<integer, true>>
----@return boolean
+---@param sources table<Uri, table<integer, Feature.Deprecation>>
+---@return boolean|string
 local function deprecatedGlobal(vm, uri, node, name, sources)
     local ast = vm.files[uri]
     if not ast then return false end
     local offset = guide.getRange(ast, node)
     local writes = vm:getSharedEnvironmentWrites(uri, node, name, offset)
     if not writes then return false end
-    local found = false
+    local found
     for source, target in pairs(writes) do
         local graph = vm:getBindings(source)
         if not graph then return false end
@@ -296,11 +323,12 @@ local function deprecatedGlobal(vm, uri, node, name, sources)
             binding = root
         end
         if binding then
-            if not sources[source]?[binding] then return false end
-            found = true
+            local detail = sources[source]?[binding]
+            if not detail then return false end
+            found = combine(found, detail)
         end
     end
-    return found
+    return found or false
 end
 
 ---@async
@@ -353,7 +381,7 @@ local function deprecatedProvider(param, callback)
                 if hasFields and (ast.kind[key] ~= 'field-name' or fieldNames[keyName]) then
                     beforeQuery()
                     local definitions = vm:getFieldDefinitions(param.uri, node)
-                    deprecated = definitions and hasDeprecatedField(definitions, fieldsBySource, checkpoint)
+                    deprecated = definitions and fieldDeprecation(definitions, fieldsBySource, checkpoint)
                 end
                 if not deprecated and next(deprecatedMethods) then
                     local root = ls.vm.fieldPathRoot(ast, node)
@@ -370,12 +398,14 @@ local function deprecatedProvider(param, callback)
                     rangeNode = ast.next[ast.first[node]] or node
                 end
                 local start, finish = guide.getRange(ast, rangeNode)
+                local message = ~'Deprecated.'
+                if type(deprecated) == 'string' then message = message .. ' ' .. deprecated end
                 callback {
                     code    = 'deprecated',
                     level   = 0,
                     start   = start,
                     finish  = finish,
-                    message = ~'Deprecated.',
+                    message = message,
                     tags    = { TAG_DEPRECATED },
                 }
             end

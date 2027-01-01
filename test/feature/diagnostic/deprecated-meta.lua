@@ -668,3 +668,92 @@ Replaced = {}
     scope.vm:publish(source, nil)
     scope.vm:publish(other, nil)
 end)
+
+TEST_FRAME([[
+---@deprecated Use newApi() instead.
+local function oldApi() end
+---@deprecated # 迁移到新版，完成度 100%。
+local legacy = 1
+---@deprecated
+local unchanged = 2
+<?oldApi?>()
+print(<?legacy?>, <?unchanged?>)
+]], function (marks, uri)
+    local actual = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'deprecated' then
+            actual[diag.start] = diag.message
+            lt.assertEquals(diag.tags, { ls.spec.DiagnosticTag.Deprecated })
+        end
+    end
+    local prefix = ~'Deprecated.'
+    lt.assertEquals(actual, {
+        [marks['?'][1][1]] = prefix .. ' Use newApi() instead.',
+        [marks['?'][2][1]] = prefix .. ' 迁移到新版，完成度 100%。',
+        [marks['?'][3][1]] = prefix,
+    })
+end)
+
+TEST_FRAME([[
+<?oldApi?>()
+---@type Tool
+local tool
+tool:<?run?>()
+print(tool.<?old?>, tool.current)
+print(<?Previous?>, <?Same?>, Mixed)
+]], function (marks, uri, scope)
+    local source = scope.uri / 'old-api.lua'
+    local other = scope.uri / 'more-old-api.lua'
+    local code = [[
+---@meta
+---@deprecated Use newApi().
+function oldApi() end
+---@deprecated Use NewTool.
+---@class Tool
+---@field current integer
+---@deprecated Use current.
+---@field old integer
+local Tool = {}
+---@deprecated Try start().
+function Tool:run() end
+---@deprecated Use First.
+Previous = 1
+---@deprecated Use Current.
+Same = 1
+---@deprecated Use Second.
+Mixed = 1
+]]
+    local file <close> = ls.file.setServerText(source, code)
+    local second <close> = ls.file.setServerText(other, [[
+---@meta
+---@deprecated Use Second.
+Previous = 1
+---@deprecated Use Current.
+Same = 1
+Mixed = 1
+]])
+    assert(scope:awaitSnapshot(other))
+    ---@async
+    local function check(suggestion)
+        assert(scope:awaitSnapshot(source))
+        local actual = {}
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'deprecated' then actual[diag.start] = diag.message end
+        end
+        local prefix = ~'Deprecated.'
+        lt.assertEquals(actual, {
+            [marks['?'][1][1]] = prefix .. suggestion,
+            [marks['?'][2][1]] = prefix .. ' Try start().',
+            [marks['?'][3][1]] = prefix .. ' Use current.',
+            [marks['?'][4][1]] = prefix,
+            [marks['?'][5][1]] = prefix .. ' Use Current.',
+        })
+    end
+    check(' Use newApi().')
+    file:setServerText((code:gsub('Use newApi', 'Use modern')))
+    check(' Use modern().')
+    file:setServerText((code:gsub(' Use newApi%(%)%.', '')))
+    check('')
+    scope.vm:publish(source, nil)
+    scope.vm:publish(other, nil)
+end)

@@ -1427,6 +1427,47 @@ values.<??>
     assert(found.a and found.b and found.c)
 end)
 
+do
+    local catalog = [[
+---@type { [string]: integer }
+Catalog = { first = 1, second = 2 }
+]]
+    local holder = '---@class Holder\nHolder = {}\n' .. catalog:gsub('Catalog', 'Holder.items')
+    for _, example in ipairs {
+        { catalog .. 'Catalog.<??>' },
+        { 'Catalog.<??>', catalog },
+        { holder .. 'Holder.items.<??>' },
+        { 'Holder.items.<??>', holder },
+        { 'local Catalog = { own = true }\nCatalog.<??>', catalog, { own = true } },
+    } do
+        TEST_FRAME(example[1], function (marks, uri, scope)
+            local source = scope.uri / 'catalog.lua'
+            local file <close> = example[2] and ls.file.setServerText(source, example[2])
+            if file then assert(scope:awaitSnapshot(source)) end
+            ---@async
+            local function fields()
+                local found = {}
+                for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+                    found[item.filterText or item.label] = true
+                end
+                return found
+            end
+            lt.assertEquals(fields(), example[3] or { first = true, second = true }, example[1])
+            if file and example[2] == catalog and not example[3] then
+                file:setServerText((catalog:gsub('first', 'third')))
+                assert(scope:awaitSnapshot(source))
+                lt.assertEquals(fields(), { third = true, second = true })
+                local other = scope.uri / 'conflict.lua'
+                local conflict <close> = ls.file.setServerText(other, catalog)
+                assert(scope:awaitSnapshot(other))
+                lt.assertEquals(fields(), {})
+                scope.vm:publish(other, nil)
+            end
+            if file then scope.vm:publish(source, nil) end
+        end, { ['Lua.completion.showWord'] = 'Disable' })
+    end
+end
+
 for _, example in ipairs {
     { 'local t = { s<??> }', { sweet = true, spicy = true } },
     { 'local t = { sweet = 1, s<??> }', { spicy = true } },

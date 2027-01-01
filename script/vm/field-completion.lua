@@ -407,6 +407,40 @@ local function collectReturnedMembers(context, uri, ast, receiver, base, names, 
 end
 
 ---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver integer
+---@param names table<string, true>
+local function collectSharedKeys(vm, uri, ast, receiver, names)
+    local root, path = ls.vm.fieldPathRoot(ast, receiver)
+    if not root or not path then return end
+    local name = ls.vm.sharedGlobalName(assert(vm:getBindings(uri)), ast, root)
+    if not name then return end
+    local source, initializer
+    if #path == 0 then
+        local writes = vm:getSharedEnvironmentWrites(uri, receiver, name)
+        if not writes then return end
+        local owner, target = next(writes)
+        if not owner or next(writes, owner) then return end
+        source = owner
+        initializer = vm:getBindings(owner)?.globalWrites?[target]?.initializer
+    else
+        local owner, target, field, value = vm:getGlobalFieldSource(uri, receiver)
+        if not owner or not target then return end
+        source = owner
+        if field then
+            initializer = value
+        else
+            initializer = vm:getBindings(owner)?.fieldWritesByNode[target]?.initializer
+        end
+    end
+    if type(initializer) == 'number' then
+        addTableLiteralNames(assert(vm.files[source]), initializer, {}, names)
+    end
+end
+
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param receiverId integer
@@ -512,6 +546,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys, pr
                 end
                 local record = abstract?.exportRecord or abstract
                 if not classes and record and (record.indexer or record.indexers) then
+                    collectSharedKeys(vm, uri, ast, receiverId, names)
                     for _, field in ipairs(fieldKey.stringIndexes(record) or {}) do
                         addRecord(field)
                     end

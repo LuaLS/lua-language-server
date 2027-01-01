@@ -33,7 +33,7 @@ local all = masks.all
 ---@alias VM.FlowComparisons table<VM.FlowValueSubject, VM.FlowComparison[]>
 ---@alias VM.FlowSubject VM.FlowValueSubject|VM.FlowComparison
 ---@alias VM.FlowFieldComparison { key: VM.FlowKey, value: VM.FlowKey, equal: boolean }
----@alias VM.FlowCallComparison { call: integer, value: VM.FlowKey, equal: boolean, tag?: integer, booleanTest?: true, guard?: integer, assertion?: integer, argument?: integer, nonNilOnly?: true, shortCircuit?: 'receiver'|'field' }
+---@alias VM.FlowCallComparison { call: integer, value: VM.FlowKey, equal: boolean, tag?: integer, booleanTest?: true, guard?: integer, truthyCall?: integer, assertion?: integer, argument?: integer, nonNilOnly?: true, shortCircuit?: 'receiver'|'field' }
 ---@alias VM.FlowCallAssertion { call: integer, index: integer, wrapper?: true, nonNilOnly?: true }
 ---@alias VM.FlowTerminalFact { call: integer, fact: integer }
 ---@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean, directRead?: boolean }

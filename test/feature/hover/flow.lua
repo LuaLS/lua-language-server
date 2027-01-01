@@ -675,3 +675,26 @@ end
     'local data: {\n    angle: 3,\n    speed: 1,\n}',
     'local data: {\n    angle?: 3,\n    speed: 1,\n    target?: 2,\n}',
 })
+
+TEST_FRAME([[
+--!include type
+---@param x boolean|string
+local function f(x)
+    return type(x) == 'boolean' and convert(x) or <??>x
+end
+]], function (marks, uri, scope)
+    local source = scope.uri / 'convert.lua'
+    local file <close> = ls.file.setServerText(source, '')
+    local offset = marks['?'][1][1]
+    ---@async
+    local function check(result, expected)
+        file:setServerText('---@return ' .. result .. '\nfunction convert(x) end')
+        assert(scope:awaitSnapshot(source))
+        local hover = assert(ls.feature.hover(uri, offset))
+        lt.assertEquals(hover.items[1].label, '(parameter) x: ' .. expected)
+    end
+    check('string', 'string')
+    check('string?', 'boolean | string')
+    check('string', 'string')
+    scope.vm:publish(source, nil)
+end)

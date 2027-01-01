@@ -426,6 +426,40 @@ local function recordFieldTest(build, node)
 end
 
 ---@param build VM.FlowBuild
+---@param node integer
+---@param fallback VM.FlowPoint
+---@return VM.FlowPoint
+local function fallbackGuard(build, node, fallback)
+    local ast = build.ast
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    if ast.kind[node] ~= 'binary' or shortCircuit(ast.data[node]) ~= 'and' then return fallback end
+    local condition = ast.first[node]
+    local call = ast.next[condition]
+    if ast.kind[call] ~= 'call' or ast.kind[ast.first[call]] ~= 'read' then return fallback end
+    while ast.kind[condition] == 'paren' do condition = ast.first[condition] end
+    if ast.kind[condition] ~= 'binary' then return fallback end
+    local op = ast.data[condition]
+    if op ~= '==' and op ~= '~=' and op ~= '!=' then return fallback end
+    local left = ast.first[condition]
+    local right = ast.next[left]
+    local value = literalOf(ast, right)
+    if value == nil then
+        value = literalOf(ast, left)
+        left = right
+    end
+    if value == nil then return fallback end
+    local target = subjects.comparisonSubjectOf(build, left, value)
+    if type(target) ~= 'table' or not target.call or build.graph.capturedWrites[target.root] then return fallback end
+    ---@type VM.FlowPoint
+    local entry = { edges = {} }
+    connect(entry, fallback, {
+        root = target.root, key = call, call = target.call,
+        guardedComparison = { call = target.call, value = value, equal = op ~= '==', truthyCall = call },
+    }, truthy)
+    return entry
+end
+
+---@param build VM.FlowBuild
 ---@param point VM.FlowPoint
 ---@param condition? integer
 ---@param onTrue? VM.FlowPoint
@@ -461,7 +495,8 @@ function branch(build, point, condition, onTrue, onFalse, checkFacts)
         if logical == 'and' then
             branch(build, point, left, right, onFalse, true)
         else
-            branch(build, point, left, onTrue, right, true)
+            local fallback = not build.unreachable and left and fallbackGuard(build, left, right) or right
+            branch(build, point, left, onTrue, fallback, true)
         end
         return
     end

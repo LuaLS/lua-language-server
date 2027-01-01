@@ -404,7 +404,7 @@ local function addCallAssertion(read, subject, mask)
         if mask & all == nonNil then
             comparison = {
                 call = comparison.call, value = comparison.value, equal = comparison.equal,
-                assertion = comparison.assertion, argument = comparison.argument,
+                assertion = comparison.assertion, argument = comparison.argument, truthyCall = comparison.truthyCall,
                 booleanTest = comparison.booleanTest, nonNilOnly = true,
             }
         end

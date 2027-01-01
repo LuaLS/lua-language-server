@@ -2787,6 +2787,60 @@ local value
 local spaced
 ]], { 'cats-undefined-name', 'cats-undefined-name' }, nil, 'cats-undefined-name', true)
 
+for _, case in ipairs {
+    { '---@return string', true },
+    { '---@return string, boolean', true },
+    { '---@return string | integer', true },
+    { '---@return string?', false },
+    { '---@return boolean', false },
+    { '---@return false | string', false },
+    { '---@return any', false },
+    { '---@return string~', false },
+    { '---@return unknown', false },
+    { '---@return false', false },
+    { '---@return ...: string', false },
+    { '---@generic T\n---@return T', false },
+    { '---@overload fun(x: boolean): integer\n---@return string', true },
+    { '---@overload fun(x: boolean): nil\n---@return string', false },
+    { '', false },
+} do
+    expectDiagnostics([[
+--!include type
+]] .. case[1] .. '\n' .. [[
+local function convert(x) end
+---@param s string
+local function consume(s) end
+---@param x boolean|string
+local function f(x)
+    local result = type(x) == 'boolean' and convert(x) or consume(]] .. (case[2] and 'x' or '<?x?>') .. [[)
+    consume(<?x?>)
+end
+]], case[2] and { 'type-param-mismatch' } or { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+end
+
+expectDiagnostics([[
+--!include type
+---@return string
+local function convert(x) end
+---@param s string
+local function consume(s) end
+---@param x boolean|string
+local function f(x)
+    local result = ('string' ~= type(x) and convert(x)) or consume(x)
+    consume(<?x?>)
+end
+---@param x boolean|string
+local function captured(x)
+    local function change() x = false end
+    local result = type(x) == 'boolean' and convert(change) or consume(<?x?>)
+end
+---@param x boolean|string
+local function inferred(x)
+    local function format(v) return 'ok' end
+    local result = type(x) == 'boolean' and format(x) or consume(<?x?>)
+end
+]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
 expectDiagnostics([[
 --!include type
 --!include pairslib

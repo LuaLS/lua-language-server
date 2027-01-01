@@ -140,6 +140,37 @@ local function hasTruthAssertion(vm, callee, index)
     return #callable.signatures > 0
 end
 
+---@async
+---@param signature VM.Signature
+---@return boolean
+local function returnsTruthy(signature)
+    local first = signature.returns[1]
+    if not first or first.optional or first.generic or first.variadic or first.spread
+    or first.expression or signature.returnsInferred or signature.returnAlternatives or signature.returnCases then return false end
+    local result = first.value
+    if result == nil and ls.vm.isBasicType(first.type) then result = ls.vm.typeValue(first.type) end
+    local value, known = ls.vm.expandAliases(result)
+    if not known or value == nil or ls.vm.isSpeculative(value) or ls.vm.asType(value)?.type == 'never' then return false end
+    local _, falsy = ls.vm.filterTruth(value, false)
+    return falsy == false
+end
+
+---@async
+---@param vm VM
+---@param uri Uri
+---@param call integer
+---@return boolean
+local function alwaysTruthy(vm, uri, call)
+    local callee, known = vm:evaluate(uri, assert(vm.files[uri].first[call]))
+    if not known or ls.vm.isSpeculative(callee) then return false end
+    if ls.vm.isSignature(callee) then return returnsTruthy(callee) end
+    if not ls.vm.isOverloadSet(callee) then return false end
+    for _, signature in ipairs(callee.signatures) do
+        if not returnsTruthy(signature) then return false end
+    end
+    return #callee.signatures > 0
+end
+
 --- 用调用结果的比较条件收窄对应实参。
 ---@async
 ---@param vm VM
@@ -156,6 +187,7 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
     end
     local ast = assert(vm.files[uri])
     for _, fact in ipairs(comparisons) do
+        if fact.truthyCall and not alwaysTruthy(vm, uri, fact.truthyCall) then goto continue end
         if fact.assertion then
             local assertion, ready = vm:evaluate(uri, assert(ast.first[fact.assertion]))
             if not ready or not fact.argument or not hasTruthAssertion(vm, assertion, fact.argument) then goto continue end

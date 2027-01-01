@@ -3778,3 +3778,5 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 [跨文件全局弃用检查](../skills/luals-server-dev/references/facts/binding-diagnostics.md#跨文件全局名的弃用标记)按读点的整名赋值核对声明节点。只扩展成员的文件不提供新的整表定义，保留原有模块声明豁免。
 
 [可空全局表复查](../skills/luals-server-dev/references/facts/narrowing.md#全局可空表合并成员)同时覆盖直接声明和后续方法定义。合并成员时保留原有空值分支，诊断按读取点检查。
+
+[短路分支复查](../skills/luals-server-dev/references/facts/narrowing.md#短路选择中的必真返回值)覆盖 #2233。直接调用的所有签名都明确给出必真首值时，在另一分支沿用比较失败的事实。记录条件时不求值，读点按当前签名验证。

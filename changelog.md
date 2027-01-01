@@ -11,6 +11,7 @@
 * `FIX` Reject undeclared keys in table literals assigned, passed or returned as exact classes, including unions of exact classes.
 * `FIX` Fall back to the host architecture when `uname -m` cannot be started or returns no output during a build.
 * `FIX` Complete chained methods across line breaks and intervening comments.
+* `FIX` Suggest string keys from aliases and enums when filling in or accessing a dictionary.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

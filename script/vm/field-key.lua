@@ -213,24 +213,47 @@ end
 ---@return VM.RecordField[]?
 local function stringIndexes(abstract)
     local fields
+    local seen = {}
+    for _, field in ipairs(abstract.fields or {}) do
+        seen[field.name] = true
+    end
     ---@async
     ---@param key? VM.Value
     local function collect(key)
-        if type(key) ~= 'string' then return end
-        for _, field in ipairs(abstract.fields or {}) do
-            if field.name == key then return end
+        if type(key) ~= 'string' or seen[key] then return end
+        seen[key] = true
+        local value, sources, optional
+        if abstract.indexer then
+            value = abstract.indexer[2]
+            sources = abstract.indexerSources
+            optional = abstract.indexerOptional
+        else
+            local member, complete, found, _, field = ls.vm.findIndexField(abstract, key)
+            if not complete or not found then return end
+            value = member
+            sources = ls.vm.fieldSources(field)
+            optional = field?.optional
         end
-        local value, complete, found, exact, field = ls.vm.findIndexField(abstract, key)
-        if complete and found and exact then
-            fields = fields or {}
-            fields[#fields+1] = { name = key, value = value, sources = ls.vm.fieldSources(field), optional = field?.optional }
+        fields = fields or {}
+        fields[#fields+1] = { name = key, value = value, sources = sources, optional = optional }
+    end
+    ---@async
+    ---@param key? VM.Value
+    local function expand(key)
+        local expanded, complete = ls.vm.expandAliases(key)
+        if not complete then return end
+        local union = ls.vm.asUnion(expanded)
+        if union then
+            for _, member in union:each() do collect(member) end
+        else
+            collect(expanded)
         end
     end
     if abstract.indexer then
-        collect(abstract.indexer[1])
+        expand(abstract.indexer[1])
     else
         for _, field in ipairs(abstract.indexers or {}) do
-            collect(field.key)
+            expand(field.key)
         end
     end
     return fields

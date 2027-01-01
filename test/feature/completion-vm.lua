@@ -1427,6 +1427,42 @@ values.<??>
     assert(found.a and found.b and found.c)
 end)
 
+for _, example in ipairs {
+    { 'local t = { s<??> }', { sweet = true, spicy = true } },
+    { 'local t = { sweet = 1, s<??> }', { spicy = true } },
+    { 'local t = { ["spicy"] = 1, s<??> }', { sweet = true } },
+    { 'local t = {}\nt.s<??>', { sweet = true, spicy = true } },
+} do
+    TEST_FRAME([[
+---@alias Flavor 'sweet' | 'spicy' | 'tangy' | 1
+---@type { [Flavor]: number }
+]] .. example[1], function (marks, uri)
+        local found = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            if item.kind == ls.spec.CompletionItemKind.Field or item.kind == ls.spec.CompletionItemKind.Property then
+                found[item.filterText or item.label] = true
+            end
+        end
+        lt.assertEquals(found, example[2], example[1])
+    end, { ['Lua.completion.showWord'] = 'Disable' })
+end
+
+TEST_FRAME([[
+---@enum Key
+local keys = { FIRST = 'alpha', SECOND = 'beta', NUMERIC = 2 }
+---@param t table<Key, string>
+local function use(t) end
+use({ <??> })
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.filterText or item.label] = true
+        end
+    end
+    lt.assertEquals(found, { alpha = true, beta = true })
+end, { ['Lua.completion.showWord'] = 'Disable' })
+
 TEST_FRAME([[
 ---@type table<'foo' | 'bar', 'red' | 'blue'>
 local object

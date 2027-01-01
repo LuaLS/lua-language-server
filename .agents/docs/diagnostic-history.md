@@ -3804,3 +3804,5 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 [模块导出方法的引用](../skills/luals-server-dev/references/facts/view.md#模块导出方法的引用)覆盖 #2962 的多项目回放。定义原本能按项目分开，方法引用与改名现按模块导出的唯一实现对齐，未改变模块搜索顺序。
 
 [共享环境初始化类表的写入约束](../skills/luals-server-dev/references/facts/type-check.md#共享环境初始化类表的写入约束)覆盖 #1781。按共享环境的唯一整表来源核实类声明，写入不再取决于上次赋值。显式改型和另一个表各用自己的约束。
+
+[构造式的联合标签](../skills/luals-server-dev/references/facts/view.md#表构造式中的联合标签)覆盖 #2109。通过已有的声明和静态字面量筛选唯一分支，只影响字段补全和定义跳转。

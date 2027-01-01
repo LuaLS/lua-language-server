@@ -1,9 +1,10 @@
+local selectBranch = require 'vm.constructor-branch'
 local guide = require 'parser.guide'
 ---@type VM.SignatureOverloadAPI
 local signatureOverload = require 'vm.signature-overload'
 
 ---@alias VM.CallbackSource 'type'|'field'|'argument'|'return'
----@alias VM.CallbackContext { source: VM.CallbackSource, node: integer, position?: integer, path?: (string|number|boolean)[] }
+---@alias VM.CallbackContext { source: VM.CallbackSource, node: integer, position?: integer, path?: (string|number|boolean)[], tables?: integer[] }
 
 --- 取得表构造字段的静态键和初值，数组位置按顺序项计数。
 ---@param ast LuaParser.Ast
@@ -196,15 +197,18 @@ end
 ---@async
 ---@param vm VM
 ---@param uri Uri
+---@param ast LuaParser.Ast
 ---@param value? VM.Value
----@param path? (string|number|boolean)[]
+---@param site VM.CallbackContext
 ---@param hints? { selected?: true }
 ---@return VM.Value?
-local function resolvePath(vm, uri, value, path, hints)
+local function resolvePath(vm, uri, ast, value, site, hints)
     local current, present, _, complete = ls.vm.splitNil(value)
     if not complete or not present then return nil end
-    if path then
-        for _, key in ipairs(path) do
+    local tables = site.tables
+    if tables then current = selectBranch(vm, ast, tables[1], current) end
+    if site.path then
+        for step, key in ipairs(site.path) do
             local union = ls.vm.asUnion(current)
             local fields = union and ls.vm.createUnion()
             for i = 1, union?.n or 1 do
@@ -228,6 +232,7 @@ local function resolvePath(vm, uri, value, path, hints)
             end
             if fields and fields.n == 0 then return nil end
             if fields then current = fields:result() end
+            if tables then current = selectBranch(vm, ast, tables[step+1], current) end
         end
     end
     return current
@@ -276,18 +281,18 @@ local function resolve(context, uri, ast, graph, site, merge, hints)
     local node = site.node
     if site.source == 'type' then
         local value, ready = ls.vm.evaluateType(vm, uri, node)
-        if ready then return merge(nil, resolvePath(vm, uri, value, site.path, hints)) end
+        if ready then return merge(nil, resolvePath(vm, uri, ast, value, site, hints)) end
     elseif site.source == 'field' then
         local value, ready, direction = ls.vm.callbackFieldDeclaration(vm, uri, node)
         if ready and not direction then return nil, true end
-        if ready then return merge(nil, resolvePath(vm, uri, value, site.path, hints)) end
+        if ready then return merge(nil, resolvePath(vm, uri, ast, value, site, hints)) end
     elseif site.source == 'argument' then
         local index = assert(site.position)
         local values, ready = signatureOverload.evaluateCallParameterValues(context, uri, ast, node, index, index)
         if not ready or not values then return nil end
         local shared
         for i = 1, values.n do
-            shared = merge(shared, resolvePath(vm, uri, values[i], site.path, hints))
+            shared = merge(shared, resolvePath(vm, uri, ast, values[i], site, hints))
             if not shared then return nil end
         end
         return shared
@@ -313,7 +318,7 @@ local function resolve(context, uri, ast, graph, site, merge, hints)
         local shared
         for _, candidate in ipairs(signature.signatures or { signature }) do
             local value = ls.vm.declaredReturnAt(vm, candidate, index)
-            shared = merge(shared, resolvePath(vm, uri, value, site.path, hints))
+            shared = merge(shared, resolvePath(vm, uri, ast, value, site, hints))
             if not shared then return nil end
         end
         return shared

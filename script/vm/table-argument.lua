@@ -1,3 +1,4 @@
+local selectBranch = require 'vm.constructor-branch'
 local guide = require 'parser.guide'
 local constructorFields = require 'vm.constructor-fields'
 ---@type VM.SignatureOverloadAPI
@@ -39,6 +40,7 @@ end
 ---@param nodeId integer
 ---@return integer? callNode
 ---@return integer? argumentIndex
+---@return integer? tableNode
 local function findTableArgument(ast, nodeId)
     local tableNode = ast.kind[nodeId] == 'table' and nodeId
     if not tableNode then
@@ -57,7 +59,7 @@ local function findTableArgument(ast, nodeId)
     if not tableNode then return end
     for callNode in guide.eachKind(ast, 'call', 'safe-call') do
         local index = ls.vm.constructorArgumentIndex(ast, callNode, tableNode)
-        if index then return callNode, index end
+        if index then return callNode, index, tableNode end
     end
 end
 
@@ -90,6 +92,7 @@ local function getTableArgumentCompletionNames(context, uri, tableNode, offset)
             recordOnly = false
             return
         end
+        expanded = selectBranch(vm, ast, tableNode, expanded)
         local union = ls.vm.asUnion(expanded)
         if union then
             for _, member in union:each() do
@@ -168,8 +171,8 @@ function M:getTableArgumentFieldDefinitions(uri, nodeId)
         elseif ast.kind[nodeId] ~= 'table-name' then
             return
         end
-        local callNode, argumentIndex = findTableArgument(ast, nodeId)
-        if not callNode or not argumentIndex then
+        local callNode, argumentIndex, tableNode = findTableArgument(ast, nodeId)
+        if not callNode or not argumentIndex or not tableNode then
             return
         end
         local values, complete = signatureOverload.evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex)
@@ -193,6 +196,7 @@ function M:getTableArgumentFieldDefinitions(uri, nodeId)
                 return
             end
             seen[expanded] = true
+            expanded = selectBranch(self, ast, tableNode, expanded)
             local union = ls.vm.asUnion(expanded)
             if union then
                 for index = 1, union.n do

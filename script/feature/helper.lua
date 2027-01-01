@@ -149,6 +149,7 @@ end
 local function constructorContext(vm, uri, ast, sources, tableNode)
     local current = tableNode
     local path = {}
+    local tables = { tableNode }
     for i, source in ipairs(sources) do
         local kind = ast.kind[source]
         if kind == 'paren' and ast.first[source] == current then
@@ -156,12 +157,13 @@ local function constructorContext(vm, uri, ast, sources, tableNode)
         elseif ast.tableFieldAnnotations[source] then
             local annotation, value = ls.vm.tableFieldDeclaration(ast, source)
             if annotation and value == current then
-                return { source = 'type', node = annotation, path = path }
+                return { source = 'type', node = annotation, path = path, tables = tables }
             end
         elseif kind == 'table' and source ~= current then
             local key = ls.feature.helper.constructorKey(ast, source, current)
             if key == nil then return nil end
             table.insert(path, 1, key)
+            table.insert(tables, 1, source)
             current = source
         elseif kind == 'local' or kind == 'assign' or kind == 'global' then
             local targets, values = assignment.split(ast, source)
@@ -174,9 +176,9 @@ local function constructorContext(vm, uri, ast, sources, tableNode)
                                 or graph?.fieldWritesByNode[target]?.declaredType
                                 or graph?.declaredTypes[graph?.definitions[target]]
                 if annotation then
-                    return { source = 'type', node = annotation, path = path }
+                    return { source = 'type', node = annotation, path = path, tables = tables }
                 elseif ast.kind[target] == 'field' or ast.kind[target] == 'index' then
-                    return { source = 'field', node = target, path = path }
+                    return { source = 'field', node = target, path = path, tables = tables }
                 end
                 ::continue::
             end
@@ -184,7 +186,7 @@ local function constructorContext(vm, uri, ast, sources, tableNode)
         elseif ls.vm.isCall(kind) then
             if #path == 0 then return nil end
             local index = ls.vm.constructorArgumentIndex(ast, source, current)
-            if index then return { source = 'argument', node = source, position = index, path = path } end
+            if index then return { source = 'argument', node = source, position = index, path = path, tables = tables } end
             return nil
         elseif kind == 'return' then
             local value, index = ast.first[source], 1
@@ -195,7 +197,7 @@ local function constructorContext(vm, uri, ast, sources, tableNode)
             for j = i + 1, #sources do
                 local owner = sources[j]
                 if ast.kind[owner] == 'function' then
-                    return { source = 'return', node = owner, position = index, path = path }
+                    return { source = 'return', node = owner, position = index, path = path, tables = tables }
                 end
             end
             return nil

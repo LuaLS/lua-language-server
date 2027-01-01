@@ -191,3 +191,65 @@ function Registry.check(zone) end
     assert(hover.value:find('n: integer', 1, true), hover.value)
     scope.vm:publish(library, nil)
 end)
+
+local variants = [[
+---@class Named: Detail
+---@field category 'detail'|'named'
+---@field enabled true
+---@class Active: Other
+---@field category 'other'
+---@field enabled false
+---@alias Choice Named|Active
+---@param items Choice[]
+local function list(items) end
+---@param item Choice
+local function take(item) end
+]]
+
+for _, code in ipairs {
+    "list { { category = 'other' }, { category = 'detail', <?name?> = 'x' } }",
+    "take { category = 'named', <?name?> = 'x' }",
+    "---@type Choice\nlocal item = { ['category'] = 'detail', <?name?> = 'x' }",
+    "---@return Choice\nlocal function make() return { enabled = true, <?name?> = 'x' } end",
+    "---@type { kind: 1, data: Detail } | { kind: 2, data: Other }\nlocal item = { kind = 1, data = @here }",
+} do
+    check(variants .. code, true)
+end
+
+for _, code in ipairs {
+    "list { { category = 'other', <?name?> = 'x' } }",
+    "list { { enabled = false, <?name?> = 'x' } }",
+    "list { { category = 'detail', enabled = false, <?name?> = 'x' } }",
+    "list { { category = 'detail', category = 'other', <?name?> = 'x' } }",
+    "list { { category = 'detail', [key] = value, <?name?> = 'x' } }",
+    "list { { category = key, <?name?> = 'x' } }",
+    "list { { category = 'missing', <?name?> = 'x' } }",
+    "---@type Named|{ category: string }\nlocal item = { category = 'detail', <?name?> = 'x' }",
+} do
+    check(variants .. code, false)
+end
+
+---@async
+---@param body string
+---@param expected string[]
+local function choices(body, expected)
+    TEST_FRAME(types .. variants .. 'take { ' .. body .. ', <??> }', function (marks, uri)
+        local labels = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            if item.kind == ls.spec.CompletionItemKind.Property then
+                labels[#labels+1] = item.label
+                if item.label == 'count?' then
+                    lt.assertEquals(assert(item.textEdit).newText, 'count')
+                end
+            end
+        end
+        table.sort(labels)
+        lt.assertEquals(labels, expected, body)
+    end)
+end
+
+choices("category = 'named', enabled = true", { 'count?', 'name' })
+choices("['category'] = 'other'", { 'active', 'enabled' })
+choices("category = 'other', enabled = true", { 'active', 'count?', 'name' })
+choices("category = 'named', [key] = 1", { 'active', 'count?', 'enabled', 'name' })
+choices("category = 'other', category = 'named'", { 'active', 'count?', 'enabled', 'name' })

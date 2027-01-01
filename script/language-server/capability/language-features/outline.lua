@@ -5,6 +5,7 @@ local capabilities = ls.capability.registerCapability
 capabilities.documentSymbolProvider = true
 capabilities.workspaceSymbolProvider = { workDoneProgress = true }
 capabilities.foldingRangeProvider = true
+capabilities.selectionRangeProvider = true
 capabilities.colorProvider = true
 capabilities.semanticTokensProvider = {
     legend = { tokenTypes = outline.legend, tokenModifiers = outline.modifiers },
@@ -66,6 +67,27 @@ ls.capability.register('workspace/symbol', function (server, params, task) ---@a
             end
             result[#result+1] = flat(match.symbol, match.uri, converter)
         end
+    end
+    task:resolve(result)
+end)
+
+ls.capability.register('textDocument/selectionRange', function (server, params, task) ---@async
+    ---@cast params LSP.SelectionRangeParams
+    local ast, document = ls.feature.helper.awaitSnapshot(params.textDocument.uri)
+    if not ast or not document then return end
+    local converter = document:makeLSPConverter(server.positionEncoding)
+    local offsets = {}
+    for i, position in ipairs(params.positions) do
+        offsets[i] = converter:at(position)
+    end
+    local result = {}
+    for i, chain in ipairs(ls.feature.structure.selectionRanges(ast, document.text, offsets)) do
+        ---@type LSP.SelectionRange?
+        local parent
+        for j = #chain, 1, -1 do
+            parent = { range = converter:range(chain[j]), parent = parent }
+        end
+        result[i] = parent
     end
     task:resolve(result)
 end)

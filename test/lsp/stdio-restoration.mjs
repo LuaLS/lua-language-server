@@ -290,6 +290,7 @@ async function session(encoding, mode, scenario) {
             assert.equal(init.capabilities.semanticTokensProvider.range, true)
         }
         assert.equal(init.capabilities.positionEncoding, encoding)
+        if (mode === 'selection') assert.equal(init.capabilities.selectionRangeProvider, true)
         assert.equal(init.capabilities.workspace.workspaceFolders.supported, true)
         if (mode === 'watch') {
             const fileOps = init.capabilities.workspace.fileOperations
@@ -772,6 +773,30 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     console.log('editing and private protocols passed')
 }
 await session('utf-16', 'editing', editing)
+
+for (const encoding of ['utf-8', 'utf-16']) {
+    await session(encoding, 'selection', async ({ request, change, textDocument }) => {
+        const select = positions => request('textDocument/selectionRange', { textDocument, positions })
+        const lines = ['local title = "你好😀example"', 'Object.property = true', 'local f = function () return true end']
+        const size = s => encoding === 'utf-8' ? Buffer.byteLength(s) : s.length
+        const inside = pos(0, size('local title = "你好😀ex'))
+        change(lines.join('\r\n'), 2)
+        const rows = await select([pos(1, 10), inside, pos(2, 25), inside])
+        assert.equal(rows.length, 4)
+        assert.deepEqual(rows[0].range, { start: pos(1, 7), end: pos(1, 15) })
+        assert.deepEqual(rows[0].parent.range, { start: pos(1, 0), end: pos(1, 15) })
+        assert.deepEqual(rows[1].range, { start: pos(0, 15), end: pos(0, size(lines[0]) - 1) })
+        assert.deepEqual(rows[1].parent.range, { start: pos(0, 14), end: pos(0, size(lines[0])) })
+        assert.deepEqual(rows[2].range, { start: pos(2, 10), end: pos(2, lines[2].length) })
+        assert.deepEqual(rows[3], rows[1])
+        change("local t = 'updated'", 3)
+        const [updated] = await select([pos(0, 13)])
+        assert.deepEqual(updated.range, { start: pos(0, 11), end: pos(0, 18) })
+        change('', 4)
+        const [empty] = await select([pos(0, 0)])
+        assert.deepEqual(empty.range, { start: pos(0, 0), end: pos(0, 0) })
+    })
+}
 
 await session('utf-16', 'symbols', async ({ request, notify, change, textDocument }) => {
     const search = query => request('workspace/symbol', { query })

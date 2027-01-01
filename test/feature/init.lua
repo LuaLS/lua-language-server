@@ -100,6 +100,7 @@ function TEST_FRAME(script, callback, config)
 end
 
 test.require 'test.feature.source-node'
+test.require 'test.feature.selection'
 test.require 'test.feature.hover'
 test.require 'test.feature.hover.flow'
 test.require 'test.feature.hover.choices'

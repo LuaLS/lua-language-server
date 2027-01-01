@@ -2,7 +2,7 @@ local M = {}
 
 ---@async
 ---@param vm VM
----@param uri Uri
+---@param uri? Uri
 ---@param operand? VM.Value
 ---@param name string
 ---@return VM.Value?
@@ -18,6 +18,55 @@ local function lookup(vm, uri, operand, name)
     if status == 'missing' then return nil, true end
     if not complete or status ~= 'found' then return nil, false end
     return ls.vm.expandAliases(value)
+end
+
+---@class VM.Signature
+---@field boundCall? true
+
+---@async
+---@param vm VM
+---@param method VM.Signature
+---@return VM.Signature
+local function bindCall(vm, method)
+    local uri, node = method.uri, method.node
+    if method.canInferReturns and not method.returnsInferred and uri and node and vm.files[uri]?.kind[node] == 'function' then
+        local graph = vm:getNodeGraph(uri, node)
+        if graph then vm:withEvaluation(ls.vm.inferFunctionReturns, uri, vm.files[uri], graph, node, method) end
+    end
+    local signature = ls.vm.signatureForCall(vm, method, true)
+    if signature == method then
+        signature = ls.util.tableMerge({}, method)
+    elseif method.passthrough then
+        local positions = {}
+        for index, slot in pairs(method.passthrough) do
+            if slot > 1 then positions[index] = slot - 1 end
+        end
+        signature.passthrough = positions
+        if method.inferredParams then
+            signature.inferredParams = table.move(method.inferredParams, 2, #method.parameters, 1, {})
+        end
+    end
+    signature.boundCall = true
+    signature.receiver = nil
+    signature.name = nil
+    return signature
+end
+
+--- 从实际元表读取调用元方法，隐藏由 Lua 自动传入的表。
+---@async
+---@param vm VM
+---@param operand VM.Type
+---@return VM.Signature|VM.OverloadSet?
+function M.call(vm, operand)
+    local method, known = lookup(vm, nil, operand, 'call')
+    if not known or ls.vm.isSpeculative(method) then return nil end
+    if ls.vm.isSignature(method) then return bindCall(vm, method) end
+    if not ls.vm.isOverloadSet(method) then return nil end
+    local signatures = {}
+    for index, candidate in ipairs(method.signatures) do
+        signatures[index] = bindCall(vm, candidate)
+    end
+    return ls.vm.createOverloadSet(signatures)
 end
 
 --- 按 Lua 的左右操作数顺序选取元方法，实参保持原序。

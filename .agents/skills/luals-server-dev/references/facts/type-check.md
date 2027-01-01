@@ -923,7 +923,7 @@
 
 ## T19 类值与基础类型的明确相容结果
 
-- 断言：`ls.vm.canCast` 对类值到已知基础标量类型、已知非表值到类目标返回 `false`；类值到 `table`、`any` 或 `unknown` 返回 `true`；到 `function` 保留未判定并跳过诊断（用户确认保持此边界，当前未建模 `__call` 可调用性）。源联合含 `any` 成员时整体按 `any` 放行，即使其他成员不相容。
+- 断言：`ls.vm.canCast` 对类值到已知基础标量类型、已知非表值到类目标返回 `false`；类值到 `table`、`any` 或 `unknown` 返回 `true`；无确定签名时到 `function` 保留未判定并跳过诊断。调用处有确定签名时见[可调用表的实参检查](#可调用表的实参检查)。源联合含 `any` 成员时整体按 `any` 放行，即使其他成员不相容。
 - 证据：`test/vm/type-compatibility.lua` 覆盖类值到 `string`/`table`、数值到类目标及 `类 | any` 到 `string`；`test/feature/diagnostic-vm.lua` 覆盖无 `any` 的类字段返回报错、含 `any` 的对照不报、类标注目标绑定数值时报错、类整数索引字段传给 `string` 形参时报错，以及未知/其他类名字面量和字符串传给类形参时报错。
 - 代码：`script/vm/type.lua` 的 `canCast` 对源类与基础目标给出明确结果，并在比较源联合前吸收 `any` 成员；诊断 provider 继续共用 `ls.vm.canCast`。
 - 边界：类值到 `function` 返回 `nil` 是已确认的保守边界；本事实不扩展类与其他复合目标的比较。
@@ -1156,3 +1156,9 @@
 
 - 证据：`test/feature/diagnostic/closed-table.lua` 的 ScoreBase 和行内记录各报告两处，点号赋空与字符串下标赋空值局部引用均定位到右侧。
 - 反例：同一接收者的可选、可空字段与字典索引可清空，数组和普通字典可删除元素，声明占位和未注解字段不新增诊断。类声明中的索引和具名字段共用查询出口，只有具名声明提供必填依据。
+
+## 可调用表的实参检查
+
+- 证据：`test/feature/diagnostic/class-return.lua` 中的 Factory 在普通函数、匹配的函数签名和函数别名处通过，参数或返回类型不匹配时分别定位到实参。cmd 在直接调用和转发时均检查字面量。Test 在独立设置元表后提供成员补全与单参数签名，设置前和清除后仍报告不可调用。
+- 反例：`test/vm/metatable.lua` 验证只在原表放置同名字段、由元表的后备层提供该字段、遮蔽设置函数、条件移除和重绑都不能提供确定签名。显式调用声明优先于元方法。
+- 代码：`script/vm/signature-overload.lua` 按读点查询签名，`script/vm/metamethod.lua` 处理隐含接收者，`script/vm/signature-writes.lua` 核实实际写入。

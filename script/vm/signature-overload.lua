@@ -6,6 +6,7 @@
 local callArguments = require 'vm.call-arguments'
 local entryValue = require 'vm.signature-compatibility'.entryValue
 local classCall = require 'vm.generic-class-call'
+local metamethod = require 'vm.metamethod'
 local overloadSetKind = {}
 ---@type VM.AnnotationHelpers
 local annotation = require 'vm.annotation'
@@ -210,12 +211,51 @@ function ls.vm.isFunctionSignature(value)
     return ls.vm.isSignature(value) or ls.vm.isOverloadSet(value)
 end
 
+--- 优先使用表的显式调用声明，再按读点查询真实元表。
+---@async
+---@param vm VM
+---@param value? VM.Value
+---@param uri? Uri
+---@param node? integer
+---@return VM.Signature|VM.OverloadSet|nil
+---@return boolean
+function ls.vm.resolveTableCall(vm, value, uri, node)
+    local original = ls.vm.asType(value)
+    local source, owner = classCall.owner(vm, value)
+    if not owner and original?.original then
+        source, owner = classCall.wrappedOwner(vm, original)
+    end
+    if source and owner then
+        value = classCall.tableType(vm, source, owner) or value
+    end
+    if ls.vm.asType(value)?.classes then
+        local overloads, complete = ls.vm.classCallOverloads(vm, value)
+        if overloads or not complete then return overloads, complete end
+    end
+    if uri and node then
+        local graph = vm.graphs[uri]
+        if graph?.recordWrites then
+            local ast = assert(vm.files[uri])
+            while ast.kind[node] == 'paren' do node = ast.first[node] end
+            if ast.kind[node] == 'read' and graph.fieldReadWrites[node] then
+                local record, complete = vm:withEvaluation(ls.vm.metatableWriteAt, uri, ast, graph, node)
+                if not complete then return nil, false end
+                if record then original = record end
+            end
+        end
+    end
+    if original?.metatable then return metamethod.call(vm, original), true end
+    return nil, true
+end
+
 --- 解析直接函数、函数别名或类声明提供的调用签名。
 ---@async
 ---@param vm VM
 ---@param value? VM.Value
+---@param uri? Uri
+---@param node? integer
 ---@return VM.Signature|VM.OverloadSet|nil
-function ls.vm.resolveCallable(vm, value)
+local function resolve(vm, value, uri, node)
     if ls.vm.asType(value)?.aliases then
         local complete
         value, complete = ls.vm.expandAliases(value)
@@ -232,15 +272,17 @@ function ls.vm.resolveCallable(vm, value)
         end
         return value
     end
-    local source, owner = classCall.owner(vm, value)
-    if source and owner then
-        value = classCall.tableType(vm, source, owner) or value
-    end
-    if ls.vm.asType(value)?.classes then
-        local overloads = ls.vm.classCallOverloads(vm, value)
-        return overloads
-    end
-    return nil
+    local callable = ls.vm.resolveTableCall(vm, value, uri, node)
+    return callable
+end
+
+--- 解析直接函数、函数别名或表的调用签名。
+---@async
+---@param vm VM
+---@param value? VM.Value
+---@return VM.Signature|VM.OverloadSet|nil
+function ls.vm.resolveCallable(vm, value)
+    return resolve(vm, value)
 end
 
 --- 取调用实际执行时的唯一签名或重载组，可选调用排除空值短路分支。
@@ -260,7 +302,7 @@ function ls.vm.resolveCallSite(vm, uri, callee, value)
             value = target
         end
     end
-    return ls.vm.resolveCallable(vm, value)
+    return resolve(vm, value, uri, callee)
 end
 
 --- 判断签名是否来自冒号方法声明。
@@ -268,6 +310,7 @@ end
 ---@param signature VM.Signature
 ---@return boolean
 function ls.vm.isMethodSignature(vm, signature)
+    if signature.boundCall then return false end
     if signature.methodOrigin then return true end
     local uri = signature.uri
     if not uri then
@@ -394,7 +437,7 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
     local generics, genericPacks, defaults = ls.vm.collectSignatureGenerics(ast, annotation)
     local signatures = {}
     local hasBaseSignature = false
-    local nodiscard, elementWrites
+    local nodiscard, elementWrites, recordWrites
     local current = annotation
     while current and ast.annotationGroups[current] == group do
         local kind = ast.kind[current]
@@ -404,9 +447,15 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
             end
         elseif kind == 'cat-nodiscard' then
             nodiscard = true
-        elseif kind == 'cat-writes' and ast.kind[ast.next[ast.first[current]]] == 'cat-write-element' then
-            elementWrites = elementWrites or {}
-            elementWrites[#elementWrites+1] = current
+        elseif kind == 'cat-writes' then
+            local expression = ast.kind[ast.next[ast.first[current]]]
+            if expression == 'cat-write-element' then
+                elementWrites = elementWrites or {}
+                elementWrites[#elementWrites+1] = current
+            elseif expression ~= 'cat-table' then
+                recordWrites = recordWrites or {}
+                recordWrites[#recordWrites+1] = current
+            end
         elseif kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-vararg' then
             hasBaseSignature = true
         end
@@ -474,8 +523,13 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
         if nodiscard then signature.nodiscard = true end
         signature.name = graph.functionNames?[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]
-        if elementWrites and not signature.effects then
-            signature.effects = ls.vm.signatureWrites(uri, ast, elementWrites, signature.parameters)
+        if not signature.effects then
+            if recordWrites then
+                signature.metatableWrites = ls.vm.signatureWrites(uri, ast, recordWrites, signature.parameters)
+            end
+            if elementWrites then
+                signature.effects = ls.vm.signatureWrites(uri, ast, elementWrites, signature.parameters)
+            end
         end
     end
     return { [overloadSetKind] = true, signatures = signatures }, true
@@ -552,13 +606,15 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
         elseif ls.vm.isSignature(value) then
             groups[#groups+1] = value.parameterAlternatives and ls.vm.parameterSignatures(value) or { value }
         else
-            local overloads, ok = ls.vm.classCallOverloads(context.vm, value)
+            local resolved, ok = ls.vm.resolveTableCall(context.vm, value, uri, callee)
             if not ok then
                 failed = true
                 return
             end
-            if overloads then
-                groups[#groups+1] = overloads.signatures
+            if ls.vm.isOverloadSet(resolved) then
+                groups[#groups+1] = resolved.signatures
+            elseif resolved then
+                groups[#groups+1] = { resolved }
             end
         end
     end

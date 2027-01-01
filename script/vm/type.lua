@@ -1774,6 +1774,13 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
     while ast.kind[node] == 'paren' do
         node = ast.first[node]
     end
+    if type(value) == 'table' and not ls.vm.isFunctionSignature(value) and not ls.vm.isSpeculative(value) then
+        local expected = ls.vm.asType(target)?.aliases and ls.vm.expandAliases(target) or target
+        if ls.vm.asType(expected)?.type == 'function' or ls.vm.isFunctionSignature(expected) then
+            local callable = ls.vm.resolveCallSite(vm, uri, node, value)
+            if callable then return compareTypes(callable, expected, false, comparisons) end
+        end
+    end
     local base, kept = constructor.literalSource(vm, uri, ast, node, value)
     if base and constructor.acceptsLiteral(target, base) then
         if kept == nil then return true end

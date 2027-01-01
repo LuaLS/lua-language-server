@@ -744,3 +744,95 @@ Child:run(false)
         'type-param-mismatch/false',
     })
 end)
+
+check([[
+---@class Factory
+---@overload fun(id: integer): string
+local Factory = setmetatable({}, { __call = function () end })
+local alias = Factory
+---@param f function
+local function accept(f) end
+---@param f fun(id: integer): string
+local function match(f) end
+---@param f fun(id: string): string
+local function wrongParam(f) end
+---@param f fun(id: integer): boolean
+local function wrongReturn(f) end
+---@alias FactoryCallback fun(id: integer): string
+---@param callback FactoryCallback
+local function named(callback) end
+accept(Factory)
+match(Factory)
+match(alias)
+named(Factory)
+wrongParam(Factory)
+wrongReturn(alias)
+Factory(false)
+]], { 'type-param-mismatch/Factory', 'type-param-mismatch/alias', 'type-param-mismatch/false' })
+
+check([[
+local mt = {}
+---@param msg 'hello'|'world'
+---@return integer
+function mt:__call(msg) return 1 end
+local vim = {}
+vim.cmd = setmetatable({}, mt)
+pcall(vim.cmd, 'hello')
+pcall(vim.cmd, 'bad')
+vim.cmd('world')
+vim.cmd('other')
+local plain = {}
+setmetatable(plain, mt)
+pcall(plain, 'hello')
+pcall(plain, 'wrong')
+]], { "type-param-mismatch/'bad'", "type-param-mismatch/'other'", "type-param-mismatch/'wrong'" })
+
+TEST_FRAME([[
+---@class Test
+local Test = { someval = 404 }
+---@param mode 'read'|'write'
+---@return Test
+function Test:__call(mode) return self end
+local before = Test('read')
+setmetatable(Test, Test)
+local result = Test('write')
+local field = result.someval
+setmetatable(Test, nil)
+local after = Test('read')
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local dir = scope.roots[2].uri
+    local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
+    local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
+    local doc = assert(scope:getDocument(uri))
+    local text = doc.text
+    local pos = assert(text:find("Test('write')", 1, true))
+    local hover = assert(ls.feature.hover(uri, pos))
+    assert(hover.value:find('function (mode:', 1, true), hover.value)
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), text, pos + 4))
+    lt.assertEquals(#help.signatures[1].parameters, 1)
+    assert(help.signatures[1].label:find('mode:', 1, true), help.signatures[1].label)
+    ---@async
+    ---@param offset integer
+    ---@return table<string, boolean>
+    local function labels(offset)
+        local found = {}
+        for _, item in ipairs(ls.feature.completion(uri, offset)) do
+            found[item.label] = true
+        end
+        return found
+    end
+    local modes = labels(pos + 5)
+    assert(modes["'read'"] and modes["'write'"])
+    local _, dot = text:find('result.', 1, true)
+    assert(labels(assert(dot)).someval)
+    local calls = {}
+    for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
+        if diagnostic.code == 'type-not-callable' then
+            calls[#calls+1] = diagnostic.start + 1
+        end
+    end
+    table.sort(calls)
+    lt.assertEquals(calls, { text:find("Test('read')", 1, true), (text:find("Test('read')", pos, true)) })
+    scope.roots = {}
+end)

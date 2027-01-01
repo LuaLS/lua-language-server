@@ -288,3 +288,80 @@ local value = wrap({}, { __index = function() return 5 end, info = 'ok' })
 query(custom, 'inspect(value).info', '"ok"')
 query(custom, 'value.id', '5')
 query([[local function getmetatable(t) return 42 end]], 'getmetatable({})', '42')
+
+local callable = [[
+local meta = {}
+---@generic T
+---@param value T
+---@return T
+function meta:__call(value) return value end
+local object = setmetatable({ field = true }, meta)
+]]
+query(callable, "object('ok')", '"ok"')
+query(callable, 'object(42)', '42')
+query(callable, 'object.field', 'true')
+query(callable, 'rawget(object, "field")', 'true')
+query([[local object = setmetatable({}, { __call = function(_, x) return x end })]], 'object(7)', '7')
+
+local written = [[
+local meta = { __call = function() return 'first' end }
+local raw = {}
+local alias = raw
+setmetatable(raw, meta)
+]]
+query(written, 'alias()', '"first"')
+query(written .. [[meta.__call = function() return 2 end]], 'raw()', '2')
+query(written .. [[setmetatable(alias, { __call = function() return 3 end })]], 'raw()', '3')
+query([[
+---@generic M: table
+---@param meta M
+---@writes object: Lua.WithMetatable<{}, M>
+local function attach(object, meta) end
+local t = {}
+attach(t, { __call = function() return 4 end })
+]], 't()', '4')
+
+local explicit = [[
+---@class Factory
+---@overload fun(id: integer): string
+local Factory = setmetatable({ tag = true }, { __call = function() return false end })
+local saved = Factory
+]]
+query(explicit, 'Factory(1)', 'string')
+query(explicit .. 'Factory = {}', 'saved(1)', 'string')
+query(explicit, 'saved.tag', 'true')
+
+local indexedCall = [[
+local mt = {
+    __call = function() return 11 end,
+    __index = function(_, key) return 1 end,
+}
+local obj = {}
+setmetatable(obj, mt)
+]]
+query(indexedCall, 'obj()', '11')
+query([[
+---@generic M: table
+---@overload fun(other: table, meta: M, flag: boolean)
+---@param t table
+---@param meta M
+---@writes t: Lua.WithMetatable<{}, M>
+local function attach(t, meta) end
+local obj = {}
+attach(obj, { __call = function() return 1 end }, true)
+]], 'obj()', '<unknown>')
+
+query([[
+local mt = setmetatable({}, { __index = { __call = function() return 1 end } })
+local obj = setmetatable({}, mt)
+]], 'obj()', '<unknown>')
+query([[local obj = { __call = function() return 1 end }]], 'obj()', '<unknown>')
+query([[
+local function setmetatable(t, mt) end
+local obj = {}
+setmetatable(obj, { __call = function() return 1 end })
+]], 'obj()', '<unknown>')
+query(written .. 'if change then setmetatable(raw, nil) end', 'raw()', '<unknown>')
+query(written .. 'raw = {}', 'raw()', '<unknown>')
+query(written .. 'setmetatable(raw, nil)', 'raw()', '<unknown>')
+query(written .. 'meta.__call = nil', 'raw()', '<unknown>')

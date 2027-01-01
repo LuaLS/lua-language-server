@@ -28,6 +28,11 @@ end
 local function callable(vm, uri, value, name, callee)
     if name == 'function' then return true end
     if value == nil then return nil end
+    if ls.vm.asType(value)?.metatable or vm.graphs[uri]?.recordWrites then
+        local resolved, complete = ls.vm.resolveTableCall(vm, value, uri, callee)
+        if resolved then return true end
+        if not complete then return nil end
+    end
     local source, owner = classCall.owner(vm, value)
     if name == 'table' and not getmetatable(value) then
         local origin = vm.tableSources[value]

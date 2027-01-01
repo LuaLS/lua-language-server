@@ -35,6 +35,41 @@ function M.owner(vm, operand)
     return nil
 end
 
+---@class VM.Graph
+---@field wrappedClassTables? table<integer, integer>
+
+--- 仅当调用结果保留了实参表的来源时，沿该表查找初始化位置声明的类。
+---@param vm VM
+---@param value VM.Type
+---@return Uri?
+---@return integer?
+function M.wrappedOwner(vm, value)
+    local source = value.original and vm.tableSources[value.original]
+    if not source then return nil end
+    local graph = vm:getBindings(source.uri)
+    if not graph or not next(graph.classTypes) then return nil end
+    local tables = graph.wrappedClassTables
+    if not tables then
+        local ast = assert(vm.files[source.uri])
+        tables = {}
+        for binding, class in pairs(graph.classTypes) do
+            local init = graph.declaredInitializers[binding] or graph.fieldWritesByNode[binding]?.initializer
+                      or graph.globalWrites?[binding]?.initializer
+            if ast.kind[init] ~= 'call' then goto continue end
+            local arg = ast.next[ast.first[init]]
+            while arg do
+                if ast.kind[arg] == 'table' then tables[arg] = class end
+                arg = ast.next[arg]
+            end
+            ::continue::
+        end
+        graph.wrappedClassTables = tables
+    end
+    local owner = tables[source.node]
+    if owner then return source.uri, owner end
+    return nil
+end
+
 ---@param ast LuaParser.Ast
 ---@param node integer
 ---@return boolean

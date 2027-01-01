@@ -225,6 +225,7 @@ local function instantiateSignature(inference, bindings, packs, typeBindings, ca
         node = signature.node,
         name = signature.name,
         methodOrigin = signature.methodOrigin,
+        boundCall = signature.boundCall,
         parameters = {},
         returns = {},
         generics = inference.openGenerics or {},
@@ -647,7 +648,8 @@ end
 ---@return boolean complete
 local function evaluateCallTarget(context, uri, ast, nodeId, signature)
     local callee = ast.first[nodeId]
-    local callable = ls.vm.resolveCallable(context.vm, signature)
+    if not callee then return nil, false end
+    local callable = ls.vm.resolveCallSite(context.vm, uri, callee, signature)
     if not callable then
         return nil, false
     end

@@ -21,6 +21,7 @@
 * `FIX` Report assignments of `nil` to required, non-nullable named fields of classes and records.
 * `FIX` Preserve class method comments, including `@see` and `lua://` links, in exported JSON documentation.
 * `FIX` Keep adjacent single-line aliases separate when folding comments, and fold each multiline alias on its own.
+* `FIX` Recognize callable tables in direct calls and callbacks such as `pcall`, including tables whose metatable was set in a separate statement.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

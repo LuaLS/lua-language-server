@@ -407,7 +407,13 @@ end
 local function specialize(context, uri, ast, callee, signature, call, forwarding)
     local offset = ls.vm.hasImplicitReceiver(context.vm, signature) and 1 or 0
     local callback = call.arguments[forwarding.callback + offset]
-    local callable = ls.vm.resolveCallable(context.vm, callback)
+    local node = call.tableValueNodes[callback]
+    local callable
+    if node then
+        callable = ls.vm.resolveCallSite(context.vm, uri, node, callback)
+    else
+        callable = ls.vm.resolveCallable(context.vm, callback)
+    end
     if not callable then return signature end
     local inner = ls.vm.forwardedCall(call, forwarding.first + offset)
     local signatures = callable.signatures or { callable }

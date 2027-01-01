@@ -2,13 +2,15 @@ local callArguments = require 'vm.call-arguments'
 local guide = require 'parser.guide'
 local valueCache = require 'vm.value-cache'
 
----@alias VM.WriteEffect { uri: Uri, node: integer, name?: string, receiver: integer, key?: integer, fixed?: string, keyExpression?: integer, record?: true, optional?: true, element?: true, value?: integer, expression: integer }
+---@alias VM.WriteEffect { uri: Uri, node: integer, name?: string, global?: true, receiver: integer, key?: integer, fixed?: string, keyExpression?: integer, record?: true, optional?: true, element?: true, value?: integer, expression: integer }
 ---@class VM.Signature
 ---@field effects? VM.WriteEffect[]
+---@field metatableWrites? VM.WriteEffect[]
 ---@class VM.Graph
 ---@field arrayCalls? table<integer, table<integer, integer>>
 ---@field instanceArrayCalls? table<integer, table<integer, integer>>
 ---@field callWrites? table<integer, VM.FieldWrite[]>
+---@field recordWrites? true
 ---@field callMemberWrites? table<integer, integer>
 ---@field definiteCalls? table<VM.FieldWrite, boolean>
 ---@field confirmedGlobals? table<integer, VM.FieldWrite>
@@ -114,6 +116,14 @@ local function collectShapes(list, uri, ast, graph, fn, annotation, nodes)
                 goto continue
             end
             effect.name = graph.functionNames[fn]
+            if effect.record and effect.name and not graph.methodOwners[fn] then
+                for _, write in pairs(graph.globalWrites or {}) do
+                    if write.initializer == fn then
+                        effect.global = true
+                        break
+                    end
+                end
+            end
             list[#list+1] = effect
             ::continue::
         end
@@ -257,6 +267,12 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
         local name = candidateName(ast, graph, ast.first[call])
         if name == false then goto nextCall end
         for _, effect in ipairs(candidates) do
+            if effect.global and not name then
+                local callee = ast.first[call]
+                if ast.kind[callee] ~= 'field' or ls.vm.getFixedFieldKey(ast, ast.first[callee]) ~= effect.name then
+                    goto continue
+                end
+            end
             if not matchesName(vm, name, effect) then goto continue end
             if effect.element then
                 if effect.value and effect.value ~= effect.receiver and not argument(ast, call, 2) then goto continue end
@@ -275,6 +291,7 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
             end
             local receiver, key, value = writeArguments(ast, call, effect)
             if receiver then
+                if effect.record then graph.recordWrites = true end
                 local _, finish = guide.getRange(ast, call)
                 local list = calls[call] or {}
                 calls[call] = list
@@ -314,12 +331,57 @@ end
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
+---@param callee integer
+---@param signature VM.Signature
+---@param effect VM.WriteEffect
+---@return VM.Type?
+local function writtenRecord(context, uri, ast, callee, signature, effect)
+    local value, ready = ls.vm.evaluateWriteType(context, uri, ast, callee, signature, effect, effect.expression)
+    if not ready then return nil end
+    return ls.vm.asType(ls.vm.expandAliases(value))
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
+---@param selected VM.Signature[]
+---@param effect VM.WriteEffect
+---@return VM.Type?
+local function commonMetatable(context, uri, ast, callee, selected, effect)
+    local result
+    for _, signature in ipairs(selected) do
+        local record
+        for _, entry in ipairs(signature.metatableWrites or signature.effects or {}) do
+            if entry.uri == effect.uri and entry.node == effect.node and entry.receiver == effect.receiver then
+                record = writtenRecord(context, uri, ast, callee, signature, entry)
+                break
+            end
+        end
+        if not record or record.metatable == nil then return nil end
+        if result and result.metatable ~= record.metatable then
+            local source = context.vm.tableSources[result.metatable]
+            if not source or source ~= context.vm.tableSources[record.metatable] then return nil end
+        end
+        result = record
+    end
+    return result
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
 ---@param write VM.FieldWrite
+---@param metatableOnly? boolean
 ---@return VM.Signature?
-local function writeSignature(context, uri, ast, write)
+---@return VM.Type?
+local function writeSignature(context, uri, ast, write, metatableOnly)
     local effect = write.effect
     if not effect then return nil end
     local callee = ast.first[write.target]
+    if not callee then return nil end
     local fn, ready = ls.vm.evaluateNode(context, uri, callee)
     if not ready then return nil end
     if ls.vm.isSignature(fn) then
@@ -350,7 +412,11 @@ local function writeSignature(context, uri, ast, write)
         local input = callArguments.branch(call, arguments)
         input.requireMatch = true
         local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, fn.signatures, input)
-        if not selected or #selected ~= 1 or selected[1] ~= candidate then return nil end
+        if not selected or not selected[1] then return nil end
+        if #selected ~= 1 or selected[1] ~= candidate then
+            if not metatableOnly or call.arguments.alternatives then return nil end
+            return nil, commonMetatable(context, uri, ast, callee, selected, effect)
+        end
     end
     return candidate
 end
@@ -388,6 +454,7 @@ local function expandWriteRecord(value, emit)
     if not ready then return false end
     local record = ls.vm.asType(expanded)
     if not record then return true end
+    if record.metatable ~= nil then record = record.original or record end
     for _, field in ipairs(record.fields or {}) do
         emit(field.name, field.value, field.optional)
     end
@@ -438,7 +505,7 @@ function ls.vm.expandSignatureWrite(context, uri, ast, write, emit)
     return expandWriteKey(key, value, effect.optional, emit)
 end
 
---- 在有签名写入的函数里，为后续调用的局部表实参登记字段读点。
+--- 在有签名写入的函数里，为后续调用的局部表和实参登记字段读点。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param point VM.FlowPoint
@@ -449,7 +516,7 @@ function ls.vm.recordTableArguments(ast, graph, point, reads)
     for index = point.firstCall, #events do
         local event = events[index]
         if event.kind == 'call' and event.node then
-            local arg = ast.next[ast.first[event.node]]
+            local arg = graph.recordWrites and ast.first[event.node] or ast.next[ast.first[event.node]]
             while arg do
                 local read = arg
                 while ast.kind[read] == 'paren' do read = ast.first[read] end
@@ -467,8 +534,9 @@ end
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param read? integer
+---@param literal? boolean
 ---@return integer?
-function ls.vm.callResultOrigin(ast, graph, read)
+local function tableOrigin(ast, graph, read, literal)
     for _ = 1, 12 do
         if not read or ast.kind[read] ~= 'read' then return nil end
         local binding = graph.definitions[read]
@@ -480,10 +548,19 @@ function ls.vm.callResultOrigin(ast, graph, read)
         local init = graph.declaredInitializers[source]
         if not init then return nil end
         while ast.kind[init] == 'paren' do init = ast.first[init] end
-        if ast.kind[init] == 'call' then return source end
+        if ast.kind[init] == 'call' or literal and ast.kind[init] == 'table' then return source end
         read = init
     end
     return nil
+end
+
+--- 查找局部表的调用来源。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param read? integer
+---@return integer?
+function ls.vm.callResultOrigin(ast, graph, read)
+    return tableOrigin(ast, graph, read)
 end
 
 ---@param ast LuaParser.Ast
@@ -548,6 +625,45 @@ local function refreshTable(context, uri, ast, node, source, origin)
     local original, ready = ls.vm.evaluateNode(context, uri, source.node)
     if not ready or not original or context.vm.tableSources[original] ~= source then return nil, false end
     return ls.vm.evaluateTableValue(context, uri, ast, original, nil, nil, node, nil, origin)
+end
+
+--- 只在读点能确认同一局部表的写入签名时，取最后一次设置的元表。
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@return VM.Type?
+---@return boolean
+function ls.vm.metatableWriteAt(context, uri, ast, graph, node)
+    local origin = tableOrigin(ast, graph, node, true)
+    if not origin then return nil, true end
+    local result, finish, uncertain
+    for _, candidate in ipairs(graph.fieldReadWrites[node]) do
+        local write = candidate.write
+        local effect = write.effect
+        if not effect?.record or tableOrigin(ast, graph, write.receiver, true) ~= origin then goto continue end
+        local signature, record = writeSignature(context, uri, ast, write, true)
+        if signature then
+            record = writtenRecord(context, uri, ast, assert(ast.first[write.target]), signature, effect)
+        end
+        if record and record.metatable ~= nil then
+            result, finish, uncertain = record, write.finish, candidate.conditional
+        end
+        ::continue::
+    end
+    if uncertain then return nil, false end
+    local mt = result?.metatable
+    local source = mt and context.vm.tableSources[mt]
+    if source and source.uri == uri and finish and (memberWrites(ast, graph)[source.node] or 0) > finish then
+        local updated, ready = refreshTable(context, uri, ast, node, source)
+        if not ready then return nil, false end
+        local current = ls.vm.createType('table')
+        current.metatable = ls.vm.asType(updated)
+        return current, true
+    end
+    return result, true
 end
 
 --- 在调用结果的局部读点，用原表的可达写入重新构造匿名记录。

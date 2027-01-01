@@ -4,6 +4,10 @@
 
 最初从[重构任务记录](../../openspec/changes/rewrite-ast-vm/tasks.md)整理。原有 135 个未勾选项中，6.4 和 6.4d 已标明不做，保留在[原记录](../../openspec/changes/rewrite-ast-vm/tasks.md#6-早期分批接入记录)。已完成的迁移证据、测试清单及性能记录也留在原处。
 
+## 可调用表的构造推断
+
+- [ ] 元表的 `__index` 函数原样返回键且同时提供 `__call` 时，检查接住 `setmetatable` 返回值后表类型整体变成 `any` 的原因。对照 `4116fc99b` 可复现。独立设置元表后调用原表已能取得签名。
+
 ## 自研 Lua 格式化器备忘（2027-01-01）
 
 - [ ] 暂缓实施，保留当前 C++ 格式化器。后续评估用 Lua 复用 V4 解析器、语法快照和[现有 LSP 入口](../../script/language-server/capability/language-features/formatting.lua)。候选方案是仅在格式化时生成词法单元序列，根据语法节点决定间隙中的空白，不常驻额外数据，不依赖 VM 推断。

@@ -370,6 +370,7 @@ end
 ---@param classBinding? 'local'|'global'
 local function pushDeclaredClassView(items, param, uri, source, classNode, value, includeGlobalWrites, classBinding)
     local vm = param.vm
+    items[1].description = items[1].description or docs.typeDescription(param.scope, source, classNode)
     if param.preview.fields == 0 then return end
     local className = vm.files[source]?.data[classNode]
     if not className then

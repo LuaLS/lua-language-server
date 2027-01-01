@@ -328,7 +328,8 @@ function M.typeDescription(scope, uri, node)
     for index = last - 1, first, -1 do
         local from, to = guide.getRange(ast, ast.comments[index])
         local line = doc.text:sub(from + 1, to)
-        if not line:find('^%-%-%-') or line:find('^%-%-%-%s*@') then break end
+        if not line:find('^%-%-%-') then break end
+        if line:find('^%-%-%-%s*@') and not line:find('^%-%-%-%s*@see%f[%W]') then break end
         if line:find('^%-%-%-#') then
             local key = line:match("^%-%-%-#DES[ (]*'([^']+)'")
             if key then return ls.locale.get(key) end

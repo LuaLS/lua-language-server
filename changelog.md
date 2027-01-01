@@ -29,6 +29,7 @@
 * `FIX` Use named fields declared on shared environment aliases such as `Lua.Global` for bare globals, completion and go to definition.
 * `FIX` Include class operator declarations in JSON and Markdown documentation exports.
 * `FIX` Export enum descriptions, member comments and source ranges for both value and key enums.
+* `FIX` Show the class description once when hovering a class table or type name with a `@see` annotation.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

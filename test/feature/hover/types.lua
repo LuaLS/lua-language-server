@@ -41,6 +41,37 @@ function flush(obj) end
     end
 end)
 
+TEST_FRAME([[
+--- Another class.
+---@class Other
+local other = {}
+
+--- A class description.
+---
+---@see Other
+---@class <?Item?>
+local <?Item?> = {}
+
+---@type <?Item?>
+local value = <?Item?>
+
+--- No other class description.
+---@class Different
+---@see Other
+---@class <?Separate?>
+]], function (marks, uri)
+    for i, mark in ipairs(marks['?']) do
+        local hover = assert(ls.feature.hover(uri, mark[1] + 1), i)
+        if i == 5 then
+            lt.assertEquals(hover.items[1].description, nil)
+        else
+            lt.assertEquals(hover.items[1].description, 'A class description.')
+            local _, occurrences = hover.value:gsub('A class description%.', '')
+            lt.assertEquals(occurrences, 1)
+        end
+    end
+end)
+
 TEST_HOVER([[
 ---@class <?Box?><T>
 ---@field value T

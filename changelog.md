@@ -57,6 +57,7 @@
 * `FIX` A trailing comment on a function header could interfere with folding the function. [#2552](https://github.com/LuaLS/lua-language-server/issues/2552)
 * `FIX` Module name completions and rename edits could miss files with non-ASCII characters, spaces or percent signs in their paths. [#2593](https://github.com/LuaLS/lua-language-server/issues/2593)
 * `FIX` LuaLS could lose saved files after closing their tabs or miss files moved in the editor when the filesystem watcher was silent. [#2234](https://github.com/LuaLS/lua-language-server/issues/2234)
+* `FIX` Keep the exact value of concatenated constant strings so that modules loaded with a known prefix retain their members. [#3409](https://github.com/LuaLS/lua-language-server/issues/3409)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

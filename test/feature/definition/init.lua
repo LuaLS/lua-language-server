@@ -614,6 +614,21 @@ function lazyrequire(name) end
         lt.assertEquals(resolved, true)
         lt.assertEquals(result, expectedValue)
     end
+    do
+        local code = [[
+local prefix = (...) .. '.'
+---@cast prefix 'sample.'
+local module = lazyrequire(prefix .. 'init')
+return module.x
+]]
+        callerFile:setServerText(code)
+        assert(scope:awaitSnapshot(caller))
+        local field = assert(code:find('module.x', 1, true)) + #'module.'
+        lt.assertEquals(ls.feature.definition(caller, field)[1]?.uri, target)
+        local result, resolved = scope.vm:getMainReturn(caller)
+        lt.assertEquals(resolved, true)
+        lt.assertEquals(result, 42)
+    end
     local customCode = callerCode:gsub('require', 'lazyrequire')
     checkLoader(customCode, caller, callerFile, target, 42)
     local nested = workspace.uri / 'other' / 'caller.lua'

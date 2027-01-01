@@ -1,4 +1,5 @@
 local constructor = require 'vm.constructor-check'
+local maxConcatBytes = 4096
 
 local aliases = { ['&&'] = 'and', ['||'] = 'or', ['!'] = 'not', ['!='] = '~=' }
 
@@ -287,6 +288,10 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     right, rightComplete = ls.vm.expandAliases(right)
     if not rightComplete then
         return nil, false
+    end
+    if operator == '..' and type(left) == 'string' and type(right) == 'string'
+    and #left + #right <= maxConcatBytes then
+        return left .. right, true
     end
     return operate(context, uri, operator, left, right, false)
 end

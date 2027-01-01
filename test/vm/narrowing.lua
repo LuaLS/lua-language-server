@@ -3404,7 +3404,7 @@ return value
     expectReadTypes(types .. [[
 local value = findKey() or 'g' .. 'old'
 return value
-]], { 'ResourceKey | string' })
+]], { 'ResourceKey | "gold"' })
     local options = { version = 'Lua 5.1', jit = true, enableLuaJITExtensions = true }
     expectReadTypes(types .. 'local value = findPlayer() || 0\nreturn value', { 'PlayerId' }, options)
     expectReadTypes(types .. 'local value = findPlayer() ?? 0\nreturn value', { 'PlayerId | 0' }, options)

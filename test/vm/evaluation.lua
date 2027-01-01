@@ -152,6 +152,18 @@ return y
 ]], 'string', options)
 end
 
+do
+    expectReturn("return 'ui.' .. 'Button'", 'ui.Button')
+    expectReturn("local prefix = 'ui' .. '.'; return prefix .. 'Button'", 'ui.Button')
+    expectReturn("local prefix = '中文' .. '.'; return prefix .. '按钮'", '中文.按钮')
+    expectReturnType("---@type string\nlocal prefix\nreturn prefix .. 'Button'", 'string')
+    expectReturnType("---@type 'ui.' | 'app.'\nlocal prefix\nreturn prefix .. 'Button'", 'string')
+    expectReturnType("return 1 .. 'b'", 'string')
+    local prefix = ('a'):rep(4095)
+    expectReturn("return '" .. prefix .. "' .. 'b'", prefix .. 'b')
+    expectReturnType("return '" .. prefix .. "' .. 'bc'", 'string')
+end
+
 expectReturnType('return HostData', 'any')
 expectReturnType('return _ENV.HostData', 'any')
 expectReturnType('local env = _ENV; return env.HostData', 'any')
@@ -179,7 +191,7 @@ do
     expectReturn('local t = { x = 1 }; t?.x += 2; return t.x', 3, options)
     expectReturn('local t = {}; t?.["x"] = 4; return t.x', 4, options)
     expectReturn('local i = 5; i ~= 3; return i', 6, options)
-    expectReturnType('local s = "a"; s ..= "b"; return s', 'string', options)
+    expectReturn('local s = "a"; s ..= "b"; return s', 'ab', options)
     expectReturn('const i = 0__x__1__0; return i', 16, options)
     expectReturn('local f = || -> 11; return f()', 11, options)
     expectReturn('local f = x -> x; return f(12)', 12, options)

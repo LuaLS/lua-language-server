@@ -2755,7 +2755,7 @@ end
 
 TEST_HOVER([[
 local <?x?> = '1' .. '2'
-]], 'local x: string')
+]], "local x: '12'")
 
 TEST_HOVER([[
 ---@alias Choice string | 'enum1' | 'enum2'
@@ -3563,7 +3563,7 @@ TEST_HOVER([[local <?x?> = 1 + 2]], 'local x: 3')
 TEST_HOVER([[local <?x?> = 10 - 3]], 'local x: 7')
 TEST_HOVER([[local <?x?> = 3 * 4]], 'local x: 12')
 TEST_HOVER([[local <?x?> = 8 / 2]], 'local x: 4.0')
-TEST_HOVER([[local <?x?> = 'a' .. 'b']], 'local x: string')
+TEST_HOVER([[local <?x?> = 'a' .. 'b']], "local x: 'ab'")
 TEST_HOVER([[local <?x?> = 1 == 1]], 'local x: boolean')
 TEST_HOVER([[local <?x?> = 1 < 2]], 'local x: boolean')
 TEST_HOVER([[local <?x?> = not true]], 'local x: false')
@@ -3820,7 +3820,7 @@ TEST_HOVER([[local <?x?> = 1 + 2]], 'local x: 3')
 TEST_HOVER([[local <?x?> = 10 - 3]], 'local x: 7')
 TEST_HOVER([[local <?x?> = 3 * 4]], 'local x: 12')
 TEST_HOVER([[local <?x?> = 8 / 2]], 'local x: 4.0')
-TEST_HOVER([[local <?x?> = 'a' .. 'b']], 'local x: string')
+TEST_HOVER([[local <?x?> = 'a' .. 'b']], "local x: 'ab'")
 TEST_HOVER([[local <?x?> = 1 == 1]], 'local x: boolean')
 TEST_HOVER([[local <?x?> = 1 < 2]], 'local x: boolean')
 TEST_HOVER([[local <?x?> = not true]], 'local x: false')
@@ -3945,7 +3945,7 @@ local <?x?> = 8 / 2
 
 TEST_HOVER([[
 local <?x?> = 'a' .. 'b'
-]], 'local x: string')
+]], "local x: 'ab'")
 
 TEST_HOVER([[
 local <?x?> = 1 == 1

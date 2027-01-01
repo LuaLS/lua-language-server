@@ -20,6 +20,7 @@
 * `FIX` Narrow the fallback branch of an `and`/`or` expression when a direct call always returns a truthy first value.
 * `FIX` Report assignments of `nil` to required, non-nullable named fields of classes and records.
 * `FIX` Preserve class method comments, including `@see` and `lua://` links, in exported JSON documentation.
+* `FIX` Keep adjacent single-line aliases separate when folding comments, and fold each multiline alias on its own.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

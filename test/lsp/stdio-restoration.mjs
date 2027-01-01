@@ -789,6 +789,21 @@ await session('utf-16', 'symbols', async ({ request, notify, change, textDocumen
     await assert.rejects(canceled, { code: -32800 })
     assert.deepEqual((await search('item1049')).map(s => s.name), ['Item1049'])
     assert.equal((await search('Registry.ping')).length, 0)
+    const comments = async () => (await request('textDocument/foldingRange', { textDocument }))
+        .filter(fold => fold.kind === 'comment').map(fold => [fold.startLine, fold.endLine])
+    change('---@alias hey table\n---@alias ho string\n---@alias hi integer', 4)
+    assert.deepEqual(await comments(), [])
+    change([
+        '-- First line', '-- Second line',
+        '---@alias A string',
+        '---@alias B', '---| "one"', '---| "two"',
+        '---@alias C integer',
+        '---@alias D', '---| "a"', '---| "b"',
+        '---@param x D', '---@return integer',
+        'local function convert(x) return 1 end',
+        '-- one', '', '-- two',
+    ].join('\r\n'), 5)
+    assert.deepEqual(await comments(), [[0, 1], [3, 5], [7, 9], [10, 11]])
     console.log('qualified document symbols and bounded workspace searches passed')
 })
 

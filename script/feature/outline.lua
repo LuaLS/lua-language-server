@@ -293,28 +293,36 @@ function M.folds(ast, text)
             result[#result+1] = { start = first, finish = last, kind = kind }
         end
     end
+    local aliases = {}
     for node, kind in ipairs(ast.kind) do
         if blocks[kind] then
             add(guide.getRange(ast, node))
+        elseif kind == 'cat-alias' then
+            local comment = ast.annotationComments[node]
+            if comment then
+                local _, finish = guide.getRange(ast, node)
+                aliases[comment] = finish
+            end
         end
     end
     local stack = {}
-    local first, last
+    local first, last, aliasEnd
     for _, node in ipairs(ast.comments) do
         local start, finish = guide.getRange(ast, node)
         local marker = text:sub(start + 1, finish):match('^%-%-+%s*#?(%a+)')
         if marker == 'region' or marker == 'endregion' then
             add(first, last, 'comment')
-            first, last = nil, nil
+            first, last, aliasEnd = nil, nil, nil
             if marker == 'region' then
                 stack[#stack+1] = start
             elseif #stack > 0 then
                 add(table.remove(stack), finish, 'region')
             end
         else
-            if not last or not text:sub(last + 1, start):match('^%s-\n[ \t]*$') then
+            if not last or aliases[node] or aliasEnd and start >= aliasEnd
+            or not text:sub(last + 1, start):match('^[ \t]*\r?\n[ \t]*$') then
                 add(first, last, 'comment')
-                first = start
+                first, aliasEnd = start, aliases[node]
             end
             last = finish
         end

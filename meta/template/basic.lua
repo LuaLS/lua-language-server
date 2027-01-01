@@ -326,10 +326,10 @@ function setfenv(f, table) end
 ---@field __newindex table|fun(t,k,v)|nil
 ---@field __call (fun(t,...):...)|nil
 ---#if VERSION >= 5.2 then
----@field __pairs (fun(t):(fun(t,k,v):any,any))|nil
+---@field __pairs (fun(t): ((fun(state, key): (any, any)), any, any))|nil
 ---#end
 ---#if VERSION == 5.2 then
----@field __ipairs (fun(t):(fun(t,k,v):(integer|nil),any))|nil
+---@field __ipairs (fun(t): ((fun(state, index: integer): (integer|nil, any)), any, integer))|nil
 ---#end
 ---#if VERSION >= 5.4 then
 ---@field __close (fun(t,errobj):any)|nil

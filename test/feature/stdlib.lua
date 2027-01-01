@@ -593,6 +593,42 @@ for index, version in ipairs(runtimes) do
     vm:flushPublications()
     checkLibraryTypes(vm, version, dir)
     checkMembers(vm, version, index)
+    if index >= 2 and index <= 5 then
+        for _, method in ipairs(index == 2 and { '__pairs', '__ipairs' } or { '__pairs' }) do
+            local code = [[
+---@type Lua.Metatable
+local mt
+local generate = mt.{}
+if generate then
+    local step, state, initial = generate(mt)
+    local key, value = step(state, initial)
+    return step, state, initial, key, value
+end
+]] % { method }
+            local ast = parse(code, { version = version })
+            vm:publish('metamethod', ast)
+            local node
+            for id, kind in ipairs(ast.kind) do
+                if kind == 'return' then node = ast.first[id] end
+            end
+            assert(node)
+            local step, ready = vm:evaluate('metamethod', node)
+            assert(ready and ls.vm.isFunctionSignature(step))
+            local parameters = assert(step.parameters)
+            lt.assertEquals(#parameters, 2, method)
+            local slots = {}
+            node = ast.next[node]
+            while node do
+                local value, complete = vm:evaluate('metamethod', node)
+                assert(complete)
+                slots[#slots+1] = ls.vm.viewValue(value)
+                node = ast.next[node]
+            end
+            local expected = method == '__pairs' and { 'any', 'any', 'any', 'any' }
+                          or { 'any', 'integer', 'integer | nil', 'any' }
+            lt.assertEquals(slots, expected, method)
+        end
+    end
     for _, call in ipairs {
         'print(1, t)', 'type(t)', 'next(t)', 'rawget(t, "key")', 'pairs(t)', 'ipairs(t)',
         'tostring(t)', 'getmetatable(t)', 'select(1, t)', 'assert(t)', 'assert(true, t)',

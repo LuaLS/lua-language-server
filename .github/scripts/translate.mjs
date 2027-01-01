@@ -180,7 +180,9 @@ async function translateMarkdown(source) {
     if (markdown.test(result) || /\]\s*\(/.test(result)) {
         return fail('Translation introduced unexpected Markdown or a mention')
     }
-    return result.replace(/⟦(\d+)⟧/g, (_, index) => protectedParts[index])
+    const restored = result.replace(/⟦(\d+)⟧/g, (_, index) => protectedParts[index])
+    if (restored.replace(/\r\n?/g, '\n') === source.replace(/\r\n?/g, '\n')) return ''
+    return restored
 }
 
 async function main() {

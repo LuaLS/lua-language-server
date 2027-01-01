@@ -22,6 +22,7 @@ local M = {}
 ---@field types table<string, Hover.Choice>
 ---@field aliases table<LuaParser.Ast, table<integer, true>>
 ---@field descriptions string[]
+---@field hasNamedNotes? boolean
 
 ---@param list Hover.Choices
 ---@param value Hover.Literal
@@ -117,6 +118,10 @@ local function collect(list, scope, uri, node, generics, note)
             if not generics?[snippet] then add(list, snippet, uri, note, ast.candidateMarkers?[node], 'snippet') end
             return
         end
+        if note and docs.candidateNote(scope, uri, note) then
+            add(list, name, uri, note, nil, 'type')
+            list.hasNamedNotes = true
+        end
         local declarations, class = scope.vm:getTypeDeclarations(uri, name, false)
         if class or #declarations ~= 1 then return end
         collect(list, scope, declarations[1].uri, declarations[1].node)
@@ -176,7 +181,7 @@ local function alternatives(param, uri, node, generics)
     ---@type Hover.Choices
     local list = { rows = {}, literals = {}, snippets = {}, types = {}, aliases = {}, descriptions = {} }
     collect(list, param.scope, uri, node, generics)
-    if next(list.literals) == nil and next(list.snippets) == nil then return end
+    if not list.hasNamedNotes and next(list.literals) == nil and next(list.snippets) == nil then return end
     local count = #list.rows
     local limit = param.preview:count(count, param.preview.types)
     if limit == 0 then return end

@@ -357,3 +357,48 @@ local function convert(value) return value end
     assert(first:find('A count', 1, true), first)
     assert(not second:find('A count', 1, true), second)
 end)
+
+TEST_FRAME([[
+---@class Fast
+---@class Safe
+---@alias <?Mode?>
+---| Fast # **Low latency**
+---| Safe # Avoid data loss
+---| Fast # Also for local use
+---| Fast # **Low latency**
+---@param mode <?Mode?>
+local function <?set?>(<?mode?>) end
+]], function (marks, uri)
+    for _, mark in ipairs(marks['?']) do
+        local hover = assert(ls.feature.hover(uri, mark[1]))
+        local text = hover.value
+        assert(text:find('- `Fast` — **Low latency**\n  Also for local use\n- `Safe` — Avoid data loss', 1, true), text)
+        local _, count = text:gsub('%- `Fast`', '')
+        lt.assertEquals(count, 1)
+    end
+end)
+
+TEST_HOVER([[
+---@class Fast
+---@enum Mode
+local modes = { First = 1, Second = 2 }
+---@alias Option
+---| 'Fast' # Name
+---| Fast # Class
+---| Mode # All modes
+---| Mode.First # Unresolved
+---| 1 # First value
+---@param value Option
+---@param other 'none' | Fast # Whole parameter
+local function <?choose?>(value, other) end
+]], function (result)
+    local text = assert(result).value
+    assert(text:find([=[- `'Fast'` — Name
+- `Fast` — Class
+- `Mode` — All modes
+- `1` — First value
+- `2`
+- `Mode.First` — Unresolved]=], 1, true), text)
+    assert(text:find("#### `other`\n\nWhole parameter\n\n- `'none'`", 1, true), text)
+    assert(not text:find(' — Whole parameter', 1, true), text)
+end)

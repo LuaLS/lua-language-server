@@ -1188,3 +1188,11 @@
 - 断言：隐藏元表的调用对象后，冒号左侧的对象占用对外签名第一槽。类重载、类调用运算符和实际元表三种来源合计两处缺参、三处多传、三处类型错误，均核对诊断文本范围。
 - 反例：点号调用不消耗首槽。只把调用声明的签名副本标为已绑定，不修改普通函数字段和被引用的原函数。
 - 证据：`test/feature/constructor.lua`、`script/feature/diagnostic/signature-info.lua`、`script/vm/signature-overload.lua`。
+
+## 字段通过见证类型引用具名函数（2027-01-01）
+
+- 断言：类字段引用具名函数时，冒号调用自动提供第一个形参。丢弃结果时仍检查见证函数的 `@nodiscard`。
+- 证据：#2434 跨文件声明在 4.0.11-preview 中无论是否接收结果都会误报缺少参数。修复后只有丢弃结果的一处报告 `discard-returns`。点号调用以及后续参数的缺失、多余和不匹配见 `test/feature/diagnostic/discard-returns.lua`。
+- 边界：函数表达式另行赋值不经过具名函数声明，回放仍可复现缺参，未据此改动匿名函数和纯函数类型的规则。
+- 代码：`script/feature/diagnostic/signature-info.lua`。
+- 状态：具名函数成立。

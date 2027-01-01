@@ -23,11 +23,12 @@ local function hasDeclaredReceiverParameter(vm, signature)
         local checkpoint = ls.await.step(500)
         for declaration, kind in ipairs(sourceAst.kind) do
             checkpoint()
-            if kind == 'function-declaration' or kind == 'global-function' then
+            if kind == 'function-declaration' or kind == 'global-function' or kind == 'local-function' then
                 local target = sourceAst.first[declaration]
                 local functionNode = target and sourceAst.next[target]
                 local targetKind = target and sourceAst.kind[target]
-                if functionNode and (targetKind == 'field' or targetKind == 'safe-field') then
+                if functionNode
+                and (targetKind == 'field' or targetKind == 'safe-field' or targetKind == 'name' or targetKind == 'read') then
                     functions[functionNode] = true
                 end
             end

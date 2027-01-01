@@ -176,3 +176,78 @@ jit.prngstate({1, 2})
         scope.roots = {}
     end, { ['Lua.runtime.version'] = version })
 end
+
+TEST_FRAME([[
+---@type Item
+local item
+<?item:getPosition()?>
+<?item.getPosition(item)?>
+local point = item:getPosition()
+local other = item.getPosition(item)
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local api = scope.roots[1].uri / 'item.lua'
+    local library <close> = ls.file.setServerText(api, [[
+---@meta
+---@nodiscard
+---@param self Item
+---@return table
+local function position(self) end
+
+---@class Item
+---@field getPosition $position
+]])
+    assert(scope:awaitSnapshot(api))
+    check(marks, uri, true)
+    scope.vm:publish(api, nil)
+    scope.vm:flushPublications()
+    scope.roots = {}
+end)
+
+TEST_FRAME([[
+---@param object Item
+---@param scale number
+local function scale(object, scale) end
+---@param object Item
+---@param level integer
+function setLevel(object, level) end
+---@class Item
+---@field scale $scale
+---@field setLevel $setLevel
+---@type Item
+local item
+item:setLevel(1)
+item:setLevel('low')
+item:scale(1)
+item.scale(item, 1)
+item:scale()
+item.scale(item)
+item:scale(1, 2)
+item:scale('bad')
+item.scale(item, false)
+]], function (_, uri, scope)
+    local text = assert(scope:getDocument(uri)).text
+    local found = {
+        ['missing-parameter'] = {},
+        ['redundant-parameter'] = {},
+        ['type-param-mismatch'] = {},
+    }
+    for _, issue in ipairs(ls.feature.diagnostic(uri)) do
+        local targets = found[issue.code]
+        if targets then
+            targets[#targets+1] = text:sub(issue.start+1, issue.finish)
+        end
+    end
+    for code, expected in pairs {
+        ['missing-parameter'] = { 'item.scale(item)', 'item:scale()' },
+        ['redundant-parameter'] = { '2' },
+        ['type-param-mismatch'] = { "'bad'", "'low'", 'false' },
+    } do
+        table.sort(found[code])
+        lt.assertEquals(found[code], expected, code)
+    end
+end, { ['Lua.diagnostics.neededFileStatus'] = {
+    ['missing-parameter'] = 'Any',
+    ['redundant-parameter'] = 'Any',
+    ['type-param-mismatch'] = 'Any',
+} })

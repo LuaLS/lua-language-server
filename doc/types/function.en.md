@@ -264,6 +264,19 @@ local size = byteCount('abc') -- integer
 byteCount('abc')              -- Warning: discard-returns
 ```
 
+In a declaration file, use [`$`](README.en.md#witness-types) to give a class field the signature of a function marked `@nodiscard`. Callers must use the result of `getPosition`. A colon call supplies the object as `self`.
+
+```lua
+---@meta
+---@nodiscard
+---@param self Item
+---@return table
+local function position(self) end
+
+---@class Item
+---@field getPosition $position
+```
+
 ### Requiring a result only for reads
 
 To require a result for selected calls, write separate declarations in the same declaration file.

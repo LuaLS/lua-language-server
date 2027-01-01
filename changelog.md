@@ -47,6 +47,7 @@
 * `FIX` Avoid an internal error when an editor requests code actions without sending a diagnostics list. [#3413](https://github.com/LuaLS/lua-language-server/issues/3413)
 * `FIX` Avoid a startup error when a client sends a string for a map setting such as `files.exclude`. [#2944](https://github.com/LuaLS/lua-language-server/issues/2944)
 * `FIX` Show parameter descriptions in function and parameter hovers, keeping wrapped prose together. [#2333](https://github.com/LuaLS/lua-language-server/issues/2333)
+* `FIX` Avoid false missing argument warnings when calling a named function through a field with a colon. [#2434](https://github.com/LuaLS/lua-language-server/issues/2434)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

@@ -264,6 +264,19 @@ local size = byteCount('abc') -- integer
 byteCount('abc')              -- 警告：discard-returns
 ```
 
+在声明文件里，类字段可以通过 [`$`](README.md#见证类型) 引用带 `@nodiscard` 的函数。下面的 `getPosition` 要求使用返回值。用冒号调用时，对象会自动传给 `self`。
+
+```lua
+---@meta
+---@nodiscard
+---@param self Item
+---@return table
+local function position(self) end
+
+---@class Item
+---@field getPosition $position
+```
+
 ### 只要求使用读取结果
 
 如果只有部分调用需要使用返回值，可以在同一个声明文件里分开写。

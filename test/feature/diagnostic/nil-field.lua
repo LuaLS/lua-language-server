@@ -1533,3 +1533,54 @@ local function use(f)
     local b = (f?()).id
 end
 ]], { '(f?())' })
+
+TEST_FRAME([[
+local enabled = <?Options?>.enabled
+<?Rules?>.check()
+<?runTask?>()
+local safe = Options?.enabled
+if Options then local value = Options.enabled end
+if Rules then
+    local <!value!> = Rules.check()
+end
+if runTask then runTask() end
+local inferred = MaybeOptions.enabled
+local Options = {}
+local localValue = Options.enabled
+do
+    local _ENV = { Rules = {} }
+    local private = Rules.check
+end
+]], function (marks, uri, scope)
+    local source = scope.uri / 'optional-globals.lua'
+    local file <close> = ls.file.setServerText(source, [[
+---@meta
+---@type table?
+Options = nil
+---@type table?
+Rules = nil
+---@return boolean
+function Rules.check() end
+---@type table | nil~
+MaybeOptions = nil
+---@type (fun())?
+runTask = nil
+]])
+    assert(scope:awaitSnapshot(source))
+    for _, diag in ipairs(ls.feature.diagnostic(source)) do
+        assert(diag.code ~= 'type-need-check-nil')
+    end
+    local hover = assert(ls.feature.hover(uri, marks['!'][1][1]))
+    lt.assertEquals(hover.items[1].label, 'local value: boolean')
+    local actual = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-need-check-nil' then
+            actual[#actual+1] = { diag.start, diag.finish }
+        end
+    end
+    lt.assertEquals(actual, marks['?'])
+    scope.vm:publish(source, nil)
+end, {
+    ['Lua.runtime.nonstandardSymbol'] = { '?.' },
+    ['Lua.diagnostics.neededFileStatus'] = { ['type-need-check-nil'] = 'Any' },
+})

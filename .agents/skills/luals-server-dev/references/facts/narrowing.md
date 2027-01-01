@@ -1792,3 +1792,8 @@
 - 证据：`test/feature/dynamic-index-guard.lua`。
 - 代码：`script/vm/flow-index.lua`、`script/vm/flow.lua`。
 - 状态：成立。
+
+## 全局可空表合并成员
+
+- 证据：`test/feature/diagnostic/nil-field.lua` 的可空全局声明覆盖表、带方法的表和函数。未保护的访问分别报告一次，判空后方法仍返回布尔值。
+- 反例：声明文件中定义方法、可选访问、推测空值、局部遮蔽和重绑环境均不产生这条警告。

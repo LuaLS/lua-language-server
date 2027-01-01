@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local meta = require 'feature.diagnostic.meta'
 
 --- 判断值是否显式包含 `nil` 成员。
 ---@async
@@ -32,9 +33,30 @@ local function needCheckNilProvider(param, callback)
     if not graph then return end
     -- 接收者求值远比枚举节点昂贵，单独限制连续求值次数。
     local beforeQuery = ls.await.step(16)
+
+    ---@type table<string, boolean>
+    local declaredGlobals = {}
+    ---@param name string
+    ---@return boolean
+    local function hasDeclaredType(name)
+        if declaredGlobals[name] ~= nil then return declaredGlobals[name] end
+        for source, nodes in pairs(vm:getDeclarations('global:' .. name) or {}) do
+            local binding = vm:getBindings(source)
+            for _, target in ipairs(nodes) do
+                if binding?.declaredTypes[target] then
+                    declaredGlobals[name] = true
+                    return true
+                end
+            end
+        end
+        declaredGlobals[name] = false
+        return false
+    end
+
     ---@async
     ---@param read integer
-    local function check(read)
+    ---@param access integer
+    local function check(read, access)
         local expression = read
         while ast.kind[expression] == 'paren' do expression = ast.first[expression] end
         local called = ls.vm.isCall(ast.kind[expression])
@@ -48,14 +70,20 @@ local function needCheckNilProvider(param, callback)
             local root = direct and read or ast.first[read]
             if not root or ast.kind[root] ~= 'read' then return end
             declaration = graph.definitions[root]
-            if not declaration or not direct and ls.vm.getFixedFieldKey(ast, root) == nil then return end
+            if not declaration then
+                local name = direct and ls.vm.sharedGlobalName(graph, ast, root)
+                if not name or not hasDeclaredType(name) then return end
+                if graph.globalFieldWritesByNode?[access] and meta.isFile(param.scope, uri) then return end
+            elseif not direct and ls.vm.getFixedFieldKey(ast, root) == nil then
+                return
+            end
         end
         beforeQuery()
         local value, valueComplete = vm:evaluate(uri, read)
         if not valueComplete then
             return
         end
-        if direct and value == nil
+        if direct and declaration and value == nil
         and graph.initializers[declaration] == nil
         and graph.declaredInitializers[declaration] == nil
         and (graph.parameters[declaration] and not graph.valueReads[read]
@@ -84,13 +112,13 @@ local function needCheckNilProvider(param, callback)
         if kind == 'call' then
             local callee = ast.first[node]
             if callee then
-                check(callee)
+                check(callee, node)
             end
         elseif kind == 'field' or kind == 'method' or kind == 'index' then
             local receiver = ast.first[node]
             if ast.kind[receiver] == 'unpack-source' then receiver = ast.first[receiver] end
             if receiver then
-                check(receiver)
+                check(receiver, node)
             end
         end
     end

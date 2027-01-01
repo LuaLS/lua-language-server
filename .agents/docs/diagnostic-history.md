@@ -3776,3 +3776,5 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 [判空检查](../skills/luals-server-dev/references/facts/type-check.md#直接调用结果判空与循环起点)在自举中发现 137 处未检查的访问。测试中有 136 处，按夹具约定断言必需的文档、文件和注册表等已就绪，覆盖率钩子拿不到栈信息时跳过本次采样。另一处在构建脚本中，架构查询无法启动或没有返回内容时改用宿主架构。
 
 [跨文件全局弃用检查](../skills/luals-server-dev/references/facts/binding-diagnostics.md#跨文件全局名的弃用标记)按读点的整名赋值核对声明节点。只扩展成员的文件不提供新的整表定义，保留原有模块声明豁免。
+
+[可空全局表复查](../skills/luals-server-dev/references/facts/narrowing.md#全局可空表合并成员)同时覆盖直接声明和后续方法定义。合并成员时保留原有空值分支，诊断按读取点检查。

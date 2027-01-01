@@ -16,6 +16,7 @@
 * `FIX` Correct the iterator parameters and three return values of `__pairs` and `__ipairs` in the standard library.
 * `FIX` Show multiline parameter descriptions, including paragraphs and code examples, in signature help.
 * `FIX` Report uses of deprecated global names across files, including aliases.
+* `FIX` Warn about unguarded access to explicitly nullable globals, including tables with separately declared methods.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

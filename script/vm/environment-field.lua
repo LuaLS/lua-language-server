@@ -690,6 +690,7 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
     local tree = {}
     local found = #plan.levels > 0
     local inferred = true
+    local optional, nilMember
     for index, item in ipairs(plan.bases) do
         if plan.emptyBases then break end
         local source, base, declared = item.source, item.write, item.declared
@@ -704,11 +705,12 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
         if declared then
             value, complete = declaredValue(context, source, declared, item.target, #plan.bases == 1 and base.initializer or nil)
             if complete and #plan.bases == 1 then
-                local expanded, known = ls.vm.expandAliases(value)
+                local baseValue, _, hasNil, known, empty = ls.vm.splitOptional(value)
                 if not known then return nil, false end
-                local abstract = ls.vm.asType(expanded)
+                local abstract = ls.vm.asType(baseValue)
                 if abstract?.classes then return value, true end
                 if abstract?.type == 'table' and not abstract?.fallback then
+                    optional, nilMember = hasNil, empty
                     tree[baseKey] = abstract
                     found = true
                     goto continue
@@ -962,6 +964,12 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExp
     end
     local result = build(tree)
     if indexedMethods then result.indexedMethods = indexedMethods end
+    if optional then
+        local values = ls.vm.createUnion()
+        values:add(result)
+        values:add(nilMember)
+        return values:result(), true
+    end
     return result, true
 end
 

@@ -927,7 +927,8 @@ local function nameItems(param, nodeId)
     if complete then
         pushSignatures(items, value, param, nodeId)
         local source = declaredType or graph.parameters[binding]?.typeNode or graph.varargTypeSources[rest]
-        choices.value(items[1], param, name, uri, source, value)
+        local generics = annotation and ls.vm.collectSignatureGenerics(ast, annotation)
+        choices.value(items[1], param, name, uri, source, value, generics)
     end
     if classNode then
         local binding = kind == 'name' and prefix == 'local' and 'local'

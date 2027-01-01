@@ -388,6 +388,22 @@ function M.description(scope, uri, node, raw)
     return require 'feature.symbol-link'.render(scope, uri, node, text)
 end
 
+--- 只读取别名声明首行的说明，续行候选保留各自的说明。
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param node integer
+---@return string?
+function M.aliasNote(scope, uri, node)
+    local ast = scope.vm.files[uri]
+    if not ast or scope.documents[uri]?.ast ~= ast or ast.kind[node] ~= 'cat-alias' then return nil end
+    local _, body = require 'vm.generic'.genericAliasBody(ast, node)
+    if not body then return nil end
+    local text = parameterNote(ast, node, body, ast.next[body])
+    if not text or text == '' then return nil end
+    return require 'feature.symbol-link'.render(scope, uri, node, text)
+end
+
 --- 读取紧邻类型声明的说明，排除别名的元编程正文和前一个类型的注解。
 ---@param scope Scope
 ---@param uri Uri

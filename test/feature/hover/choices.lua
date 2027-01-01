@@ -402,3 +402,85 @@ local function <?choose?>(value, other) end
     assert(text:find("#### `other`\n\nWhole parameter\n\n- `'none'`", 1, true), text)
     assert(not text:find(' — Whole parameter', 1, true), text)
 end)
+
+TEST_FRAME([[
+---@alias <?Argument?> string comment from alias
+---@param arg <?Argument?>
+local function <?use?>(<?arg?>)
+    return <?arg?>
+end
+]], function (marks, uri)
+    for index, mark in ipairs(marks['?']) do
+        local text = assert(ls.feature.hover(uri, mark[1])).value
+        local _, count = text:gsub('comment from alias', '')
+        assert(count == 1, text)
+        if index == 3 then
+            assert(text:find('#### `arg`\n\ncomment from alias', 1, true), text)
+        end
+    end
+end, { ['Lua.hover.maxTypes'] = 0 })
+
+TEST_FRAME([[
+---@param data RemoteArg?
+---@param own RemoteArg # Use this here
+local function <?read?>(<?data?>, <?own?>)
+    return <?data?>, <?own?>
+end
+]], function (marks, uri, scope)
+    local source = scope.uri / 'hover-alias-description.lua'
+    local text = [[
+---@alias RemoteArg string | number # **Remote note**
+]]
+    local file <close> = ls.file.setServerText(source, text)
+    assert(scope:awaitSnapshot(source))
+    for index, mark in ipairs(marks['?']) do
+        local hover = assert(ls.feature.hover(uri, mark[1]))
+        local value = hover.value
+        if index == 1 then
+            assert(value:find('#### `data`\n\n**Remote note**\n\n#### `own`\n\nUse this here', 1, true), value)
+            assert(assert(hover.items[#hover.items].plaintext):find('data\n**Remote note**', 1, true))
+        elseif index % 2 == 0 then
+            assert(value:find('**Remote note**', 1, true) and not value:find('Use this here', 1, true), value)
+        else
+            assert(value:find('Use this here', 1, true) and not value:find('Remote note', 1, true), value)
+        end
+    end
+    file:setServerText((text:gsub('Remote note', 'Updated note')))
+    assert(scope:awaitSnapshot(source))
+    local updated = assert(ls.feature.hover(uri, marks['?'][1][1])).value
+    assert(updated:find('Updated note', 1, true) and not updated:find('Remote note', 1, true), updated)
+    scope.vm:publish(source, nil)
+end)
+
+TEST_HOVER([[
+---@alias Choice string # Choose a mode
+---| 'a' # Alpha
+---@alias Other integer # Number
+---@alias Only
+---| 'a' # Only choice
+---@param mode Choice
+---@param other Choice | Other
+---@param single Only
+local function <?read?>(mode, other, single) end
+]], function (result)
+    local value = assert(result).value
+    assert(value:find("#### `mode`\n\nChoose a mode\n\n- `string`\n- `'a'` — Alpha", 1, true), value)
+    assert(value:find("#### `single`\n\n- `'a'` — Only choice", 1, true), value)
+    local _, count = value:gsub('Choose a mode', '')
+    assert(count == 1 and not value:find('Number', 1, true), value)
+end)
+
+TEST_FRAME([[
+---@alias T 'x' | 'y' # External alias
+
+---@generic T
+---@param arg T
+local function <?take?>(<?arg?>)
+    return <?arg?>
+end
+]], function (marks, uri)
+    for _, mark in ipairs(marks['?']) do
+        local text = assert(ls.feature.hover(uri, mark[1])).value
+        assert(not text:find('External alias', 1, true) and not text:find("- `'x'`", 1, true), text)
+    end
+end)

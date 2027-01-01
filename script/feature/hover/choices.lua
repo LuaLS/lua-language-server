@@ -201,6 +201,31 @@ local function alternatives(param, uri, node, generics)
 end
 
 ---@async
+---@param scope Scope
+---@param uri? Uri
+---@param node? integer|false
+---@param generics? table<string, true|integer>
+---@return Uri?
+---@return integer?
+local function directAlias(scope, uri, node, generics)
+    if not uri or not node then return end
+    local ast = scope.vm.files[uri]
+    if not ast then return end
+    local kind = ast.kind[node]
+    while kind == 'cat-optional' or kind == 'cat-maybe' or kind == 'cat-paren' do
+        node = ast.first[node]
+        kind = ast.kind[node]
+    end
+    if kind == 'cat-alias' then return uri, node end
+    if kind ~= 'cat-name' then return end
+    local name = ast.data[node]
+    if not name or generics?[name] or ls.vm.isBasicType(name) or name:sub(1, 1) == '`' then return end
+    local declarations, class = scope.vm:getTypeDeclarations(uri, name, false)
+    if class or #declarations ~= 1 then return end
+    return declarations[1].uri, declarations[1].node
+end
+
+---@async
 ---@param item Feature.Hover.Item
 ---@param param Feature.Hover.Context
 ---@param name string
@@ -209,7 +234,17 @@ end
 ---@param seen table<string, true>
 ---@param generics? table<string, true|integer>
 ---@param note? string
-local function append(item, param, name, uri, node, seen, generics, note)
+---@param direct? boolean
+local function append(item, param, name, uri, node, seen, generics, note, direct)
+    local source, alias = directAlias(param.scope, uri, node, generics)
+    if source and alias then
+        uri, node = source, alias
+        if direct then
+            item.description = item.description or docs.aliasNote(param.scope, source, alias)
+        else
+            note = note or docs.aliasNote(param.scope, source, alias)
+        end
+    end
     local lines, plain, descriptions = alternatives(param, uri, node, generics)
     if not lines and not note then return end
     local text = note or ''
@@ -306,13 +341,14 @@ end
 ---@param uri Uri
 ---@param node? integer
 ---@param value? VM.Value
-function M.value(item, param, name, uri, node, value)
+---@param generics? table<string, true|integer>
+function M.value(item, param, name, uri, node, value, generics)
     if not node then
         local aliases = ls.vm.asType(value)?.aliases
         if not aliases or #aliases ~= 1 then return end
         uri, node = aliases[1].uri, aliases[1].node
     end
-    append(item, param, name, uri, node, {})
+    append(item, param, name, uri, node, {}, generics, nil, true)
 end
 
 return M

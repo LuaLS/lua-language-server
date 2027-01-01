@@ -173,6 +173,11 @@
 - **AND** 固定元组的 `len` SHALL 包括末尾的空值，空元组长度 SHALL 为零，长度未知时 SHALL 返回 `nil`
 - **AND** 无法确定的键或宽泛表上无法判定的成员 SHALL 返回 `nil` 和 `unknown`
 
+#### Scenario: 按固定数字键读取记录序列
+- **WHEN** 记录的索引均为从 1 开始的连续正整数，每个键只声明一次、必填且值确定非空
+- **THEN** `len` SHALL 返回项数，`slice` SHALL 按数字键顺序返回元组，不依赖字段声明顺序。字面量 `false` SHALL 占一个位置
+- **AND** 可选、可空、未知、重复、稀疏或宽泛索引 SHALL NOT 确定记录长度。判断时 SHALL NOT 按最大键分配空间
+
 #### Scenario: 区分未知字面量和已知类型
 - **WHEN** 读取一个值不确定但类型已知为整数的节点
 - **THEN** 类型节点的 `literal` SHALL 返回 `nil`，`valueType` SHALL 返回 `integer`。诊断入口的语法节点 SHALL 也能通过 `valueType` 取得已知值的类型

@@ -122,25 +122,74 @@ function customMethods.literal(self)
     return nil
 end
 
---- 读取固定元组的槽位数，包括显式空值。
+---@param member? VM.Value
+---@return boolean
+local function definiteMember(member)
+    if ls.vm.isNilMember(member) or ls.vm.isSpeculative(member) then return false end
+    local kind = ls.vm.asType(member)?.type
+    return kind ~= 'any' and kind ~= 'unknown' and kind ~= 'never' and kind ~= 'nil'
+end
+
+---@async
+---@param value? VM.Value
+---@return boolean
+local function definiteSlot(value)
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then return false end
+    local union = ls.vm.asUnion(expanded)
+    if not union then return definiteMember(expanded) end
+    for _, member in union:each() do
+        if not definiteMember(member) then return false end
+    end
+    return union.n > 0
+end
+
+---@async
+---@param source? VM.Type
+---@return VM.ValuePack?
+local function sequenceSlots(source)
+    if not source or source.tuple then return source?.tuple end
+    if ls.vm.isSpeculative(source) then return nil end
+    if source.array or source.classes or source.fallback or source.metatable then return nil end
+    local index = source.indexer
+    if index then
+        if index[1] ~= 1 or source.indexerOptional or not definiteSlot(index[2]) then return nil end
+        return { index[2], n = 1 }
+    end
+    local fields = source.indexers
+    if not fields or #fields == 0 then return nil end
+    local slots = { n = #fields }
+    for _, field in ipairs(fields) do
+        local key = field.key
+        if type(key) ~= 'number' or key < 1 or key > slots.n or not math.tointeger(key)
+        or slots[key] ~= nil or field.optional or field.ambiguous or not definiteSlot(field.value) then
+            return nil
+        end
+        slots[key] = field.value
+    end
+    return slots
+end
+
+--- 读取固定序列的槽位数，元组保留显式空值。
 ---@async
 ---@param self Custom.Node
 ---@return integer?
 function customMethods.len(self)
     local value, complete = resolve(self)
     if not complete then return nil end
-    local tuple = ls.vm.asType(value)?.tuple
+    local tuple = sequenceSlots(ls.vm.asType(value))
     if tuple and not tuple.variadic then return tuple.n end
     return nil
 end
 
+---@async
 ---@param value? VM.Value
 ---@param first integer
 ---@param last integer
 ---@return VM.Type?
 local function sliceTuple(value, first, last)
     local source = ls.vm.asType(value)
-    local tuple = source?.tuple
+    local tuple = sequenceSlots(source)
     if not tuple then return nil end
     local n = tuple.n
     if tuple.variadic then
@@ -155,7 +204,10 @@ local function sliceTuple(value, first, last)
         last = math.min(last, n)
     end
     first = math.max(first, 1)
-    if first == 1 and last == n then return source end
+    if first == 1 and last == n then
+        if source?.tuple then return source end
+        return ls.vm.createTuple(tuple)
+    end
     if first > last then return ls.vm.createTuple { n = 0 } end
     local slots = table.move(tuple, first, last, 1, {
         n = last - first + 1,

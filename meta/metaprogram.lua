@@ -14,7 +14,7 @@ local Node = {}
 ---@return Node?, ('missing'|'unknown')?
 function Node:get(key) end
 
---- Return the exact tuple length, or nil if it is unknown.
+--- Return the length of a tuple or a record with consecutive required numeric keys, or nil if unknown.
 ---@return integer?
 function Node:len() end
 
@@ -42,7 +42,7 @@ function Node:fields() end
 ---@return Node?
 function Node:parameters() end
 
---- Slice a tuple using inclusive indices. Omit the last index to keep the rest. An unknown boundary can return nil.
+--- Slice a tuple or a dense numeric record using inclusive indices. Omit the last index to keep the rest.
 ---@param first integer
 ---@param last? integer
 ---@return Node?

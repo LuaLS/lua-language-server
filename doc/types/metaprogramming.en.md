@@ -159,6 +159,8 @@ pair:get(2) --> The type node for nil
 pair:get(3) --> nil, 'missing'
 ```
 
+You can also use `len` and `slice` on records whose numeric keys run from 1 without gaps. Each entry must be required and known to be non-nil. A slice of such a record is a tuple.
+
 ### Getting function parameters
 
 Use `parameters` to get a tuple of function parameters and `slice` to take a section of it. This is how [`ParamsOf` and `Slice`](generic.en.md#getting-a-functions-parameter-types) work.

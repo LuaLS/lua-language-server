@@ -514,6 +514,12 @@ LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: f
 - **AND** 终点小于起点 SHALL 返回零项，负下标 SHALL 按给定的数字键读取
 - **AND** 对长度未知的同质数组，省略范围时 SHALL 保留变长元素类型，指定小范围时 SHALL 按区间长度展开
 
+#### Scenario: 解包声明为连续数字键的记录
+- **GIVEN** 记录含有固定且必填的索引 `[1]: integer` 和 `[2]: boolean`
+- **WHEN** 调用对应运行时的 `unpack` 或 `table.unpack` 且未指定终点
+- **THEN** 默认起点 SHALL 得到整数和布尔值两项，从第二项开始 SHALL 只得到布尔值
+- **AND** 各分支均能确定长度的记录联合 SHALL 按分支展开并保留返回值关联
+
 #### Scenario: 元组切片使用调用点的内容
 - **GIVEN** 从同一次调用打包的元组在第二项写入了 `true`
 - **WHEN** 签名通过类型表达式仅展开第二项

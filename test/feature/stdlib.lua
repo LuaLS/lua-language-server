@@ -379,6 +379,27 @@ local t
 return UNPACK(t, 2, 3)
 ]], { 'nil', 'boolean' })
     check([[
+---@alias Pair { [1]: integer, [2]: boolean }
+---@type Pair
+local t = {1, true}
+return UNPACK(t)
+]], { 'integer', 'boolean' })
+    check([[
+---@type { [2]: boolean, [1]: integer }
+local t
+return UNPACK(t, 2)
+]], { 'boolean' })
+    check([[
+---@type { [1]: string }
+local t
+return UNPACK(t)
+]], { 'string' })
+    check([[
+---@type { [1]: string, [3]: integer }
+local t
+return UNPACK(t, 1, 3)
+]], { 'string', 'nil', 'integer' })
+    check([[
 ---@type string[]
 local t
 return UNPACK(t)
@@ -388,6 +409,20 @@ return UNPACK(t)
 local t
 return UNPACK(t, 3, 4)
 ]], { 'string', 'string' })
+    check([[
+---@type { [1]: true, [2]: integer } | { [1]: false, [2]: string }
+local t
+local ok, result = UNPACK(t)
+if not ok then return end
+return result
+]], { 'integer' })
+    check([[
+---@type { [1]: integer, [2]: boolean }
+local t
+---@type integer
+local i
+return UNPACK(t, i)
+]], { 'any' }, true)
     check('return UNPACK({1, 2}, nil, 1)', { '1' })
     check('return UNPACK({1, nil, 3}, 2, 3)', { 'nil', '3' })
     check('return UNPACK({1, 2}, 2, nil)', { '2' })

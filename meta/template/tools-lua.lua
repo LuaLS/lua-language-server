@@ -22,7 +22,7 @@
         end
         if not finish or not first then return lua.type('any'):array() end
         if finish < first then return lua.tuple {} end
-        if first == 1 and finish == n then return t end
+        if first == 1 and finish == n then return t:slice(1) end
         local span = finish - first
         if span < 0 or span >= 256 then return lua.type('any'):array() end
         local result = {}

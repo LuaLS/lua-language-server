@@ -311,6 +311,12 @@ local function instantiateSignature(inference, bindings, packs, typeBindings, ca
                     end
                     if not resolved then
                         value, resolved = ls.vm.evaluateType(vm, uri, expression, nil, typeBindings, isReturn and callUri or nil)
+                        if not resolved and not isReturn and index > 0 and check == nil then
+                            local other = inference:boundRecordCheck(entry, index, call.arguments, typeBindings)
+                            if other then
+                                value, resolved = ls.vm.evaluateType(vm, uri, other, nil, typeBindings)
+                            end
+                        end
                         if not resolved then return nil end
                         if isReturn and signature.genericPacks and ls.vm.isSignature(value) then
                             value = ls.vm.returnedCallback(vm, signature, call.arguments, expression, value) or value

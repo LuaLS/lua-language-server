@@ -60,3 +60,14 @@ check('return right(missing)', { 'any' })
 check('return selectOther({ item = 1 })', { 'any' })
 check('return viaCallback(i, readText)', { 'string' })
 check('return ambiguous(i)', { 'any' })
+
+for _, input in ipairs { 'M & { pick: fun(key: K): V }', '{ pick: fun(key: K): V } & M' } do
+    check([[
+---@generic M, K, V
+---@param obj ]] .. input .. '\n' .. [[
+---@return M, integer
+local function wrap(obj) return obj, 1 end
+local data = { id = 7, pick = function(k) return k end }
+return wrap(data)
+]], { 'table', 'integer' })
+end

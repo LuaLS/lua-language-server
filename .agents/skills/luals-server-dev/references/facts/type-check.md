@@ -1162,3 +1162,9 @@
 - 证据：`test/feature/diagnostic/class-return.lua` 中的 Factory 在普通函数、匹配的函数签名和函数别名处通过，参数或返回类型不匹配时分别定位到实参。cmd 在直接调用和转发时均检查字面量。Test 在独立设置元表后提供成员补全与单参数签名，设置前和清除后仍报告不可调用。
 - 反例：`test/vm/metatable.lua` 验证只在原表放置同名字段、由元表的后备层提供该字段、遮蔽设置函数、条件移除和重绑都不能提供确定签名。显式调用声明优先于元方法。
 - 代码：`script/vm/signature-overload.lua` 按读点查询签名，`script/vm/metamethod.lua` 处理隐含接收者，`script/vm/signature-writes.lua` 核实实际写入。
+
+## 返回键的索引函数
+
+- 证据：`test/vm/metatable.lua` 中的 identity 同时保留原表的 false、调用结果 11 和真实元表。缺失的 name 返回同名字符串，整数 9 和布尔键 false 分别返回自身。替换索引函数后读取 name 返回 7。冒号方法显式声明的键泛型也能返回具体键。
+- 反例：原始读取缺失键得到 nil，显式返回 string 时保留 string。`test/feature/diagnostic/intersection-input.lua` 中同一个记录里的 count 类型冲突仍定位在 bad。
+- 对照：`test/vm/intersection-input.lua` 在两种交集顺序下保留普通工厂的两个返回槽。`test/feature/hover/stdlib.lua` 保留从独立整数索引反推键形参的结果，去掉函数索引重载时该形参退化为 any。

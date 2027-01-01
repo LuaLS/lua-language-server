@@ -336,8 +336,8 @@ function setfenv(f, table) end
 ---#end
 
 ---#DES 'setmetatable'
----@generic T: table, MT: table|nil, V
----@overload fun<K>(table: T, (readonly) metatable: MT & { __index: fun(self: T, key: K): V }): Lua.WithMetatable<T, MT, { [K]: V }>
+---@generic T: table, MT: table|nil
+---@overload fun<K, V>(table: T, (readonly) metatable: MT & { __index: fun(self: T, key: K): V }): Lua.WithMetatable<T, MT, { [K]: V }>
 ---@param table      T
 ---@param (readonly) metatable  MT
 ---@writes table: Lua.WithMetatable<{}, MT>

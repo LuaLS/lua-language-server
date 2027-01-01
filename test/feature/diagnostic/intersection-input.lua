@@ -83,3 +83,14 @@ use(item)
 item.id = 3
 use(item)
 ]], { 'item' })
+
+check([[
+---@generic M, K, V
+---@param obj M & { pick: fun(key: K): V, count: integer }
+---@return M, integer
+local function wrap(obj) return obj, 1 end
+local ok = { count = 7, pick = function(k) return k end }
+local bad = { count = false, pick = function(k) return k end }
+wrap(ok)
+wrap(bad)
+]], { 'bad' })

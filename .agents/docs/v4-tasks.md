@@ -6,7 +6,7 @@
 
 ## 可调用表的构造推断
 
-- [ ] 元表的 `__index` 函数原样返回键且同时提供 `__call` 时，检查接住 `setmetatable` 返回值后表类型整体变成 `any` 的原因。对照 `4116fc99b` 可复现。独立设置元表后调用原表已能取得签名。
+- [x] 修复接住 `setmetatable` 返回值后表类型整体变成 `any` 的问题。对照 `4116fc99b` 可复现。原样返回键的 `__index` 保留读取键的类型，原表字段和 `__call` 仍可用。见[回放记录](../skills/luals-server-dev/references/facts/type-check.md#返回键的索引函数)。
 
 ## 自研 Lua 格式化器备忘（2027-01-01）
 

@@ -607,14 +607,14 @@ local function hasBareGeneric(ast, node, generics)
     return hasBareGeneric(ast, left, generics) or hasBareGeneric(ast, ast.next[left], generics)
 end
 
---- 取交集形参中可独立绑定的泛型名和依赖它的约束。
+--- 提取交集形参唯一的裸泛型与另一侧类型。
 ---@async
 ---@param vm VM
 ---@param signature VM.Signature
 ---@param entry VM.SignatureEntry
 ---@return string? name
 ---@return integer? check
-local function dependentInput(vm, signature, entry)
+local function splitInput(vm, signature, entry)
     if not entry.expression or entry.variadic then return nil end
     local ast = vm.files[signature.uri]
     if not ast or ast.kind[entry.expression] ~= 'cat-intersection' then return nil end
@@ -628,7 +628,37 @@ local function dependentInput(vm, signature, entry)
     end
     local name = ast.data[left]
     if signature.genericPacks?[name] or hasBareGeneric(ast, right, signature.generics) then return nil end
-    if ls.vm.signatureUsesGeneric(ast, right, name) then return name, right end
+    return name, right
+end
+
+---@async
+---@param vm VM
+---@param signature VM.Signature
+---@param entry VM.SignatureEntry
+---@return string?
+---@return integer?
+local function dependentInput(vm, signature, entry)
+    local name, right = splitInput(vm, signature, entry)
+    if name and right and ls.vm.signatureUsesGeneric(assert(vm.files[signature.uri]), right, name) then
+        return name, right
+    end
+end
+
+--- 完整交集无法归约时，若裸泛型已绑定当前原表，只需检查另一侧。
+---@async
+---@param entry VM.SignatureEntry
+---@param index integer
+---@param arguments VM.ValuePack
+---@param types? table<string, VM.ValuePack?>
+---@return integer?
+function Inference:boundRecordCheck(entry, index, arguments, types)
+    local vm, signature = self.vm, self.signature
+    local name, other = splitInput(vm, signature, entry)
+    if not name or not other or not ls.vm.asType(types?[name]?[1])?.fields then return nil end
+    local actual = arguments[index + (ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0)]
+    if type(actual) ~= 'table' or getmetatable(actual) or self.bindings[name]?[1] ~= actual then return nil end
+    if ls.vm.signatureUsesGeneric(assert(vm.files[signature.uri]), other, name) then return nil end
+    return other
 end
 
 --- 收集本次推断可用的实参证据，并暂存依赖其他绑定的回调。

@@ -735,6 +735,24 @@ local function evaluateWrittenRecord(context, uri, nodeId, fieldKey)
         or graph.fieldWrites[1] and record.aliases and record.arguments) then
             return ls.vm.recordAfterCallWrites(context, uri, assert(vm.files[uri]), graph, nodeId, record)
         end
+        local union = graph.fieldWrites[1] and ls.vm.asUnion(value)
+        if union then
+            local updated
+            for i, member in union:each() do
+                local branch = ls.vm.asType(member)
+                if branch?.aliases and branch.arguments then
+                    local current, ready = ls.vm.recordAfterCallWrites(context, uri, assert(vm.files[uri]), graph, nodeId, branch)
+                    if not ready then return nil, false end
+                    if current ~= branch and not updated then
+                        updated = ls.vm.createUnion()
+                        for j = 1, i - 1 do updated:add(union[j]) end
+                    end
+                    member = current
+                end
+                if updated then updated:add(member) end
+            end
+            if updated then return updated:result(), true end
+        end
     end
     return value, complete, skip
 end

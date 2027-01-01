@@ -3,6 +3,7 @@
 ---@field fallback? VM.Type
 ---@field metatable? VM.Type|VM.Union|false
 ---@field classOrigin? VM.Type
+---@field returnsIndexKey? true
 
 ---@async
 ---@param vm VM
@@ -41,6 +42,7 @@ function ls.vm.readFallback(vm, uri, base, key)
     end
     local fallback, ready, state = lookup(vm, uri, base.fallback, key)
     if not ready then return nil, false, 'unknown' end
+    if base.fallback?.returnsIndexKey and key ~= nil and state == 'found' then fallback = key end
     if not present then return fallback, ready, state end
     local members = ls.vm.createUnion()
     members:add(value)
@@ -61,8 +63,15 @@ local function indexFunction(vm, signature)
         local graph = vm:getNodeGraph(uri, fn)
         if ast and graph then vm:withEvaluation(ls.vm.inferFunctionReturns, uri, ast, graph, fn, signature) end
     end
-    local key = entryValue(signature.parameters[signature.receiver and 1 or 2])
-    return ls.vm.createIndexTable(key, entryValue(signature.returns[1]))
+    local slot = ls.vm.hasImplicitReceiver(vm, signature) and 1 or 2
+    local key, first = signature.parameters[slot], signature.returns[1]
+    local index = ls.vm.createIndexTable(entryValue(key), entryValue(first))
+    if key?.generic and first?.generic and key.type == first.type
+    and signature.generics[key.type] == true and not key.variadic and not first.spread and not first.variadic
+    and (slot == 1 or signature.parameters[1]?.type ~= key.type) then
+        index.returnsIndexKey = true
+    end
+    return index
 end
 
 --- 创建保留两层来源的后备类型，具名原型在结果中提供实例身份。

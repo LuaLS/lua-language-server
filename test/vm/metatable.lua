@@ -365,3 +365,34 @@ query(written .. 'if change then setmetatable(raw, nil) end', 'raw()', '<unknown
 query(written .. 'raw = {}', 'raw()', '<unknown>')
 query(written .. 'setmetatable(raw, nil)', 'raw()', '<unknown>')
 query(written .. 'meta.__call = nil', 'raw()', '<unknown>')
+
+local identity = [[
+local mt = {
+    __index = function(_, key) return key end,
+    __call = function() return 11 end,
+}
+local obj = setmetatable({ enabled = false }, mt)
+]]
+query(identity, 'obj()', '11')
+query(identity, 'getmetatable(obj).__call', 'function')
+query(identity, 'obj.enabled', 'false')
+query(identity, 'obj.name', '"name"')
+query(identity, 'obj[9]', '9')
+query(identity, 'obj[false]', 'false')
+query(identity, "rawget(obj, 'name')", 'nil')
+query(identity .. 'mt.__index = function() return 7 end', 'obj.name', '7')
+query([[
+local mt = {}
+---@generic K
+---@param name K
+---@return K
+function mt:__index(name) return name end
+local obj = setmetatable({}, mt)
+]], 'obj.username', '"username"')
+query([[
+local mt = {}
+---@param key string
+---@return string
+function mt.__index(_, key) return key end
+local obj = setmetatable({}, mt)
+]], 'obj.name', 'string')

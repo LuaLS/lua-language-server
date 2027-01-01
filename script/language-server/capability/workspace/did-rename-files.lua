@@ -1,10 +1,35 @@
 local workspaceEdit = require 'language-server.workspace-edit'
 
+---@type LSP.FileOperationRegistrationOptions
+local watched = { filters = { { scheme = 'file', pattern = { glob = '**/*' } } } }
 ls.capability.registerCapability.workspace = {
-    fileOperations = { didRename = { filters = { { scheme = 'file', pattern = { glob = '**/*' } } } } },
+    fileOperations = { didCreate = watched, didRename = watched, didDelete = watched },
 }
 
+---@type table<string, 'create' | 'delete'>
+local events = {
+    ['workspace/didCreateFiles'] = 'create',
+    ['workspace/didDeleteFiles'] = 'delete',
+}
+for method, event in pairs(events) do
+    ls.capability.register(method, function (server, params) ---@async
+        for _, scope in ipairs(server.scopes) do
+            ls.scope.waitReady(scope.uri)
+            for _, file in ipairs(params.files) do
+                scope:refreshClientPath(file.uri, event)
+            end
+        end
+    end)
+end
+
 ls.capability.register('workspace/didRenameFiles', function (server, params, task) ---@async
+    for _, scope in ipairs(server.scopes) do
+        ls.scope.waitReady(scope.uri)
+        for _, file in ipairs(params.files) do
+            scope:refreshClientPath(file.oldUri, 'delete')
+            scope:refreshClientPath(file.newUri, 'create')
+        end
+    end
     if not server.client.capabilities.workspace?.applyEdit then
         return
     end

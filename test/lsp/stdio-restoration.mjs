@@ -291,6 +291,12 @@ async function session(encoding, mode, scenario) {
         }
         assert.equal(init.capabilities.positionEncoding, encoding)
         assert.equal(init.capabilities.workspace.workspaceFolders.supported, true)
+        if (mode === 'watch') {
+            const fileOps = init.capabilities.workspace.fileOperations
+            for (const op of ['didCreate', 'didRename', 'didDelete']) {
+                assert.ok(fileOps[op].filters.some(filter => filter.scheme === 'file' && filter.pattern.glob === '**/*'))
+            }
+        }
         notify('$/cancelRequest', { id: -99 })
         notify('$/cancelRequest', { id: nextId })
         await assert.rejects(request('initialize', {}), { code: -32600 })
@@ -1686,6 +1692,23 @@ await session('utf-16', 'watch', async ({ request, notify, root, folder, uri, te
     await run('CreatedSymbol', 1, folder + '/moved.lua')
     unlinkSync(join(root, 'moved.lua'))
     await run('CreatedSymbol', 0)
+
+    const added = { uri: folder + '/created.lua' }
+    const moved = { uri: folder + '/renamed.lua' }
+    const text = 'function SavedSymbol() end'
+    writeFileSync(join(root, 'created.lua'), text)
+    notify('textDocument/didOpen', { textDocument: { ...added, languageId: 'lua', version: 1, text } })
+    notify('textDocument/didSave', { textDocument: added })
+    notify('textDocument/didClose', { textDocument: added })
+    notify('workspace/didCreateFiles', { files: [added] })
+    await run('SavedSymbol', 1, added.uri)
+    renameSync(join(root, 'created.lua'), join(root, 'renamed.lua'))
+    notify('workspace/didRenameFiles', { files: [{ oldUri: added.uri, newUri: moved.uri }] })
+    await run('SavedSymbol', 1, moved.uri)
+    unlinkSync(join(root, 'renamed.lua'))
+    notify('workspace/didDeleteFiles', { files: [moved] })
+    await run('SavedSymbol', 0)
+
     writeFileSync(join(root, '.luarc.json'), '{"workspace.ignoreDir":["nested"]}')
     await run('ChangedNested', 0)
     unlinkSync(join(root, '.luarc.json'))

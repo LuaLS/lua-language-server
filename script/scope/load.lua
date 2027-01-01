@@ -403,13 +403,28 @@ function Root:_onWatchEvent(eventType, nativePath)
 
     -- 'rename' 事件：通过 exists + is_directory 区分四种情况
     local bPath = bfs.path(nativePath)
+    ---@type 'file' | 'directory' | nil
+    local kind
     if bfs.exists(bPath) then
+        kind = bfs.is_directory(bPath) and 'directory' or 'file'
+    end
+    self:syncPath(uri, kind)
+end
+
+---按当前路径类型同步文件或目录。
+---@package
+---@async
+---@param uri Uri
+---@param kind 'file' | 'directory' | nil
+function Root:syncPath(uri, kind)
+    if kind then
         -- 出现了：目录 → 扫描新文件；文件 → 直接创建
-        if bfs.is_directory(bPath) then
+        if kind == 'directory' then
             self:_expandDirCreate(uri)
         elseif self.uriSet[uri] and not self.scope.preloadExcluded?[uri] then
             self:refreshFile(uri)
-        elseif self.scope:isValidUri(uri) and not self.scope:isIgnored(uri) then
+        elseif self.scope:isValidUri(uri) and not self.scope:isIgnored(uri)
+        and class.isValid(self.scope) and self.scope:findRoot(uri) == self then
             self:_onFileCreate(uri)
         end
     else
@@ -551,6 +566,40 @@ function Root:_onFileDelete(uri)
     if file then
         file:removeByServer()
     end
+end
+
+---用磁盘现状核对客户端的文件通知，补足没有监听事件的路径。
+---@async
+---@param uri Uri
+---@param event 'save' | 'create' | 'delete'
+function Scope:refreshClientPath(uri, event)
+    if not class.isValid(self) or not ls.uri.isFile(uri) then return end
+    uri = ls.uri.normalize(uri)
+    local root = self:findRoot(uri)
+    if not root or root.kind == 'builtin' or uri == root.uri
+    or uri:find('/%.%./') or uri:find('/%.%.$') then
+        return
+    end
+    if event == 'save' then
+        if self.preloadExcluded?[uri] or not self:isValidUri(uri) then return end
+        if root.uriSet[uri] then
+            local file = ls.file.get(uri)
+            if not file or not file.clientText or file.serverText ~= file.clientText or root.reading[uri] then
+                root:refreshFile(uri)
+            end
+            return
+        end
+    end
+    local kind = self.fs.getType(uri)
+    if not class.isValid(self) or self:findRoot(uri) ~= root then return end
+    if event == 'save' then
+        if kind ~= 'file' or root.uriSet[uri] or self.preloadExcluded?[uri] then return end
+    elseif event == 'delete' then
+        if kind then return end
+    elseif not kind then
+        return
+    end
+    root:syncPath(uri, kind)
 end
 
 ---轮询所有活跃 Root 的 watcher（供 event loop 调用）

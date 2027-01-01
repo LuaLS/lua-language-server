@@ -505,3 +505,73 @@ do
     lt.assertEquals(glob:check(module / 'new.lua'), true)
     lt.assertEquals(ls.glob.glob('\\[example\\]'):check('%5Bexample%5D'), false)
 end
+
+-- 保存通知可以单独到达，关闭标签页后必须保留磁盘版本。
+do
+    local folder = 'file:///save-without-watch'
+    local uri = folder / 'foo.lua'
+    local ignored = folder / 'generated' / 'skip.lua'
+    local excluded = folder / 'large.lua'
+    local disk = {}
+    local reads = 0
+    ---@type FileSystem
+    local fs = {}
+    function fs.getType(path)
+        if path == folder or path == folder / 'generated' then return 'directory' end
+        return disk[path] and 'file' or nil
+    end
+    function fs.read(path)
+        if disk[path] then reads = reads + 1 end
+        return disk[path]
+    end
+    local scope <close> = ls.scope.create('save-without-watch', folder, fs)
+    scope.config:set(folder, 'Lua.workspace.ignoreDir', { '/generated/' })
+    local root = createRoot(scope, folder, fs)
+    root:initGlob({})
+    lt.assertEquals(scope:searchFiles('foo'), {})
+    ls.file.setClientText(uri, 'return 1', 1)
+    scope:refreshClientPath(uri, 'save')
+    lt.assertEquals(scope:searchFiles('foo'), {})
+    disk[uri] = 'return 1'
+    scope:refreshClientPath(uri, 'save')
+    lt.assertEquals(scope:searchFiles('foo'), { uri })
+    lt.assertEquals(reads, 1)
+    scope:refreshClientPath(uri, 'save')
+    lt.assertEquals(reads, 1)
+    ls.file.setClientText(uri, 'return 2', 2)
+    disk[uri] = 'return 2'
+    scope:refreshClientPath(uri, 'save')
+    ls.file.setClientText(uri, 'return 3', 3)
+    ls.file.removeByClient(uri)
+    lt.assertEquals(assert(ls.file.get(uri)):getText(), 'return 2')
+    lt.assertEquals(reads, 2)
+    lt.assertEquals(scope.preloaded, 1)
+    scope:refreshClientPath(uri, 'delete')
+    lt.assertEquals(scope:searchFiles('foo'), { uri })
+    disk[uri] = nil
+    scope:refreshClientPath(uri, 'delete')
+    lt.assertEquals(scope:searchFiles('foo'), {})
+    scope:refreshClientPath(uri, 'create')
+    lt.assertEquals(scope.preloaded, 0)
+    local moved = folder / 'renamed.lua'
+    disk[moved] = 'return 5'
+    scope:refreshClientPath(moved, 'create')
+    scope:refreshClientPath(moved, 'create')
+    lt.assertEquals(scope:searchFiles('renamed'), { moved })
+    lt.assertEquals(scope.preloaded, 1)
+    lt.assertEquals(assert(ls.file.get(moved)):getText(), 'return 5')
+    disk[moved] = nil
+    scope:refreshClientPath(moved, 'delete')
+    local before = reads
+
+    scope.preloadExcluded = { [excluded] = 'size' }
+    for _, path in ipairs { ignored, excluded } do
+        disk[path] = 'return 4'
+        ls.file.setClientText(path, 'return 4', 1)
+        scope:refreshClientPath(path, 'save')
+        ls.file.removeByClient(path)
+        lt.assertEquals(ls.file.get(path), nil)
+    end
+    lt.assertEquals(reads, before)
+    lt.assertEquals(scope.preloaded, 0)
+end

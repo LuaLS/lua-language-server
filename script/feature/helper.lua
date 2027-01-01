@@ -123,11 +123,12 @@ function ls.feature.helper.collectSources(ast, offset)
     return sources
 end
 
+--- 按静态字段或顺序项位置查找子表在外层构造器中的键。
 ---@param ast LuaParser.Ast
 ---@param parent integer
 ---@param current integer
 ---@return string|number|boolean|nil
-local function constructorKey(ast, parent, current)
+function ls.feature.helper.constructorKey(ast, parent, current)
     local sequence = 0
     local field = ast.first[parent]
     while field do
@@ -158,7 +159,7 @@ local function constructorContext(vm, uri, ast, sources, tableNode)
                 return { source = 'type', node = annotation, path = path }
             end
         elseif kind == 'table' and source ~= current then
-            local key = constructorKey(ast, source, current)
+            local key = ls.feature.helper.constructorKey(ast, source, current)
             if key == nil then return nil end
             table.insert(path, 1, key)
             current = source

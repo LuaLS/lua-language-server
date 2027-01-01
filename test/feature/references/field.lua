@@ -22,7 +22,7 @@ print(t.<?<!k!>?>)
 
 TEST_REF [[
 y = {
-    <?insert?> = 1,
+    <?<!insert!>?> = 1,
 }
 ]]
 
@@ -149,3 +149,70 @@ SharedNav:<!show!>()
 local alias = SharedNav
 alias[<!'show'!>]()
 ]], false)
+
+TEST_REF [[
+local rows = { { <?<!type!>?> = ENUM.VALUE1 }, { type = ENUM.VALUE1 } }
+local first = rows[1]
+print(rows[1].<!type!>, first.<!type!>, rows[2].type)
+]]
+
+TEST_REF([[
+local rows = { { <?type?> = 1 }, { type = 2 } }
+rows[1].type = 3
+print(rows[1].<!type!>, rows[2].type)
+]], false)
+
+TEST_REF [[
+local rows = { tag = {}, { type = 1 }, { <?<!type!>?> = 2 } }
+print(rows[2].<!type!>, rows[1].type, rows.tag.type)
+]]
+
+TEST_REF [[
+local data = { [key] = { <?type?> = 1 } }
+print(data.a.type, data[key].type)
+]]
+
+TEST_REF [[
+ENUM = { <?<!VALUE1!>?> = 1, VALUE2 = 2 }
+local alias = ENUM
+print(ENUM.<!VALUE1!>, alias.<!VALUE1!>)
+do
+    local ENUM = {}
+    print(ENUM.VALUE1)
+end
+]]
+
+TEST_FRAME([[
+Rows = { data = { { <!type!> = 1 }, { type = 2 } } }
+]], function (marks, uri, scope)
+    local reader = scope.uri / 'nested-rows.lua'
+    local text, uses = test.catch([[
+local first = Rows.data[1]
+print(first.<!type!>, Rows.data[2].type)
+]], '!')
+    local file <close> = ls.file.setServerText(reader, text)
+    assert(scope:awaitSnapshot(reader))
+    local offset = marks['!'][1][1]
+    local reads = ls.feature.references(uri, offset, false)
+    lt.assertEquals(#reads, 1)
+    lt.assertEquals(reads[1].uri, reader)
+    lt.assertEquals(reads[1].range, uses['!'][1])
+    lt.assertEquals(#ls.feature.references(uri, offset, true), 2)
+    scope.vm:publish(reader, nil)
+end)
+
+TEST_REF [[
+local function read()
+    local first, second = { data = { x = 1 } }, { data = { <?<!x!>?> = 2 } }
+    return first.data.x, second.data.<!x!>
+end
+]]
+
+TEST_REF [[
+local parent = {
+    run = function()
+        local rows = { { <?<!type!>?> = 1 } }
+        return rows[1].<!type!>
+    end,
+}
+]]

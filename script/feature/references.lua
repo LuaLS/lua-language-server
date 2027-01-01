@@ -2,6 +2,7 @@ local class = require 'class'
 local time = require 'bee.time'
 local guide = require 'parser.guide'
 local navigation = require 'feature.navigation'
+local assignment = require 'feature.diagnostic.assignment'
 local typeReferences = require 'vm.type-references'
 local methodReferences = require 'vm.method-references'
 local globalAlias = require 'vm.global-alias'
@@ -313,6 +314,44 @@ end
 local appendFieldPath = navigation.appendFieldPath
 local sharedGlobalFieldPath = navigation.sharedGlobalFieldPath
 
+---@param param Feature.References.Param
+---@param graph VM.Graph
+---@return integer? declaration
+---@return string? global
+---@return VM.FlowKey[]? path
+local function constructorOwner(param, graph)
+    local ast = param.snapshot
+    local current
+    local path = {}
+    for _, node in ipairs(param.sources) do
+        local kind = ast.kind[node]
+        if kind == 'table' then
+            if current then
+                local key = ls.feature.helper.constructorKey(ast, node, current)
+                if key == nil then return nil end
+                table.insert(path, 1, key)
+            end
+            current = node
+        elseif current and kind == 'paren' and ast.first[node] == current then
+            current = node
+        elseif current and (kind == 'local' or kind == 'assign' or kind == 'global') then
+            local targets, values = assignment.split(ast, node)
+            for i, value in ipairs(values) do
+                local target = targets[i]
+                if value == current and target then
+                    if graph.declaredInitializers[target] == current then return target, nil, path end
+                    if graph.globalWrites[target]?.initializer == current then
+                        return nil, ls.vm.sharedGlobalName(graph, ast, target), path
+                    end
+                end
+            end
+            return nil
+        elseif current and (kind == 'function' or ls.vm.isCall(kind)) then
+            return nil
+        end
+    end
+end
+
 --- 内置词法引用：局部、形参、全局与同接收者的字段/方法。
 findReferenceNode = function (param)
     local nodeId = findSymbolNode(param)
@@ -381,23 +420,35 @@ ls.feature.provider.references(function (param, action) ---@async
         end)
     end
 
+    local key, sharedName, path, selected
     if kind == 'table-name' or kind == 'table-index' then
-        local key = ast.data[kind == 'table-name' and nodeId or ast.first[nodeId]]
-        local owner = navigation.tableOwner(ast, graph, originStart)
-        if type(key) == 'string' and owner then
-            collectFields(key, owner)
+        if not graph then return end
+        local name = kind == 'table-name' and nodeId or ast.first[nodeId]
+        if not name then return end
+        key = ast.data[name]
+        if type(key) ~= 'string' then return end
+        local owner
+        owner, sharedName, path = constructorOwner(param, graph)
+        if not owner and not sharedName then return end
+        if param.includeDeclaration then
+            if kind == 'table-name' then
+                push(originStart, originStart + #key)
+            else
+                push(guide.getRange(ast, name))
+            end
         end
-        return
+        if owner then collectFields(key, owner, nil, path) end
+    else
+        local receiver = ast.first[nodeId]
+        if not receiver then return end
+        key = ls.vm.getFixedFieldKey(ast, receiver)
+        if type(key) ~= 'string' then return end
+        local declaration, keys, root = navigation.fieldDeclaration(param, graph, receiver)
+        collectFields(key, declaration, root, keys)
+        if param.includeDeclaration then navigation.pushTableFields(param, nodeId, action.push, false) end
+        sharedName, path = sharedGlobalFieldPath(param.vm, param.uri, ast, graph, receiver)
+        if sharedName then selected = globalAlias.metaMethod(param.vm, param.uri, ast, nodeId) end
     end
-
-    local receiver = ast.first[nodeId]
-    if not receiver then return end
-    local key = ls.vm.getFixedFieldKey(ast, receiver)
-    if type(key) ~= 'string' then return end
-    local declaration, keys, root = navigation.fieldDeclaration(param, graph, receiver)
-    collectFields(key, declaration, root, keys)
-    if param.includeDeclaration then navigation.pushTableFields(param, nodeId, action.push, false) end
-    local sharedName, path = sharedGlobalFieldPath(param.vm, param.uri, ast, graph, receiver)
     if not sharedName then return end
     local fields = param.includeDeclaration and param.vm:getSharedEnvironmentFieldDefinitions(
         param.uri,
@@ -418,7 +469,6 @@ ls.feature.provider.references(function (param, action) ---@async
             end
         end
     end
-    local selected = globalAlias.metaMethod(param.vm, param.uri, ast, nodeId)
     param.interrupted = not methodReferences.eachField(param.vm, key, function (source, targetAst, target) ---@async
         local targetReceiver = targetAst.first[target]
         local targetName = targetReceiver and targetAst.next[targetReceiver]

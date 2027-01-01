@@ -322,3 +322,18 @@ a:<!run!>()
         end
     end)
 end
+
+TEST_FRAME([[
+local data = { x = { { ['<!type!>'] = ENUM.VALUE1 }, { type = ENUM.VALUE1 } } }
+print(data.x[1].<!type!>, data.x[2].type)
+]], function (marks, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    for _, mark in ipairs(marks['!']) do
+        local target = assert(ls.feature.rename.target(scope, ast, doc.text, mark[1]))
+        local edits = assert(ls.feature.rename.locations(scope, uri, target, 'kind', ls.task.create()))
+        lt.assertEquals(#edits, 2)
+        lt.assertEquals(edits[1].range, marks['!'][1])
+        lt.assertEquals(edits[2].range, marks['!'][2])
+    end
+end)

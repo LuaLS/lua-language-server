@@ -334,6 +334,40 @@ local function parameters(ast, text, node)
     return result
 end
 
+---@param body string
+---@return string
+local function paragraph(body)
+    if not body:find('\n', 1, true) or body:find('\n\n', 1, true) then return body end
+    for line in body:gmatch('[^\n]+') do
+        if line:find('^%s*[#>`~%-%*+|<]') or line:find('^%s*%d+[.)]%s')
+        or line:find('  $') or line:find('\\$') or line:find('|', 1, true) then
+            return body
+        end
+    end
+    return (body:gsub('\n[ \t]*', ' '))
+end
+
+--- 在悬浮中按声明位置渲染形参说明，普通折行合并为一段。
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param node integer
+---@param name string
+---@param comments? table<string, string>
+---@return string?
+function M.parameterHover(scope, uri, node, name, comments)
+    if not comments then
+        local ast = scope.vm.files[uri]
+        if not ast then return nil end
+        local _, text = readComments(scope, uri, node)
+        if not text then return nil end
+        comments = parameters(ast, text, node)
+    end
+    local body = comments[name]
+    if not body then return nil end
+    return require 'feature.symbol-link'.render(scope, uri, node, paragraph(body))
+end
+
 --- 去掉注释前缀和注解行，按来源位置渲染正文中的符号链接。
 ---@param scope Scope
 ---@param uri Uri

@@ -550,7 +550,7 @@ end
 end)
 
 TEST_FRAME([[
----@param x table?
+---@param x table? # An optional record
 local function f(x)
     local flag
     if x then flag = true end
@@ -567,6 +567,7 @@ end
     local narrowed = hover(2)
     lt.assertEquals(narrowed.label, '(parameter) x: table')
     assert(narrowed.description and narrowed.description:find('flag', 1, true))
+    assert(narrowed.description:find('An optional record', 1, true), narrowed.description)
     lt.assertEquals(hover(3).description, nil)
 end)
 

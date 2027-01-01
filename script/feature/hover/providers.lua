@@ -182,7 +182,7 @@ local function pushSignatures(items, value, param, target, candidate)
             goto continue
         end
         local label = viewHoverSignature(param, signature, showLiteral)
-        local description = docs.signature(param.scope, signature, nil, runs)
+        local description, parameters = docs.signature(param.scope, signature, target ~= nil, runs)
         if labels then
             if labels[label] and (not description or seen[description]) then
                 goto continue
@@ -194,7 +194,7 @@ local function pushSignatures(items, value, param, target, candidate)
             description = not seen[description] and description or nil,
         }
         if description then seen[description] = true end
-        if target then choices.signature(items[#items], param, signature, seen) end
+        if target then choices.signature(items[#items], param, signature, seen, parameters) end
         ::continue::
     end
 end
@@ -910,15 +910,22 @@ local function nameItems(param, nodeId)
     else
         label = '{} {}: {}' % { prefix, name, typeText }
     end
+    local binding = declaration or nodeId
+    local rest = graph.varargParameters[binding] or graph.namedVarargParameters[binding] or graph.varargs[nodeId]
+    local annotation = graph.signatures[graph.parameters[binding]?.functionNode or rest]
+    if annotation then
+        description = docs.parameterHover(param.scope, uri, annotation, rest and '...' or name)
+    end
     items[1] = { label = label, description = description }
     local read = graph.flowReads[nodeId]
     if read and (read.implies or read.impliedBy or read.tagTest or read.callComparisons) then
-        items[1].description = linkedDescription(param, read, name)
+        local reason = linkedDescription(param, read, name)
+        if reason then
+            items[1].description = description and description .. '\n\n' .. reason or reason
+        end
     end
     if complete then
         pushSignatures(items, value, param, nodeId)
-        local binding = declaration or nodeId
-        local rest = graph.varargParameters[binding] or graph.namedVarargParameters[binding] or graph.varargs[nodeId]
         local source = declaredType or graph.parameters[binding]?.typeNode or graph.varargTypeSources[rest]
         choices.value(items[1], param, name, uri, source, value)
     end

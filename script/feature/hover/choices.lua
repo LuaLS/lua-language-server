@@ -162,14 +162,14 @@ local function suffix(scope, row)
 end
 
 ---@async
----@param item Feature.Hover.Item
 ---@param param Feature.Hover.Context
----@param name string
 ---@param uri? Uri
 ---@param node? integer|false
----@param seen table<string, true>
 ---@param generics? table<string, true|integer>
-local function append(item, param, name, uri, node, seen, generics)
+---@return string[]?
+---@return string[]?
+---@return string[]?
+local function alternatives(param, uri, node, generics)
     if not uri or not node or param.preview.types == 0 then return end
     local ast = param.vm.files[uri]
     if not ast or ast.kind[node] == 'cat-name' and ls.vm.isBasicType(ast.data[node]) then return end
@@ -192,18 +192,36 @@ local function append(item, param, name, uri, node, seen, generics)
         lines[limit+1] = '- ...(+{})' % { count - limit }
         plain[limit+1] = lines[limit+1]
     end
-    local body = '#### ' .. code(name) .. '\n\n' .. table.concat(lines, '\n')
+    return lines, plain, list.descriptions
+end
+
+---@async
+---@param item Feature.Hover.Item
+---@param param Feature.Hover.Context
+---@param name string
+---@param uri? Uri
+---@param node? integer|false
+---@param seen table<string, true>
+---@param generics? table<string, true|integer>
+---@param note? string
+local function append(item, param, name, uri, node, seen, generics, note)
+    local lines, plain, descriptions = alternatives(param, uri, node, generics)
+    if not lines and not note then return end
+    local text = note or ''
+    if lines and note then text = text .. '\n\n' end
+    local body = '#### ' .. code(name) .. '\n\n' .. text .. (lines and table.concat(lines, '\n') or '')
     if seen[body] then return end
     seen[body] = true
     local prefix = ''
-    for _, description in ipairs(list.descriptions) do
+    for _, description in ipairs(descriptions or {}) do
         if not seen[description] and description ~= item.description then
             seen[description] = true
             prefix = prefix .. description .. '\n\n'
         end
     end
     local previous = item.plaintext or item.description
-    item.plaintext = (previous and previous .. '\n\n' or '') .. prefix .. name .. '\n' .. table.concat(plain, '\n')
+    item.plaintext = (previous and previous .. '\n\n' or '') .. prefix .. name .. '\n' .. text
+                  .. (plain and table.concat(plain, '\n') or '')
     item.description = (item.description and item.description .. '\n\n' or '') .. prefix .. body
 end
 
@@ -253,14 +271,25 @@ end
 ---@param param Feature.Hover.Context
 ---@param signature VM.Signature
 ---@param seen table<string, true>
-function M.signature(item, param, signature, seen)
+---@param comments? table<string, string>
+function M.signature(item, param, signature, seen, comments)
     for index, entry in ipairs(signature.parameters) do
         local name = entry.variadic and '...(param)' or entry.name or 'arg' .. index
+        local note
+        if entry.name and comments?[entry.name] and signature.uri and signature.node then
+            note = docs.parameterHover(param.scope, signature.uri, signature.node, entry.name, comments)
+        end
         append(item, param, name, entry.argumentSource?.uri or signature.uri,
-            entry.argumentSource?.node or entry.sourceType, seen, signature.generics)
+            entry.argumentSource?.node or entry.sourceType, seen, signature.generics, note)
     end
     local rest = signature.variadicSource
-    if rest then append(item, param, '...(param)', rest.uri, rest.node, seen, signature.generics) end
+    if rest then
+        local note
+        if comments?['...'] and signature.uri and signature.node then
+            note = docs.parameterHover(param.scope, signature.uri, signature.node, '...', comments)
+        end
+        append(item, param, '...(param)', rest.uri, rest.node, seen, signature.generics, note)
+    end
     appendReturns(item, param, signature, seen)
 end
 

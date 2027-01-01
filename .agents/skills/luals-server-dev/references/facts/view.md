@@ -523,3 +523,11 @@
 - 实测：#2440 的变量类型和表键原本会在反斜杠后显示实际换行，制表符会变成十进制转义。按 Lua 短字符串显示后，类型展示保留在一行，源字符串的独立预览仍显示解码后的原文。
 - 反例：字面反斜杠与后接字母不能合并为控制字符。其他控制字节使用短十进制转义，后接数字时补齐三位。单引号、双引号、非法 UTF-8、中文和含控制字符的记录键均按原始字节核对。
 - 证据：`test/vm/evaluation.lua` 重新解析两种引号下的字面量，`test/feature/hover/types.lua` 核对变量、表键和解码预览，入口为 `script/vm/value.lua`。
+
+## 悬浮中的形参说明（2027-01-01）
+
+- 断言：函数名、形参声明和形参读取都保留首行及续行说明。同名形参的其他重载不借用这份说明；关联收窄时说明和判断来源同时可见。
+- 证据：#2333 的缩进和无缩进用例在 4.0.11-preview 上悬浮均只有签名和类型。当前两处都能看到完整的单行说明。见 `test/feature/hover/choices.lua` 与 `test/feature/hover/flow.lua`。
+- 反例：列表、空行和代码块保留换行；参数整体说明只出现一次，不成为最后一个候选的说明。签名帮助仍保留续行原文。
+- 代码：`script/feature/documentation.lua`、`script/feature/hover/choices.lua`、`script/feature/hover/providers.lua`。
+- 状态：成立。

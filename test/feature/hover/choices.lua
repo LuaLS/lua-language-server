@@ -286,3 +286,74 @@ local <?flag?>
     local text = assert(result).value
     assert(text:find('- `false`\n- `boolean`', 1, true), text)
 end)
+
+TEST_FRAME([=[
+--- Pick a mode.
+---@param bar any This is the description
+---           for bar.
+---@param mode 'fast'|'safe' # Select a mode
+--- by name.
+local function <?pick?>(<?bar?>, mode)
+    return <?bar?>
+end
+<?pick?>(0, 'safe')
+]=], function (marks, uri)
+    for index, mark in ipairs(marks['?']) do
+        local hover = assert(ls.feature.hover(uri, mark[1]))
+        local text = hover.value
+        assert(text:find('This is the description for bar.', 1, true), text)
+        local _, count = text:gsub('for bar%.', '')
+        assert(count == 1, text)
+        if index == 1 or index == 4 then
+            assert(text:find('#### `bar`\n\nThis is the description for bar.', 1, true), text)
+            assert(text:find("#### `mode`\n\nSelect a mode by name.\n\n- `'fast'`\n- `'safe'`", 1, true), text)
+            local plain = assert(hover.items[#hover.items].plaintext)
+            assert(plain:find('bar\nThis is the description for bar.', 1, true), plain)
+        else
+            assert(not text:find('Select a mode', 1, true), text)
+        end
+    end
+end)
+
+TEST_HOVER([=[
+---@param source string # Use it like this.
+---
+---```lua
+---local answer = 42
+---print(answer)
+---```
+---@param size number # Limit
+--- - in bytes
+--- - optional
+local function <?read?>(source, size) end
+]=], function (result)
+    local text = assert(result).value
+    assert(text:find('Use it like this.\n\n```lua\nlocal answer = 42\nprint(answer)\n```', 1, true), text)
+    assert(text:find('Limit\n- in bytes\n- optional', 1, true), text)
+end)
+
+TEST_FRAME([=[
+---@param ... string # List of files
+--- sent by the client.
+local function <?collect?>(<?...?>)
+    return <?...?>
+end
+]=], function (marks, uri)
+    for _, mark in ipairs(marks['?']) do
+        local text = assert(ls.feature.hover(uri, mark[1])).value
+        assert(text:find('List of files sent by the client.', 1, true), text)
+    end
+end)
+
+TEST_FRAME([=[
+---@overload fun(value: string): number
+---@param value number # A count
+local function convert(value) return value end
+<?convert?>(1)
+<?convert?>('s')
+]=], function (marks, uri)
+    local first = assert(ls.feature.hover(uri, marks['?'][1][1])).value
+    local second = assert(ls.feature.hover(uri, marks['?'][2][1])).value
+    assert(first:find('A count', 1, true), first)
+    assert(not second:find('A count', 1, true), second)
+end)

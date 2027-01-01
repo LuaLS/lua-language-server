@@ -1,5 +1,6 @@
 local writeTargets = require 'feature.write-targets'
 local guide = require 'parser.guide'
+local globalSource = require 'vm.global-source'
 local blockScope = require 'feature.diagnostic.block-scope'
 local meta = require 'feature.diagnostic.meta'
 
@@ -17,7 +18,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param blocks Feature.Diagnostic.BlockScope
 ---@return table<integer, true> locals
----@return table<string, true> globals
+---@return table<integer, true> globals
 ---@return table<integer, true> fields
 local function collectDeprecated(ast, blocks)
     local checkpoint = ls.await.step(500)
@@ -45,7 +46,7 @@ local function collectDeprecated(ast, blocks)
                 if kind == 'local' then
                     locals[name] = true
                 else
-                    globals[ast.data[name]] = true
+                    globals[name] = true
                 end
                 name = ast.next[name]
             end
@@ -54,7 +55,7 @@ local function collectDeprecated(ast, blocks)
         elseif kind == 'function-declaration' or kind == 'global-function' then
             local target = ast.first[statement]
             if ast.kind[target] == 'read' then
-                globals[ast.data[target]] = true
+                globals[target] = true
             elseif ast.kind[target] == 'field' or ast.kind[target] == 'method'
             or ast.kind[target] == 'safe-field' or ast.kind[target] == 'safe-method' then
                 local receiver = ast.first[target]
@@ -71,7 +72,7 @@ local function collectDeprecated(ast, blocks)
                     break
                 end
                 if ast.kind[target] == 'read' then
-                    globals[ast.data[target]] = true
+                    globals[target] = true
                 end
                 target = ast.next[target]
             end
@@ -113,7 +114,7 @@ end
 
 ---@alias Feature.DeprecatedIndex {
 ---    locals: table<integer, true>,
----    globals: table<string, true>,
+---    globals: table<integer, true>,
 ---    fields: table<integer, true>,
 ---    methods: table<string, table<string, true>>,
 ---}
@@ -187,6 +188,7 @@ end
 ---@field generation integer
 ---@field fields table<Uri, table<integer, true>>
 ---@field names table<string, true>
+---@field globals table<string, table<Uri, table<integer, true>>>
 ---@field methods table<string, table<string, Uri|true>>
 
 ---@type table<VM, Feature.WorkspaceDeprecated>
@@ -201,6 +203,7 @@ local function workspaceIndex(vm, checkpoint)
     local generation = vm.generation
     if cached and cached.generation == generation then return cached end
     local deprecatedMethods = {}
+    local globals = {}
     local fieldsBySource = {}
     local fieldNames = {}
     -- 让出前复制快照引用，避免遍历期间 VM 发布或撤销文件。
@@ -212,6 +215,12 @@ local function workspaceIndex(vm, checkpoint)
         checkpoint()
         local sourceAst = snapshot.ast
         local index = declarations(sourceAst, snapshot.marks, checkpoint)
+        for node in pairs(index.globals) do
+            local name = sourceAst.data[node]
+            local sources = globals[name] or {}
+            sources[source] = index.globals
+            globals[name] = sources
+        end
         if next(index.fields) then
             fieldsBySource[source] = index.fields
             for node in pairs(index.fields) do
@@ -229,7 +238,7 @@ local function workspaceIndex(vm, checkpoint)
             deprecatedMethods[root] = names
         end
     end
-    local index = { generation = generation, fields = fieldsBySource, names = fieldNames, methods = deprecatedMethods }
+    local index = { generation = generation, fields = fieldsBySource, names = fieldNames, methods = deprecatedMethods, globals = globals }
     if generation == vm.generation then workspaceIndexes[vm] = index end
     return index
 end
@@ -264,6 +273,37 @@ local function declarationReads(ast, checkpoint)
 end
 
 ---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param name string
+---@param sources table<Uri, table<integer, true>>
+---@return boolean
+local function deprecatedGlobal(vm, uri, node, name, sources)
+    local ast = vm.files[uri]
+    if not ast then return false end
+    local offset = guide.getRange(ast, node)
+    local writes = vm:getSharedEnvironmentWrites(uri, node, name, offset)
+    if not writes then return false end
+    local found = false
+    for source, target in pairs(writes) do
+        local graph = vm:getBindings(source)
+        if not graph then return false end
+        local binding = target
+        if globalSource.isMember(graph, target, name) then
+            local declarations = vm:getDeclarations('global:' .. name)
+            local _, root = globalSource.rootAt(vm, source, graph, name, declarations?[source], target, source == uri and offset or nil)
+            binding = root
+        end
+        if binding then
+            if not sources[source]?[binding] then return false end
+            found = true
+        end
+    end
+    return found
+end
+
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function deprecatedProvider(param, callback)
@@ -277,7 +317,7 @@ local function deprecatedProvider(param, callback)
     local fieldsBySource = workspace.fields
     local fieldNames = workspace.names
     local hasFields = next(fieldsBySource) ~= nil
-    if not hasFields and not next(deprecatedMethods) and not next(current.locals) and not next(current.globals) then
+    if not hasFields and not next(deprecatedMethods) and not next(current.locals) and not next(workspace.globals) then
         return
     end
     local graph = vm:getGraph(param.uri)
@@ -298,7 +338,12 @@ local function deprecatedProvider(param, callback)
             if declaration then
                 deprecated = current.locals[declaration]
             elseif kind == 'read' then
-                deprecated = current.globals[ast.data[node]]
+                local name = ast.data[node]
+                local sources = workspace.globals[name]
+                if sources and graph and ls.vm.sharedGlobalName(graph, ast, node) then
+                    beforeQuery()
+                    deprecated = deprecatedGlobal(vm, param.uri, node, name, sources)
+                end
             end
             if not deprecated and kind ~= 'read' then
                 local receiver = ast.first[node]

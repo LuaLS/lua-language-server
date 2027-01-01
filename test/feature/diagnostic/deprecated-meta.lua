@@ -607,3 +607,64 @@ local other = options.<?second?>
     check(code, true)
     scope.vm:publish(source, nil)
 end)
+
+TEST_FRAME([[
+local a = <?OldAlias?>
+local b = <?OldField?>
+local c = <?OldTable?>
+local d = <?OldLocal?>
+<?oldFunction?>()
+local current = Source
+local OldAlias = {}
+local same = OldAlias
+do
+    local _ENV = {}
+    local own = OldTable
+end
+local mixed = MixedSources
+local updated = Replaced
+]], function (marks, uri, scope)
+    local source = scope.uri / 'deprecated-globals.lua'
+    local other = scope.uri / 'available.lua'
+    local code = [[
+---@meta
+Source = { field = {} }
+---@deprecated
+OldAlias = Source
+---@deprecated
+OldField = Source.field
+---@deprecated
+OldTable = {}
+local object = {}
+---@deprecated
+OldLocal = object
+---@deprecated
+function oldFunction() end
+---@deprecated
+MixedSources = {}
+---@deprecated
+Replaced = {}
+Replaced = {}
+]]
+    local file <close> = ls.file.setServerText(source, code)
+    local available <close> = ls.file.setServerText(other, 'MixedSources = {}\nOldTable.extra = 1')
+    assert(scope:awaitSnapshot(other))
+    ---@async
+    local function check(expected)
+        assert(scope:awaitSnapshot(source))
+        local actual = {}
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'deprecated' then
+                actual[#actual+1] = { diag.start, diag.finish }
+            end
+        end
+        lt.assertEquals(actual, expected)
+    end
+    check(marks['?'])
+    file:setServerText((code:gsub('%-%-%-@deprecated', '')))
+    check({})
+    file:setServerText(code)
+    check(marks['?'])
+    scope.vm:publish(source, nil)
+    scope.vm:publish(other, nil)
+end)

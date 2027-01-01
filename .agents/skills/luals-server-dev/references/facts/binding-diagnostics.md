@@ -364,3 +364,8 @@
 
 - `test_*` 排除了未使用的局部函数 `test_case`，未匹配的 `other` 仍有覆盖整个声明的 `unused-function`。证据见 `test/feature/diagnostic-vm.lua`。
 - `continue` 与赋值或调用之间的 Lua 长注释和扩展块注释不再使同名变量变成循环控制语句。`test/parser/snapshot.lua` 的六个注释只各记录一次，两个循环仍各保留一条控制语句。
+
+## 跨文件全局名的弃用标记
+
+- 证据：`test/feature/diagnostic/deprecated-meta.lua` 中来自全局、字段、局部表、直接构造和函数声明的五个旧名均命中，撤回标记后全部消失，重新添加后恢复。
+- 反例：同名局部变量、私有环境、新的整名赋值和混合来源不报警。`test/feature/diagnostic-vm.lua` 中仅补充方法不撤销模块的标记。

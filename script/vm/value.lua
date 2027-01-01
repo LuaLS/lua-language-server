@@ -257,43 +257,43 @@ local function viewTableValue(value, seen, expand, singleQuoted, multiline)
     return abstract?.type or 'table'
 end
 
---- 将字符串显示为有效 UTF-8 的 Lua 字面量。
+local literalEscapes = {
+    ["'"]    = [[\']],
+    ['"']    = [[\"]],
+    ['\\']   = [[\\]],
+    ['\r']   = [[\r]],
+    ['\n']   = [[\n]],
+    ['\t']   = [[\t]],
+}
+
+---@param char string
+---@param digit string
+---@return string
+local function escapeLiteral(char, digit)
+    local escaped = literalEscapes[char]
+    if not escaped then
+        local byte = char:byte()
+        escaped = digit == '' and '\\' .. byte or '\\{%03d}' % { byte }
+    end
+    return escaped .. digit
+end
+
+--- 将字符串显示为可还原的单行 Lua 字面量。
 ---@param value string
 ---@param singleQuoted? boolean
 ---@return string
 local function viewString(value, singleQuoted)
-    local quoted = ls.util.escapeInvalidUtf8('{%q}' % { value })
-    if not singleQuoted then return quoted end
-    local output = { "'" }
-    local index = 2
-    while index < #quoted do
-        local character = quoted:sub(index, index)
-        if character == '\\' then
-            local nextCharacter = quoted:sub(index + 1, index + 1)
-            if nextCharacter == '"' then
-                output[#output+1] = '"'
-            else
-                output[#output+1] = '\\' .. nextCharacter
-            end
-            index = index + 2
-        elseif character == "'" then
-            output[#output+1] = "\\'"
-            index = index + 1
-        else
-            output[#output+1] = character
-            index = index + 1
-        end
-    end
-    output[#output+1] = "'"
-    return table.concat(output)
+    local quote = singleQuoted and "'" or '"'
+    local text = value:gsub(singleQuoted and "([%c\\'])(%d?)" or '([%c\\"])(%d?)', escapeLiteral)
+    return quote .. ls.util.escapeInvalidUtf8(text) .. quote
 end
 
---- 将含非法 UTF-8 字节的字段名显示为可还原的字符串下标。
+--- 将含控制字符、反斜杠或非法 UTF-8 字节的字段名显示为可还原的字符串下标。
 ---@param name string
 ---@param singleQuoted? boolean
 ---@return string
 function ls.vm.viewFieldName(name, singleQuoted)
-    if utf8.len(name) then return name end
+    if utf8.len(name) and not name:find('[%c\\]') then return name end
     return '[' .. viewString(name, singleQuoted) .. ']'
 end
 

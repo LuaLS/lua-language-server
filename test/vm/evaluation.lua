@@ -6208,17 +6208,25 @@ expectReturn([[return 'a\x62']], 'ab')
 
 for _, bytes in ipairs {
     '中文🐾', '\x80\xff', '\xc27', '\xe2\x82', '\xed\xa0\x80', '\xf4\x90\x80\x80',
+    'one\ntwo\r\nthree\t9', 'a\\n\\t\\13\t1', 'a\\\nb\r\t\xff2', 'a\0\n\1\127\t"\'\\',
     '中\xff文\\194', '\xc2\xa2\x80', '"\'\0\xff9',
 } do
     for _, single in ipairs { false, true } do
         local literal = ls.vm.viewValue(bytes, single)
         assert(utf8.len(literal))
+        assert(not literal:find('[\r\n\t]'))
         expectReturn('return ' .. literal, bytes)
     end
 end
 lt.assertEquals(ls.vm.viewValue(ls.vm.createRecord {
     { name = '\xc2', value = true },
 }), [[{ ["\194"]: true }]])
+lt.assertEquals(ls.vm.viewValue('x\n\r\t9'), [["x\n\r\t9"]])
+lt.assertEquals(ls.vm.viewValue('\a\7' .. '9'), [["\7\0079"]])
+lt.assertEquals(ls.vm.viewValue('x\n\r\t9', true), [['x\n\r\t9']])
+lt.assertEquals(ls.vm.viewValue(ls.vm.createRecord {
+    { name = 'key\nname', value = 'one\ttwo' },
+}), [[{ ["key\nname"]: "one\ttwo" }]])
 
 expectReturn([[
 local value = 1

@@ -196,3 +196,18 @@ local bytes
         end
     end
 end)
+
+TEST_HOVER([[
+local <?message?> = "one\ntwo\r\nthree\t9"
+]], [[local message: 'one\ntwo\r\nthree\t9']])
+
+TEST_FRAME([[
+local <?config?> = { ["a\nb"] = "x\ty", ["some\\path"] = "value" }
+local message = <?"one\ntwo"?>
+]], function (marks, uri)
+    local fields = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    assert(fields.value:find([=[['a\nb']: 'x\ty']=], 1, true), fields.value)
+    assert(fields.value:find([=[['some\\path']: 'value']=], 1, true), fields.value)
+    local preview = assert(ls.feature.hover(uri, marks['?'][2][1] + 2))
+    assert(preview.value:find('one\ntwo', 1, true), preview.value)
+end)

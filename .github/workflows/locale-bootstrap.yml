@@ -1,0 +1,42 @@
+name: Verify locale bootstrap
+on:
+  push:
+    branches: [ci/locale-bootstrap-v4]
+
+permissions:
+  contents: read
+
+jobs:
+  translate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [zh-cn, zh-tw, ja-jp, es-419, pt-br]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Translate and validate
+        env:
+          DEEPSEEK_CHAT_TOKEN: ${{ secrets.DEEPSEEK_CHAT_TOKEN }}
+          LANG_ID: ${{ matrix.lang }}
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync, writeFileSync} from 'node:fs'
+          import {translate} from './.github/scripts/locale-translate.mjs'
+          const lang = process.env.LANG_ID
+          const list = JSON.parse(readFileSync('.github/locale-batch.json'))[lang]
+          const out = await translate(list, lang)
+          writeFileSync(lang + '.json', JSON.stringify(Object.fromEntries(out)))
+          console.log(lang, out.size, '/', list.length)
+          if (out.size !== list.length) process.exitCode = 1
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: locale-${{ matrix.lang }}
+          path: ${{ matrix.lang }}.json
+          if-no-files-found: error
+          retention-days: 5

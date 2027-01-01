@@ -411,7 +411,7 @@ return {
     ["rawequal"] = "在不触发任何元方法的情况下 检查 `v1` 是否和 `v2` 相等。 返回一个布尔量。",
     ["rawget"] = "在不触发任何元方法的情况下 获取 `table[index]` 的值。 `table` 必须是一张表； `index` 可以是任何值。",
     ["rawlen"] = "在不触发任何元方法的情况下 返回对象 `v` 的长度。 `v` 可以是表或字符串。 它返回一个整数。",
-    ["rawset"] = "在不触发任何元方法的情况下 将 `table[index]` 设为 `value。` `table` 必须是一张表， `index` 可以是 `nil` 与 `NaN` 之外的任何值。 `value` 可以是任何 Lua 值。\n这个函数返回 `table`。\n",
+    ["rawset"] = "将 `table[index]` 设为 `value`，不调用 `__newindex` 元方法。`table` 必须是表，`index` 可以是 `nil` 和 `NaN` 以外的任何值，`value` 可以是任何 Lua 值。\n这个函数返回 `table`。\n",
 
     ["readmode.L"] = "读取一行并保留行结束标记。",
     ["readmode.a"] = "从当前位置开始读取整个文件。",

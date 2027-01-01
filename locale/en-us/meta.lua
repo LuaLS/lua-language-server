@@ -263,7 +263,7 @@ return {
     ["rawequal"] = "Checks whether v1 is equal to v2, without invoking the `__eq` metamethod.",
     ["rawget"] = "Gets the real value of `table[index]`, without invoking the `__index` metamethod.",
     ["rawlen"] = "Returns the length of the object `v`, without invoking the `__len` metamethod.",
-    ["rawset"] = "Sets the real value of `table[index]` to `value`, without using the `__newindex` metavalue. `table` must be a table, `index` any value different from `nil` and `NaN`, and `value` any Lua value.\nThis function returns `table`.\n",
+    ["rawset"] = "Sets `table[index]` to `value` without invoking the `__newindex` metamethod. `table` must be a table, `index` any value different from `nil` and `NaN`, and `value` any Lua value.\nThis function returns `table`.\n",
 
     ["readmode.L"] = "Reads the next line keeping the end of line.",
     ["readmode.a"] = "Reads the whole file.",
@@ -338,7 +338,7 @@ return {
     ["table.remove"] = "Removes from `list` the element at position `pos`, returning the value of the removed element.",
     ["table.sort"] = "Sorts list elements in a given order, *in-place*, from `list[1]` to `list[#list]`.",
     ["table.unpack"] = "Returns the elements from the given list. This function is equivalent to\n```lua\n    return list[i], list[i+1], ···, list[j]\n```\nBy default, `i` is `1` and `j` is `#list`.\n",
-    ["tonumber"] = "When called with no `base`, `tonumber` tries to convert its argument to a number. If the argument is already a number or a string convertible to a number, then `tonumber` returns this number; otherwise, it returns `fail`.\n\nThe conversion of strings can result in integers or floats, according to the lexical conventions of Lua (see §3.1). The string may have leading and trailing spaces and a sign.\n",
+    ["tonumber"] = "When called without a `base`, `tonumber` tries to convert its argument to a number. If the argument is a number or a numeric string, `tonumber` returns its numeric value. Otherwise, it returns `nil`.\n\nThe conversion of strings can result in integers or floats, according to the lexical conventions of Lua (see §3.1). The string may have leading and trailing spaces and a sign.\n",
     ["tostring"] = "Receives a value of any type and converts it to a string in a human-readable format.\n\nIf the metatable of `v` has a `__tostring` field, then `tostring` calls the corresponding value with `v` as argument, and uses the result of the call as its result. Otherwise, if the metatable of `v` has a `__name` field with a string value, `tostring` may use that string in its final result.\n\nFor complete control of how numbers are converted, use $string.format.\n",
     ["type"] = "Returns the type of its only argument, coded as a string. The possible results of this function are `\"nil\"` (a string, not the value `nil`), `\"number\"`, `\"string\"`, `\"boolean\"`, `\"table\"`, `\"function\"`, `\"thread\"`, and `\"userdata\"`.\n",
     ["unpack"] = "Returns the elements from the given `list`. This function is equivalent to\n```lua\n    return list[i], list[i+1], ···, list[j]\n```\n",

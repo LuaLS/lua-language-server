@@ -413,7 +413,7 @@ return {
     ["rawequal"] = "檢查 v1 是否等於 v2，而不呼叫 `__eq` metamethod。", -- AI:en-us:fb209c73b4602a18:f2dc98e22d099cac
     ["rawget"] = "取得 `table[index]` 的實際值，而不呼叫 `__index` metamethod。", -- AI:en-us:d02f63942586b77b:a9a930ab10857961
     ["rawlen"] = "傳回物件 `v` 的長度，而不呼叫 `__len` metamethod。", -- AI:en-us:40795c21cbdaca60:e52cd37f95edaaef
-    ["rawset"] = "將 `table[index]` 的實際值設為 `value`，而不使用 `__newindex` metavalue。`table` 必須是資料表，`index` 可以是任何不同於 `nil` 與 `NaN` 的值，而 `value` 可以是任何 Lua 值。\n此函式傳回 `table`。\n", -- AI:en-us:15a90b6a10896077:a6a32fe5b450c432
+    ["rawset"] = "將 `table[index]` 的實際值設為 `value`，而不呼叫 `__newindex` 元方法。`table` 必須是資料表，`index` 可以是任何不同於 `nil` 與 `NaN` 的值，而 `value` 可以是任何 Lua 值。\n此函式傳回 `table`。\n", -- AI:en-us:470d579c45cb5df8:525ddc3774869a09
     ["readmode.L"] = "讀取一行並保留行尾標記。",
     ["readmode.a"] = "從目前位置開始讀取整個檔案。",
     ["readmode.l"] = "讀取一行並忽略行尾標記。",
@@ -488,7 +488,7 @@ return {
     ["table.sort"] = "在表內從 `list[1]` 到 `list[#list]` *原地* 對其間元素按指定順序排序。",
     ["table.unpack"] = "傳回指定清單中的元素。此函式等同於\n```lua\n    return list[i], list[i+1], ···, list[j]\n```\n預設情況下，`i` 為 `1`，`j` 為 `#list`。\n", -- AI:en-us:2abcf56203402610:a34200fcce013a20
     ["table<K, V>"] = "將型別為 `K` 的鍵對應至型別為 `V` 的值。整數鍵可有不連續之處。\n\n```lua\n---@type table<integer, string>\nlocal names = { [2] = \"Lua\", [9] = \"LuaJIT\" } -- Other indices can be skipped\n```", -- AI:en-us:69a071a8c6fd4097:836bc2fd6e956b6b
-    ["tonumber"] = "如果呼叫的時候沒有 `base` ， `tonumber` 會嘗試把引數轉換為一個數字。如果引數已經是一個數字，或是一個可以轉換為數字的字串， `tonumber` 就回傳這個數字，否則回傳 `fail`。\n\n字串的轉換結果可能是整數也可能是浮點數，這取決於 Lua 的轉換文法（參見 §3.1）。（字串可以有前置和後置的空格，可以帶符號。）\n",
+    ["tonumber"] = "如果呼叫的時候沒有 `base` ， `tonumber` 會嘗試把引數轉換為一個數字。如果引數已經是一個數字，或是一個可以轉換為數字的字串， `tonumber` 就回傳這個數字，否則回傳 `nil`。\n\n字串的轉換結果可能是整數也可能是浮點數，這取決於 Lua 的轉換文法（參見 §3.1）。（字串可以有前置和後置的空格，可以帶符號。）\n",
     ["tostring"] = "接收任意型別的值，並將其轉換為人類可讀格式的字串。\n\n若 `v` 的 metatable 有 `__tostring` 欄位，則 `tostring` 會以 `v` 為引數呼叫對應的值，並將呼叫結果作為其結果。否則，若 `v` 的 metatable 有字串值的 `__name` 欄位，`tostring` 可在最終結果中使用該字串。\n\n若要完全控制數字的轉換方式，請使用 $string.format。\n", -- AI:en-us:f0862c9fb52967e9:214785196f78f08e
     ["type"] = "將引數的類型編碼為一個字串回傳。 函式可能的回傳值有 `\"nil\"` （一個字串，而不是 `nil` 值）、 `\"number\"` 、 `\"string\"` 、 `\"boolean\"` 、 `\"table\"` 、 `\"function\"` 、 `\"thread\"` 和 `\"userdata\"`。\n",
     ["unpack"] = "回傳給定 `list` 中的所有元素。該函式等價於\n```lua\nreturn list[i], list[i+1], ···, list[j]\n```\n",

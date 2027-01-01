@@ -156,6 +156,13 @@ function words(text) {
     return text.normalize('NFC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu)?.join(' ')
 }
 
+function isEcho(source, result) {
+    const translated = words(result)
+    if (translated === words(source)) return true
+    const reply = source.replace(/^ {0,3}>[^\r\n]*/gm, '')
+    return reply !== source && translated === words(reply)
+}
+
 async function translateMarkdown(source) {
     if (source.length > maxInputLength) {
         console.log('Skipped: input too long')
@@ -182,7 +189,7 @@ async function translateMarkdown(source) {
 
     const result = await translate(masked)
     if (result === undefined) return
-    if (!result || words(result) === words(masked)) return ''
+    if (!result || isEcho(masked, result)) return ''
     if (!nonLatinLetter.test(masked) && nonLatinLetter.test(result)) {
         console.log('Skipped: translation introduced a non-Latin script')
         return

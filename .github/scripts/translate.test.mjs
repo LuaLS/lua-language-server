@@ -85,3 +85,18 @@ test('keep translations of languages written in Latin script', async t => {
         text.replace('Le type de', 'The type of').replace('est correct.', 'is correct.'))
     assert.deepEqual(posts, ['**Sumneko Lua translate bot** · [Original](' + url + ')\n\nThe type of `name` is correct.'])
 })
+
+test('skip an English reply echoed without the quoted question', async t => {
+    const reply = 'Fairly. I import modules a lot.\r\n\r\n<img alt="example" src="https://example.org/example.png" />'
+    const body = '> How important is this?\r\n> Is there a workaround?\r\n\r\n' + reply
+    const posts = await replay(t, body, text =>
+        text.slice(text.indexOf('Fairly')).replaceAll('\r\n', '\n'))
+    assert.deepEqual(posts, [])
+})
+
+test('keep a translated reply even when the model omitted the quotation', async t => {
+    const body = '> Is this optional?\n\nOui, vous pouvez utiliser `x`.'
+    const posts = await replay(t, body, text =>
+        text.slice(text.indexOf('Oui')).replace('Oui, vous pouvez utiliser', 'Yes, you can use'))
+    assert.deepEqual(posts, ['**Sumneko Lua translate bot** · [Original](' + url + ')\n\nYes, you can use `x`.'])
+})

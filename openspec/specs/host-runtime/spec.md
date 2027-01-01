@@ -15,6 +15,26 @@
 - **THEN** Windows 的可执行文件 SHALL 为 `bin/luals.exe`
 - **AND** Linux 和 macOS 的可执行文件 SHALL 为 `bin/luals`
 
+### Requirement: Linux 独立发行包兼容性
+
+服务端 SHALL 在打包前检查 Linux 可执行文件的运行库依赖，并为不同运行库使用独立的附件名。
+
+#### Scenario: 常规 Linux 包
+- **WHEN** 构建 `linux-x64` 或 `linux-arm64` 独立发行包
+- **THEN** 宿主 SHALL 使用对应架构的 glibc 加载器，所需的 glibc 符号版本 SHALL 不高于 2.17
+- **AND** 运行库检查失败 SHALL 阻止该平台上传，并将其标记为构建失败
+
+#### Scenario: 可选的 musl 包
+- **WHEN** 构建 `linux-x64-musl` 或 `linux-arm64-musl` 独立发行包
+- **THEN** 宿主 SHALL 静态链接，不依赖动态加载器或共享库
+- **AND** 宿主 SHALL 与同架构常规包使用相同的加速补丁选择和原生测试规则
+- **AND** 构建与校验通过后 SHALL 为该平台分别发布普通包和全量包
+
+#### Scenario: 可选平台构建失败
+- **WHEN** 任一 musl 平台的编译、测试或运行库检查失败
+- **THEN** 工作流 SHALL 提示该平台失败并跳过其附件上传
+- **AND** 其他平台 SHALL 保持独立构建和发布，常规平台的失败判定 SHALL 保持不变
+
 ### Requirement: 按目标架构选择宿主加速
 
 构建系统 SHALL 只在构建目录中的 Lua 源码副本上应用补丁。宿主构建 SHALL 保持仓库锁定的 bee.lua 子模块和现有 Lua API，不要求调用方声明表布局。

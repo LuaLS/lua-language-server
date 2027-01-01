@@ -96,3 +96,145 @@ function Build.count() end
     scope.vm:publish(factory, nil)
     scope.vm:flushPublications()
 end, config)
+
+TEST_FRAME([[
+---@class Component<T>
+local Component = {}
+local transform = {}
+---@class transform.PositionInstance
+---@field x number
+
+---@class transform.Position: Component<transform.PositionInstance>
+transform.Position = {}
+
+---@generic T
+---@param component Component<T>
+---@return T?
+local function get(component) end
+
+local <?pos?> = get(transform.Position)
+if pos then print(pos.<?x?>) end
+get(42)
+]], function (marks, uri, scope)
+    local source = scope:getDocument(uri).text
+    local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    lt.assertEquals(hover.items[1].label, 'local pos: transform.PositionInstance | nil')
+    local targets = ls.feature.definition(uri, marks['?'][2][1])
+    lt.assertEquals(#targets, 1)
+    lt.assertEquals(targets[1].uri, uri)
+    lt.assertEquals(targets[1].range[1], assert(source:find('x number', 1, true)) - 1)
+    lt.assertEquals(diagnostics(uri, source), { { 'type-param-mismatch', '42' } })
+end, config)
+
+TEST_FRAME([[
+---@class Component<T>
+local Component = {}
+---@class IntComponent: Component<integer>
+local IntComponent = {}
+---@generic T
+---@param value T
+---@param component Component<T>
+---@return T
+local function put(value, component) end
+
+put(1, IntComponent)
+put('wrong', IntComponent)
+]], function (_, uri, scope)
+    lt.assertEquals(diagnostics(uri, scope:getDocument(uri).text), {
+        { 'type-param-mismatch', 'IntComponent' },
+    })
+end, config)
+
+TEST_FRAME([[
+---@class Vehicle
+local Vehicle = {}
+---@class VehicleColor
+---@generic T
+---@param name `T`Color
+---@return T
+local function color(name) end
+
+local <?a?> = color('Vehicle')
+local <?b?> = color(Vehicle)
+]], function (marks, uri, scope)
+    lt.assertEquals(diagnostics(uri, scope:getDocument(uri).text), {
+        { 'type-param-mismatch', 'Vehicle' },
+    })
+    local a = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    local b = assert(ls.feature.hover(uri, marks['?'][2][1]))
+    lt.assertEquals(a.items[1].label, 'local a: VehicleColor')
+    lt.assertEquals(b.items[1].label, 'local b: any')
+end, config)
+
+TEST_FRAME([=[
+---@class Component
+local Component = {}
+local transform = {}
+---@class transform.Position: Component
+transform.Position = {}
+
+---@class transform.PositionInstance
+---@field x number
+
+--[[@@@ alias(transparent) InstanceOf<T>
+    return lua.type(T:valueType() .. 'Instance')
+]]
+
+---@generic T: Component
+---@param component T
+---@return InstanceOf<T>?
+local function resolve(component) end
+
+local Alias = transform.Position
+local <?direct?> = resolve(transform.Position)
+local <?alias?> = resolve(Alias)
+if direct then print(direct.<?x?>) end
+resolve('transform.Position')
+]=], function (marks, uri, scope)
+    local source = scope:getDocument(uri).text
+    for i, name in ipairs { 'direct', 'alias' } do
+        local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
+        lt.assertEquals(hover.items[1].label, 'local {}: transform.PositionInstance | nil' % { name })
+    end
+    local targets = ls.feature.definition(uri, marks['?'][3][1])
+    lt.assertEquals(#targets, 1)
+    lt.assertEquals(targets[1].uri, uri)
+    lt.assertEquals(targets[1].range[1], assert(source:find('x number', 1, true)) - 1)
+    lt.assertEquals(diagnostics(uri, source), { { 'type-param-mismatch', "'transform.Position'" } })
+end, config)
+
+TEST_FRAME([=[
+---@class Component
+local Component = {}
+---@class Position: Component
+local Position = { magic = 120 }
+---@class PositionInstance
+---@field x number
+---@class Other
+local Other = {}
+
+--[[@@@ alias(transparent) InstanceOf<T>
+    return lua.type(T:valueType() .. 'Instance')
+]]
+
+---@generic T: Component
+---@param component T
+---@return InstanceOf<T>?
+local function resolve(component) end
+
+---@generic T: Component
+---@param component T
+---@return T, T['magic']
+local function read(component) end
+
+local <?pos?> = resolve(Position)
+local copy, <?magic?> = read(Position)
+local <?original?> = copy.magic
+resolve(Other)
+]=], function (marks, uri, scope)
+    for i, label in ipairs { 'pos: PositionInstance | nil', 'magic: 120', 'original: 120' } do
+        local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
+        lt.assertEquals(hover.items[1].label, 'local ' .. label)
+    end
+    lt.assertEquals(diagnostics(uri, scope:getDocument(uri).text), { { 'type-param-mismatch', 'Other' } })
+end, config)

@@ -3,6 +3,10 @@ if not available then
     return
 end
 
+local guide = require 'parser.guide'
+
+formatter.set_nonstandard_symbol()
+
 ls.capability.registerCapability.documentFormattingProvider = true
 ls.capability.registerCapability.documentRangeFormattingProvider = true
 ls.capability.registerCapability.documentOnTypeFormattingProvider = { firstTriggerCharacter = '\n' }
@@ -34,14 +38,44 @@ local function configure(scope, uri)
     end
 end
 
+---@param snapshot LuaParser.Ast
+---@param text string
+---@return boolean
+local function supportsSyntax(snapshot, text)
+    for _, err in ipairs(snapshot.errors) do
+        if err.code == 'nonstandard-symbol' then
+            return false
+        end
+    end
+    if text:find('//', 1, true) then
+        for _, comment in ipairs(snapshot.comments) do
+            local start = guide.getRange(snapshot, comment)
+            if text:sub(start + 1, start + 2) == '//' then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+---@async
 local function format(server, params, task)
     local uri = params.textDocument.uri
     local document, scope = ls.scope.findDocument(uri)
     if not document or not scope or not scope.config:get(uri, 'Lua.format.enable') then
         return
     end
-    configure(scope, uri)
+    local snapshot = scope:awaitSyntaxSnapshot(uri)
+    if not snapshot then
+        return
+    end
     local text = document.text
+    local supported = supportsSyntax(snapshot, text)
+    if supported then
+        configure(scope, uri)
+    elseif not params.ch then
+        return
+    end
     local converter = document:makeLSPConverter(server.positionEncoding)
     local options = params.options
     if params.ch then
@@ -50,7 +84,10 @@ local function format(server, params, task)
         end
         local utf16 = document:makeLSPConverter('utf-16')
         local pos = utf16:position(converter:at(params.position))
-        local ok, edit = formatter.type_format(uri, text, pos.line, pos.character, options, scope.config:get(uri, 'Lua.typeFormat.config'))
+        local ok, edit
+        if supported then
+            ok, edit = formatter.type_format(uri, text, pos.line, pos.character, options, scope.config:get(uri, 'Lua.typeFormat.config'))
+        end
         if ok and edit and edit.range then
             local range = converter:range(utf16:at(edit.range.start), utf16:at(edit.range['end']))
             task:resolve { { range = range, newText = edit.newText } }

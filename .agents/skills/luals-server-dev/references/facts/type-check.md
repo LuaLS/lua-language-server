@@ -2,6 +2,22 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 类表满足具名类约束
+
+- 断言：泛型约束按类表绑定的声明检查。计算别名能按子类名找到实例，直接返回和类型索引保留类表字段。
+- 证据：`test/feature/generic-class-call.lua` 覆盖静态字段、别名与局部类表。传入组件后可跳到实例字段，原表和类型索引得到相同的字段值。双线程 stdio 回放中，`4.0.10-preview` 对直接传入的类表推断为 `any | nil`，修复后与工厂返回值一致。
+- 反例：`test/vm/generic-class-argument.lua` 中重绑后的新表和父类实参冲突的类均回退到约束，旧别名仍返回原表。无关类与字符串实参仍有参数诊断。
+- 代码：`script/vm/generic-class-call.lua`、`script/vm/signature-binding.lua`、`script/vm/signature-instance.lua`。
+- 状态：成立。
+
+## 从原始类表提取泛型父类实参
+
+- 断言：泛型类形参可从原始类表、稳定别名或静态字段上的类表读取父类实参，与传入显式实例一致。其他实参已独立确定类型时，明确冲突仍指向该类表实参。
+- 证据：`test/vm/generic-class-argument.lua` 覆盖多层继承、联合、布尔假值与重绑。`test/feature/generic-class-call.lua` 核对可空的组件实例、字段定义、参数诊断和反引号模板。双线程 stdio 回放中，原来显示 `any | nil` 的直接类表调用得到 `transform.PositionInstance | nil`，判空后字段能跳到声明。
+- 反例：混有普通表的联合、重绑后的新表和无关类均不提取该父类的实参。仅接收类型名字符串的模板仍拒绝类表。
+- 代码：`script/vm/signature-inference.lua`、`script/vm/generic-class-call.lua`。
+- 状态：成立。
+
 ## 运算符的关联读点（2027-01-01）
 
 - 断言：整数或字符串的稳定局部变量与自身比较、同次调用的两个整数或两个字符串比较，均无运算警告。括号、逆序、条件过滤不丢失关联。

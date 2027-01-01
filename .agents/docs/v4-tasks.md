@@ -4,6 +4,12 @@
 
 最初从[重构任务记录](../../openspec/changes/rewrite-ast-vm/tasks.md)整理。原有 135 个未勾选项中，6.4 和 6.4d 已标明不做，保留在[原记录](../../openspec/changes/rewrite-ast-vm/tasks.md#6-早期分批接入记录)。已完成的迁移证据、测试清单及性能记录也留在原处。
 
+## 自研 Lua 格式化器备忘（2027-01-01）
+
+- [ ] 暂缓实施，保留当前 C++ 格式化器。后续评估用 Lua 复用 V4 解析器、语法快照和[现有 LSP 入口](../../script/language-server/capability/language-features/formatting.lua)。候选方案是仅在格式化时生成词法单元序列，根据语法节点决定间隙中的空白，不常驻额外数据，不依赖 VM 推断。
+- [ ] 首轮可先做缩进、空格和基本对齐，保留原始换行、扩展符号拼写、字符串、注释和 LuaCats 内容。用服务端源码和专门用例验证七种可选链、双斜杠注释与整除、格式化禁用区、语义不变、重复格式化无差异、耗时与峰值内存。通过后再评估自动断行、选区、回车、`.editorconfig` 和已有配置兼容，完整替换尚未决定。此前粗估完整实现约 2,700～4,500 行 Lua，测试另计。
+- 对照 [#3448](https://github.com/LuaLS/lua-language-server/pull/3448) 与 [C++ 上游 #231](https://github.com/CppCXY/EmmyLuaCodeStyle/issues/231)。Windows x64 下，481 个服务端脚本中，C++ `fdbaa0f` 有 442 个返回可重新编译的结果，Rust `0.25.1` 和 `b7ecdb6` 均为 268 个。共同的 268 个文件预热后整批格式化五次，中位耗时依次约为 139、223、217 毫秒。能编译不代表语义等价。
+
 ## 符号搜索备忘（2027-01-01）
 
 - [x] 补齐[符号收集](../../script/feature/outline.lua)中的静态路径、别名和枚举。原先只能按末段找到的 `N.ping` 和 `N.nested.field` 可按完整路径搜索。文件符号和工作区符号使用相同的选择范围。见[回放记录](../skills/luals-server-dev/references/facts/view.md#符号搜索和目录过滤2027-01-01)。
@@ -668,6 +674,11 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 按库复用共同声明，生成时区分成员可用性和签名，参数包和重载描述保护调用，元编程处理解包格式。完成[六版成员与函数补测](./v4-stdlib-2026-12-16.md#正式接入与补测)及 LuaJIT 独立模块的解析回归。
 
 ### 翻译资源
+
+- [x] 恢复六种资源语言，覆盖语言服务、标准库、配置生成、CLI 常用提示与扩展界面，检查语言别名和英文回退。
+- [x] [补译流程](../../.github/workflows/locale.yml)通过隔离仓库回放，支持母语 PR 预览、合并后补译、人工修订保护和独立补译 PR。
+- [x] 已开启 LuaLS 组织和服务端仓库的 Actions 创建及批准 PR 权限，保留默认令牌只读。逐一回读现有 14 个仓库，仅服务端开启。补译 PR 通过校验后自动压缩合并，不提交批准意见。
+- [ ] 在主分支部署后用真实翻译 PR 验证默认令牌的创建、更新与压缩合并流程。新建仓库时复查是否继承组织开关。
 
 现有翻译语法糖由 [`script/luals.lua`](../../script/luals.lua) 注册字符串的 `__bnot` 元方法。对字符串使用一元 `~` 会调用 [`ls.locale.get`](../../script/tools/locale.lua)，依次查询当前语言、英文及原文。[meta 生成器](../../script/scope/meta-builder.lua)的 `DES` 和 `DESTAIL` 通过同一个查询接口显式指定生成器创建时选定的语言。
 

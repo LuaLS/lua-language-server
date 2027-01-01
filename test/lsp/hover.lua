@@ -297,6 +297,11 @@ local function <?parse?>(mode) end
 ]])
 local limited = signature(1)
 lt.assertEquals(limited.maxLevel, 2)
+assert(has(limited, "#### `mode`\n\n- `'a'`") and not has(limited, "- `'b'`"), limited.contents.value)
+assert(has(limited, '#### `return #1`\n\n- `1`') and not has(limited, '- `2`'), limited.contents.value)
+local expanded = signature(2)
+assert(has(expanded, "- `'c'`") and has(expanded, '- `3`'), expanded.contents.value)
+lt.assertEquals(signature(1), limited)
 assert(has(limited, "mode: 'a' | nil | ...(+2)") and has(limited, '-> 1 | nil | ...(+2)'), limited.contents.value)
 assert(not has(signature(2), '...(+') and has(signature(2), ' | 3'))
 local array = sample([[

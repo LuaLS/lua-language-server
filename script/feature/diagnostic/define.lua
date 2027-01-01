@@ -171,6 +171,8 @@ M.register {
 
 M.register {
     'cats-incomplete-signature',
+    'cats-missing-public-signature',
+    'cats-missing-internal-signature',
     'cats-missing-global',
 } {
     severity = 'Warning',

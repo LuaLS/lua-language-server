@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.0.11 (Preview)
+`2027-01-01`
+
+* `NEW` Add static Linux x64 and ARM64 packages for Alpine and other musl systems. The `-musl` builds cannot load external `.so` modules.
+* `NEW` Check public and internal function signatures separately with `cats-missing-public-signature` and `cats-missing-internal-signature`. Both checks are off by default.
+* `NEW` Show literal choices for parameters, return values, aliases and enums in hovers, including Markdown descriptions and preferred or combinable choices.
+* `NEW` Restore Traditional Chinese, Japanese, Latin American Spanish and Brazilian Portuguese alongside English and Simplified Chinese for diagnostics, standard library docs, settings, CLI help and the VS Code package manager.
+
+* `CHG` Automatically squash-merge validated translation follow-ups after the original contribution is merged.
+* `CHG` Update EmmyLuaCodeStyle for Lua 5.5 global declarations, named varargs and `---@format disable-next-line`. If you used `qoute_type`, rename it to `quote_type`.
+
+* `FIX` Restore glibc 2.17 compatibility for the standalone Linux x64 and ARM64 packages.
+* `FIX` Format files that use enabled optional access (`?.`, `?[`, `?:`) or compound assignments. Skip formatting files with `//` line comments to avoid turning comment text into code.
+* `FIX` Report missing return documentation inside branches and loops without repeating the same warning.
+* `FIX` Preserve the subclass and its parent’s type arguments when passing a class table to a generic function.
+* `FIX` Avoid false nil warnings after an optional parameter is given a default table declared with a compatible class.
+
 ## 4.0.10 (Preview)
 `2027-01-01`
 

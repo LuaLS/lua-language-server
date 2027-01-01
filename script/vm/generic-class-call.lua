@@ -75,6 +75,24 @@ function M.tableType(vm, uri, node)
     return bound, true
 end
 
+--- 从实例或原表绑定的声明取得具名类类型，供泛型推断使用。
+---@async
+---@param vm VM
+---@param value? VM.Value
+---@return VM.Type?
+function M.argumentClass(vm, value)
+    local class = ls.vm.asType(value)
+    if not class then
+        local uri, owner = M.owner(vm, value)
+        if not uri or not owner then return nil end
+        local named, complete = M.tableType(vm, uri, owner)
+        if not complete then return nil end
+        class = ls.vm.asType(named)
+    end
+    if class?.classes then return class end
+    return nil
+end
+
 --- 将类声明的形参和默认值作为本次调用签名的外层泛型。
 ---@param ast LuaParser.Ast
 ---@param uri Uri

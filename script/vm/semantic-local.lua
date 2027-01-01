@@ -1,3 +1,4 @@
+local constructor = require 'vm.constructor-check'
 local integerCounter = require 'vm.integer-counter'
 local accumulator = require 'vm.speculative-accumulator'
 local narrowCallComparisons = require 'vm.semantic-narrow'.narrowCallComparisons
@@ -121,6 +122,22 @@ function ls.vm.evaluateLocalSource(context, uri, graph, source)
 end
 
 ---@async
+---@param vm VM
+---@param uri Uri
+---@param node? integer
+---@param value? VM.Value
+---@param declared? VM.Value
+---@return boolean
+---@return VM.Value?
+local function matchAssignment(vm, uri, node, value, declared)
+    if ls.vm.isSubtype(value, declared) then return true, value end
+    if not node then return false end
+    local class = constructor.assignmentClass(vm, uri, node, value)
+    if class and ls.vm.isSubtype(class, declared) then return true, class end
+    return false
+end
+
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -161,7 +178,8 @@ local function narrowDefaultAssignment(context, uri, graph, sources, declaration
             return declared
         end
         local _, valueExists, valueMayBeNil, valueComplete = ls.vm.splitNil(value)
-        if not valueComplete or not valueExists or valueMayBeNil or not ls.vm.isSubtype(value, nonNil) then
+        if not valueComplete or not valueExists or valueMayBeNil
+        or not matchAssignment(context.vm, uri, fallback, value, nonNil) then
             return declared
         end
     end
@@ -214,7 +232,10 @@ local function narrowReassignment(context, uri, graph, sources, declaration, dec
         elseif openAssignment(value) then
             return declared
         end
-        if not ls.vm.isSubtype(value, declared) then return declared end
+        local node = graph.declaredInitializers[source] or graph.declaredReturnSlots[source]?.call
+        local compatible
+        compatible, value = matchAssignment(context.vm, uri, node, value, declared)
+        if not compatible then return declared end
         local fact = facts?[source]
         if fact then
             local narrowed, matches = ls.vm.filterSourceValue(value, fact)

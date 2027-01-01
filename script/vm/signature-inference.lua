@@ -25,6 +25,7 @@
 ---@field ambiguousCallbacks? table<integer, true>
 ---@field tableValueNodes? table<table, integer>
 local Inference = Class 'VM.SignatureInference'
+local classCall = require 'vm.generic-class-call'
 
 ---@param vm VM
 ---@param signature VM.Signature
@@ -54,12 +55,12 @@ end
 ---@param value? VM.Value
 ---@return VM.ValuePack?
 local function instanceArguments(vm, declaration, value)
-    local class = ls.vm.asType(value)
-    if not class or not class.classes then return nil end
+    local class = classCall.argumentClass(vm, value)
+    if not class then return nil end
     return vm:findAncestor(class, declaration)?.arguments
 end
 
---- 按形参所指的类声明读取实例的类型实参，联合值的每个成员都须匹配该声明。
+--- 按形参所指的类声明读取实例或类表的类型实参，联合值的每个成员都须匹配该声明。
 ---@async
 ---@param vm VM
 ---@param declaration VM.TypeDeclaration

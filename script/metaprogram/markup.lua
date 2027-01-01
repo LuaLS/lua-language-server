@@ -101,6 +101,17 @@ local function fence(value, size)
     return ('`'):rep(size)
 end
 
+--- 为一行代码选择能容纳内容中反引号的 Markdown 分隔符。
+---@param value string
+---@return string
+function M.inlineCode(value)
+    local ticks = fence(value, 1)
+    if value:find('^`') or value:find('`$') or value:find('^ .* $') and value:find('%S') then
+        value = ' ' .. value .. ' '
+    end
+    return ticks .. value .. ticks
+end
+
 ---@param part MetaFragment
 ---@param plaintext? boolean
 ---@return string
@@ -117,11 +128,7 @@ local function renderPart(part, plaintext)
         return ticks .. part.extra .. '\n' .. value .. '\n' .. ticks, 'block'
     end
     if part.kind == 'code' and value ~= '' then
-        local ticks = fence(value, 1)
-        if value:find('^`') or value:find('`$') or value:find('^ .* $') and value:find('%S') then
-            value = ' ' .. value .. ' '
-        end
-        return ticks .. value .. ticks, 'code'
+        return M.inlineCode(value), 'code'
     end
     if part.kind == 'module' then
         return part.extra, 'module'

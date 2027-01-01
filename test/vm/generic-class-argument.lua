@@ -101,6 +101,55 @@ check('return read(mixed)', { 'integer | string' })
 check('return filter(text, function(item) return item ~= nil end)', { 'string' })
 check('return extract(provide)', { 'string' })
 
+for _, expression in ipairs { 'read(TextChild)', 'read(alias)', 'readAlias(alias)' } do
+    check([[
+---@class TextChild: Child<string>
+local TextChild = {}
+local alias = TextChild
+return ]] .. expression, { 'string' })
+end
+
+for _, case in ipairs { { 'original', 'integer' }, { 'Count', 'any' }, { '{}', 'any' } } do
+    check([[
+---@class Count: Empty<integer>
+local Count = {}
+local original = Count
+Count = {}
+return get(]] .. case[1] .. ')', { case[2] })
+end
+
+check([[
+---@class Flag: Empty<false>
+local Flag = {}
+return get(Flag)
+]], { 'false' })
+
+check([[
+---@class Different: Other<false>
+local Different = {}
+return get(Different)
+]], { 'any' })
+
+check([[
+---@class IntegerComponent: Empty<integer>
+local IntegerComponent = {}
+---@class TextComponent: Empty<string>
+local TextComponent = {}
+---@type boolean
+local flag
+local choice = flag and IntegerComponent or TextComponent
+return get(choice)
+]], { 'integer | string' })
+
+check([[
+---@class IntegerComponent: Empty<integer>
+local IntegerComponent = {}
+---@type boolean
+local flag
+local choice = flag and IntegerComponent or {}
+return get(choice)
+]], { 'any' })
+
 check([[
 ---@class Map<K, V>
 ---@field [K] V
@@ -183,3 +232,22 @@ local head
 ]]
 check(repeated .. 'return tail(key, count)', { 'string' })
 check(repeated .. 'return head(count, key, key)', { 'integer' })
+
+local constrained = [[
+---@class StringBox: Box<string>
+local StringBox = { extra = 123 }
+---@class NumberBox: Box<integer>
+local NumberBox = { extra = 456 }
+---@alias TextConstraint Box<string>
+---@generic T: TextConstraint
+---@param box T
+---@return T
+local function keep(box) end
+local original = StringBox
+StringBox = { extra = false }
+---@type fun<U>(value: U): U
+local identity
+]]
+check(constrained .. 'return identity(keep(original).extra)', { '123' })
+check(constrained .. 'return keep(StringBox)', { 'TextConstraint' })
+check(constrained .. 'return keep(NumberBox)', { 'TextConstraint' })

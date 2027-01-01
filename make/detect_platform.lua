@@ -20,13 +20,22 @@ elseif platform.os == 'windows' then
     else
         error "unknown platform"
     end
-elseif platform.os == 'Linux' then
-    if     lm.platform == nil then
-    elseif lm.platform == "linux-x64" then
-    elseif lm.platform == "linux-arm64" then
-        lm.cc = 'aarch64-linux-gnu-gcc'
-    else
+elseif platform.os:lower() == 'linux' and lm.platform then
+    local targets = {
+        ['linux-x64']         = 'x86_64-linux-gnu.2.17',
+        ['linux-arm64']       = 'aarch64-linux-gnu.2.17',
+        ['linux-x64-musl']    = 'x86_64-linux-musl',
+        ['linux-arm64-musl']  = 'aarch64-linux-musl',
+    }
+    local target = targets[lm.platform]
+    if not target then
         error "unknown platform"
+    end
+    if os.getenv 'USE_ZIG' == '1' or lm.platform:match '%-musl$' then
+        lm.cc = 'bash make/zig-cc.sh ' .. target
+        lm.ar = 'zig ar'
+    elseif lm.platform == 'linux-arm64' and platform.Arch ~= 'arm64' then
+        lm.cc = 'aarch64-linux-gnu-gcc'
     end
 end
 
@@ -65,7 +74,7 @@ local function targetPlatformArch()
     if lm.platform == nil then
         return ARCH[lm.arch] or lm.arch or detectArch()
     end
-    return lm.platform:match "^[^-]*-(.*)$"
+    return lm.platform:match "^[^-]*-([^-]+)"
 end
 
 if not lm.notest then

@@ -1,5 +1,21 @@
 # 诊断实践纪要
 
+## 函数签名文档与分支返回
+
+公开、内部检查独立启用，共用原有签名缺项判断和函数自己的返回流。覆盖别名导出、受限成员、嵌套函数与同位置去重，见[注解台账](../skills/luals-server-dev/references/facts/annotations.md#函数签名文档的分支和可见范围)。
+
+## 类表作为受约束的泛型实参
+
+检查具名类约束时读取原表声明，求计算别名时同时保留子类名和原表字段。发布版对比与重绑反例见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#类表满足具名类约束)。
+
+## 类表作为泛型类实参
+
+调用方直接传类表时，父类类型实参与独立冲突检查使用同一份声明。实例、别名和重绑反例见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#从原始类表提取泛型父类实参)。
+
+## 已有类表作为可空形参默认值（2027-01-01）
+
+已有表的类身份在赋值检查和可达写入收窄中保持一致。短路赋回、判空分支和反例见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#已有类表作为可空形参默认值2027-01-01)。
+
 ## 运算符的关联读点（2027-01-01）
 
 二元运算只配对同一稳定绑定或同次调用中实际可达的返回组合。独立来源保留严格检查。正反例见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#运算符的关联读点2027-01-01)。

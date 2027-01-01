@@ -33,7 +33,7 @@
 
 ### Requirement: 命令行生成扩展设置和目录配置 Schema
 
-语言服务 SHALL 支持独立命令 `--build-config`，根据当前配置模板生成 VS Code 设置、中英文说明以及适用于 `.luarc.json` 和 `.luarc.jsonc` 的中英文 Schema。生成命令 SHALL 在完成后直接退出，不启动 LSP。
+语言服务 SHALL 支持独立命令 `--build-config`，根据当前配置模板生成 VS Code 设置、六种语言的设置和扩展界面译文以及适用于 `.luarc.json` 和 `.luarc.jsonc` 的六份 Schema。生成命令 SHALL 在完成后直接退出，不启动 LSP。
 
 #### Scenario: 更新已有扩展目录
 - **GIVEN** 目标目录中的 `package.json` 已定义命令和其他设置
@@ -745,6 +745,21 @@ Addon SHALL 能在包清单中声明具名的可选功能。功能选项 SHALL �
 - **WHEN** `hint.semicolon` 为 `SameLine`
 - **THEN** 服务端 SHALL 只提示同一行相邻语句间缺少的分号
 - **AND** `All` SHALL 包含行末和块末，`Disable` SHALL 关闭分号提示，已有分隔符的位置 SHALL 不重复提示
+
+### Requirement: 格式化按当前文档的扩展语法生效
+
+整篇、选区和回车格式化 SHALL 使用目标文档当前版本和配置对应的语法快照。内置格式化器 SHALL 保留已启用且能识别的扩展符号。文件存在未启用的扩展符号时，服务端 SHALL NOT 让原生格式化器改写该文件。独立的换行缩进补正仍由 `language.fixIndent` 控制。
+
+#### Scenario: 各文件的扩展符号相互独立
+- **GIVEN** 两个目录的文件使用相同的可选字段、下标和方法访问
+- **WHEN** 仅一个目录通过 `runtime.nonstandardSymbol` 开启 `?.`、`?[` 和 `?:`
+- **THEN** 仅开启的目录 SHALL 得到保留这些符号的格式化结果，调用顺序 SHALL NOT 影响结果
+- **AND** 切换配置后，下一次请求 SHALL 使用新配置。通过 LuaJIT 扩展开启的符号 SHALL 同样生效
+
+#### Scenario: 双斜杠注释与整除
+- **WHEN** 当前快照包含以 `//` 开始的行注释
+- **THEN** 服务端 SHALL 跳过原生格式化，避免将注释内容改写成代码
+- **AND** 普通整除、字符串或其他注释里的双斜杠 SHALL NOT 触发此保护
 
 ### Requirement: 编辑器默认配置
 

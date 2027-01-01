@@ -1,4 +1,5 @@
 local capturedList = require 'vm.captured-list'
+local enumKeys = require 'vm.enum-keys'
 local defaultHint = require 'vm.speculative-default'
 local globalAlias = require 'vm.global-alias'
 
@@ -442,21 +443,8 @@ function ls.vm.evaluateEnumUnion(context, uri, nodeId, useKeys, aliases)
     if not source then
         return nil, false
     end
-    local keys = {}
-    for key in pairs(value) do
-        local kind = type(key)
-        if kind ~= 'string' and kind ~= 'number' and kind ~= 'boolean' then
-            return nil, false
-        end
-        keys[#keys+1] = key
-    end
-    table.sort(keys, function (left, right)
-        local leftField, rightField = source.fields[left], source.fields[right]
-        if leftField ~= rightField then
-            return leftField < rightField
-        end
-        return left < right
-    end)
+    local keys = enumKeys(value, source)
+    if not keys then return nil, false end
     local members = ls.vm.createUnion()
     local seen = {}
     for _, key in ipairs(keys) do

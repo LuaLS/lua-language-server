@@ -1,3 +1,4 @@
+local messages = require 'cli.messages'
 local fs = require 'bee.filesystem'
 local M = {}
 
@@ -57,10 +58,22 @@ Use --name=value or --name value. Without arguments, start the interactive CLI i
 ---@return integer?
 function M.run(args)
     if not args and not arg[1] and require 'cli.terminal'(true) then
+        messages.select()
         return require 'cli.interactive'.run()
     end
     local command = not args and arg[1]
     args = args or require 'runtime.make-args'
+    if command and command:sub(1, 2) ~= '--' then
+        for i = 2, #arg do
+            local language = arg[i]:match('^%-%-locale=(.+)$') or arg[i] == '--locale' and arg[i+1]
+            if language and language:sub(1, 2) ~= '--' then
+                ls.args.LOCALE = language
+            end
+        end
+    end
+    if command or args.HELP or args.CHECK or args.VISUALIZE or args.DOC or args.DOC_UPDATE or args.BUILD_CONFIG then
+        messages.select(ls.args.LOCALE)
+    end
     if command and command:sub(1, 2) ~= '--' then
         if command == 'help' then
             args.HELP = true
@@ -80,7 +93,7 @@ function M.run(args)
         or math.type(args.SERVE_ID) ~= 'integer' or args.SERVE_ID <= 0
         or math.type(args.LIVETIME) ~= 'integer' or args.LIVETIME <= 0
         or not (fs.is_directory(path) or fs.is_regular_file(path)) then
-            io.stderr:write('Use luals open <path> to start a background session.\n')
+            io.stderr:write(messages.error('Use luals open <path> to start a background session.'), '\n')
             return 2
         end
         if require 'bee.platform'.os == 'windows' then
@@ -93,7 +106,7 @@ function M.run(args)
         return require 'cli.build-config'.run('--help')
     end
     if args.HELP then
-        print(usage)
+        print(messages.help(usage))
         return 0
     end
     if args.VERSION then
@@ -112,7 +125,7 @@ function M.run(args)
     for key, module in pairs(handlers) do
         if args[key] ~= nil then
             if handler or args.TEST then
-                io.stderr:write('Specify only one command at a time.\n')
+                io.stderr:write(messages.error('Specify only one command at a time.'), '\n')
                 return 2
             end
             handler = module
@@ -120,17 +133,17 @@ function M.run(args)
     end
     if not handler then
         if args.SOCKET ~= nil and args.LISTEN_LOCAL ~= nil then
-            io.stderr:write('Specify only one of --socket and --listen-local.\n')
+            io.stderr:write(messages.error('Specify only one of --socket and --listen-local.'), '\n')
             return 2
         end
         if args.SOCKET ~= nil
         and (math.type(args.SOCKET) ~= 'integer' or args.SOCKET < 1 or args.SOCKET > 65535) then
-            io.stderr:write('Usage: luals --socket=<port 1..65535>\n')
+            io.stderr:write(messages.error('Usage: luals --socket=<port 1..65535>'), '\n')
             return 2
         end
         if args.LISTEN_LOCAL ~= nil
         and (math.type(args.LISTEN_LOCAL) ~= 'integer' or args.LISTEN_LOCAL <= 0) then
-            io.stderr:write('Usage: luals --listen-local=<positive integer>\n')
+            io.stderr:write(messages.error('Usage: luals --listen-local=<positive integer>'), '\n')
             return 2
         end
         return nil
@@ -140,7 +153,7 @@ function M.run(args)
     end
     local code, err = require(handler).run()
     if err then
-        io.stderr:write(err, '\n')
+        io.stderr:write(messages.error(err), '\n')
     end
     return code
 end

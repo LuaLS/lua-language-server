@@ -1,4 +1,5 @@
 local callArguments = require 'vm.call-arguments'
+local classTable = require 'vm.class-table'
 local returnedTable = require 'vm.returned-table'
 local speculativeFactory = require 'vm.speculative-factory'
 local receiverHint = require 'vm.speculative-receiver'
@@ -94,6 +95,17 @@ local function expressionBindings(context, uri, ast, inference, bindings, call, 
                 end
             end
             seen = {}
+        end
+        local constraint = inference.constraints[name]
+        local record = constraint and ls.vm.asType(value)
+        local origin = record?.classOrigin
+        if constraint and origin?.classes then
+            local expanded = ls.vm.expandAliases(constraint[1])
+            if ls.vm.asType(expanded)?.classes then
+                local class = ls.util.tableMerge(ls.vm.createType(origin.type), origin)
+                classTable.attachExportRecord(context.vm, class, record)
+                value = class
+            end
         end
         local node = spread and call.tableValueNodes?[binding[1]]
         if node and ast.kind[node] == 'read' and (ls.vm.asType(binding[1])?.tuple or ls.vm.asUnion(binding[1])) then

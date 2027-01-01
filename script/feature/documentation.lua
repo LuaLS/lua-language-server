@@ -63,13 +63,9 @@ local function descriptionEnd(ast, text, last, runs)
 end
 
 ---@param ast LuaParser.Ast
----@param text string
----@param node integer
----@param runs? Feature.CommentRuns
----@return integer?
----@return integer?
-local function commentRange(ast, text, node, runs)
-    local nodeStart = guide.getRange(ast, node)
+---@param nodeStart integer
+---@return integer
+local function previousComment(ast, nodeStart)
     local comments = ast.comments
     local low, high = 1, #comments + 1
     while low < high do
@@ -81,7 +77,35 @@ local function commentRange(ast, text, node, runs)
             high = middle
         end
     end
-    local lastIndex = low - 1
+    return low - 1
+end
+
+--- 只取续行候选自身的说明，首行的行尾说明属于整个参数或返回值。
+---@param scope Scope
+---@param uri Uri
+---@param node integer
+---@return string?
+function M.candidateNote(scope, uri, node)
+    local ast = scope.vm.files[uri]
+    local document = scope.documents[uri]
+    if not ast or not document or document.ast ~= ast then return nil end
+    local position = guide.getRange(ast, node)
+    local comment = ast.comments[previousComment(ast, position)]
+    if not comment then return nil end
+    local start = guide.getRange(ast, comment)
+    if document.text:find('^%-%-%-[ \t]*|', start + 1) then return ast.data[node] end
+end
+
+---@param ast LuaParser.Ast
+---@param text string
+---@param node integer
+---@param runs? Feature.CommentRuns
+---@return integer?
+---@return integer?
+local function commentRange(ast, text, node, runs)
+    local nodeStart = guide.getRange(ast, node)
+    local comments = ast.comments
+    local lastIndex = previousComment(ast, nodeStart)
     if lastIndex == 0 then
         return nil
     end

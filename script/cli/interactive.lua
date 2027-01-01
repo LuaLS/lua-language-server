@@ -1,3 +1,4 @@
+local messages = require 'cli.messages'
 local fs = require 'bee.filesystem'
 local subprocess = require 'bee.subprocess'
 local session = require 'cli.session'
@@ -39,12 +40,12 @@ local function execute(exe, words)
     local command = words[1]
     local tool = command:match('^%-%-([^=]+)')
     if not commands[command] and not session.hasCommand(command) and not tools[tool] then
-        io.stderr:write("Unknown command. Type 'help' for a list of commands.\n")
+        io.stderr:write(messages.get("Unknown command. Type 'help' for a list of commands."), "\n")
         return
     end
     local child, reason = subprocess.spawn { exe, words, stdout = io.stdout, stderr = io.stderr }
     if not child then
-        io.stderr:write(reason or 'Unable to start LuaLS.', '\n')
+        io.stderr:write(reason or messages.get('Unable to start LuaLS.'), '\n')
         return
     end
     child:wait()
@@ -55,12 +56,12 @@ end
 function M.run()
     local exe, reason = require 'bee.sys'.exe_path()
     if not exe then
-        io.stderr:write(reason or 'Unable to locate LuaLS.', '\n')
+        io.stderr:write(reason or messages.get('Unable to locate LuaLS.'), '\n')
         return 2
     end
     local root = fs.absolute(fs.path(arg[0])):parent_path():string()
     print('LuaLS ' .. require 'runtime.version'.getVersion(root))
-    print("Type 'help' for commands or 'exit' to quit.")
+    print(messages.get("Type 'help' for commands or 'exit' to quit."))
     while true do
         io.write('> ')
         io.flush()
@@ -71,7 +72,7 @@ function M.run()
         end
         local words, err = split(line)
         if not words then
-            io.stderr:write(err, '\n')
+            io.stderr:write(messages.error(err), '\n')
         elseif words[1] == 'exit' and #words == 1 then
             return 0
         elseif words[1] then

@@ -7,7 +7,8 @@ const executable = resolve('bin', process.platform === 'win32' ? 'luals.exe' : '
 mkdirSync('tmp', { recursive: true })
 const cwd = mkdtempSync(resolve('tmp', 'cli-config-'))
 const output = join(cwd, 'tmp', 'config')
-const names = ['luarc.schema.json', 'luarc.zh-cn.schema.json', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json']
+const names = ['package.json', ...['', '.zh-cn', '.zh-tw', '.es-419', '.pt-br', '.ja-jp'].flatMap(suffix =>
+    ['luarc' + suffix + '.schema.json', 'package.nls' + suffix + '.json'])].sort()
 
 function run(args, expected = 0) {
     const result = spawnSync(executable, args, { cwd, encoding: 'utf8', timeout: 10000 })
@@ -19,6 +20,10 @@ function run(args, expected = 0) {
 }
 
 try {
+    assert.match(run(['--help', '--locale=zh-TW']).stdout, /管理 API 宣告套件 \(addon --help\)/)
+    assert.match(run(['addon', 'help', '--locale', 'ja']).stdout, /--json +エディター/)
+    assert.match(run(['status', '--locale=es-MX', '--task'], 2).stderr, /entero positivo para --task/)
+    assert.equal(JSON.parse(run(['status', '--locale=es-MX', '--json', '--task'], 2).stdout).error, 'Expected a positive integer for --task')
     assert.match(run(['--build-config', '--help']).stdout, /^Usage: luals --build-config/)
     assert.match(run(['--build-config='], 1).stderr, /Usage/)
     assert.match(run(['--build-config', 'extra', 'argument'], 1).stderr, /Usage/)

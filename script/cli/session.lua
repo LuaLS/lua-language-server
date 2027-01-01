@@ -1,3 +1,4 @@
+local messages = require 'cli.messages'
 local fs = require 'bee.filesystem'
 local M = {}
 
@@ -39,7 +40,7 @@ local function parse()
         local key, value = word:match('^%-%-([^=]+)=?(.*)$')
         if not key then
             positional[#positional+1] = word
-        elseif key ~= 'json' and not allowed[key] then
+        elseif key ~= 'json' and key ~= 'locale' and not allowed[key] then
             return nil, 'Unexpected option: ' .. word
         elseif flags[key] then
             if value ~= '' then return nil, 'Unexpected value for --' .. key end
@@ -50,7 +51,10 @@ local function parse()
                 i = i + 1
                 value = arg[i]
             end
-            if key == 'input' or key == 'item' then
+            if key == 'locale' then
+                if not value or value == '' or value:sub(1, 2) == '--' then return nil, 'Missing value for --locale' end
+                messages.select(value)
+            elseif key == 'input' or key == 'item' then
                 if not value or value == '' or not inline and value:sub(1, 2) == '--' then
                     return nil, 'Expected text for --' .. key
                 end
@@ -160,20 +164,20 @@ end
 
 local function pretty(result, command)
     if result.sessions then
-        if #result.sessions == 0 then print('No active LuaLS sessions.') end
+        if #result.sessions == 0 then print(messages.get('No active LuaLS sessions.')) end
         for _, item in ipairs(result.sessions) do showSession(item) end
     elseif result.workspaces then
         showSession(result)
     elseif result.stopped then
-        print('Stopped {} CLI sessions.' % { #result.stopped })
+        print(messages.get('Stopped {} CLI sessions.') % { #result.stopped })
     else
         print('#{}  {}  LuaLS {}{}' % { result.session, result.client, result.version,
             result.unsaved and '  (includes unsaved editor text)' or '' })
         if result.task then
-            print('Task {}  {}' % { result.task, result.state })
+            print(messages.get('Task {}  {}') % { result.task, result.state })
         elseif result.diagnostics then
             require 'cli.check'.pretty(result.diagnostics)
-            print('Checked {} files, {} diagnostics' % { result.files, result.count })
+            print(messages.get('Checked {} files, {} diagnostics') % { result.files, result.count })
         elseif result.result?.contents?.value then
             print(result.result?.contents?.value)
         elseif result.result?[1] then
@@ -183,7 +187,7 @@ local function pretty(result, command)
                 showLocations(result.result)
             end
         else
-            print('No result.')
+            print(messages.get('No result.'))
         end
     end
 end
@@ -207,7 +211,7 @@ function M.run()
             if jsonl then
                 output(event)
             elseif req.interactive then
-                io.stderr:write('\rChecking {}/{}    ' % { event.current, event.total })
+                io.stderr:write('\r', messages.get('Checking {}/{}') % { event.current, event.total }, '    ')
                 io.stderr:flush()
             end
         end)
@@ -218,7 +222,7 @@ function M.run()
         if json or jsonl then
             output { type = 'error', error = reason }
         else
-            io.stderr:write(reason, '\n')
+            io.stderr:write(messages.error(reason), '\n')
         end
         return 2
     end

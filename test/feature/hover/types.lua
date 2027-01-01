@@ -117,7 +117,11 @@ local bytes
                     if language == 'zh-cn' then
                         assert(description ~= ls.locale.get(key, 'en-us'), name)
                     end
-                    lt.assertEquals(hover.items[1].description, description, name)
+                    local expected = description
+                    if name == 'Lua.PatternMode' then
+                        expected = expected .. "\n\n#### `Lua.PatternMode`\n\n- `'find'`\n- `'match'`\n- `'iterate'`\n- `'replace'`"
+                    end
+                    lt.assertEquals(hover.items[1].description, expected, name)
                     local example = assert(description:match('```lua\n(.-)\n```'), name)
                     assert(example:find('-- ', 1, true), name)
                     lt.assertEquals(#parser.parse(example).errors, 0, name)

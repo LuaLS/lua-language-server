@@ -1,3 +1,4 @@
+local messages = require 'cli.messages'
 local files = require 'addon.files'
 local M = {}
 
@@ -16,10 +17,8 @@ local usage = [=[Usage: luals addon <command> [options]
   update [name] [--offline]       Update managed packages
   refresh                         Refresh only the official index
 
-Use --project <directory> to select a project. Editors can also pass
---workspace <root> to restrict the selection to that workspace's projects.
-Paths are relative to the current directory. Installing without a name does not
-edit the project. Omit --path to use a shared copy or reference --from.
+Use --project <directory> to select a project. Editors can also pass --workspace <root> to restrict the selection to that workspace's projects.
+Paths are relative to the current directory. Installing without a name does not edit the project. Omit --path to use a shared copy or reference --from.
 Only API declarations are installed, not runtime libraries.]=]
 
 ---@class Addon.Command
@@ -64,7 +63,7 @@ local function parse(argv)
         else
             local key, value = token:match('^%-%-([^=]+)=(.*)$')
             key = key or token:sub(3)
-            local allowed = cmd[key] or key == 'workspace' and cmd.project
+            local allowed = key == 'locale' or cmd[key] or key == 'workspace' and cmd.project
             if not allowed or args[key] ~= nil then return nil, 'Unexpected argument: ' .. token end
             if key == 'reset' or key == 'offline' or key == 'json' then
                 if value then return nil, 'Unexpected value for --' .. key end
@@ -76,7 +75,9 @@ local function parse(argv)
                     if value and value:sub(1, 2) == '--' then value = nil end
                 end
                 if not value or value == '' and key ~= 'value' then return nil, 'Missing value for --' .. key end
-                if key == 'option' then
+                if key == 'locale' then
+                    messages.select(value)
+                elseif key == 'option' then
                     local id, raw = value:match('^([^=]+)=(.*)$')
                     if not id or not files.name(id) then return nil, 'Expected --option <key>=<value>' end
                     if args.options[id] ~= nil then return nil, 'Repeated --option ' .. id end
@@ -110,7 +111,7 @@ local function execute(args)
     require 'filesystem.sync'
     require 'config'
     return require 'addon.manager'.run(args, print, function (message)
-        io.stderr:write('addon: ', message, '\n')
+        io.stderr:write('addon: ', messages.error(message), '\n')
     end)
 end
 
@@ -119,12 +120,12 @@ end
 ---@return integer
 function M.run(argv)
     if not argv[2] or argv[2] == 'help' or argv[2] == '--help' or argv[3] == '--help' then
-        print(usage)
+        print(messages.help(usage))
         return 0
     end
     local args, err = parse(argv)
     if not args then
-        io.stderr:write('addon: ', err or 'Invalid argument.', '\nRun luals addon --help for usage.\n')
+        io.stderr:write('addon: ', messages.error(err or 'Invalid argument.'), '\n', messages.get('Run luals addon --help for usage.'), '\n')
         return 2
     end
     local ok, result, reason = pcall(execute, args)
@@ -132,7 +133,7 @@ function M.run(argv)
         io.stderr:write('addon: ', tostring(result), '\n')
         return 1
     end
-    if reason then io.stderr:write('addon: ', reason, '\n') end
+    if reason then io.stderr:write('addon: ', messages.error(reason), '\n') end
     return result and 0 or 1
 end
 

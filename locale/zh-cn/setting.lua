@@ -71,7 +71,7 @@ return {
     ["config.hover.enable"] = "启用悬浮提示。",
     ["config.hover.enumsLimit"] = "（废弃）请改用 `hover.maxTypes` 设置悬浮提示中显示的类型数上限。",
     ["config.hover.expandAlias"] = "（废弃）悬浮提示中的别名可以按需展开，此开关不再生效。",
-    ["config.hover.maxTypes"] = "悬浮提示中最多显示的联合类型成员数。`nil` 不计入上限，设为 `-1` 显示全部。",
+    ["config.hover.maxTypes"] = "悬浮中每个联合类型或每组字面量候选的首屏上限。`nil` 不计数。设为 `-1` 显示全部，设为 `0` 隐藏候选列表。",
     ["config.hover.previewFields"] = "悬浮提示中最多预览的字段数。设为 `0` 关闭预览，设为 `-1` 显示全部。",
     ["config.hover.viewNumber"] = "在悬浮提示中显示十六进制、科学计数法等数值对应的十进制值。",
     ["config.hover.viewString"] = "在悬浮提示中预览解码转义序列后的字符串。",

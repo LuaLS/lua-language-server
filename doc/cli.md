@@ -355,7 +355,7 @@ luals check . --check-level Error --check-out-path report.json --json
 | `--log-path <dir>` | 日志目录，也是默认的检查报告目录。 | 服务端根目录下的 `log/` |
 | `--log-level <level>` | 最低日志级别。由低到高为 `verb`、`trace`、`debug`、`info`、`warn`、`error`、`fatal`。 | `debug` |
 | `--meta-path <dir>` | 指定生成标准库声明的根目录。 | 服务端根目录下的 `meta/` |
-| `--locale <language>` | 诊断语言。可用 `zh-cn`、`en-us` 或 `auto`。 | `auto`，跟随客户端，无客户端语言时使用英文 |
+| `--locale <language>` | 诊断和命令行提示语言。支持 `en-us`、`zh-cn`、`zh-tw`、`ja-jp`、`es-419`、`pt-br`。 | `auto`，LSP 跟随客户端，终端提示依次读取 `LC_ALL`、`LC_MESSAGES`、`LANG`，缺省为英文 |
 | `--num-threads <n>` | 正整数，指定解析工作线程数。 | 一次性项目命令使用 2 个线程 |
 | `--mem-limit <GB>` | 正数，限制项目命令和测试的 Lua 堆，不代表进程总内存。 | `10` |
 
@@ -445,7 +445,7 @@ luals check . --check-level Error --check-out-path report.json --json
 | `--doc-update[=<dir>]` | 从输出目录的 `doc.json` 读取原项目路径，在该目录重新生成两份文档。 | 在当前目录查找 `doc.json` |
 | `--visualize <file>` | 读取 Lua 源文件，将语法树以 Graphviz DOT 写到标准输出。 | 文件必填 |
 | `--lua-ver <version>` | 为 `--visualize` 选择语法，可用 `Lua 5.1` 至 `Lua 5.5` 或 `LuaJIT`。 | `Lua 5.5` |
-| `--build-config[=<dir>]` | 生成扩展配置、英中译文和两份目录配置 Schema。可加 `--help` 查看用法。 | 当前目录下的 `tmp/config/` |
+| `--build-config[=<dir>]` | 生成扩展配置、六种语言的界面译文和目录配置 Schema。可加 `--help` 查看用法。 | 当前目录下的 `tmp/config/` |
 | `--test[=<suite>]` | 在源码仓库运行测试。可传套件名或子套件名，如 `lsp.progress`。用 `--mem-limit` 指定 Lua 堆上限。 | 运行所有已启用套件 |
 
 ```sh

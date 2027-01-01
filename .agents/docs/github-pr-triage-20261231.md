@@ -157,3 +157,21 @@ setValue(a, "mana")
 ### 后续处理 [#3517](https://github.com/LuaLS/lua-language-server/pull/3517)
 
 按 haithium 在 [#2349](https://github.com/LuaLS/lua-language-server/issues/2349) 相关 PR 中给出的场景，V4 支持 [具名形参默认值](../../doc/types/function.md#可选参数)。省略与显式传入空值等价，函数体和回调需要处理空值。原样例里的两处缺参诊断消失，悬浮显示默认值 42。未补返回注解时仍报告缺少返回值文档。类字段、行内记录字段、默认值类型检查和继承不在本次范围内。
+
+### 后续处理 [#3258](https://github.com/LuaLS/lua-language-server/pull/3258)
+
+按 tommaisey 的场景恢复 V3 函数悬浮里的参数和返回值候选，保留没有逐项说明的字面量联合。V4 用 Markdown 展示说明、链接、默认补全与可组合标记，形参、变量、别名和枚举也可查看。长列表沿用 `hover.maxTypes` 和详情级别。`test/feature/hover/choices.lua` 覆盖跨文件、变参、重复值和声明更新，`test/lsp/hover.lua` 核对展开与收起。
+
+### 后续处理 [#3149](https://github.com/LuaLS/lua-language-server/pull/3149)
+
+保留反引号泛型的字符串形参语义。对 jpeletier 的 ECS 示例，已验证通过泛型父类关联组件和实例，或用透明计算别名按命名规则取得实例类型。两种方式均可在判空后跳转到字段。直接传入类表时丢失父类实参的问题由 VM 修复，`test/vm/generic-class-argument.lua` 和 `test/feature/generic-class-call.lua` 覆盖。另测到裸泛型附加父类约束时，传入类表与显式实例仍可能得到不同结果，和本次按泛型父类位置提取实参分开处理。
+
+补充验证了带类约束的泛型。检查约束时读取原表绑定的类，计算别名可以使用具体子类名。Windows 发布包 `4.0.10-preview` 已能使用静态字段上的无约束计算别名示例。直接从类表提取泛型父类实参和保留受约束的子类名两项修复尚待发布。
+
+### 后续处理 [#3302](https://github.com/LuaLS/lua-language-server/pull/3302) 和 [#3300](https://github.com/LuaLS/lua-language-server/pull/3300)
+
+按 NathanSnail 的方法、赋值和局部函数用例增加两条可独立启用的[签名文档诊断](../../doc/configuration.md#检查函数文档)。保留原来只检查实际公开导出的规则，内部表方法和受限成员由内部检查负责。两条严格检查默认关闭，同时修复旧规则遗漏分支返回值的问题。
+
+### 后续处理 [#3491](https://github.com/LuaLS/lua-language-server/pull/3491)
+
+暂缓恢复自动导入，PR 保持开放。已[向作者询问](https://github.com/LuaLS/lua-language-server/pull/3491#issuecomment-8273376156)手动触发能否满足需求。`4.0.10-preview` 和本地回放均确认，模块名跳转及自定义加载函数的返回类型正常，但 `lua.autoRequire` 仍在文件开头插入固定的 `require` 调用。

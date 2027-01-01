@@ -1352,6 +1352,39 @@ await session('utf-16', 'luajit-extensions', async ({ request, notify, change, t
         assert.deepEqual(items.filter(item => item.code === 'type-not-indexable')
             .map(item => item.range.start.line), expected)
     }
+
+    const options = { tabSize: 2, insertSpaces: true }
+    const format = (method = 'formatting', params = {}) =>
+        request('textDocument/' + method, { textDocument, options, ...params })
+    change('local  s=obj?.name\r\nlocal  x=obj?[1]?:get()\r\n', 6)
+    assert.equal(await format(), null)
+    await configure({ nonstandardSymbol: ['?.', '?[', '?:'] })
+    const first = 'local s = obj?.name\r\n'
+    const second = 'local x = obj?[1]?:get()\r\n'
+    assert.equal((await format())?.[0].newText, first + second)
+    const range = { start: pos(1, 0), end: pos(2, 0) }
+    assert.deepEqual(await format('rangeFormatting', { range }), [{ range, newText: second }])
+    change('local  s=obj?.name\n', 7)
+    const line = await format('onTypeFormatting', { position: pos(1, 0), ch: '\n' })
+    assert.equal(line?.[0].newText.trimEnd(), first.trimEnd())
+    await configure({ nonstandardSymbol: [] })
+    assert.equal(await format(), null)
+    await configure({ version: 'LuaJIT', enableLuaJITExtensions: true })
+    assert.equal((await format())?.[0].newText.trimEnd(), first.trimEnd())
+
+    await configure({ nonstandardSymbol: ['//'] })
+    change('local  n=1// keep these words\n', 8)
+    assert.equal(await format(), null)
+    assert.equal(await format('onTypeFormatting', { position: pos(1, 0), ch: '\n' }), null)
+    change('local  url="https://example.org"\n', 9)
+    assert.equal((await format())?.[0].newText.trimEnd(), 'local url = "https://example.org"')
+    await configure({ nonstandardSymbol: ['+='] })
+    change('local  n=7//2\nn+=1\n', 10)
+    assert.equal((await format())?.[0].newText.replaceAll('\r', ''), 'local n = 7 // 2\nn += 1\n')
+
+    await configure({ version: 'Lua 5.5' })
+    change('global n=1\nfunction f(...args) return  args end\n', 11)
+    assert.equal((await format())?.[0].newText.replaceAll('\r', ''), 'global n = 1\nfunction f(...args) return args end\n')
 })
 
 await session('utf-16', 'function-docs', async ({ request, change, textDocument }) => {

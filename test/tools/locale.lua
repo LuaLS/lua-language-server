@@ -1,4 +1,4 @@
-for _, language in ipairs { 'en-us', 'zh-cn' } do
+for _, language in ipairs(require 'runtime.locales'.names) do
     local root = ls.env.ROOT_PATH .. '/locale/' .. language
     local translations = dofile(root .. '/script.lua')
     for name, message in pairs(require 'feature.diagnostic.syntax-messages') do
@@ -17,6 +17,14 @@ for _, language in ipairs { 'en-us', 'zh-cn' } do
             lt.assertEquals(ls.locale.get(key, language) % { 'pdf-print' }, rendered)
         end
     end
+end
+
+for input, expected in pairs {
+    ['zh-Hant'] = 'zh-tw', ['zh_HK'] = 'zh-tw', ['zh-TW'] = 'zh-tw', ['zh-Hans-TW'] = 'zh-cn',
+    ['zh-Hant-HK'] = 'zh-tw', ja = 'ja-jp', ['ja_JP.UTF-8'] = 'ja-jp',
+    ['pt-BR'] = 'pt-br', ['es-MX'] = 'es-419', es = 'es-419', fr = 'en-us',
+} do
+    lt.assertEquals(ls.locale.resolve(input), expected)
 end
 
 local argsLocale = ls.args.LOCALE

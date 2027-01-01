@@ -1,6 +1,7 @@
 local callArguments = require 'vm.call-arguments'
 local guide = require 'parser.guide'
 local docs = require 'feature.documentation'
+local choices = require 'feature.hover.choices'
 local navigation = require 'feature.navigation'
 local generic = require 'vm.generic'
 local linkedDescription = require 'feature.hover.linked'
@@ -193,6 +194,7 @@ local function pushSignatures(items, value, param, target, candidate)
             description = not seen[description] and description or nil,
         }
         if description then seen[description] = true end
+        if target then choices.signature(items[#items], param, signature, seen) end
         ::continue::
     end
 end
@@ -670,6 +672,7 @@ local function annotationItems(param, nodeId)
         end
     end
     items[1].description = docs.typeDescription(param.scope, source, declaration)
+    if not isClass then choices.value(items[1], param, name, source, declaration) end
     return items
 end
 
@@ -739,6 +742,7 @@ local function fieldItems(param, nodeId)
             }
             if complete then
                 pushSignatures(items, value, param, fieldNode)
+                choices.value(items[1], param, name, uri, nil, value)
             end
             param.preview:pushClassView(items, param.vm, param.uri, value, true)
             if complete then pushAliasView(items, value, param.preview) end
@@ -758,6 +762,7 @@ local function fieldItems(param, nodeId)
         }
         if complete then
             pushSignatures(items, value, param, fieldNode, candidate)
+            choices.value(items[1], param, name, uri, nil, value)
         end
         param.preview:pushClassView(items, param.vm, param.uri, value, true)
         if complete then pushAliasView(items, value, param.preview) end
@@ -884,6 +889,10 @@ local function nameItems(param, nodeId)
     end
     if complete then
         pushSignatures(items, value, param, nodeId)
+        local binding = declaration or nodeId
+        local rest = graph.varargParameters[binding] or graph.namedVarargParameters[binding] or graph.varargs[nodeId]
+        local source = declaredType or graph.parameters[binding]?.typeNode or graph.varargTypeSources[rest]
+        choices.value(items[1], param, name, uri, source, value)
     end
     if classNode then
         local binding = kind == 'name' and prefix == 'local' and 'local'

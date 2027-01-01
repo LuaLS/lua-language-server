@@ -42,7 +42,7 @@ local function parseLocale(fileContent)
     if ok and type(entries) == 'table' then
         local comments = {}
         for line in util.eachLine(fileContent) do
-            local key, comment = line:match('^%s*%[(.-)%]%s*=.*,(%s*%-%- TODO.+)$')
+            local key, comment = line:match('^%s*%[(.-)%]%s*=.*,(%s*%-%- .+)$')
             if key then
                 comments[key] = comment
             end
@@ -109,7 +109,7 @@ local function parseLocale(fileContent)
     return data
 end
 
-local localeNames = { 'en-us', 'zh-cn' }
+local localeNames = { table.unpack(require 'runtime.locales'.names) }
 
 local function mergeList(allKeys, list)
     local keyMap = {}
@@ -260,7 +260,7 @@ end
 
 for fullPath in fs.pairs(fs.path('locale')) do
     local name = fullPath:filename():string()
-    if fs.is_directory(fullPath) and name ~= 'en-us' and name ~= 'zh-cn' then
+    if fs.is_directory(fullPath) and not util.arrayHas(localeNames, name) then
         localeNames[#localeNames+1] = name
     end
 end
@@ -269,8 +269,9 @@ local function processFile(fileName)
     local contents = {}
     local paths = {}
     for _, name in ipairs(localeNames) do
-        paths[name] = (fs.path('locale') / name / (fileName .. '.lua')):string()
-        contents[name] = util.loadFile(paths[name])
+        local path = (fs.path('locale') / name / (fileName .. '.lua')):string()
+        paths[name] = path
+        contents[name] = util.loadFile(path)
     end
     local result, err = organize(contents)
     if not result then
@@ -287,7 +288,7 @@ local function processFile(fileName)
     return true
 end
 
-for _, fileName in ipairs { 'script', 'meta', 'setting' } do
+for _, fileName in ipairs { 'script', 'meta', 'setting', 'client', 'cli' } do
     if not processFile(fileName) then
         return false
     end

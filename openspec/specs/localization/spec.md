@@ -44,3 +44,48 @@
 #### Scenario: 显式指定语言
 - **WHEN** 启动参数指定 `zh_CN`，客户端请求英文
 - **THEN** 标准库 SHALL 使用 `zh-cn` 的说明、目录和链接模板
+
+### Requirement: 六种资源语言与回退
+
+服务端、命令行和扩展 SHALL 使用 `en-us`、`zh-cn`、`zh-tw`、`ja-jp`、`es-419` 和 `pt-br`。语言标记不区分大小写，接受连字符和下划线。缺少译文时 SHALL 依次尝试英文和原文。
+
+#### Scenario: 客户端提供地区或文字标记
+
+- **WHEN** 客户端传入 `zh-Hant`、`zh-TW`、`zh-HK` 或 `zh-MO`
+- **THEN** 服务端 SHALL 选择繁体中文，简体标记和普通 `zh` SHALL 选择简体中文
+- **AND** `ja`、`es`、`pt` 及其地区标记 SHALL 分别选择日语、拉美西班牙语和巴西葡萄牙语，未支持的语言 SHALL 使用英文
+
+#### Scenario: 命令行选择语言
+
+- **WHEN** 使用 `--locale` 请求帮助、命令行诊断或声明包帮助
+- **THEN** 人类可读的提示 SHALL 采用对应语言，命令行用法、选项名、JSON 字段、诊断码和位置 SHALL 保持稳定
+- **AND** 自动模式下终端提示 SHALL 依次查找 `LC_ALL`、`LC_MESSAGES` 和 `LANG`。LSP 自动模式 SHALL 继续跟随客户端
+
+### Requirement: 翻译预览与补译 PR 自动合并
+
+贡献者 SHALL 可以只提交自己熟悉的语言。自动化 SHALL 把资源作为静态数据解析，SHALL NOT 执行 PR 中的代码或翻译文件。
+
+#### Scenario: 提交单一语言
+
+- **WHEN** PR 向主分支提交新增或修改的翻译条目
+- **THEN** 自动化 SHALL 仅针对变化的键生成有限预览，更新同一条预览评论，不直接改写来源分支
+- **AND** 合入主分支后 SHALL 补足缺项，按来源更新仍由机器维护的译文，保留人工译文及已手工修改的机器译文
+
+#### Scenario: 校验和权限限制
+
+- **WHEN** 自动补译完成
+- **THEN** 占位符、链接、代码和换行校验失败时 SHALL NOT 发布不完整的翻译提交
+- **AND** 校验通过后 SHALL 仅更新翻译分支并尝试创建或复用独立 PR，SHALL NOT 提交批准意见或绕过分支保护
+- **AND** 缺少创建 PR 的权限时 SHALL 在任务摘要保留建 PR 的链接
+
+#### Scenario: 校验后自动压缩合并
+
+- **GIVEN** 原贡献已合入 `main`，六种语言的键和占位符一致，补译结果保留受保护的内容，提交只修改本次生成的资源文件
+- **WHEN** 本次创建的 PR 或已有的 Actions 机器人 PR 来自本仓库 `automation/locale`，目标为本仓库 `main`，双方提交与本次校验一致，PR 已可合并且不是草稿
+- **THEN** 工作流 SHALL 指定已校验的提交号，自动将补译 PR 压缩合并为一个提交，无需人工审核
+- **AND** 工作流 SHALL NOT 自动合并原贡献 PR，合并后无待补条目时 SHALL NOT 重复生成 PR
+
+#### Scenario: 校验后 PR 改变或合并受阻
+
+- **WHEN** 检查时发现分支或提交已改变，或 GitHub 拒绝合并、未确认合并成功
+- **THEN** 工作流 SHALL 停止并报告失败，SHALL NOT 对新的提交重试合并

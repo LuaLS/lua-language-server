@@ -206,7 +206,10 @@ do
         check(code, level.Warning, 'Any')
     end
     check('unused-local', level.Hint, 'Opened')
-    for _, code in ipairs { 'cats-missing-local-export', 'cats-missing-global', 'cats-incomplete-signature' } do
+    for _, code in ipairs {
+        'cats-missing-local-export', 'cats-missing-global', 'cats-incomplete-signature',
+        'cats-missing-public-signature', 'cats-missing-internal-signature',
+    } do
         check(code, level.Warning, 'None')
     end
     config:setClient(severity, { ['unused-local'] = 'Information' })

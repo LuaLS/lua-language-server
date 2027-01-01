@@ -1,4 +1,6 @@
 return {
+    ["hover.choice.preferred"] = " (preferred)",
+    ["hover.choice.combinable"] = " (combinable)",
     ["A Lua keyword cannot be used as a field name here."] = "A Lua keyword cannot be used as a field name here.",
     ["A numeric `for` loop needs a start, a limit and an optional step."] = "A numeric `for` loop needs a start, a limit and an optional step.",
     ["A numeric `for` loop needs exactly one variable."] = "A numeric `for` loop needs exactly one variable.",
@@ -161,4 +163,14 @@ return {
     ["`...` should be the last arg."] = "`...` should be the last arg.",
     ["Standard library member `{}` is unavailable in {}. Supported runtimes include {}."] = "Standard library member `{}` is unavailable in {}. Supported runtimes include {}.",
     ["Requires {} {}, but this workspace uses {}."] = "Requires {} {}, but this workspace uses {}.",
+    ["Callback"] = "Callback",
+    ["Completion"] = "Completion",
+    ["Definition"] = "Definition",
+    ["Evaluation"] = "Evaluation",
+    ["Hover"] = "Hover",
+    ["Initialization"] = "Initialization",
+    ["Missing documentation for function."] = "Missing documentation for function.",
+    ["{} peak CPU time was {%.3f} ms. Executions over {} ms: {}."] = "{} peak CPU time was {%.3f} ms. Executions over {} ms: {}.",
+    ["{} · Executions 0 | CPU time 0 ms | Wall time 0 ms"] = "{} · Executions 0 | CPU time 0 ms | Wall time 0 ms",
+    ["{} · Executions {} | CPU time {%.3f} ms (avg {%.3f} ms) | Wall time {%.3f} ms (avg {%.3f} ms)"] = "{} · Executions {} | CPU time {%.3f} ms (avg {%.3f} ms) | Wall time {%.3f} ms (avg {%.3f} ms)",
 }

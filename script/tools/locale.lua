@@ -1,3 +1,4 @@
+local locales = require 'runtime.locales'
 ---@class Locale.API
 local API = {}
 
@@ -14,28 +15,12 @@ local function loadLanguage(name)
     end
     local entries = {}
     for _, group in ipairs { 'script', 'setting', 'meta' } do
-        local path = ls.env.ROOT_PATH .. '/locale/' .. name .. '/' .. group .. '.lua'
-        local chunk = loadfile(path, 't', {})
-        if chunk then
-            local ok, translations = pcall(chunk)
-            if ok and type(translations) == 'table' then
-                for key, value in pairs(translations) do
-                    if type(key) == 'string' and type(value) == 'string' then
-                        entries[key] = value
-                    end
-                end
-            end
+        for key, value in pairs(locales.load(name, group)) do
+            entries[key] = value
         end
     end
     resources[name] = entries
     return entries
-end
-
----@param name? string
----@return string
-local function normalize(name)
-    local language = type(name) == 'string' and name:lower():match '^[^_-]+'
-    return language == 'zh' and 'zh-cn' or 'en-us'
 end
 
 --- 优先使用启动参数指定的语言，自动模式下跟随客户端。
@@ -45,7 +30,7 @@ function API.select(clientLocale)
     if locale == 'auto' then
         locale = clientLocale or 'en-us'
     end
-    selected = normalize(locale)
+    selected = locales.normalize(locale)
 end
 
 --- 将语言选项解析为实际使用的资源目录名。
@@ -53,9 +38,9 @@ end
 ---@return string
 function API.resolve(language)
     if language and language ~= 'auto' then
-        return normalize(language)
+        return locales.normalize(language)
     end
-    return selected or normalize(ls.args.LOCALE)
+    return selected or locales.normalize(ls.args.LOCALE)
 end
 
 --- 按完整键查询译文，缺失时依次使用英文和原文。

@@ -13,12 +13,12 @@ bin\luals.exe --build-config
 | 产物 | 用途 |
 | --- | --- |
 | `package.json` | 生成或更新 `contributes.configuration` 下的 Lua 设置。已有的配置分组、其他设置及命令会保留。空目录中只生成配置部分，不能单独用于打包扩展。 |
-| `package.nls.json`、`package.nls.zh-cn.json` | 默认英文和简体中文的设置说明，保留扩展其余译文。 |
-| `luarc.schema.json`、`luarc.zh-cn.schema.json` | 用于 `.luarc.json` 和 `.luarc.jsonc` 的英文和简体中文 Schema。可以通过 `$schema` 引用其中一份。 |
+| `package.nls.json`、`package.nls.zh-cn.json` | 默认英文及其余五种语言的设置、命令和界面译文，保留扩展其余键。 |
+| `luarc.schema.json`、`luarc.zh-cn.schema.json` | 用于 `.luarc.json` 和 `.luarc.jsonc` 的六份本地化 Schema。可以通过 `$schema` 引用其中一份。 |
 
 VS Code 的 Lua 设置统一使用 `window` 作用域。各项目或目录的差异写进目录配置。只有根配置可以用 `workspace.folders` 划分工作区。Schema 支持嵌套键、点分键、路径规则、数组继承操作及用 `null` 撤销映射项。目录与项目根的实际归属由服务端判断。
 
-配置的类型、枚举和默认值来自[配置模板](../script/config/template.lua)。说明来自[英文](../locale/en-us/setting.lua)和[简体中文](../locale/zh-cn/setting.lua)资源。配置改名时维护[兼容映射](../script/config/compatibility.lua)。修改后运行 `bin\luals.exe --test tools.configuration` 和 `node test/tools/configuration-cli.mjs`，再执行生成命令。
+配置的类型、枚举和默认值来自[配置模板](../script/config/template.lua)。说明来自[各语言资源](../locale/README.md)。表中以默认英文和简体中文文件名为例。配置改名时维护[兼容映射](../script/config/compatibility.lua)。修改后运行 `bin\luals.exe --test tools.configuration` 和 `node test/tools/configuration-cli.mjs`，再执行生成命令。
 
 ## 构建 Addon 声明包
 

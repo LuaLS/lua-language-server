@@ -20,6 +20,7 @@ local reachability = require 'feature.diagnostic.reachability'
 ---@field data? string
 ---@field moduleTarget? Uri # 工作区诊断汇总前的候选目标
 ---@field fromParser? true
+---@field signatureExports? integer[] # 签名缺项共用位置去重，已报告时无需再提示相应导出缺文档
 ---@field tags? LSP.DiagnosticTag[]
 ---@field related? Feature.Diagnostic.Related[]
 ---@field linkedStart? integer # 同一诊断的另一处位置，任意一处抑制时两处一起隐藏
@@ -410,10 +411,20 @@ local function diagnose(uri, partialPush, moduleFiles)
                 return
             end
             diag.level = define.getSeverity(scope, uri, diag.code)
-            local starts = accepted[diag.code]
+            local exports = diag.signatureExports
+            diag.signatureExports = nil
+            local key = exports and 'cats-incomplete-signature' or diag.code
+            local starts = accepted[key]
             if not starts then
                 starts = {}
-                accepted[diag.code] = starts
+                accepted[key] = starts
+            end
+            if exports and #exports > 0 then
+                local covered = accepted['cats-missing-local-export'] or {}
+                for _, start in ipairs(exports) do
+                    covered[start] = true
+                end
+                accepted['cats-missing-local-export'] = covered
             end
             if starts[diag.start] then
                 return
@@ -584,6 +595,7 @@ require 'feature.diagnostic.providers.doc-field-no-class'
 require 'feature.diagnostic.providers.circle-doc-class'
 require 'feature.diagnostic.providers.incomplete-signature-doc'
 require 'feature.diagnostic.providers.missing-global-doc'
+require 'feature.diagnostic.providers.strict-signature-doc'
 require 'feature.diagnostic.providers.unbalanced-assignments'
 require 'feature.diagnostic.providers.redundant-value'
 require 'feature.diagnostic.providers.lowercase-global'

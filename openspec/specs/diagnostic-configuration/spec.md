@@ -435,3 +435,23 @@
 - **WHEN** 一个函数声明成功时返回两项、失败时只返回一项
 - **THEN** 两种返回语句 SHALL 均视作已覆盖。第三项仍缺少文档
 - **AND** 无法确定展开上限或返回项可变长时 SHALL NOT 据此推断缺少文档
+
+### Requirement: 按函数可见范围检查签名文档
+
+`cats-missing-public-signature` 和 `cats-missing-internal-signature` SHALL 是可分别启用的 Warning，默认检查范围为 `None`。保留原有 `cats-missing-local-export` 的范围和文档判定。
+
+#### Scenario: 公开接口与内部函数分别启用
+- **WHEN** 模块通过首个返回值直接返回函数，或将函数作为返回表上可确定的直接成员导出
+- **THEN** 公开检查 SHALL 识别函数定义、方法、字段赋值、表构造式和本文件可解析的局部别名。全局函数和全局表具名函数也纳入公开检查
+- **AND** 未导出的局部函数、内部表具名函数和受访问权限限制的成员 SHALL 归入内部检查。作为调用实参的匿名回调 SHALL NOT 因开启这两条规则而需要文档
+- **AND** 同一函数有多个公开导出位置时 SHALL 只检查一次。已被覆盖的导出位置和模块第二个返回值 SHALL NOT 使局部函数被归入公开检查
+
+#### Scenario: 严格检查与已有规则同时开启
+- **WHEN** 仅有文字说明或尚无任何参数和返回注解
+- **THEN** 严格检查 SHALL 逐项提示缺失的参数和显式返回值文档，包含变参，排除 `self` 和 `_`。没有需记录的参数和返回值时 SHALL 接受函数的文字说明
+- **AND** 对同一缺项，已有 `cats-incomplete-signature`、`cats-missing-global` 和新规则 SHALL 按此顺序只保留第一条有效提示。导出函数已报告具体缺项时 SHALL NOT 再提示整体缺少导出文档。被配置或源码抑制的提示 SHALL NOT 遮蔽其他有效规则
+
+#### Scenario: 分支中的返回值
+- **WHEN** 同一函数在条件分支、循环或嵌套语句块中返回值
+- **THEN** 以上四条签名规则 SHALL 按归属于该函数的可达返回语句检查，按已声明返回组的最大展开宽度计算文档覆盖范围。每个缺少文档的位置只标记源码中最早的对应表达式
+- **AND** 内层函数的返回值 SHALL NOT 计入外层签名。未开始写参数或返回注解时，`cats-incomplete-signature` 仍保持静默

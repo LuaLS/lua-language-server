@@ -1,0 +1,236 @@
+TEST_HOVER([[
+---@param mode 'r' | 'w'
+---@param ... 'x' | 'y'
+---@return 'ok' | 'fail' status
+---@return ...: 'a' | 'b'
+local function <?open?>(mode, ...) end
+]], function (result)
+    local text = assert(result).value
+    assert(text:find([=[#### `mode`
+
+- `'r'`
+- `'w'`
+
+#### `...(param)`
+
+- `'x'`
+- `'y'`
+
+#### `status`
+
+- `'ok'`
+- `'fail'`
+
+#### `...(return)`
+
+- `'a'`
+- `'b'`]=], 1, true), text)
+end)
+
+TEST_FRAME([[
+--- 打开方式。
+---@alias <?Mode?>
+---|> 'r' # **读取**
+---| 'w' # [写入](https://example.org)
+---@param mode Mode
+local function <?open?>(<?mode?>)
+    return <?mode?>
+end
+---@type <?Mode?>
+local <?m?>
+]], function (marks, uri)
+    for _, mark in ipairs(marks['?']) do
+        local text = assert(ls.feature.hover(uri, mark[1])).value
+        assert(text:find("- `'r'`" .. ls.locale.get('hover.choice.preferred') .. " — **读取**", 1, true), text)
+        assert(text:find("- `'w'` — [写入](https://example.org)", 1, true), text)
+        local _, count = text:gsub('打开方式。', '')
+        assert(count == 1, text)
+    end
+end)
+
+TEST_HOVER([[
+---@param opt string # 参数说明
+---|+ 'x' # **组合**
+---| 'a`b' # 反引号
+---@return true | false
+local function <?take?>(opt) end
+]], function (result)
+    local text = assert(result).value
+    assert(text:find("- `'x'`" .. ls.locale.get('hover.choice.combinable') .. " — **组合**", 1, true), text)
+    assert(text:find("- ``'a`b'`` — 反引号", 1, true), text)
+    assert(text:find('#### `return #1`\n\n- `true`\n- `false`', 1, true), text)
+    assert(not text:find(' — 参数说明', 1, true), text)
+end)
+
+TEST_FRAME([[
+---@alias Mode 'a' | 'b' | 'c' | 'd' | 'e'
+---@param mode Mode
+local function <?choose?>(mode) end
+]], function (marks, uri)
+    local offset = marks['?'][1][1]
+    local first, level = ls.feature.helper.hoverAtLevel(uri, offset, 1)
+    local text = assert(first).value
+    assert(text:find("- `'b'`", 1, true) and not text:find("- `'c'`", 1, true), text)
+    assert(text:find('...(+3)', 1, true), text)
+    local full = assert(ls.feature.helper.hoverAtLevel(uri, offset, level)).value
+    assert(full:find("- `'e'`", 1, true) and not full:find('...(+', 1, true), full)
+end, { ['Lua.hover.maxTypes'] = 2 })
+
+TEST_FRAME([[
+---@param mode State
+---@param key StateKey
+local function <?send?>(mode, key) end
+---@type State
+local <?state?>
+]], function (marks, uri, scope)
+    local source = scope.uri / 'hover-states.lua'
+    local text = [[
+--- 消息状态
+---@enum State
+local State = {
+    --- **有效**
+    Active = 2,
+    --- [失效](https://example.org)
+    Inactive = 0,
+    --- 备用
+    Other = 0,
+}
+
+---@enum(key) StateKey
+local Key = {
+    --- 键说明
+    Active = 1,
+    Inactive = 2,
+}
+]]
+    local file <close> = ls.file.setServerText(source, text)
+    assert(scope:awaitSnapshot(source))
+    for _, mark in ipairs(marks['?']) do
+        local value = assert(ls.feature.hover(uri, mark[1])).value
+        assert(value:find('- `2` — **有效**\n- `0` — [失效](https://example.org)\n  备用', 1, true), value)
+        local _, count = value:gsub('%- `0`', '')
+        lt.assertEquals(count, 1)
+    end
+    local offset = marks['?'][1][1]
+    local first = assert(ls.feature.hover(uri, offset)).value
+    assert(first:find("- `'Active'` — 键说明\n- `'Inactive'`", 1, true), first)
+    file:setServerText((text:gsub('有效', '活跃')))
+    assert(scope:awaitSnapshot(source))
+    local updated = assert(ls.feature.hover(uri, offset)).value
+    assert(updated:find('**活跃**', 1, true) and not updated:find('**有效**', 1, true), updated)
+    scope.vm:publish(source, nil)
+end)
+
+TEST_FRAME([[
+<?readMode?>('a')
+]], function (marks, uri, scope)
+    local source = scope.uri / 'hover-choice-api.lua'
+    local file <close> = ls.file.setServerText(source, [[
+--- 可用模式
+---@alias (local) Choice
+---| 'a' # [Alpha](https://example.org)
+---| 'b' # **Beta**
+
+--- 读取模式
+---@param mode Choice
+---@return Choice
+function readMode(mode) end
+]])
+    assert(scope:awaitSnapshot(source))
+    local result = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    assert(result.value:find('读取模式', 1, true), result.value)
+    local _, count = result.value:gsub('可用模式', '')
+    lt.assertEquals(count, 1)
+    local _, rows = result.value:gsub('%- `\'a\'` — %[%a+%]', '')
+    assert(rows == 2, result.value)
+    local plain = assert(result.items[#result.items].plaintext)
+    assert(plain:find("mode\n- 'a'", 1, true) and not plain:find('####', 1, true), plain)
+    scope.vm:publish(source, nil)
+end)
+
+TEST_HOVER([[
+---@type fun(mode: 'a' | 'b'): 'one' | 'two'
+local <?convert?>
+]], function (result)
+    local text = assert(result).value
+    assert(text:find("#### `mode`\n\n- `'a'`", 1, true), text)
+    assert(text:find("#### `return #1`\n\n- `'one'`", 1, true), text)
+end)
+
+TEST_HOVER([[
+---@alias A B
+---@alias B A
+---@type <?A?>
+local v
+]], function (result)
+    assert(not result?.value:find('####', 1, true))
+end)
+
+TEST_HOVER([[
+---@param mode 'a' | 'b' # 整个参数
+---@param cb fun(opt: 'c' | 'd')
+local function <?take?>(mode, cb) end
+]], function (result)
+    local text = assert(result).value
+    assert(text:find("- `'a'`\n- `'b'`", 1, true), text)
+    assert(not text:find(' — 整个参数', 1, true) and not text:find('#### `cb`', 1, true), text)
+end)
+
+TEST_HOVER([[
+---@enum(key) <?Flags?>
+local flags = {
+    --- 显示说明
+    ["with-dash"] = true,
+    --- 隐藏说明
+    Hidden = false,
+}
+]], function (result)
+    local text = assert(result).value
+    assert(text:find("- `'with-dash'` — 显示说明", 1, true), text)
+    assert(text:find("- `'Hidden'` — 隐藏说明", 1, true), text)
+end)
+
+TEST_HOVER([[
+---@param cb
+---| `function(data) end` # **处理数据**
+---| false # 禁用
+local function <?listen?>(cb) end
+]], function (result)
+    local text = assert(result).value
+    assert(text:find('- `function(data) end` — **处理数据**', 1, true), text)
+    assert(text:find('- `false` — 禁用', 1, true), text)
+end)
+
+TEST_HOVER([[
+---@alias Text
+--- 第一行
+---| '#' # 第二行
+---| 'b'
+---@type Text
+local <?text?>
+]], function (result)
+    local text = assert(result).value
+    assert(text:find("- `'#'` — 第一行\n  第二行", 1, true), text)
+end)
+
+do
+    local literals = {}
+    for i = 1, 256 do literals[i] = tostring(i) end
+    local source = '---@alias Long ' .. table.concat(literals, '|') .. '\n---@param value Long\nlocal function <?f?>(value) end'
+    TEST_FRAME(source, function (marks, uri)
+        local offset = marks['?'][1][1]
+        local hover, level = ls.feature.helper.hoverAtLevel(uri, offset, 1)
+        local text = assert(hover).value
+        assert(text:find('- `10`\n- ...(+246)', 1, true) and not text:find('- `11`', 1, true), text)
+        local full = assert(ls.feature.helper.hoverAtLevel(uri, offset, level)).value
+        assert(full:find('- `256`', 1, true) and not full:find('...(+', 1, true))
+    end)
+    for _, limit in ipairs { 0, -1 } do
+        TEST_FRAME(source, function (marks, uri)
+            local text = assert(ls.feature.hover(uri, marks['?'][1][1])).value
+            assert(text:find('function f(value: Long)', 1, true))
+            lt.assertEquals(text:find('- `256`', 1, true) ~= nil, limit == -1)
+            assert(not text:find('...(+', 1, true))
+        end, { ['Lua.hover.maxTypes'] = limit })
+    end
+end

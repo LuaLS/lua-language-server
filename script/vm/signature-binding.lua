@@ -368,11 +368,12 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
 end
 
 ---@async
+---@param vm VM
 ---@param actual? VM.Value
 ---@param constraint? VM.Value
 ---@return VM.Value? candidate
 ---@return boolean? compatible
-local function constrainedCandidate(actual, constraint)
+local function constrainedCandidate(vm, actual, constraint)
     local expanded, complete = ls.vm.expandAliases(constraint)
     if not complete then
         return nil, nil
@@ -390,7 +391,11 @@ local function constrainedCandidate(actual, constraint)
         end
         return ls.vm.filterTruth(actual, true)
     end
-    local compatible = ls.vm.canCast(actual, constraint)
+    local source = actual
+    if ls.vm.asType(expanded)?.classes then
+        source = classCall.argumentClass(vm, actual) or actual
+    end
+    local compatible = ls.vm.canCast(source, constraint)
     if compatible ~= false then
         return actual, compatible
     end
@@ -444,7 +449,7 @@ function Inference:bindPack(name, candidates)
             local actual = candidate[index]
             if constraint then
                 local compatible
-                actual, compatible = constrainedCandidate(actual, constraint[1])
+                actual, compatible = constrainedCandidate(self.vm, actual, constraint[1])
                 if compatible == nil then
                     return false
                 end
@@ -515,7 +520,7 @@ function Inference:addCandidate(scope, name, actual, side)
     end
     if constraint then
         local compatible
-        actual, compatible = constrainedCandidate(actual, constraint[1])
+        actual, compatible = constrainedCandidate(self.vm, actual, constraint[1])
         if compatible ~= true then
             return compatible == false
         end
@@ -714,7 +719,7 @@ local function collectInputs(self, arguments, tableLiterals, incompleteArgument,
                     local actual = arguments[position]
                     if constraint and not parameter.genericPack then
                         local compatible
-                        actual, compatible = constrainedCandidate(actual, constraint[1])
+                        actual, compatible = constrainedCandidate(self.vm, actual, constraint[1])
                         if compatible == nil then
                             return nil
                         end

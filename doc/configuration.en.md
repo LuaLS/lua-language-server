@@ -422,6 +422,27 @@ Set the severity with `diagnostics.severity` and choose which files to check wit
 
 Choose `Any` for all files, `Opened` for open files or `None` to disable the check.
 
+### Checking function documentation
+
+To require parameter and return annotations only for public APIs, enable this check in `.luarc.json`.
+
+```json
+{
+  "diagnostics.neededFileStatus": {
+    "cats-missing-public-signature": "Any"
+  }
+}
+```
+
+| Diagnostic | Scope |
+| --- | --- |
+| `cats-missing-public-signature` | Global functions, methods on global tables, and functions exposed directly or as immediate fields of a module’s first return value |
+| `cats-missing-internal-signature` | Unexported local functions, named functions on internal tables, and members marked `@private`, `@protected` or `@package` |
+
+Both checks are off by default. You can enable them independently. Even if a function has a description, these checks flag missing `@param` and `@return` annotations. You can omit parameter annotations for `self` and `_`. A short description is enough for a function with no other parameters and no return values. These checks skip anonymous callbacks passed directly to other functions.
+
+Use `cats-incomplete-signature` to check only signatures that already have parameter or return annotations. Use `cats-missing-local-export` to check that exported functions have some documentation. Each missing item is reported once.
+
 ### Suppressing specific diagnostics
 
 ```jsonc
@@ -605,7 +626,7 @@ For both snippet settings, `Disable` offers plain text, `Both` offers plain text
 | `hint.semicolon` | `All` / `SameLine` / `Disable` | `SameLine` | Show virtual semicolons between statements. |
 | `hint.setType` | boolean | `false` | Show inferred types at local variable declarations. |
 | `hover.enable` | boolean | `true` | Show information on hover. |
-| `hover.maxTypes` | integer | `10` | Maximum union members shown, excluding `nil`. Use `-1` for all. |
+| `hover.maxTypes` | integer | `10` | Initial limit for each union or list of literal choices, excluding `nil`. Expand the hover to see more. Use `-1` to show all or `0` to hide choice lists. |
 | `hover.previewFields` | integer | `20` | Maximum number of fields to preview on hover. Set to `0` to disable previews or `-1` to show all fields. |
 | `hover.viewNumber` | boolean | `true` | Show the decimal equivalent of numbers written in hexadecimal, scientific notation, or similar formats on hover. |
 | `hover.viewString` | boolean | `true` | Preview strings with escape sequences decoded on hover. |

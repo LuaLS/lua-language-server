@@ -1,3 +1,4 @@
+local messages = require 'cli.messages'
 local fs = require 'bee.filesystem'
 local json = require 'json-edit'
 local schema = require 'cli.config-schema'
@@ -5,10 +6,15 @@ local util = require 'utility'
 local M = {}
 local format = { newline = '\r\n' }
 local manifest = 'package.json'
-local locales = {
-    { language = 'en-us', nls = 'package.nls.json', schema = 'luarc.schema.json' },
-    { language = 'zh-cn', nls = 'package.nls.zh-cn.json', schema = 'luarc.zh-cn.schema.json' },
-}
+local locales = {}
+for _, language in ipairs(require 'runtime.locales'.names) do
+    local suffix = language == 'en-us' and '' or '.' .. language
+    locales[#locales+1] = {
+        language = language,
+        nls = 'package.nls' .. suffix .. '.json',
+        schema = 'luarc' .. suffix .. '.schema.json',
+    }
+end
 
 local function encode(data)
     return json.beautify(data, format) .. '\r\n'
@@ -85,7 +91,7 @@ local function packageText(text)
     return updated:gsub('\r?\n', '\r\n'):gsub('%s*$', '') .. '\r\n'
 end
 
---- 根据已有清单和译文生成扩展设置以及中英文目录配置 Schema。
+--- 根据已有清单和译文生成扩展设置以及多语言目录配置 Schema。
 ---@param inputs table<string, string>
 ---@return ...[table<string, string>] | ...[nil, string]
 function M.build(inputs)
@@ -149,7 +155,7 @@ end
 ---@param extra? string
 ---@return integer
 function M.run(output, extra)
-    local usage = 'Usage: luals --build-config[=<output-directory>]\nDefault: tmp/config'
+    local usage = messages.get('Usage') .. ': luals --build-config[=<output-directory>]\n' .. messages.get('Default') .. ': tmp/config'
     if output == '--help' and not extra then
         print(usage)
         return 0

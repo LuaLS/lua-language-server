@@ -1,0 +1,55 @@
+name: Locale translations
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths: ['locale/*/*.lua']
+  push:
+    branches: [main]
+    paths: ['locale/*/*.lua']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: locale-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+
+jobs:
+  preview:
+    if: github.event_name == 'pull_request_target' && github.head_ref != 'automation/locale'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Preview translated strings from data blobs
+        run: node .github/scripts/locale-workflow.mjs
+        env:
+          DEEPSEEK_CHAT_TOKEN: ${{ secrets.DEEPSEEK_CHAT_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+
+  translate:
+    if: github.event_name != 'pull_request_target' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: node --test .github/scripts/locale-sync.test.mjs .github/scripts/locale-merge.test.mjs .github/scripts/locale-workflow.test.mjs
+      - name: Validate and squash-merge the translation pull request
+        run: node .github/scripts/locale-workflow.mjs
+        env:
+          DEEPSEEK_CHAT_TOKEN: ${{ secrets.DEEPSEEK_CHAT_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          LOCALE_PR_TOKEN: ${{ secrets.LOCALE_PR_TOKEN }}

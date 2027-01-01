@@ -233,3 +233,50 @@ end
     table.sort(warnings)
     lt.assertEquals(warnings, { 10, 12, 14 })
 end, { ['Lua.type.strictClassCheck'] = true })
+
+TEST_FRAME([=[
+---@class ProxyOptions
+---@field recursive? boolean
+local defaultOptions = {}
+
+---@param options? ProxyOptions
+local function withDefault(options)
+    options = options or defaultOptions
+    return options.recursive
+end
+
+---@param options? ProxyOptions
+local function guarded(options)
+    if not options then
+        options = defaultOptions
+    end
+    return options.recursive
+end
+
+---@param options? ProxyOptions
+---@param alternative? ProxyOptions
+local function nullable(options, alternative)
+    options = options or alternative
+    return options.recursive
+end
+
+---@class OtherOptions
+---@field recursive string
+local other = { recursive = 'bad' }
+
+---@param options? ProxyOptions
+local function incompatible(options)
+    options = options or other
+    return options.recursive
+end
+]=], function (_, uri, scope)
+    local text = assert(scope:getDocument(uri)).text
+    local warnings = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-need-check-nil' then
+            warnings[#warnings+1] = select(2, text:sub(1, diag.start):gsub('\n', ''))
+        end
+    end
+    table.sort(warnings)
+    lt.assertEquals(warnings, { 22, 32 })
+end)

@@ -422,6 +422,27 @@ LuaLS 按以下顺序查找 `${addons}`，找到后就使用该目录。
 
 检查范围可以选 `Any`（所有文件）、`Opened`（已打开的文件）或 `None`（关闭这条检查）。
 
+### 检查函数文档
+
+如果只想要求公开接口写完整的参数和返回值注解，可以在 `.luarc.json` 中启用这一项。
+
+```json
+{
+  "diagnostics.neededFileStatus": {
+    "cats-missing-public-signature": "Any"
+  }
+}
+```
+
+| 诊断 | 检查范围 |
+| --- | --- |
+| `cats-missing-public-signature` | 全局函数、全局表方法、模块第一个返回值公开的函数和直接成员 |
+| `cats-missing-internal-signature` | 未导出的局部函数、内部表的具名函数，以及标有 `@private`、`@protected` 或 `@package` 的成员 |
+
+两项默认关闭，可以分别启用。只写文字说明时，仍会提示缺少的 `@param` 和 `@return`。无需给 `self` 和 `_` 写参数注解。没有其他参数且不返回值的函数写一句说明即可。直接作为实参传入的匿名回调不在这两项的检查范围内。
+
+如果只想检查已经开始写的签名，可以启用 `cats-incomplete-signature`。如果只需要确认导出函数有文档，可以启用 `cats-missing-local-export`。同一缺项只会提示一次。
+
 ### 忽略特定的诊断
 
 ```jsonc
@@ -605,7 +626,7 @@ luals --build-config
 | `hint.semicolon` | `All`、`SameLine`、`Disable` | `SameLine` | 在语句间显示虚拟分号。 |
 | `hint.setType` | 布尔值 | `false` | 在局部变量声明处显示推断出的类型。 |
 | `hover.enable` | 布尔值 | `true` | 启用悬浮提示。 |
-| `hover.maxTypes` | 整数 | `10` | 预览的联合类型成员上限，`nil` 不计数。`-1` 显示全部。 |
+| `hover.maxTypes` | 整数 | `10` | 联合类型及每组字面量候选的首屏上限，`nil` 不计数。可逐级展开，`-1` 显示全部，`0` 隐藏候选列表。 |
 | `hover.previewFields` | 整数 | `20` | 悬浮提示中最多预览的字段数。设为 `0` 关闭预览，设为 `-1` 显示全部。 |
 | `hover.viewNumber` | 布尔值 | `true` | 在悬浮提示中显示十六进制、科学计数法等数值对应的十进制值。 |
 | `hover.viewString` | 布尔值 | `true` | 在悬浮提示中预览解码转义序列后的字符串。 |

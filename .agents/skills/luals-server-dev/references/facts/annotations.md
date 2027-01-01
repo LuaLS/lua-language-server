@@ -309,3 +309,11 @@
 
 - `test/parser/snapshot.lua` 检查类型、泛型、变参、继承、别名和转换列表的最后一项与尾注共存。空白后的方括号键带赋值说明时归入尾注，没有赋值说明时保留索引节点。
 - `test/feature/diagnostic-vm.lua` 验证空行隔开的独立类声明不再绑定下一条常量，紧邻类声明的错误赋值仍报告。
+
+## 函数签名文档的分支和可见范围
+
+- 断言：公开和内部签名检查可独立启用。签名缺项按函数和返回位置合并，旧规则与严格规则不会在同一处重复报告。
+- 证据：`test/feature/signature-doc.lua` 验证条件分支、循环、内层函数、方法、变参、表构造式、别名和源码抑制。`test/config/compatibility.lua` 验证默认 Warning 和 None。`test/feature/meta-exports.lua` 保留原有导出范围。
+- 反例：单独开启公开检查不要求内部表、受限成员和普通匿名回调写文档。完整的返回组不会因分支较短而缺项。旧签名规则不要求为完全没有注解的局部函数补签名。
+- 代码：`script/feature/diagnostic/signature-doc.lua`、`script/feature/diagnostic/providers/strict-signature-doc.lua`、`script/metaprogram/exports.lua`。
+- 状态：成立。

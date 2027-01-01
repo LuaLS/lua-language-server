@@ -1,3 +1,4 @@
+local messages = require 'cli.messages'
 local project = require 'cli.project'
 local M = {}
 local levels = { 'Error', 'Warning', 'Information', 'Hint' }
@@ -105,7 +106,7 @@ function M.run(json)
         if not path or format == 'pretty' then
             M.pretty(results)
         end
-        print('Checked {} files, {} diagnostics{}' % { files, count, path and ' -> ' .. path or '' })
+        print(messages.get('Checked {} files, {} diagnostics{}') % { files, count, path and ' -> ' .. path or '' })
     end
     return count > 0 and 1 or 0
 end
@@ -128,7 +129,7 @@ function M.runCommand()
     ls.args.CHECK = arg[2] or ''
     local code, reason = M.run(json)
     if reason then
-        if json then print(ls.json.encode { error = reason }) else io.stderr:write(reason, '\n') end
+        if json then print(ls.json.encode { error = reason }) else io.stderr:write(messages.error(reason), '\n') end
     end
     return code
 end

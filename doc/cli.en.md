@@ -355,7 +355,7 @@ These options apply to `check`, `--check`, `--doc` and `--doc-update`. LSP start
 | `--log-path <dir>` | Directory for logs and the default check report. | `log/` under the server root |
 | `--log-level <level>` | Minimum log level. In ascending order, use `verb`, `trace`, `debug`, `info`, `warn`, `error` or `fatal`. | `debug` |
 | `--meta-path <dir>` | Root folder for generated standard library declarations. | `meta/` under the server root |
-| `--locale <language>` | Diagnostic language. Use `zh-cn`, `en-us` or `auto`. | `auto` uses the client language, falling back to English |
+| `--locale <language>` | Diagnostic and CLI language. Supports `en-us`, `zh-cn`, `zh-tw`, `ja-jp`, `es-419` and `pt-br`. | `auto` follows the LSP client. Terminal prompts check `LC_ALL`, `LC_MESSAGES` and `LANG` in order, then use English |
 | `--num-threads <n>` | Positive integer giving the number of parser workers. | 2 workers for one-off project commands |
 | `--mem-limit <GB>` | Positive limit for the Lua heap in project commands and tests. Process memory can be higher. | `10` |
 
@@ -445,7 +445,7 @@ Run each example separately. Run the last example from the root of the LuaLS sou
 | `--doc-update[=<dir>]` | Read the original project path from `doc.json` in this output directory and regenerate both files there. | Look for `doc.json` in the current directory |
 | `--visualize <file>` | Read a Lua source file and write its syntax tree to stdout as Graphviz DOT. | File required |
 | `--lua-ver <version>` | Parser version for `--visualize`. Choose `Lua 5.1` through `Lua 5.5` or `LuaJIT`. | `Lua 5.5` |
-| `--build-config[=<dir>]` | Generate extension settings, English and Chinese translations and both folder schemas. Add `--help` for usage. | `tmp/config/` under the current directory |
+| `--build-config[=<dir>]` | Generate extension settings, UI translations and folder schemas in six languages. Add `--help` for usage. | `tmp/config/` under the current directory |
 | `--test[=<suite>]` | Run tests in a source checkout. Pass a suite or subsuite such as `lsp.progress`. Use `--mem-limit` to set the Lua heap limit. | Run all enabled suites |
 
 ```sh

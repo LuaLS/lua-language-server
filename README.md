@@ -74,7 +74,7 @@ Installing Penlight adds it to `workspace.addons` and brings in the LuaFileSyste
 
 [Build and test LuaLS](doc/build.en.md) · [构建与测试](doc/build.md) · [Report an issue or request a feature](https://github.com/LuaLS/lua-language-server/issues) · [Discussions](https://github.com/LuaLS/lua-language-server/discussions) · [Pull requests](https://github.com/LuaLS/lua-language-server/pulls)
 
-V4 includes [English and Simplified Chinese translations](locale/). See the [translation history](https://github.com/LuaLS/lua-language-server/commits/main/locale) or suggest corrections in a pull request.
+V4 supports [English, Simplified Chinese, Traditional Chinese, Japanese, Latin American Spanish and Brazilian Portuguese](locale/). [Contribute translations in your own language](locale/README.md). See the [translation history](https://github.com/LuaLS/lua-language-server/commits/main/locale).
 
 The community also provides an [asdf plugin](https://github.com/bellini666/asdf-lua-language-server).
 
@@ -93,6 +93,7 @@ LuaLS and its development tools use the following projects.
 * [bee.lua](https://github.com/actboy168/bee.lua)
 * [ltask](https://github.com/cloudwu/ltask) for the standalone [cross-project scheduling experiment](.agents/docs/v4-trial-2026-12-16.md#跨项目语义并行实验)
 * [luamake](https://github.com/actboy168/luamake)
+* [Zig](https://ziglang.org/) via [ziglang](https://pypi.org/project/ziglang/) for Linux release builds, including the [LLVM runtimes](https://github.com/llvm/llvm-project) and [musl](https://musl.libc.org/) for static builds
 * [curl](https://curl.se/) for downloading declaration packages
 * [Python](https://www.python.org/) for building declaration packages
 * [LPegLabel](https://github.com/sqmedeiros/lpeglabel)

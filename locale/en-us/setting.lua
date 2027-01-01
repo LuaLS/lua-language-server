@@ -71,7 +71,7 @@ return {
     ["config.hover.enable"] = "Show information on hover.",
     ["config.hover.enumsLimit"] = "(Deprecated) Use `hover.maxTypes` to limit the number of types shown on hover.",
     ["config.hover.expandAlias"] = "(Deprecated) Expand aliases on demand in hovers. This switch has no effect.",
-    ["config.hover.maxTypes"] = "Maximum number of union members to show on hover. The limit excludes `nil`. Set to `-1` to show all members.",
+    ["config.hover.maxTypes"] = "Initial limit for each union or list of literal choices on hover, excluding `nil`. Set to `-1` to show all or `0` to hide choice lists.",
     ["config.hover.previewFields"] = "Maximum number of fields to preview on hover. Set to `0` to disable previews or `-1` to show all fields.",
     ["config.hover.viewNumber"] = "Show the decimal equivalent of numbers written in hexadecimal, scientific notation, or similar formats on hover.",
     ["config.hover.viewString"] = "Preview strings with escape sequences decoded on hover.",

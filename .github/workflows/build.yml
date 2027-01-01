@@ -24,12 +24,15 @@ env:
 
 jobs:
   compile:
+    continue-on-error: ${{ matrix.optional == true }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-22.04,     target: linux,   platform: linux-x64    }
           - { os: ubuntu-24.04-arm, target: linux,   platform: linux-arm64  }
+          - { os: ubuntu-22.04,     target: linux,   platform: linux-x64-musl,   optional: true }
+          - { os: ubuntu-24.04-arm, target: linux,   platform: linux-arm64-musl, optional: true }
           - { os: macos-15-intel,   target: darwin,  platform: darwin-x64   }
           - { os: macos-15,         target: darwin,  platform: darwin-arm64 }
           - { os: windows-latest,   target: windows, platform: win32-ia32   }
@@ -87,8 +90,32 @@ jobs:
 
       - uses: actboy168/setup-luamake@master
 
+      - name: Set up Zig for Linux
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          python3 -m pip install --disable-pip-version-check --no-deps --only-binary=:all: \
+            --require-hashes --target "$RUNNER_TEMP/zig" -r make/zig-requirements.txt
+          echo "$RUNNER_TEMP/zig/ziglang" >> "$GITHUB_PATH"
+          echo "USE_ZIG=1" >> "$GITHUB_ENV"
+
       - name: Build
         run: luamake -platform ${{ matrix.platform }}
+
+      - name: Check Linux ABI and include runtime licenses
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          python3 make/check-linux.py "${{ matrix.platform }}" bin/luals
+          libs="$RUNNER_TEMP/zig/ziglang/lib"
+          mkdir -p bin/licenses
+          cp "$RUNNER_TEMP/zig/ziglang/LICENSE" bin/licenses/zig.txt
+          for lib in libcxx libcxxabi libunwind; do
+            cp "$libs/$lib/LICENSE.TXT" "bin/licenses/$lib.txt"
+          done
+          if [[ "${{ matrix.platform }}" == *-musl ]]; then
+            cp "$libs/libc/musl/COPYRIGHT" bin/licenses/musl.txt
+          fi
 
       - name: Check server executable
         shell: bash
@@ -100,9 +127,9 @@ jobs:
             HOST=./bin/luals.exe
           fi
           case "${{ matrix.platform }}" in
-            *-x64)   EXPECTED_ARCH=x86_64 ;;
-            *-ia32)  EXPECTED_ARCH=x86 ;;
-            *-arm64) EXPECTED_ARCH=arm64 ;;
+            *-x64|*-x64-musl)     EXPECTED_ARCH=x86_64 ;;
+            *-ia32)               EXPECTED_ARCH=x86 ;;
+            *-arm64|*-arm64-musl) EXPECTED_ARCH=arm64 ;;
             *) exit 1 ;;
           esac
           ARCH=$("$HOST" -e "print(require 'bee.platform'.Arch)")
@@ -213,3 +240,8 @@ jobs:
             ${{ steps.vars.outputs.PKG_PATH }}
             ${{ steps.vars.outputs.FULL_PKG_PATH }}
             ${{ steps.submodules.outputs.PKG_SUBMOD_PATH }}
+
+      - name: Report optional platform failure
+        if: failure() && matrix.optional == true
+        shell: bash
+        run: echo "::warning::Optional build for ${{ matrix.platform }} failed. Check this job before retrying."

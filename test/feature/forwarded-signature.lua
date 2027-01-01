@@ -100,6 +100,36 @@ end, {
 })
 
 TEST_FRAME([[
+---Function description
+---@param count integer First line
+---second line
+---@param label string # Label
+--- line two
+---@param example string
+---
+---Usage
+---
+---```lua
+---local n = 1
+---```
+---@param mode string # Kind
+---| 'auto' # Automatic
+local function show(count, label, example, mode) end
+show(<??>)
+]], function (marks, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(scope:awaitSnapshot(uri))
+    local help = assert(ls.feature.calls.help(scope, uri, ast, doc.text, marks['?'][1][1]))
+    local signature = help.signatures[help.activeSignature+1]
+    lt.assertEquals(signature.documentation, 'Function description')
+    local parameters = signature.parameters
+    lt.assertEquals(parameters[1].documentation, 'First line\nsecond line')
+    lt.assertEquals(parameters[2].documentation, 'Label\nline two')
+    lt.assertEquals(parameters[3].documentation, 'Usage\n\n```lua\nlocal n = 1\n```')
+    lt.assertEquals(parameters[4].documentation, 'Kind')
+end)
+
+TEST_FRAME([[
 ---@param count integer|nil # 数量
 ---@param read fun(key: '#key'): string, integer|false # read # entries
 ---@param nested fun(): fun(): integer # factory

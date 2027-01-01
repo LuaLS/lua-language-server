@@ -173,17 +173,18 @@ end
 ---@param uri Uri
 ---@param node integer
 ---@param runs? Feature.CommentRuns
----@return string?
+---@return string? raw
+---@return string? text
 local function readComments(scope, uri, node, runs)
     local ast = scope.vm.files[uri]
     local document = scope.documents[uri] or ls.scope.findDocument(uri)
     if not ast or not document or not ast.kind[node] then return nil end
     if document.ast == ast then
-        return getRawCommentBlock(ast, document.text, node, runs)
+        return getRawCommentBlock(ast, document.text, node, runs), document.text
     end
     local stable = completionView.current(document)
     if stable then
-        return getRawCommentBlock(ast, stable.text, node, runs)
+        return getRawCommentBlock(ast, stable.text, node, runs), stable.text
     end
     return nil
 end
@@ -194,7 +195,8 @@ end
 ---@param node integer
 ---@return string?
 function M.raw(scope, uri, node)
-    return readComments(scope, uri, node)
+    local raw = readComments(scope, uri, node)
+    return raw
 end
 
 ---@param ast LuaParser.Ast
@@ -246,9 +248,32 @@ function M.fieldNotes(ast)
 end
 
 ---@param ast LuaParser.Ast
+---@param text string
+---@param node integer
+---@param first? string
+---@return string?
+local function parameterLines(ast, text, node, first)
+    local _, finish = guide.getRange(ast, node)
+    local index = previousComment(ast, finish) + 1
+    local lines
+    while ast.comments[index] and adjacent(ast, text, index) do
+        local start, last = guide.getRange(ast, ast.comments[index])
+        local line = text:sub(start + 1, last):match('^%-%-%- ?(.*)$')
+        if not line or line:find('^%s*[@|]') then break end
+        if not lines then lines = { first } end
+        if #lines > 0 or line:find('%S') then lines[#lines+1] = line end
+        index = index + 1
+    end
+    if not lines then return first end
+    while #lines > 0 and not lines[#lines]:find('%S') do lines[#lines] = nil end
+    return #lines > 0 and table.concat(lines, '\n') or nil
+end
+
+---@param ast LuaParser.Ast
+---@param text string
 ---@param node integer
 ---@return table<string, string>
-local function parameters(ast, node)
+local function parameters(ast, text, node)
     local result = {}
     local group = ast.annotationGroups[node]
     while group and node and ast.annotationGroups[node] == group do
@@ -258,7 +283,8 @@ local function parameters(ast, node)
             local value = ast.next[name]
             local tail = ast.next[entry]
             if ast.kind[name] == 'cat-entry-name' then
-                result[ast.data[name]] = parameterNote(ast, node, value, tail)
+                local first = parameterNote(ast, node, value, tail)
+                result[ast.data[name]] = parameterLines(ast, text, node, first)
             end
         end
         node = ast.next[node]
@@ -441,9 +467,9 @@ function M.signature(scope, signature, withParameters, runs)
     local ast = scope.vm.files[uri]
     if not ast then return nil end
     local annotation = scope.vm:getBindings(uri)?.signatures[node]
-    local raw = readComments(scope, uri, annotation or node, runs)
-    if not raw then return nil end
-    local params = withParameters and annotation and parameters(ast, annotation) or nil
+    local raw, text = readComments(scope, uri, annotation or node, runs)
+    if not raw or not text then return nil end
+    local params = withParameters and annotation and parameters(ast, text, annotation) or nil
     if raw == '' then return nil, params end
     return M.description(scope, uri, annotation or node, raw), params
 end

@@ -234,3 +234,55 @@ do
         end, { ['Lua.hover.maxTypes'] = limit })
     end
 end
+
+TEST_FRAME([[
+---@alias <?Special?> -1 | 0 | integer
+---@type <?Special?>
+local <?n?> = 1
+]], function (marks, uri)
+    for _, mark in ipairs(marks['?']) do
+        local text = assert(ls.feature.hover(uri, mark[1])).value
+        assert(text:find("- `-1`\n- `0`\n- `integer`", 1, true), text)
+    end
+end)
+
+TEST_HOVER([[
+---@alias Text 'string' | string | 'b'
+---@param mode Text | string
+---@param count integer | number
+---@return Text
+local function <?convert?>(mode, count) end
+]], function (result)
+    local hover = assert(result)
+    local text = hover.value
+    local row = "- `'string'`\n- `string`\n- `'b'`"
+    assert(text:find('#### `mode`\n\n' .. row, 1, true), text)
+    assert(text:find('#### `return #1`\n\n' .. row, 1, true), text)
+    local _, count = text:gsub('%- `string`', '')
+    lt.assertEquals(count, 2)
+    assert(not text:find('#### `count`', 1, true), text)
+    local plain = assert(hover.items[#hover.items].plaintext)
+    assert(plain:find("mode\n- 'string'\n- string\n- 'b'", 1, true), plain)
+end)
+
+TEST_FRAME([[
+---@alias One 1 | integer
+---@type One
+local <?n?>
+]], function (marks, uri)
+    local offset = marks['?'][1][1]
+    local first, level = ls.feature.helper.hoverAtLevel(uri, offset, 1)
+    local text = assert(first).value
+    assert(text:find('- `1`\n- ...(+1)', 1, true), text)
+    local full = assert(ls.feature.helper.hoverAtLevel(uri, offset, level)).value
+    assert(full:find('- `1`\n- `integer`', 1, true), full)
+end, { ['Lua.hover.maxTypes'] = 1 })
+
+TEST_HOVER([[
+---@alias Disabled false | boolean
+---@type Disabled
+local <?flag?>
+]], function (result)
+    local text = assert(result).value
+    assert(text:find('- `false`\n- `boolean`', 1, true), text)
+end)

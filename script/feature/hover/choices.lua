@@ -11,7 +11,6 @@ local M = {}
 ---@class Hover.Choice
 ---@field value Hover.Literal
 ---@field spelling? string
----@field snippet? boolean
 ---@field preferred? boolean
 ---@field append? boolean
 ---@field notes? { uri: Uri, node: integer }[]
@@ -20,6 +19,7 @@ local M = {}
 ---@field rows Hover.Choice[]
 ---@field literals table<Hover.Literal, Hover.Choice>
 ---@field snippets table<string, Hover.Choice>
+---@field types table<string, Hover.Choice>
 ---@field aliases table<LuaParser.Ast, table<integer, true>>
 ---@field descriptions string[]
 
@@ -28,13 +28,15 @@ local M = {}
 ---@param uri Uri
 ---@param note? integer
 ---@param marker? string
----@param snippet? boolean
-local function add(list, value, uri, note, marker, snippet)
-    local index = snippet and list.snippets or list.literals
+---@param kind? 'snippet'|'type'
+local function add(list, value, uri, note, marker, kind)
+    local index = kind == 'snippet' and list.snippets
+               or kind == 'type' and list.types
+               or list.literals
     local row = index[value]
     if not row then
         ---@type Hover.Choice
-        local choice = { value = value, snippet = snippet }
+        local choice = { value = value, spelling = kind and tostring(value) or nil }
         row = choice
         index[value] = choice
         list.rows[#list.rows+1] = choice
@@ -105,10 +107,14 @@ local function collect(list, scope, uri, node, generics, note)
         end
     elseif kind == 'cat-name' then
         local name = ast.data[node]
-        if not name or generics?[name] or ls.vm.isBasicType(name) then return end
+        if not name or generics?[name] then return end
+        if ls.vm.isBasicType(name) then
+            if name ~= 'nil' then add(list, name, uri, note, nil, 'type') end
+            return
+        end
         local snippet = name:match('^`([^`]+)`$')
         if snippet then
-            if not generics?[snippet] then add(list, snippet, uri, note, ast.candidateMarkers?[node], true) end
+            if not generics?[snippet] then add(list, snippet, uri, note, ast.candidateMarkers?[node], 'snippet') end
             return
         end
         local declarations, class = scope.vm:getTypeDeclarations(uri, name, false)
@@ -168,17 +174,17 @@ local function append(item, param, name, uri, node, seen, generics)
     local ast = param.vm.files[uri]
     if not ast or ast.kind[node] == 'cat-name' and ls.vm.isBasicType(ast.data[node]) then return end
     ---@type Hover.Choices
-    local list = { rows = {}, literals = {}, snippets = {}, aliases = {}, descriptions = {} }
+    local list = { rows = {}, literals = {}, snippets = {}, types = {}, aliases = {}, descriptions = {} }
     collect(list, param.scope, uri, node, generics)
+    if next(list.literals) == nil and next(list.snippets) == nil then return end
     local count = #list.rows
-    if count == 0 then return end
     local limit = param.preview:count(count, param.preview.types)
     if limit == 0 then return end
     local lines, plain = {}, {}
     for index = 1, limit do
         local row = list.rows[index]
         local tail = suffix(param.scope, row)
-        local label = row.spelling or row.snippet and tostring(row.value) or ls.vm.viewValue(row.value, true)
+        local label = row.spelling or ls.vm.viewValue(row.value, true)
         lines[index] = '- ' .. code(label) .. tail
         plain[index] = '- ' .. label .. tail
     end

@@ -36,6 +36,7 @@
 * `FIX` Complete fields and go to their declarations in a union of table types when a literal tag identifies one branch.
 * `FIX` Hovering over a table constructor key could lose the declared field description and the element type of a nested generic array. [#3514](https://github.com/LuaLS/lua-language-server/issues/3514)
 * `FIX` Keep the individual return types of `unpack` and `table.unpack` for records with consecutive required numeric keys. (#2873)
+* `FIX` Show the broader type alongside literal choices in hovers for unions such as `-1 | 0 | integer`. (#2885)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

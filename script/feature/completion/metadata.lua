@@ -200,12 +200,35 @@ local function resolve(scope, info, detail, documentation, markdown, uri)
     end
 end
 
+---@param text string
+---@param snapshot LuaParser.Ast
+---@param pos integer
+---@return integer
+local function receiverEnd(text, snapshot, pos)
+    local last = text:sub(pos, pos)
+    if last ~= '\n' and last ~= '\r' and last ~= ']' then return pos end
+    local index = #snapshot.comments
+    while pos > 0 do
+        while pos > 0 and text:sub(pos, pos):match('%s') do
+            pos = pos - 1
+        end
+        if index == 0 or pos == 0 then break end
+        local start, finish = guide.getRange(snapshot, snapshot.comments[index])
+        if finish < pos then break end
+        if start < pos then pos = start end
+        index = index - 1
+    end
+    return pos
+end
+
 --- 在指定快照中查找点号或冒号前的接收者。
 ---@param document Document
 ---@param snapshot LuaParser.Ast
 ---@param objEnd integer
 ---@return integer?
 local function receiver(document, snapshot, objEnd)
+    objEnd = receiverEnd(document.text, snapshot, objEnd)
+    if objEnd == 0 then return nil end
     local last = document.text:sub(objEnd, objEnd)
     if last == '?' then
         objEnd = objEnd - 1

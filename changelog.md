@@ -10,6 +10,7 @@
 * `FIX` Include cross-file writes to nested global table fields through a stable top-level local alias.
 * `FIX` Reject undeclared keys in table literals assigned, passed or returned as exact classes, including unions of exact classes.
 * `FIX` Fall back to the host architecture when `uname -m` cannot be started or returns no output during a build.
+* `FIX` Complete chained methods across line breaks and intervening comments.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

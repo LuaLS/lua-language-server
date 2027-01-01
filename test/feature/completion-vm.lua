@@ -42,6 +42,22 @@ local item = ]] .. expression .. '.<??>', function (marks, uri)
     end)
 end
 
+for _, gap in ipairs { '\n  ', ' -- comment\r\n  ', ' -- one.  \n -- two:\n\n  ', ' --[[ inline ]] ' } do
+    TEST_FRAME([[
+---@class Chain
+local obj = {}
+---@return Chain
+function obj:test() end
+obj
+    :test()]] .. gap .. ':te<??>', function (marks, uri)
+        local labels = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            labels[item.filterText or item.label] = true
+        end
+        lt.assertEquals(labels, { test = true }, gap)
+    end, { ['Lua.completion.showWord'] = 'Disable' })
+end
+
 TEST_FRAME([[
 ---@return { run: fun(self: table), value: integer }
 local function create() end

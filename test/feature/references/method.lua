@@ -274,3 +274,91 @@ local a, b
 a:<?<!show!>?>()
 b.<!show!>(b)
 ]]
+
+TEST_FRAME([[
+local a = require 'ref-first'
+local b = require 'ref-second'
+local copy = a
+a.<?pick?>(1)
+copy.<?pick?>(2)
+b.pick(3)
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local root, meta = scope.roots[1], scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
+    local packageUri = meta.uri / 'package.lua'
+    local library <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
+    assert(scope:awaitSnapshot(packageUri))
+    local first = root.uri / 'ref-first.lua'
+    local second = root.uri / 'ref-second.lua'
+    root.uriSet[first] = true
+    root.uriSet[second] = true
+    root.uriSet[uri] = true
+    local text, definition = test.catch([[
+local lib = {}
+function lib.<!pick!>(value) return value end
+return lib
+]], '!')
+    local firstFile <close> = ls.file.setServerText(first, text)
+    local secondFile <close> = ls.file.setServerText(second, text)
+    assert(scope:awaitSnapshot(first))
+    assert(scope:awaitSnapshot(second))
+    local declaration = definition['!'][1]
+    local targets = ls.feature.definition(uri, marks['?'][1][1])
+    lt.assertEquals(#targets, 1)
+    lt.assertEquals(targets[1].uri, first)
+    lt.assertEquals(targets[1].range, declaration)
+    ---@async
+    local function check(origin, offset, includeDeclaration)
+        local hits = ls.feature.references(origin, offset, includeDeclaration)
+        lt.assertEquals(#hits, includeDeclaration and 3 or 2)
+        for _, hit in ipairs(hits) do
+            if hit.uri == uri then
+                assert(hit.range[1] == marks['?'][1][1] or hit.range[1] == marks['?'][2][1])
+            else
+                assert(includeDeclaration and hit.uri == first)
+                lt.assertEquals(hit.range, declaration)
+            end
+        end
+    end
+    check(first, declaration[1], true)
+    check(uri, marks['?'][1][1], true)
+    check(uri, marks['?'][2][1], false)
+    local renamed = assert(ls.feature.helper.renameReferences(scope, uri, marks['?'][1][1]))
+    lt.assertEquals(#renamed, 3)
+    secondFile:setServerText([[
+local addon = require 'ref-first'
+addon.pick = function () end
+]])
+    assert(scope:awaitSnapshot(second))
+    lt.assertEquals(#ls.feature.helper.renameReferences(scope, first, declaration[1]), 0)
+    secondFile:setServerText([[
+local lib = {}
+function lib.pick() end
+local choice = flag and require 'ref-first' or lib
+choice.pick()
+return lib
+]])
+    assert(scope:awaitSnapshot(second))
+    lt.assertEquals(#ls.feature.helper.renameReferences(scope, first, declaration[1]), 0)
+    secondFile:setServerText(text)
+    assert(scope:awaitSnapshot(second))
+    lt.assertEquals(#ls.feature.helper.renameReferences(scope, first, declaration[1]), 3)
+    local conditional = text:gsub('return lib', 'if flag then return lib end\nreturn {}')
+    firstFile:setServerText(conditional)
+    assert(scope:awaitSnapshot(first))
+    local hits = ls.feature.references(first, declaration[1], true)
+    lt.assertEquals(#hits, 1)
+    lt.assertEquals(hits[1].uri, first)
+    firstFile:setServerText('return {}')
+    assert(scope:awaitSnapshot(first))
+    for _, hit in ipairs(ls.feature.references(uri, marks['?'][1][1], true)) do
+        lt.assertEquals(hit.uri, uri)
+    end
+    root.uriSet[first] = nil
+    root.uriSet[second] = nil
+    root.uriSet[uri] = nil
+    scope.vm:publish(first, nil)
+    scope.vm:publish(second, nil)
+    scope.vm:publish(packageUri, nil)
+end)

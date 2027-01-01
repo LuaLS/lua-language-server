@@ -31,6 +31,7 @@
 * `FIX` Export enum descriptions, member comments and source ranges for both value and key enums.
 * `FIX` Show the class description once when hovering a class table or type name with a `@see` annotation.
 * `FIX` Show the documentation of a numeric table key when hovering a read of that entry.
+* `FIX` Find references and rename methods across module boundaries when a module returns a local table with a unique method definition.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

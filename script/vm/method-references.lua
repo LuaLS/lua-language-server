@@ -230,6 +230,48 @@ end
 
 ---@async
 ---@param vm VM
+---@param value? VM.Value
+---@param key string
+---@return VM.Declarations?
+local function moduleMethod(vm, value, key)
+    local source = vm.tableSources[value]
+    if not source or source.partialFields or source.returns or source.fields[key] then return nil end
+    local uri = source.uri
+    local writes = vm.fileDeclarations[uri]?['field-write:' .. key]
+    if not writes then return nil end
+    local ast = vm:getCurrentSnapshot(uri)
+    if not ast then return nil end
+    local graph = vm:getNodeGraph(uri, ast.root)
+    local flow = graph?.returnFlows[ast.root]
+    if not graph or not flow or flow.fallsThrough or #flow.returns ~= 1 then return nil end
+    local result = ast.first[flow.returns[1]]
+    local binding = graph.definitions[result]
+    if not binding or graph.reassignedLocals[binding] or graph.capturedWrites[binding]
+    or graph.castTargets[binding] or graph.classTypes[binding] or graph.declaredTypes[binding]
+    or graph.declaredInitializers[binding] ~= source.node then return nil end
+    local method
+    for _, target in ipairs(writes) do
+        local receiver = ast.first[target]
+        if graph.definitions[receiver] == binding then
+            local write = graph.fieldWritesByNode[target]
+            if method or not write or write.scope ~= ast.root or write.conditional or write.loop
+            or type(write.initializer) ~= 'number' or ast.kind[write.initializer] ~= 'function' then
+                return nil
+            end
+            method = fieldKey.writeName(ast, target)
+        end
+    end
+    if not method then return nil end
+    local exported, complete = vm:getModuleReturn(uri)
+    local record = complete and ls.vm.asType(exported)
+    if not record then return nil end
+    local definitions = ls.vm.recordFieldSources(record, key)
+    if definitions and M.compare(definitions, { [uri] = { method } }) then return definitions end
+    return nil
+end
+
+---@async
+---@param vm VM
 ---@param uri Uri
 ---@param node integer
 ---@param receiver integer
@@ -243,7 +285,9 @@ local function memberMethods(vm, uri, node, receiver, key, value)
     if abstract?.exportClassFields?[key] then return nil end
     if abstract?.indexedMethods?[key] then return ls.vm.recordFieldSources(abstract, key) end
     local classes = abstract?.classes or receiverClasses(vm, uri, node, receiver, value)
-    if not classes then return nil end
+    if not classes then
+        return moduleMethod(vm, value, key)
+    end
     local methods, conflict = classField.methodSources(vm, classes, key, abstract?.arguments, abstract?.prototype, uri, node, false, true)
     if not methods or conflict then return methods, conflict end
     if not abstract and not vm:getBindings(uri)?.fieldWritesByNode[node] then

@@ -33,7 +33,7 @@ local make
 local create = signature(declared .. 'return make')
 lt.assertEquals(create.parameters[1].name, 'name')
 lt.assertEquals(create.parameters[2].optional, true)
-lt.assertEquals(ls.vm.signatureParameterAt(create, 3).type, 'boolean')
+lt.assertEquals(assert(ls.vm.signatureParameterAt(create, 3)).type, 'boolean')
 lt.assertEquals(#create.returns, 1)
 lt.assertEquals(create.returns[1].type, 'Widget')
 local widget = evaluate(declared .. "return make('demo')")

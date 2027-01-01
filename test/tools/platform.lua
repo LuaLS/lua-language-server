@@ -1,20 +1,22 @@
 ---@param system string
----@param arch string
+---@param arch? string|false
 ---@param target? string
 ---@param configuredArch? string
+---@param hostArch? string
 ---@return boolean
 ---@return string
-local function skipsTests(system, arch, target, configuredArch)
+local function skipsTests(system, arch, target, configuredArch, hostArch)
     local lm = { platform = target, arch = configuredArch, notest = false }
     local env = setmetatable({
         require = function (name)
             if name == 'luamake' then return lm end
             assert(name == 'bee.platform')
-            return { os = system }
+            return { os = system, Arch = hostArch }
         end,
         io = {
             popen = function (command)
                 assert(command == 'uname -m')
+                if arch == false then return nil end
                 return setmetatable({ read = function () return arch end }, { __close = function () end })
             end,
         },
@@ -36,3 +38,8 @@ lt.assertEquals({ skipsTests('Linux', 'x86_64') }, { false, 'x64' })
 lt.assertEquals({ skipsTests('Linux', 'aarch64') }, { false, 'arm64' })
 lt.assertEquals({ skipsTests('windows', 'x86_64', nil, 'x86') }, { false, 'ia32' })
 lt.assertEquals({ skipsTests('windows', 'x86_64', 'win32-x64', 'x86') }, { false, 'x64' })
+
+lt.assertEquals({ skipsTests('Linux', false, nil, nil, 'x86_64') }, { false, 'x64' })
+lt.assertEquals({ skipsTests('Linux', nil, 'linux-x64', nil, 'arm64') }, { true, 'x64' })
+lt.assertEquals({ skipsTests('macOS', '', 'darwin-arm64', nil, 'arm64') }, { false, 'arm64' })
+lt.assertEquals({ skipsTests('Linux', 'X86_64', 'linux-x64', nil, 'arm64') }, { false, 'x64' })

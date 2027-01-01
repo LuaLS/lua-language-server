@@ -15,7 +15,7 @@ local declaredTypeKinds = {
     ['cat-name'] = true,
     ['cat-generic'] = true,
     ['cat-call'] = true,
-    ['cat-integer'] = true,
+    ['cat-integer'] = true, ['cat-float'] = true,
     ['cat-string'] = true,
     ['cat-boolean'] = true,
     ['cat-paren'] = true,

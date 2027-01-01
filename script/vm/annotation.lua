@@ -854,7 +854,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
     if kind == 'cat-implicit-unknown' then
         return ls.vm.typeValue('unknown'), true
     end
-    if kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
+    if kind == 'cat-integer' or kind == 'cat-float' or kind == 'cat-string' or kind == 'cat-boolean' then
         local value = ast.data[nodeId]
         return value, value ~= nil
     end
@@ -1343,7 +1343,7 @@ local blockedBody = {}
 local staticKinds = {
     ['cat-table'] = true, ['cat-table-field'] = true, ['cat-entry-name'] = true,
     ['cat-union'] = true, ['cat-array'] = true, ['cat-optional'] = true,
-    ['cat-paren'] = true, ['cat-boolean'] = true, ['cat-string'] = true, ['cat-integer'] = true,
+    ['cat-paren'] = true, ['cat-boolean'] = true, ['cat-string'] = true, ['cat-integer'] = true, ['cat-float'] = true,
 }
 
 ---@async

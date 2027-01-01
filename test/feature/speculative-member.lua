@@ -878,7 +878,8 @@ local function show(row)
     local title = row.trackName
 end
 ]], function (marks, uri, scope)
-    local read = assert(scope:getDocument(uri):findSnapshotNode(marks['!'][1][1], 'read'))
+    local document = assert(scope:getDocument(uri))
+    local read = assert(document:findSnapshotNode(marks['!'][1][1], 'read'))
     local rival = uri .. '.rival.lua'
     ---@async
     local function view()

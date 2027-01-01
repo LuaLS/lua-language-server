@@ -62,7 +62,7 @@ do
         return sum
     end)
     debug.sethook(co, function ()
-        local func = debug.getinfo(2, 'f').func
+        local func = assert(debug.getinfo(2, 'f')).func
         calls[func] = (calls[func] or 0) + 1
     end, 'c')
     local ok, sum = coroutine.resume(co)
@@ -160,13 +160,13 @@ if native.packIndices then
 end
 
 local function checkIndexHook(column, expected)
-    local getter = getmetatable(column).__index
+    local getter = assert(getmetatable(column)).__index
     local observed = false
     local reader = coroutine.create(function ()
         return column[1]
     end)
     debug.sethook(reader, function ()
-        if debug.getinfo(2, 'f').func == getter then
+        if assert(debug.getinfo(2, 'f')).func == getter then
             observed = true
         end
     end, 'c')

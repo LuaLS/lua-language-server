@@ -7,7 +7,7 @@ end
 return lua.record(result)
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local function at(token)
         return assert(text:find(token, 1, true)) - 1
     end
@@ -35,7 +35,7 @@ local math = { own = true }
 return math.own and T:slice(first or 1)
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local function at(token)
         return assert(text:find(token, 1, true)) - 1
     end
@@ -73,7 +73,7 @@ TEST_FRAME([=[
 return T:slice(1) or lua.type('any')
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local function at(part)
         return assert(text:find(part, 1, true)) - 1
     end
@@ -104,7 +104,7 @@ TEST_FRAME([=[
 return T:array() or lua.type('nil')
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     for _, name in ipairs { 'T:array', 'lua.type' } do
         local hover = assert(ls.feature.hover(uri, assert(text:find(name, 1, true))))
         assert(not hover.value:find('(class)', 1, true), hover.value)
@@ -120,7 +120,7 @@ return T:every(function(key)
 end)
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local hover = assert(ls.feature.hover(uri, assert(text:find('missing', 1, true))))
     lt.assertEquals(hover.items[1].label, 'local missing: Node | nil')
     local mismatches = {}
@@ -145,7 +145,7 @@ do
         calls[#calls+1] = "local {}Type = lua.type('{}')" % { name, name }
     end
     TEST_FRAME('--[[@@@alias Standard<T>\n' .. table.concat(calls, '\n') .. '\nreturn T\n]]', function (_, uri, scope)
-        local text = scope:getDocument(uri).text
+        local text = assert(scope:getDocument(uri)).text
         for _, name in ipairs(names) do
             local label = name .. 'Type'
             local hover = assert(ls.feature.hover(uri, assert(text:find('local ' .. label, 1, true)) + 6))
@@ -161,7 +161,7 @@ local skipped = T:slice('ignored')
 return T:slice('bad')
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local mismatches = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         if diag.code == 'type-param-mismatch' then
@@ -180,7 +180,7 @@ for call in callsWithTag('Test') do
 end
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local offset = assert(text:find('argCount', 1, true))
     local previous = ls.locale.resolve()
     for language, expected in pairs { ['en-us'] = 'loop limit', ['zh-cn'] = '循环上限' } do
@@ -213,7 +213,7 @@ local v = plus(2)
 return workspace:readServerText('x')
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local function offset(name)
         return assert(text:find(name, 1, true)) - 1
     end
@@ -225,7 +225,7 @@ return workspace:readServerText('x')
     lt.assertEquals(target(offset('plus(2)')+1), 'plus')
     lt.assertEquals(target(offset('temp +')+2), 'temp')
     lt.assertEquals(target(offset('Limit\n')+2), 'Limit')
-    assert(ls.feature.hover(uri, offset('plus(2)')+1).value:find('amount: integer', 1, true))
+    assert(ls.feature.hover(uri, offset('plus(2)')+1)?.value:find('amount: integer', 1, true))
     ---@param pos integer
     ---@return table<string, boolean>
     ---@async
@@ -254,7 +254,7 @@ local choices = lua.completeModules(lua.prefix)
 return choices
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     ---@param name string
     ---@param shift integer
     ---@return table<string, boolean>
@@ -302,7 +302,7 @@ return child:array()
 return lua.text:sub(1)
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local function offset(name)
         return assert(text:find(name, 1, true)) - 1
     end
@@ -335,14 +335,14 @@ return lua.text:sub(1)
     assert(field.optional and field.required and field.readonly and field.matchesKey and not field.get)
     assert(labels('child:array()', 6).get)
     assert(labels('len()').slice)
-    local slice = ls.feature.hover(uri, offset('slice(2)')+1).value
+    local slice = assert(ls.feature.hover(uri, offset('slice(2)')+1)).value
     assert(slice:find('first: integer', 1, true) and slice:find('last?: integer', 1, true), slice)
     assert(labels('raw()').get)
     assert(labels('result()').eachField)
     assert(not labels('unknown()').get and not labels('sub(1)').get and not labels('cycle()').get)
-    local get = ls.feature.hover(uri, offset("get('id')")+1).value
+    local get = assert(ls.feature.hover(uri, offset("get('id')")+1)).value
     assert(get:find('Node | nil', 1, true) and get:find('missing') and get:find('unknown'), get)
-    assert(ls.feature.hover(uri, offset('optional()')+1).value:find('Field', 1, true))
+    assert(ls.feature.hover(uri, offset('optional()')+1)?.value:find('Field', 1, true))
 end)
 
 TEST_FRAME([=[
@@ -358,7 +358,7 @@ return S.own
 return lua.text
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local function at(token)
         return assert(text:find(token, 1, true)) - 1
     end
@@ -397,7 +397,7 @@ end)
 
 for _, body in ipairs { 'local t = lua.args.T\nreturn t:', 'return T:' } do
     TEST_FRAME('--[[@@@alias Inspect<T>\n' .. body .. '\n]]', function (_, uri, scope)
-        local text = scope:getDocument(uri).text
+        local text = assert(scope:getDocument(uri)).text
         local _, offset = text:find(body, 1, true)
         local names = {}
         for _, item in ipairs(ls.feature.completion(uri, assert(offset))) do names[item.label] = true end
@@ -413,14 +413,14 @@ return count('bad')
 return 'actual'
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local types = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         types[diag.code] = text:sub(diag.start+1, diag.finish)
     end
     lt.assertEquals(types['type-return-mismatch'], "'actual'")
     lt.assertEquals(types['type-param-mismatch'], "'bad'")
-    assert(ls.feature.hover(uri, 0).value:find('actual'))
+    assert(ls.feature.hover(uri, 0)?.value:find('actual'))
     local editor = require 'metaprogram.registry'.editor(scope.vm)
     assert(editor.vm.files[uri] ~= scope.vm.files[uri])
     assert(editor.vm.files[uri].version == 'Lua 5.5')
@@ -445,7 +445,7 @@ local x = string.format('%s', 'ok')
 return math.random()
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local issues = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         if diag.code == 'undefined-global' or diag.code == 'type-undefined-field' then
@@ -477,7 +477,7 @@ api.push(document:range(0, 1), label)
 return 1, 'ok'
 ]]
 ]=]))
-        local text = scope:getDocument(uri).text
+        local text = assert(scope:getDocument(uri)).text
         local actual = {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
             if diag.code == 'type-param-mismatch' then
@@ -506,7 +506,7 @@ first()
 second()
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local source = scope.uri / 'wrapped.lua'
     ---@async
     local function inspect(query)
@@ -562,7 +562,7 @@ return api.localMember
 local subject
 ]]
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     ---@param pos integer
     ---@return table<string, boolean>
     ---@async
@@ -582,5 +582,5 @@ local subject
     assert(class.range[1] > id)
     local field = assert(ls.feature.definition(uri, id+1)[1])
     lt.assertEquals(text:sub(field.range[1]+1, field.range[2]), 'id')
-    assert(ls.feature.hover(uri, id+1).value:find('integer', 1, true))
+    assert(ls.feature.hover(uri, id+1)?.value:find('integer', 1, true))
 end)

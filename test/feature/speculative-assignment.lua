@@ -146,7 +146,8 @@ end
 ---@class Base
 ---@field root Element
 ]]
-    local offset = assert(scope:getDocument(uri).text:find('local target', 1, true)) + 6
+    local document = assert(scope:getDocument(uri))
+    local offset = assert(document.text:find('local target', 1, true)) + 6
     local function verify(text, expected) ---@async
         scope.vm:publish(provider, parse(text))
         local hover = assert(ls.feature.hover(uri, offset))

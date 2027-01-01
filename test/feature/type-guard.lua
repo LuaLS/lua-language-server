@@ -118,7 +118,7 @@ end
         local item = hover(index)
         assert(item.description and item.description:find('tag', 1, true) and item.description:find('8', 1, true))
     end
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     ls.file.setServerText(uri, (text:gsub('local spare', 'tag = other')))
     assert(scope:awaitSnapshot(uri))
     for index = 1, 3 do

@@ -186,7 +186,7 @@ function Registry.check(zone) end
     lt.assertEquals(#definitions, 1)
     lt.assertEquals(definitions[1].uri, library)
     lt.assertEquals(definitions[1].range[1], assert(text:find('x1 number', 1, true)) - 1)
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     local hover = assert(ls.feature.hover(uri, assert(source:find('n =', 1, true)) - 1))
     assert(hover.value:find('n: integer', 1, true), hover.value)
     scope.vm:publish(library, nil)

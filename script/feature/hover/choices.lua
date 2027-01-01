@@ -10,6 +10,7 @@ local M = {}
 
 ---@class Hover.Choice
 ---@field value Hover.Literal
+---@field spelling? string
 ---@field snippet? boolean
 ---@field preferred? boolean
 ---@field append? boolean
@@ -95,10 +96,13 @@ local function collect(list, scope, uri, node, generics, note)
     elseif kind == 'cat-described' or kind == 'cat-paren' or kind == 'cat-optional' or kind == 'cat-maybe' then
         if kind == 'cat-described' then note = node end
         collect(list, scope, uri, ast.first[node], generics, note)
-    elseif kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
+    elseif kind == 'cat-integer' or kind == 'cat-float' or kind == 'cat-string' or kind == 'cat-boolean' then
         local value = ast.data[node]
         if value == nil then return end
         add(list, value, uri, note, ast.candidateMarkers?[node])
+        if ast.numberSpellings?[node] then
+            list.literals[value].spelling = ast.numberSpellings[node]
+        end
     elseif kind == 'cat-name' then
         local name = ast.data[node]
         if not name or generics?[name] or ls.vm.isBasicType(name) then return end
@@ -174,7 +178,7 @@ local function append(item, param, name, uri, node, seen, generics)
     for index = 1, limit do
         local row = list.rows[index]
         local tail = suffix(param.scope, row)
-        local label = row.snippet and tostring(row.value) or ls.vm.viewValue(row.value, true)
+        local label = row.spelling or row.snippet and tostring(row.value) or ls.vm.viewValue(row.value, true)
         lines[index] = '- ' .. code(label) .. tail
         plain[index] = '- ' .. label .. tail
     end

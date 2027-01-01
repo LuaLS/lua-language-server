@@ -8,7 +8,7 @@ local function check(text, expected, settings)
     }
     TEST_FRAME(text, function (_, uri, scope)
         local found = {}
-        local source = scope:getDocument(uri).text
+        local source = assert(scope:getDocument(uri)).text
         for _, d in ipairs(ls.feature.diagnostic(uri)) do
             if config['Lua.diagnostics.neededFileStatus'][d.code] then
                 found[#found+1] = d.code .. '/' .. source:sub(d.start+1, d.finish)
@@ -349,7 +349,7 @@ check(union, { 'type-param-mismatch/mixed' }, { ['Lua.type.weakNilCheck'] = true
 check(union, {}, { ['Lua.type.weakUnionCheck'] = true })
 
 TEST_FRAME(number, function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local n = assert(text:find('return take(n)', 1, true)) + 11
     local first = assert(ls.feature.hover(uri, n)).value
     assert(first:find('number', 1, true))
@@ -360,7 +360,7 @@ TEST_FRAME(number, function (_, uri, scope)
             if d.code == 'type-param-mismatch' then mismatch = true end
         end
         lt.assertEquals(mismatch, not allow)
-        lt.assertEquals(ls.feature.hover(uri, n).value, first)
+        lt.assertEquals(assert(ls.feature.hover(uri, n)).value, first)
     end
 end, {
     ['Lua.type.castNumberToInteger'] = true,
@@ -461,3 +461,49 @@ Weather.days[2] = {}
 Weather.days[2][1] = 10
 Weather.days[2][2] = 'cold'
 ]], { "type-assign-mismatch/'hot'", "type-assign-mismatch/'cold'" })
+
+check([[
+---@class BaseOptions
+---@field id? integer
+---@class (exact) Options: BaseOptions
+---@field name string
+---@field [integer] boolean
+---@param value Options
+local function use(value) end
+use({ name = 'ok', id = 1, [3] = true })
+use({ name = 'ok', bad = 1 })
+---@type Options
+local value = { name = 'ok', ['other'] = true }
+---@return Options
+local function make() return { name = 'ok', extra = true } end
+---@type { opts: Options }
+local nested = { opts = { name = 'ok', unexpected = 1 } }
+---@type BaseOptions
+local open = { id = 1, allowed = true }
+]], {
+    'type-param-mismatch/bad',
+    "type-assign-mismatch/'other'",
+    'type-return-mismatch/extra',
+    'type-assign-mismatch/unexpected',
+})
+
+check([[
+---@class (exact) First
+---@field tag 'a'
+---@field x number
+---@class (exact) Second
+---@field tag 'b'
+---@field y string
+---@alias Either First | Second
+---@type Either
+local ok = { tag = 'a', x = 1 }
+---@type Either
+local mixed = { tag = 'b', y = 'yes', x = 1 }
+---@param value Either
+local function take(value) end
+take({ tag = 'b', y = 'yes' })
+take({ tag = 'a', x = 1, y = 'no' })
+]], {
+    "type-assign-mismatch/{ tag = 'b', y = 'yes', x = 1 }",
+    "type-param-mismatch/{ tag = 'a', x = 1, y = 'no' }",
+})

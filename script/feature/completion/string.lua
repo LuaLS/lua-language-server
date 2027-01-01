@@ -4,13 +4,15 @@ local assignment = require 'feature.diagnostic.assignment'
 local isIdentChar = (require 'feature.completion.word').isIdentChar
 
 ---@class Feature.ArgumentChoice
+---@field spelling? string
 ---@field preferred? boolean
 ---@field append? boolean
 ---@field notes? table<string, true>
 
 ---@class Feature.ArgumentChoices
 ---@field hasDefault? boolean
----@field literals table<string|integer|boolean, Feature.ArgumentChoice>
+---@field numeric? boolean
+---@field literals table<string|number|boolean, Feature.ArgumentChoice>
 ---@field codes table<string, Feature.ArgumentChoice>
 
 ---@param choices Feature.ArgumentChoices
@@ -30,18 +32,22 @@ local function collectChoices(choices, ast, node, note)
         return
     end
     local marker = ast.candidateMarkers?[node]
-    if not note and not marker then return end
+    local numeric = kind == 'cat-integer' or kind == 'cat-float'
+    local spelling = ast.numberSpellings?[node]
+    if spelling or kind == 'cat-float' then choices.numeric = true end
+    if not note and not marker and not spelling then return end
     local options = choices.literals
     local key = ast.data[node]
     if kind == 'cat-name' and type(key) == 'string' then
         options = choices.codes
         key = key:match('^`([^`]+)`$')
-    elseif kind ~= 'cat-string' and kind ~= 'cat-integer' and kind ~= 'cat-boolean' then
+    elseif kind ~= 'cat-string' and not numeric and kind ~= 'cat-boolean' then
         return
     end
     if key == nil then return end
     local choice = options[key] or {}
     options[key] = choice
+    choice.spelling = choice.spelling or spelling
     if marker == '>' then
         choices.hasDefault = true
         choice.preferred = true
@@ -139,10 +145,11 @@ return function (param, action, callAnchor) ---@async
         end
         local code = ls.vm.asType(expanded)?.completionCode
         local choice = code and choices?.codes[code]
-        if not stringNode and choices?.hasDefault
-        and (type(expanded) == 'number' or type(expanded) == 'boolean') then
+        if not stringNode and choices
+        and (type(expanded) == 'number' and (choices.numeric or choices.hasDefault)
+        or type(expanded) == 'boolean' and choices.hasDefault) then
             choice = choices.literals[expanded]
-            code = tostring(expanded)
+            code = choice?.spelling or tostring(expanded)
         end
         if code and not stringNode and not seen[code] and code:sub(1, #codePrefix) == codePrefix then
             seen[code] = true

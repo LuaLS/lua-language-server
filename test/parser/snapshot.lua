@@ -1179,6 +1179,13 @@ local task = create()
     assert(ast.kind[annotation] == 'cat-async')
 end
 
+TEST [[---@alias Mask -0x10 | 0.25]] {
+    tree = { kind = 'chunk', { kind = 'cat-alias',
+        { kind = 'cat-entry-name', data = 'Mask' },
+        { kind = 'cat-union', { kind = 'cat-integer', data = -16 }, { kind = 'cat-float', data = 0.25 } },
+    } },
+}
+
 TEST [[---@alias Status -2 | 0]] {
     tree = { kind = 'chunk', { kind = 'cat-alias',
         { kind = 'cat-entry-name', data = 'Status' },

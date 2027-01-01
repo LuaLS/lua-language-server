@@ -214,7 +214,7 @@ local id = selected.id
         ---@async
         local function check()
             local errors = {}
-            local text = scope:getDocument(uri).text
+            local text = assert(scope:getDocument(uri)).text
             for _, diag in ipairs(ls.feature.diagnostic(uri)) do
                 if diag.code:match('^type%-') then
                     errors[#errors+1] = diag.code .. '/' .. text:sub(diag.start+1, diag.finish)

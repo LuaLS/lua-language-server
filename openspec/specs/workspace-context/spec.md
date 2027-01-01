@@ -589,3 +589,11 @@
 - **WHEN** 未设置 `workspace.ignoreDir` 且关闭 `workspace.useGitIgnore`
 - **THEN** `workspace.ignoreDir` 的默认值 SHALL 仅列出 `.vscode` 和 `CVS`。扫描器 SHALL 另行排除 `.git`、`.svn` 和 `.hg`，保留名称相似的普通目录如 `.github`
 - **AND** 项目显式替换列表时，扫描器 SHALL 继续保护 `.git`、`.svn` 和 `.hg`，其余默认目录按有效配置处理
+
+### Requirement: 文件 URI 的目录分隔符
+
+服务端 SHALL 在文件 URI 的路径部分合并重复的目录分隔符并去除普通目录的尾斜杠，保留网络共享主机、盘符根与文件系统根。非文件 URI SHALL 保留原值。
+
+#### Scenario: 文档和工作区采用不同的目录分隔符写法
+- **WHEN** 客户端为工作区目录附加尾斜杠，或在文档盘符后发送重复斜杠
+- **THEN** 项目归属、跨文件跳转、悬浮和诊断 SHALL 与普通文件 URI 一致

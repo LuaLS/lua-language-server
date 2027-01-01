@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+* `FIX` Keep files in their workspace when the client sends repeated path separators or a trailing slash on the workspace URI.
+* `FIX` Restore glibc 2.17 compatibility for the Linux x64 and ARM64 servers bundled with the VS Code extension.
+* `FIX` Warn when the result of a call can be nil and is immediately indexed or called without a guard.
+* `FIX` Avoid suggesting a negative loop step when a local starting value is known to be at or below 1.
+* `FIX` Parse fractional and hexadecimal LuaCats literals without truncation and preserve their spelling in argument suggestions and hover choices.
+* `FIX` Include cross-file writes to nested global table fields through a stable top-level local alias.
+* `FIX` Reject undeclared keys in table literals assigned, passed or returned as exact classes, including unions of exact classes.
+* `FIX` Fall back to the host architecture when `uname -m` cannot be started or returns no output during a build.
+
 ## 4.0.11 (Preview)
 `2027-01-01`
 

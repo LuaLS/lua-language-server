@@ -35,13 +35,21 @@ local function needCheckNilProvider(param, callback)
     ---@async
     ---@param read integer
     local function check(read)
+        local expression = read
+        while ast.kind[expression] == 'paren' do expression = ast.first[expression] end
+        local called = ls.vm.isCall(ast.kind[expression])
         local kind = ast.kind[read]
         local direct = kind == 'read'
-        if not direct and kind ~= 'field' and kind ~= 'method' then return end
-        local root = direct and read or ast.first[read]
-        if not root or ast.kind[root] ~= 'read' then return end
-        local declaration = graph.definitions[root]
-        if not declaration or not direct and ls.vm.getFixedFieldKey(ast, root) == nil then return end
+        local declaration
+        if called then
+            if expression == read and ls.vm.hasSafeChain(ast, read) then return end
+        else
+            if not direct and kind ~= 'field' and kind ~= 'method' then return end
+            local root = direct and read or ast.first[read]
+            if not root or ast.kind[root] ~= 'read' then return end
+            declaration = graph.definitions[root]
+            if not declaration or not direct and ls.vm.getFixedFieldKey(ast, root) == nil then return end
+        end
         beforeQuery()
         local value, valueComplete = vm:evaluate(uri, read)
         if not valueComplete then
@@ -56,7 +64,7 @@ local function needCheckNilProvider(param, callback)
         or  graph.namedVarargParameters[declaration]) then
             return
         end
-        if not direct and value == nil and vm:getFieldStatus(uri, read) ~= 'found' then return end
+        if not direct and not called and value == nil and vm:getFieldStatus(uri, read) ~= 'found' then return end
         if explicitlyNilable(value) then
             local start, finish = guide.getRange(ast, read)
             callback {

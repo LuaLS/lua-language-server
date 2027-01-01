@@ -142,7 +142,8 @@ function Database:query(rows, id)
     return rows[id]
 end
 ]]
-    local offset = assert(scope:getDocument(uri).text:find('local read =', 1, true)) + 6
+    local document = assert(scope:getDocument(uri))
+    local offset = assert(document.text:find('local read =', 1, true)) + 6
     local function verify(code, expected) ---@async
         scope.vm:publish(other, parse(code))
         local hover = assert(ls.feature.hover(uri, offset))

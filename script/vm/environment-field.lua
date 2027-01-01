@@ -517,7 +517,9 @@ end
 ---@return boolean? partial
 local function planFieldWrites(vm, uri, name, writes, offset, fieldKey)
     local store = valueCache.current(vm)
-    if writes and not writes[uri] then
+    local aliases = vm:getDeclarations('alias-member:' .. name)
+    local external = writes ~= nil and not writes[uri] and not aliases?[uri]
+    if external then
         local cached = store.externalFieldPlans[name]
         if cached and sameSources(cached, writes) then
             return cached.plan
@@ -578,7 +580,19 @@ local function planFieldWrites(vm, uri, name, writes, offset, fieldKey)
             plan.preferred, plan.preferredCount = preferred, count
         end
     end
-    local external = writes ~= nil and not writes[uri]
+    local base = plan.bases[1]
+    if aliases and direct and base and not plan.bases[2] and not base.write.conditional
+    and vm.files[base.source].kind[base.write.initializer] == 'table'
+    and vm:getSoleGlobalWrite(base.source, name) == base.target
+    and not vm:getDeclarations('dynamic-member:' .. name) then
+        for source, nodes in pairs(aliases) do
+            if source ~= base.source and not writes?[source] then
+                local entries = globalAlias.localMembers(vm, source, name, nodes)
+                collectFieldWrites(plan, owners, collisions, uri, entries, source, name, -1,
+                    source == uri and offset or math.maxinteger, fieldKey)
+            end
+        end
+    end
     if next(collisions) then resolveCollisions(vm, name, plan, owners, collisions, external) end
     if external then
         store.externalFieldPlans[name] = { sources = writes, count = #sources, plan = plan }
@@ -1112,6 +1126,7 @@ end
 ---@return VM.SharedFieldPlanEntry?
 ---@return VM.SharedFieldCache?
 local function sharedFieldCache(vm, uri, name, offset)
+    if vm:getDeclarations('alias-member:' .. name)?[uri] then return nil end
     local members = vm:getDeclarations('global-member:' .. name)
     if not members and not externalDataTable(vm, uri, name) then return nil end
     local effects = vm:getDeclarations('write-key:' .. name) and vm:getDeclarations('writes:declaration')
@@ -1302,6 +1317,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
         end
         return ls.vm.typeValue('any'), true
     end
+    local aliases = vm:getDeclarations('alias-member:' .. name)
     local direct = true
     for source, target in pairs(writes) do
         local sourceGraph = vm:getBindings(source)
@@ -1312,6 +1328,11 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
             if not baseWrite then
                 direct = false
                 baseWrite = sourceGraph?.fieldWritesByNode?[target]
+            end
+            if aliases and baseWrite and not baseWrite.conditional
+            and vm.files[source].kind[baseWrite.initializer] == 'table'
+            and vm:getSoleGlobalWrite(source, name) == target then
+                return readTable(writes)
             end
             local baseFinish = baseWrite?.finish
             for _, entry in ipairs(sourceGraph?.globalFieldWrites or {}) do

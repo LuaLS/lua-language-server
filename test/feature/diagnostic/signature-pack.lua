@@ -12,7 +12,7 @@ local function check(text, expected, runtime)
         end
         local basic <close> = dir and test.openBuiltin(scope, dir / 'basic.lua')
         local coroutineLib <close> = dir and test.openBuiltin(scope, dir / 'coroutine.lua')
-        local source = scope:getDocument(uri).text
+        local source = assert(scope:getDocument(uri)).text
         if dir then
             local ast = assert(scope:awaitSnapshot(uri))
             for _, range in ipairs(marks['?'] or {}) do
@@ -143,9 +143,10 @@ local send
 send('chat', <??>'x')
 ]], function (marks, uri, scope)
     local ast = assert(scope:awaitSnapshot(uri))
+    local text = assert(scope:getDocument(uri)).text
     ---@async
     local function active(index)
-        local help = assert(ls.feature.calls.help(scope, uri, ast, scope:getDocument(uri).text, marks['?'][index][1]))
+        local help = assert(ls.feature.calls.help(scope, uri, ast, text, marks['?'][index][1]))
         return help.signatures[help.activeSignature+1]
     end
     local first = active(1)
@@ -323,7 +324,7 @@ run('set'<??>)
 run('stop', <??>123)
 ]], function (marks, uri, scope)
     local ast = assert(scope:awaitSnapshot(uri))
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     for index, name in ipairs { 'key', 'value' } do
         local help = assert(ls.feature.calls.help(scope, uri, ast, text, marks['?'][index][1]))
         local active = help.signatures[help.activeSignature+1]
@@ -415,7 +416,7 @@ local fn
 fn(<??>'text')
 ]], function (marks, uri, scope)
     local ast = assert(scope:awaitSnapshot(uri))
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local help = assert(ls.feature.calls.helpWithLabels(scope, uri, ast, text, marks['?'][1][1],
         function (_, parts) return parts end))
     local active = help.signatures[help.activeSignature+1]
@@ -434,7 +435,7 @@ local mode
 query(mode<??>)
 ]], function (marks, uri, scope)
     local ast = assert(scope:awaitSnapshot(uri))
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local help = assert(ls.feature.calls.help(scope, uri, ast, text, marks['?'][1][1]))
     local active = help.signatures[help.activeSignature+1]
     lt.assertEquals(active.parameters[2]?.label, 'options')

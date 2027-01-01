@@ -936,7 +936,8 @@ return t.item
     local function checkRead(expected)
         local ast = assert(vm.files.main)
         local node = returnRead(ast)
-        local read = vm:getGraph('main').flowReads[node]
+        local graph = assert(vm:getGraph('main'))
+        local read = assert(graph.flowReads[node])
         local proof = assert(read.reader)
         lt.assertEquals(ls.vm.confirmFieldReads(vm, 'main', proof), expected == 'string')
         local value, ready = vm:evaluate('main', node)

@@ -1,7 +1,7 @@
 ---@async
 local function checkVersions(text, versions, expected)
     TEST_FRAME(text, function (_, uri, scope)
-        local source = scope:getDocument(uri).text
+        local source = assert(scope:getDocument(uri)).text
         local actual = {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
             if diag.code == 'version-mismatch' then

@@ -123,7 +123,7 @@ if native.packColdData then
         publish(write, 'SharedScan = true')
         publish(shadow, 'local SharedScan = false return SharedScan')
         publish(env, 'local _ENV = {} return SharedScan')
-        local ids = vm:getDeclarations('name-use:' .. name)[read]
+        local ids = assert(vm:getDeclarations('name-use:' .. name))[read]
         local view = shared.inspect(cold)
         assert(view ~= cold and view.data[ids[2]] == name and not next(cold))
         for _, include in ipairs { false, true } do

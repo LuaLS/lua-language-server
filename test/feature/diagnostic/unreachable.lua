@@ -21,7 +21,7 @@ local checked = {
 ---@async
 local function check(text, expected, showDead)
     TEST_FRAME(prefix .. text, function (_, uri, scope)
-        local source = scope:getDocument(uri).text
+        local source = assert(scope:getDocument(uri)).text
         local pushed = {}
         local function inspect(diag, result)
             if diag.code == 'unreachable-code' then

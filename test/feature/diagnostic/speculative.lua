@@ -10,7 +10,7 @@ local function check(text, expected, views, config)
         local strings <close> = test.openBuiltin(scope, dir / 'string.lua')
         local tables <close> = test.openBuiltin(scope, dir / 'table.lua')
         local found = {}
-        local source = scope:getDocument(uri).text
+        local source = assert(scope:getDocument(uri)).text
         for _, d in ipairs(ls.feature.diagnostic(uri)) do
             if d.code:match('^type%-') then
                 found[#found+1] = d.code .. '/' .. source:sub(d.start+1, d.finish)

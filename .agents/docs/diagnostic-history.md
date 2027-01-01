@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## 开放问题首批回归
+
+直接索引或调用可空结果时，先检查是否仍在可选链的保护范围内。显式可空结果与仅有推测空值的结果分开验收。倒序循环检查使用起点的读点值。精确类直接构造式逐候选检查未声明的键。相关测试与反例见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#直接调用结果判空与循环起点)。
+
 ## 函数签名文档与分支返回
 
 公开、内部检查独立启用，共用原有签名缺项判断和函数自己的返回流。覆盖别名导出、受限成员、嵌套函数与同位置去重，见[注解台账](../skills/luals-server-dev/references/facts/annotations.md#函数签名文档的分支和可见范围)。
@@ -3766,3 +3770,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## PR 样例复核中的别名和重载
 
 [重载与别名回归](../skills/luals-server-dev/references/facts/type-check.md#重载字面量与函数类型别名)保留联合实参的默认检查和可选放宽。恢复具名函数的别名签名后，服务查询的 `Feature.ReportSink` 也开始检查第三个参数。`Feature.Diagnostic.File:isCurrent` 通过 `matchesDocument` 保证已有结果，调用处显式检查这份数组并沿用原有的失效重查路径。
+
+## 直接索引可空调用结果的自举复查
+
+[判空检查](../skills/luals-server-dev/references/facts/type-check.md#直接调用结果判空与循环起点)在自举中发现 137 处未检查的访问。测试中有 136 处，按夹具约定断言必需的文档、文件和注册表等已就绪，覆盖率钩子拿不到栈信息时跳过本次采样。另一处在构建脚本中，架构查询无法启动或没有返回内容时改用宿主架构。

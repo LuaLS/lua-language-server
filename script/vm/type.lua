@@ -381,7 +381,8 @@ function ls.vm.mergeFieldMismatch(first, other)
     local a, b = first, other
     local seen
     while a ~= b do
-        if not a or not b or a.node ~= b.node or a.key ~= b.key or a.forbiddenKey ~= b.forbiddenKey then
+        if not a or not b or a.node ~= b.node or a.key ~= b.key or a.forbiddenKey ~= b.forbiddenKey
+        or a.undeclaredKey ~= b.undeclaredKey then
             return false
         end
         if a.expected ~= b.expected or a.actual ~= b.actual then
@@ -1483,8 +1484,13 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
                 return false
             end
         end
+        local extra
+        if constructing and not strict and type(source) == 'table' then
+            extra = constructor.extraClassField(source, targetType, seen)
+        end
         local targetFields = comparisonFields(target, targetType, seen)
         if not targetFields then
+            if extra then return false, extra end
             return nil
         end
         local required = (shape or base) and targetFields or nil
@@ -1515,10 +1521,12 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         elseif type(source) == 'table' and getmetatable(source) == nil then
             emptyClassValue = next(source) == nil
         end
-        return compareRecordFields(
+        local fits, mismatch = compareRecordFields(
             source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth, returnSlot,
             base and sourceType or nil
         )
+        if fits ~= false and extra then return false, extra end
+        return fits, mismatch
     end
     if sourceIndexer and targetIndexer then
         local sourceKey, sourceReady = ls.vm.expandAliases(sourceIndexer[1])

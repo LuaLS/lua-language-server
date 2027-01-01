@@ -737,7 +737,8 @@ return <?t?>
     local first, last = marks['?'][1][1], marks['?'][2][1]
     local vm = scope.vm
     local ast = assert(vm.files[uri])
-    local read = assert(scope:getDocument(uri):findSnapshotNode(last, 'read'))
+    local document = assert(scope:getDocument(uri))
+    local read = assert(document:findSnapshotNode(last, 'read'))
     local value, complete = vm:evaluate(uri, read)
     assert(complete and type(value) == 'table')
     ---@async

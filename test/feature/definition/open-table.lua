@@ -121,7 +121,7 @@ local value = box
 local unknown = box.missing
 ]], function (_, uri, scope)
     local errors = {}
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         if diag.code:find('^type%-') then
             errors[#errors+1] = diag.code .. '/' .. text:sub(diag.start+1, diag.finish)
@@ -151,19 +151,19 @@ local missing = alias.typo
 alias.find = nil
 local deleted = t.find(1)
 ]], function (_, uri, scope)
-    local code = scope:getDocument(uri).text
+    local code = assert(scope:getDocument(uri)).text
     local function hover(name, expected) ---@async
-        local offset = code:find('local ' .. name .. ' =', 1, true) + 5
+        local offset = assert(code:find('local ' .. name .. ' =', 1, true)) + 5
         local value = assert(ls.feature.hover(uri, offset)).value
         assert(value:find(name .. ': ' .. expected, 1, true), value)
     end
     hover('id', '9')
     hover('code', 'true')
     hover('result', 'string')
-    local offset = code:find('find(false)', 1, true)
+    local offset = assert(code:find('find(false)', 1, true))
     local definitions = ls.feature.definition(uri, offset)
     lt.assertEquals(#definitions, 1)
-    lt.assertEquals(definitions[1].range[1], code:find('find(id)', 1, true) - 1)
+    lt.assertEquals(definitions[1].range[1], assert(code:find('find(id)', 1, true)) - 1)
     local found
     for _, item in ipairs(ls.feature.completion(uri, offset)) do
         if item.label:match('^find') then found = true end

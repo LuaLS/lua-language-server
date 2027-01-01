@@ -278,7 +278,8 @@ TEST_FRAME('MissingWhenOpened()', function (_, uri, scope)
     file:applyClientChanges({ {
         range = { start = pos, ['end'] = { line = 0, character = 2 } }, text = '',
     } }, 22, 'utf-8')
-    assert(scope.vm:getCurrentSnapshot(uri).kind == ast.kind)
+    local current = assert(scope.vm:getCurrentSnapshot(uri))
+    assert(current.kind == ast.kind)
     file:removeByClient()
     local closed = pull(shifted.resultId)
     lt.assertEquals(closed.kind, ls.spec.DocumentDiagnosticReportKind.Full)

@@ -6,7 +6,7 @@ local M = {}
 function M.startsWithLiteral(text)
     local value = text:match('[\r\n][ \t]*|[ \t]*([^ \t\r\n]+)')
     if not value then return false end
-    return value:find('^[>+"\'`%d%-]') ~= nil or value == 'true' or value == 'false'
+    return value:find('^[>+"\'`%d%-]') ~= nil or value:find('^%.%d') ~= nil or value == 'true' or value == 'false'
 end
 
 --- 找到下一条联合候选，保留它前面的独立说明行。

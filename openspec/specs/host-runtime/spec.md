@@ -24,6 +24,11 @@
 - **THEN** 宿主 SHALL 使用对应架构的 glibc 加载器，所需的 glibc 符号版本 SHALL 不高于 2.17
 - **AND** 运行库检查失败 SHALL 阻止该平台上传，并将其标记为构建失败
 
+#### Scenario: Linux 扩展的两个发行包
+- **WHEN** 打包 Linux x64 或 ARM64 的轻量版和全量版 VSIX
+- **THEN** 两个包内的宿主 SHALL 通过与独立发行包相同的 glibc 2.17 检查，并包含所用运行库的许可文件
+- **AND** 任一项失败 SHALL 阻止上传该平台的扩展
+
 #### Scenario: 可选的 musl 包
 - **WHEN** 构建 `linux-x64-musl` 或 `linux-arm64-musl` 独立发行包
 - **THEN** 宿主 SHALL 静态链接，不依赖动态加载器或共享库

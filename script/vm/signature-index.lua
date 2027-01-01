@@ -722,7 +722,7 @@ function Inference:argumentIndexKeys(name, bindings)
             local key
             if indexKind == 'cat-name' then
                 key = bindings[ast.data[index]]?[1]
-            elseif indexKind == 'cat-string' or indexKind == 'cat-integer' or indexKind == 'cat-boolean' then
+            elseif indexKind == 'cat-string' or indexKind == 'cat-integer' or indexKind == 'cat-float' or indexKind == 'cat-boolean' then
                 key = ast.data[index]
             end
             if type(key) ~= 'string' and type(key) ~= 'boolean' and type(key) ~= 'number' or key ~= key then

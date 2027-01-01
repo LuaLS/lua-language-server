@@ -8596,11 +8596,18 @@ bar = 2
 })
 
 expectDiagnostics([[
+local r = 1
+local s = -100
+for i = -r, 1 do Consume(i) end
+for i = s, 1, 1 do Consume(i) end
+s = 2
+for i = <?s, 1?> do Consume(i) end
+for i = <?#items, 1?> do Consume(i) end
 for lane = -1, 1 do Consume(lane) end
 for lane = (-1), 1, 1 do Consume(lane) end
 for lane = -1, -3, -1 do Consume(lane) end
 for lane = <?-1, (-3)?> do Consume(lane) end
-]], { 'count-down-loop' }, nil, 'count-down-loop', true)
+]], { 'count-down-loop', 'count-down-loop', 'count-down-loop' }, nil, 'count-down-loop', true)
 
 expectDiagnostics([[
 --!include print
@@ -11332,7 +11339,7 @@ return read, write, clear, pop
         local dir = scope.roots[2].uri
         local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
         local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
-        local source = scope:getDocument(uri).text
+        local source = assert(scope:getDocument(uri)).text
         local found = {}
         for _, d in ipairs(ls.feature.diagnostic(uri)) do
             if d.code == 'type-need-check-nil' or d.code == 'type-param-mismatch' then
@@ -13480,4 +13487,18 @@ local a
 set(a, 1, <?'mana'?>)
 set(a, <?false?>, 'hp')
 set(a, 1, 'max_hp')
+]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+---@alias Ratio 0.125 | 0.25 | 1 | 2
+---@alias Flag
+---| 0x10
+---| -0x20
+---@param ratio Ratio
+---@param flag Flag
+local function use(ratio, flag) end
+use(0.125, 16)
+use(1, -32)
+use(<?0?>, 0x10)
+use(2, <?1?>)
 ]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)

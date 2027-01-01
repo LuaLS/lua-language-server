@@ -16,7 +16,7 @@ local known = box.env.print
 local nested = box.env.math.abs
 local typo = box.<?enw?>
 ]], function (marks, uri, scope)
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     local found = {}
     for _, d in ipairs(ls.feature.diagnostic(uri)) do
         if d.code == 'type-undefined-field' then found[#found+1] = { d.start, d.finish } end
@@ -44,7 +44,7 @@ local function checkMode(text, expected, settings)
         local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
         local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
         local found = {}
-        local source = scope:getDocument(uri).text
+        local source = assert(scope:getDocument(uri)).text
         for _, d in ipairs(ls.feature.diagnostic(uri)) do
             if d.code == 'type-return-mismatch' or d.code == 'type-assign-mismatch' or d.code == 'type-param-mismatch' then
                 found[#found+1] = d.code .. '/' .. source:sub(d.start+1, d.finish)
@@ -730,7 +730,7 @@ local assigned = child
 local wrong = Parent:derive()
 Child:run(false)
 ]], function (_, uri, scope)
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     local found = {}
     for _, d in ipairs(ls.feature.diagnostic(uri)) do
         if d.code == 'cats-type-argument-count' or d.code:find('^type%-') then

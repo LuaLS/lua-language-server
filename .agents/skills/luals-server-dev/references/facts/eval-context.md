@@ -1432,3 +1432,8 @@ return result, package.searchpath(42, '?.lua')
 
 - `test/vm/integer-counter.lua` 先后正序和逆序求值循环内外的读取。字符串形参和返回字符串的函数都能为拼接循环提供 `string~` 初值证据。可空字符串反例未得到该提示。
 - `script/vm/speculative-accumulator.lua` 在核对回边和操作数预算后才求初值。诊断仍跳过这条推测路径。
+
+## 局部别名的跨文件静态写入
+
+- 证据：`test/vm/global-class.lua` 的 Panel.options 用例。只发布一个原表和一个扩展文件即可复现，移除再重新发布扩展文件时，跨文件读取与补全同步变化。局部重绑、捕获改写或同名遮蔽时不传播。
+- 代码：`script/vm/declarations.lua` 索引顶层静态候选，`script/vm/global-alias.lua` 按词法绑定核实来源，`script/vm/environment-field.lua` 按唯一根表合并。

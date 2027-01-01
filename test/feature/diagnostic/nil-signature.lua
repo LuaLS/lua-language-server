@@ -132,7 +132,7 @@ local function numeric()
     return num
 end
 ]], function (_, uri, scope)
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     local errors = {}
     for _, issue in ipairs(ls.feature.diagnostic(uri)) do
         if issue.code == 'type-param-mismatch' or issue.code == 'type-return-mismatch' then

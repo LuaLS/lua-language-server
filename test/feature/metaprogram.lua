@@ -22,7 +22,7 @@ push(document:range(0, 1), 'b')
 ]=]
     ---@async
     local function check(expected, duplicate)
-        local entries = registry.get(vm).diagnostic['duplicate-id']
+        local entries = assert(registry.get(vm)).diagnostic['duplicate-id']
         assert(entries and not not entries[1].conflict == duplicate)
         if duplicate then
             assert(entries[2].conflict and entries[1].options.severity == 'Hint')
@@ -34,7 +34,7 @@ push(document:range(0, 1), 'b')
             if diag.code == 'duplicate-id' then results[#results+1] = { diag.message, diag.level } end
         end
         lt.assertEquals(results, expected)
-        assert(ls.feature.hover(uri, 0).value:find('help', 1, true))
+        assert(ls.feature.hover(uri, 0)?.value:find('help', 1, true))
     end
     vm:publish(b, parse(other))
     vm:publish(a, parse(first))
@@ -83,7 +83,7 @@ Limit = 2 * base
     lt.assertEquals(hover.finish, 8)
     assert(hover.value:find('answer41', 1, true), hover.value)
     assert(hover.value:find('https://example.org/manual', 1, true))
-    assert(ls.feature.hover(uri, 4).value:find('answer42', 1, true))
+    assert(ls.feature.hover(uri, 4)?.value:find('answer42', 1, true))
     local entry = state.hover.help[1]
     lt.assertEquals(entry.callback.count, 2)
     lt.assertEquals(entry.initialization.count, 1)
@@ -98,9 +98,10 @@ Limit = 2 * base
     cache.child = child
     local other = scope.uri / 'unrelated.lua'
     scope.vm:publish(other, require('parser').parse('return 10'))
-    assert(entry == registry.get(scope.vm).hover.help[1])
+    local current = assert(registry.get(scope.vm))
+    assert(entry == current.hover.help[1])
     assert(cache == entry.cache and next(cache) == nil and child.saved)
-    assert(ls.feature.hover(uri, 4).value:find('answer41', 1, true) and cache.i == 1)
+    assert(ls.feature.hover(uri, 4)?.value:find('answer41', 1, true) and cache.i == 1)
     scope.vm:publish(other, nil)
     local def = ls.feature.definition(uri, 4)[1]
     lt.assertEquals(def.range, {0, 2})
@@ -163,7 +164,7 @@ local function printf(fmt, ...) end
 local fmt = '%s = \x25s'
 printf(fmt, 'x')
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local found
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         if diag.code == 'format-argument' then
@@ -196,14 +197,16 @@ push(document:range(0, 1), 'ok')
     local ids = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do ids[diag.code] = true end
     assert(ids.valid and ids.metaprogram and not ids['default-off'] and not ids.broken)
+    local document = assert(scope:getDocument(uri))
     local unknown = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         if diag.code == 'unknown-diag-code' then
-            unknown[#unknown+1] = scope:getDocument(uri).text:sub(diag.start+1, diag.finish)
+            unknown[#unknown+1] = document.text:sub(diag.start+1, diag.finish)
         end
     end
     lt.assertEquals(unknown, { 'unknown-to-all' })
-    assert(next(registry.get(scope.vm).diagnostic.broken[1].cache) == nil)
+    local state = assert(registry.get(scope.vm))
+    assert(next(state.diagnostic.broken[1].cache) == nil)
 end)
 
 TEST_FRAME([=[
@@ -240,12 +243,13 @@ return Label
 ]=]
     ---@param file Uri
     ---@param code? string
-    ---@return table?
+    ---@return table
     local function publish(file, code)
         vm:publish(file, code and require('parser').parse(code))
-        return registry.get(vm)
+        return assert(registry.get(vm))
     end
-    assert(not registry.get(vm).diagnostic['shared-options'])
+    local initial = assert(registry.get(vm))
+    assert(not initial.diagnostic['shared-options'])
     local registered = publish(lib, valid).diagnostic['shared-options'][1]
     assert(registered.options.status == 'Any')
     local options = registered.options
@@ -253,7 +257,7 @@ return Label
         return assert(vm.meta?.files[source]?[1])
     end
     local constant = entry(lib).exports
-    assert(ls.feature.hover(uri, 0).value:find('private', 1, true))
+    assert(ls.feature.hover(uri, 0)?.value:find('private', 1, true))
     publish(lib, valid .. '\nlocal x = 1')
     assert(constant == entry(lib).exports and options == registered.options)
     publish(prefer, valid:gsub('Any', 'Opened'))
@@ -317,7 +321,7 @@ local function accept(fmt) end
 local fmt = cond and '%s' or '\x25s'
 accept(fmt)
 ]=], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local spans = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         assert(diag.code ~= 'metaprogram', diag.message)
@@ -351,7 +355,8 @@ external('x')
     local request = { expired = function () return false end }
     local generation = vm.generation
     request.expired = function () return vm.generation ~= generation end
-    local node = require 'metaprogram.node'.create({ scope = scope, uri = uri, text = scope:getDocument(uri).text }, request)
+    local document = assert(scope:getDocument(uri))
+    local node = require 'metaprogram.node'.create({ scope = scope, uri = uri, text = document.text }, request)
     local ast = assert(vm.files[uri])
     local old = node(uri, ast.root)
     assert(old:viewCode())
@@ -484,7 +489,7 @@ do
         local vm = scope.vm
         local ast = assert(vm.files[uri])
         local id = assert(next(assert(ast.customOffsets)))
-        local text = scope:getDocument(uri).text
+        local text = assert(scope:getDocument(uri)).text
         assert(require('metaprogram.runtime').alias(vm, uri, id, 'value', ast.data[id], uri, {}))
         local reports = {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
@@ -513,7 +518,7 @@ return 'other'
         local other = state.hover.other[1]
         ---@async
         local function reports()
-            local text = scope:getDocument(uri).text
+            local text = assert(scope:getDocument(uri)).text
             local results = {}
             for _, diag in ipairs(ls.feature.diagnostic(uri)) do
                 if diag.code == 'slow-metaprogram' then
@@ -565,9 +570,10 @@ return 'other'
             assert(scope:awaitSnapshot(uri))
         end
         edit((text:gsub("return 'timed'", "return 'edited'")))
-        local edited = registry.get(vm).hover.timed[1]
+        local updated = assert(registry.get(vm))
+        local edited = updated.hover.timed[1]
         assert(edited ~= timed and not edited.callback)
-        assert(registry.get(vm).hover.other[1] == other)
+        assert(updated.hover.other[1] == other)
         lt.assertEquals(reports(), {
             { options.block.start, 'const' },
             { other.block.bodyStart, "return 'other'" },
@@ -578,7 +584,7 @@ return 'other'
         duration = 1000
         edit('')
         edit(text)
-        local fresh = registry.get(vm).hover.timed[1]
+        local fresh = assert(registry.get(vm)).hover.timed[1]
         assert(fresh ~= timed and not fresh.callback)
         lt.assertEquals(reports(), {})
     end)
@@ -608,8 +614,9 @@ Options = { status = 'Any' }
 return false
 ]]
 ]=]))
-    assert(registry.get(vm).diagnostic.enabled[1].options.status == 'Any')
-    local text = ls.feature.hover(uri, 0).value
+    local state = assert(registry.get(vm))
+    assert(state.diagnostic.enabled[1].options.status == 'Any')
+    local text = assert(ls.feature.hover(uri, 0)).value
     assert(text:find('shadowtable', 1, true), text)
     vm:publish(other, nil)
 end)
@@ -653,7 +660,7 @@ cache.send(api.push)
     assert(first.value:find('initial') and first.value:find('current'))
     local second = assert(ls.feature.hover(uri, 0))
     assert(second.value:find('current') and not second.value:find('expired'))
-    local entry = registry.get(scope.vm).hover.cached[1]
+    local entry = assert(registry.get(scope.vm)).hover.cached[1]
     assert(entry.runtimeError and next(entry.cache) == nil)
 end)
 
@@ -743,7 +750,7 @@ return 42
     local vm = scope.vm
     local performance = require 'metaprogram.performance'
     local parse = require 'parser'.parse
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local function check(expected)
         local titles = {}
         performance.lenses(vm, uri, function (_, title)

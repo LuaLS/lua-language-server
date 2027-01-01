@@ -33,11 +33,8 @@ function M.encode(path)
     if path:sub(1, 2) == '//' then
         local idx = path:find('/', 3)
         if idx then
-            authority = path:sub(3, idx)
-            path = path:sub(idx + 1)
-            if path == '' then
-                path = '/'
-            end
+            authority = path:sub(3, idx - 1)
+            path = path:sub(idx)
         else
             authority = path:sub(3)
             path = '/'
@@ -46,6 +43,11 @@ function M.encode(path)
 
     if path:sub(1, 1) ~= '/' then
         path = '/' .. path
+    end
+
+    path = path:gsub('//+', '/')
+    if #path > 1 and path:sub(-1) == '/' and not path:match('^/%a:/$') then
+        path = path:sub(1, -2)
     end
 
     --lower-case windows drive letters in /C:/fff or C:/fff
@@ -134,6 +136,12 @@ end
 ---@return string?
 function M.relativePath(uri, baseUri)
     if string.sub(uri, 1, #baseUri) ~= baseUri then
+        return nil
+    end
+    if baseUri:sub(-1) == '/' then
+        if #uri > #baseUri then
+            return uri:sub(#baseUri + 1)
+        end
         return nil
     end
     if string.sub(uri, #baseUri + 1, #baseUri + 1) ~= '/' then

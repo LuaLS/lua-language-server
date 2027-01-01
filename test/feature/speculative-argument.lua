@@ -287,7 +287,8 @@ end
 Child:accept(false)
 ]], function (marks, uri, scope)
     local parent = uri .. '.parent.lua'
-    local read = assert(scope:getDocument(uri):findSnapshotNode(marks['!'][1][1], 'read'))
+    local document = assert(scope:getDocument(uri))
+    local read = assert(document:findSnapshotNode(marks['!'][1][1], 'read'))
     ---@async
     local function replace(input, expected)
         scope.vm:publish(parent, parse([[

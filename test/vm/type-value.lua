@@ -443,7 +443,7 @@ return value
 ]] % { name })
         local alias, bound = vm:evaluate('test.lua', returnRead(ast))
         lt.assertEquals(bound, true)
-        lt.assertEquals(ls.vm.asType(alias).type, 'Lookup')
+        lt.assertEquals(assert(ls.vm.asType(alias)).type, 'Lookup')
         local value, resolved = ls.vm.expandAliases(alias)
         lt.assertEquals(resolved, complete, name)
         lt.assertEquals(value, expected, name)

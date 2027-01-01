@@ -123,7 +123,8 @@ local <?after?> = alias[key]
     expect(11, 'local first: (Entry?)~')
     expect(12, 'local wrong: any')
     expect(13, 'local after: true')
-    local field = assert(scope:getDocument(uri):findSnapshotNode(marks['?'][2][1] + 1, 'field'))
+    local document = assert(scope:getDocument(uri))
+    local field = assert(document:findSnapshotNode(marks['?'][2][1] + 1, 'field'))
     local original, ready = scope.vm:evaluate(uri, field)
     assert(ready and type(original) == 'table', 'registry field')
     local info = scope.vm.tableSources[original]

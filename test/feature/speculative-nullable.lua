@@ -31,7 +31,7 @@ end
         return result
     end
     local before = diagnostics()
-    lt.assertEquals(table.concat(before, ' '), 'type-need-check-nil/item type-need-check-nil/item')
+    lt.assertEquals(table.concat(before, ' '), 'type-need-check-nil/get() type-need-check-nil/get() type-need-check-nil/item type-need-check-nil/item')
     local seen = {}
     for i, offsets in ipairs(marks['?']) do
         seen[i] = assert(ls.feature.hover(uri, offsets[1])).items[1].label

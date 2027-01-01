@@ -11,7 +11,7 @@ local Owner = {}
 ---@async
 local function check(text, expected, hideDead)
     TEST_FRAME(prefix .. text, function (_, uri, scope)
-        local source = scope:getDocument(uri).text
+        local source = assert(scope:getDocument(uri)).text
         local found = {}
         lt.assertEquals(#scope.vm.files[uri].errors, 0, text)
         for _, d in ipairs(ls.feature.diagnostic(uri)) do
@@ -245,7 +245,7 @@ local function skip(o, anyValue, lookup)
 end
 local obj = {}
 return obj.noSuchField.id
-]], {})
+]], { 'lookup()' })
 
 check([[
 ---@class Library
@@ -1425,7 +1425,7 @@ engine.players = require 'players'
         root.uriSet[source] = true
         assert(scope:awaitSnapshot(source))
     end
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     local warnings = {}
     for _, d in ipairs(ls.feature.diagnostic(uri)) do
         if d.code == 'type-need-check-nil' then
@@ -1502,3 +1502,34 @@ check(returnedList .. [[
 if #items == 0 then return end
 return items[1].id
 ]], {})
+
+check([[
+---@alias MaybeRunner (fun())?
+---@class Registry
+---@field find fun(self: Registry): Item?
+---@param r Registry
+---@param f fun(): Item?
+---@param get fun(): MaybeRunner
+---@param maybe fun(): Item?~
+---@param unknown fun(): any
+local function use(r, f, get, maybe, unknown)
+    local a = f().id
+    local b = (f()).id
+    local c = r:find()['id']
+    local d = f()?.id
+    local e = r:find()?['id']
+    local g = maybe().id
+    local h = unknown().id
+    local i = missing().id
+    get()()
+    get()?()
+end
+]], { 'f()', '(f())', 'r:find()', 'get()' })
+
+check([[
+---@param f? fun(): Item
+local function use(f)
+    local a = f?().id
+    local b = (f?()).id
+end
+]], { '(f?())' })

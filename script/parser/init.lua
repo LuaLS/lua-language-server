@@ -40,6 +40,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field errors { code: string, start: integer, finish: integer, annotation?: true, related?: { start: integer, finish: integer } }[]
 ---@field positions integer[]
 ---@field numberSuffixes table<integer, string?>
+---@field numberSpellings? table<integer, string>
 ---@field incompleteTypeArguments? table<integer, true> # 缺少右尖括号的类型实参列表
 ---@field incompleteOperations? table<integer, true> # 操作数存在语法缺口的布尔运算
 ---@field comments integer[]

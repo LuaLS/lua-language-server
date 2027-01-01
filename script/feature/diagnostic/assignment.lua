@@ -56,6 +56,11 @@ function M.mismatch(ast, code, node, message, mismatch)
     if mismatch then
         local lines = { message }
         while mismatch do
+            if mismatch.undeclaredKey then
+                node = mismatch.node
+                lines[#lines+1] = ~'Cannot add undeclared field `{}`.' % { mismatch.key }
+                break
+            end
             if mismatch.forbiddenKey then
                 if code == 'assign-type-mismatch' then node = mismatch.node end
                 break

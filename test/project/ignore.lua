@@ -20,7 +20,7 @@ do
     end
     local root = createRoot(scope, folder, fs)
     root:_onFileCreate(uri)
-    lt.assertEquals(ls.file.get(uri):getText(), 'return 42')
+    lt.assertEquals(assert(ls.file.get(uri)):getText(), 'return 42')
     lt.assertEquals(attempts, 2)
     root:_onFileDelete(uri)
 
@@ -46,7 +46,7 @@ do
     root:refreshFile(uri)
     ls.await.sleep(0.04)
     lt.assertEquals(attempts, 3)
-    lt.assertEquals(ls.file.get(uri):getText(), '')
+    lt.assertEquals(assert(ls.file.get(uri)):getText(), '')
     root:_onFileDelete(uri)
 end
 
@@ -72,11 +72,11 @@ do
     local scope <close> = ls.scope.create('source-encoding', folder, fs)
     local root = createRoot(scope, folder, fs)
     root:load(folder, {}, function () end)
-    lt.assertEquals(ls.file.get(uri):getText(), '-- A�B')
+    lt.assertEquals(assert(ls.file.get(uri)):getText(), '-- A�B')
 
     content = '-- 中\xE4\xB8'
     root:refreshFile(uri)
-    lt.assertEquals(ls.file.get(uri):getText(), '-- 中�')
+    lt.assertEquals(assert(ls.file.get(uri)):getText(), '-- 中�')
 end
 
 -- 关闭工作区后，轮询列表不应继续持有根目录。

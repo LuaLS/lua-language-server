@@ -33,7 +33,7 @@ fixed('bad')
 local invalid
 ]], function (marks, uri, scope)
     local ast = assert(scope:awaitSnapshot(uri))
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     for i, mark in ipairs(marks['?']) do
         local help = assert(ls.feature.calls.help(scope, uri, ast, source, mark[1]))
         lt.assertEquals(#help.signatures, 2)
@@ -63,7 +63,7 @@ local parent = {}
 ]])
     assert(scope:awaitSnapshot(parent))
     local ast = assert(scope:awaitSnapshot(uri))
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     local help = assert(ls.feature.calls.help(scope, uri, ast, source, marks['?'][1][1]))
     lt.assertEquals(help.signatures[help.activeSignature+1].parameters[1].label, 'value')
     lt.assertEquals(diagnostics(uri, source), {
@@ -88,7 +88,7 @@ function Build.count() end
 ]])
     assert(scope:awaitSnapshot(factory))
     local ast = assert(scope:awaitSnapshot(uri))
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     local help = assert(ls.feature.calls.help(scope, uri, ast, source, marks['?'][1][1]))
     lt.assertEquals(#help.signatures, 1)
     lt.assertEquals(help.signatures[1].parameters[1].label, 'id')
@@ -116,7 +116,7 @@ local <?pos?> = get(transform.Position)
 if pos then print(pos.<?x?>) end
 get(42)
 ]], function (marks, uri, scope)
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
     lt.assertEquals(hover.items[1].label, 'local pos: transform.PositionInstance | nil')
     local targets = ls.feature.definition(uri, marks['?'][2][1])
@@ -140,7 +140,7 @@ local function put(value, component) end
 put(1, IntComponent)
 put('wrong', IntComponent)
 ]], function (_, uri, scope)
-    lt.assertEquals(diagnostics(uri, scope:getDocument(uri).text), {
+    lt.assertEquals(diagnostics(uri, assert(scope:getDocument(uri)).text), {
         { 'type-param-mismatch', 'IntComponent' },
     })
 end, config)
@@ -157,7 +157,7 @@ local function color(name) end
 local <?a?> = color('Vehicle')
 local <?b?> = color(Vehicle)
 ]], function (marks, uri, scope)
-    lt.assertEquals(diagnostics(uri, scope:getDocument(uri).text), {
+    lt.assertEquals(diagnostics(uri, assert(scope:getDocument(uri)).text), {
         { 'type-param-mismatch', 'Vehicle' },
     })
     local a = assert(ls.feature.hover(uri, marks['?'][1][1]))
@@ -191,7 +191,7 @@ local <?alias?> = resolve(Alias)
 if direct then print(direct.<?x?>) end
 resolve('transform.Position')
 ]=], function (marks, uri, scope)
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     for i, name in ipairs { 'direct', 'alias' } do
         local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
         lt.assertEquals(hover.items[1].label, 'local {}: transform.PositionInstance | nil' % { name })
@@ -236,5 +236,5 @@ resolve(Other)
         local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
         lt.assertEquals(hover.items[1].label, 'local ' .. label)
     end
-    lt.assertEquals(diagnostics(uri, scope:getDocument(uri).text), { { 'type-param-mismatch', 'Other' } })
+    lt.assertEquals(diagnostics(uri, assert(scope:getDocument(uri)).text), { { 'type-param-mismatch', 'Other' } })
 end, config)

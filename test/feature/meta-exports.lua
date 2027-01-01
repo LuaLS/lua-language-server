@@ -14,10 +14,11 @@ local function check(code, expected, disabled)
         local library = uri .. '.library.lua'
         local source <close> = ls.file.setServerText(library, assert(builtin) .. '\nfunction External() end')
         assert(scope:awaitSnapshot(library))
-        local entry = assert(require 'metaprogram.registry'.get(scope.vm).diagnostic[rule][1])
+        local registry = assert(require 'metaprogram.registry'.get(scope.vm))
+        local entry = assert(registry.diagnostic[rule][1])
         assert(entry.fn and not entry.failure and not entry.invalidOptions)
         local actual = {}
-        local text = scope:getDocument(uri).text
+        local text = assert(scope:getDocument(uri)).text
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
             assert(diag.code ~= 'metaprogram', diag.message)
             if diag.code == rule then

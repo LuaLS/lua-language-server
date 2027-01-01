@@ -16,7 +16,7 @@ local function objectType(ast, node)
     local kind = ast.kind[node]
     if kind == 'cat-name' then return not basicTypes[ast.data[node]] end
     return kind ~= nil and kind ~= 'cat-array' and kind ~= 'cat-function' and kind ~= 'cat-table'
-       and kind ~= 'cat-integer' and kind ~= 'cat-boolean' and kind ~= 'cat-string'
+       and kind ~= 'cat-integer' and kind ~= 'cat-float' and kind ~= 'cat-boolean' and kind ~= 'cat-string'
 end
 
 --- 读取首个局部名称，跳过前置属性。
@@ -332,6 +332,7 @@ local function collect(ast, matchName)
             end
         end
     end
+    local aliases
     local statement = ast.first[ast.root]
     while statement do
         local kind = ast.kind[statement]
@@ -342,9 +343,21 @@ local function collect(ast, matchName)
             end
         elseif kind == 'local' then
             local name = firstLocalName(ast, statement)
+            local value = name and ast.next[name]
+            if ast.kind[value] == 'read' then
+                aliases = aliases or {}
+                aliases[ast.data[name]] = ast.data[value]
+            end
             while name and ast.kind[name] == 'name' do
                 add(ast.data[name], name)
                 name = ast.next[name]
+            end
+        elseif aliases and kind == 'assign' and ast.data[statement] == 1 then
+            local target = ast.first[statement]
+            if isFieldTarget(ast.kind[target]) and isFieldTarget(ast.kind[ast.first[target]]) then
+                local root = environmentRoot(ast, target)
+                local name = root and aliases[ast.data[root]]
+                if name then add('alias-member:' .. name, target) end
             end
         end
         statement = ast.next[statement]

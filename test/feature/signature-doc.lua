@@ -18,7 +18,7 @@ local function check(code, rules, expected)
         local path = uri .. '.library.lua'
         local source <close> = ls.file.setServerText(path, library)
         assert(scope:awaitSnapshot(path))
-        local text = scope:getDocument(uri).text
+        local text = assert(scope:getDocument(uri)).text
         local actual = {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
             assert(diag.code ~= 'metaprogram', diag.message)

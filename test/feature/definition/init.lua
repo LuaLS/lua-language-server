@@ -966,7 +966,8 @@ invoke(optional, nil, <?'sample'?>)
     local callerFile = assert(ls.file.get(caller))
     callerFile:setServerText('-- 新快照有同一个别名，但没有注册回调\n' .. text)
     assert(scope:awaitSnapshot(caller))
-    local replaced = assert(callerFile:getText():find("'sample'", 1, true)) + 2
+    local updated = assert(callerFile:getText())
+    local replaced = assert(updated:find("'sample'", 1, true)) + 2
     lt.assertEquals(#ls.feature.definition(caller, replaced), 0)
     expectBuiltinHover(replaced)
 

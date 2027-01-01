@@ -13,11 +13,12 @@ return run
     assert(scope:awaitSnapshot(library))
     ---@async
     local function check(target, code, spelling)
+        local document = assert(scope:getDocument(target))
         local count = 0
         for _, diag in ipairs(ls.feature.diagnostic(target)) do
             if diag.code == 'type-invalid-format' or diag.code == 'cats-invalid-format-tag' or diag.code == 'metaprogram' then
                 lt.assertEquals(diag.code, code, diag.message)
-                lt.assertEquals(scope:getDocument(target).text:sub(diag.start+1, diag.finish), spelling)
+                lt.assertEquals(document.text:sub(diag.start+1, diag.finish), spelling)
                 count = count + 1
             end
         end

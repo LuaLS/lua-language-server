@@ -506,8 +506,9 @@ local initial = env.flag
 if not env.flag then env.flag = true end
 return initial
 ]])
+    local graph = assert(vm:getGraph('usage.lua'))
     for node, kind in ipairs(guarded.kind) do
-        if kind == 'field' and not vm:getGraph('usage.lua').fieldWritesByNode[node] then
+        if kind == 'field' and not graph.fieldWritesByNode[node] then
             lt.assertEquals(vm:getFieldStatus('usage.lua', node), 'found')
         end
     end
@@ -956,4 +957,51 @@ do
         lt.assertEquals(ls.vm.canAssign(vm, 'read.lua', field, value, configType, {}), true)
         lt.assertEquals(ls.vm.canAssign(vm, 'read.lua', field, value, context, {}), false)
     end
+end
+
+do
+    local vm = newVM()
+    local base = [[
+---@class Panel
+Panel = { options = { title = "panel" } }
+]]
+    publishCode(vm, 'base.lua', base)
+    local usage = publishCode(vm, 'usage.lua', 'return Panel.options.size')
+    local read = returnRead(usage)
+    ---@async
+    local function check(text, expected)
+        publishCode(vm, 'patch.lua', text)
+        local actual, complete = vm:evaluate('usage.lua', read)
+        if expected then
+            assert(complete)
+            lt.assertEquals(actual, expected, text)
+            lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'found')
+            local names = vm:getFieldCompletionNames('usage.lua', assert(usage.first[read]))
+            assert(names.title and names.size)
+        else
+            assert(actual ~= 10, text)
+        end
+    end
+    local patch = [[
+---@class Panel
+local Panel = Panel
+Panel.options.size = 10
+]]
+    check(patch, 10)
+    vm:publish('patch.lua', nil)
+    lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'missing')
+    check('local other = Panel; other.options["size"] = 10', 10)
+    check('local other = Panel; other = {}; other.options.size = 10')
+    check('local Panel = {}; local other = Panel; other.options.size = 10')
+    check('local Panel = Panel; if enabled then Panel.options.size = 10 end')
+    check('local Panel = Panel; local function set() Panel.options.size = 10 end')
+    check('local other = Panel; local function reset() other = {} end; other.options.size = 10')
+    check('local other = Panel; other.options[key] = 10')
+    check('local other = Panel; other.options.size = 10; other.options = {}')
+    check('local other = Panel; other.options.size = 10; other[key] = {}')
+    check('local other = Panel; other.options.size = 10; other.different = {}', 10)
+    publishCode(vm, 'conflict.lua', 'Panel = { options = {} }')
+    check(patch)
+    vm:publish('conflict.lua', nil)
+    check(patch, 10)
 end

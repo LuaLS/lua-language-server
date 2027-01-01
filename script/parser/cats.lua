@@ -602,17 +602,34 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             local nodeId = add('cat-reference', start, offset + finish, spelling)
             ast.first[nodeId] = castTarget(spelling, start + 1)
             return nodeId
-        elseif kind == 'Num' then
-            tokens:next()
-            return add('cat-integer', start, start + #token, tonumber(token))
-        elseif token == '-' then
-            tokens:next()
-            local digits, digitStart = tokens:consumeType('Num')
-            if not digits then
-                report('expected-cat-integer', nil, start + 1)
-                return add('cat-integer', start, start + 1)
+        elseif kind == 'Num' or token == '-' or token == '.' and text:find('^%.%d', position + 1) then
+            local digitStart = position
+            if token == '-' then
+                tokens:next()
+                local nextToken, nextKind, nextStart = tokens:peek()
+                if not nextStart or nextKind ~= 'Num' and not (nextToken == '.' and text:find('^%.%d', nextStart + 1)) then
+                    report('expected-cat-integer', nil, start + 1)
+                    return add('cat-integer', start, start + 1)
+                end
+                digitStart = nextStart
             end
-            return add('cat-integer', start, offset + digitStart + #digits, tonumber('-' .. digits))
+            local _, value, finish = lexer:scanNumber(text, tokens, digitStart, false, function (code, bad, pos)
+                report(code, bad, offset + pos)
+            end)
+            if not finish or not value then
+                return add('cat-integer', start, start + #token)
+            end
+            local spelling = text:sub(digitStart + 1, finish)
+            if token == '-' then
+                spelling = '-' .. spelling
+                value = tonumber(spelling) or -value
+            end
+            local node = add(math.type(value) == 'integer' and 'cat-integer' or 'cat-float', start, offset + finish, value)
+            if spelling ~= tostring(value) then
+                ast.numberSpellings = ast.numberSpellings or {}
+                ast.numberSpellings[node] = spelling
+            end
+            return node
         end
         return identifier('cat-name')
     end

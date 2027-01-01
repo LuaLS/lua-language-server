@@ -222,7 +222,7 @@ local function isFixedSignatureType(ast, nodeId)
     nodeId = unwrapSignatureType(ast, nodeId)
     local kind = ast.kind[nodeId]
     return kind == 'cat-name'
-        or kind == 'cat-integer'
+        or kind == 'cat-integer' or kind == 'cat-float'
         or kind == 'cat-string'
         or kind == 'cat-boolean'
         or kind == 'cat-array'

@@ -50,8 +50,14 @@ local function detectWindowsArch()
 end
 
 local function detectPosixArch()
-    local f <close> = assert(io.popen("uname -m", 'r'))
-    return f:read 'l':lower()
+    local f <close> = io.popen("uname -m", 'r')
+    if f then
+        local arch = f:read 'l'
+        if arch and arch ~= '' then
+            return arch:lower()
+        end
+    end
+    return platform.Arch
 end
 
 local ARCH <const> = {

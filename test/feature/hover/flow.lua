@@ -639,7 +639,7 @@ end
         if diag.code == 'type-param-mismatch' then warnings[#warnings+1] = diag.start end
     end
     lt.assertEquals(warnings, { marks['?'][5][1] })
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     ls.file.setServerText(uri, (text:gsub('between%(%)', 'ts = true')))
     assert(scope:awaitSnapshot(uri))
     lt.assertEquals(hover(3).description, nil)

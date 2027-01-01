@@ -124,7 +124,7 @@ local function argumentSlot(param, head)
         if offset < first then break end
         if offset <= last then
             local kind = ast.kind[node]
-            if kind ~= 'cat-name' and kind ~= 'cat-string' and kind ~= 'cat-integer' and kind ~= 'cat-boolean' then
+            if kind ~= 'cat-name' and kind ~= 'cat-string' and kind ~= 'cat-integer' and kind ~= 'cat-float' and kind ~= 'cat-boolean' then
                 return
             end
             start, finish = first, last

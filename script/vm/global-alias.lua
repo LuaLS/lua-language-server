@@ -12,6 +12,50 @@ local M = {}
 ---@field names table<string, VM.GlobalAlias>
 ---@field snapshot? table<string, VM.GlobalAlias>
 
+--- 从顶层局部别名的静态写入中筛出仍然指向指定全局表的子表字段。
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@param nodes integer[]
+---@return VM.GlobalFieldWrite[]
+function M.localMembers(vm, uri, name, nodes)
+    local ast = assert(vm.files[uri])
+    local graph = assert(vm:getBindings(uri))
+    local entries = {}
+    if graph.fieldScopeHasJumps[ast.root] or graph.environmentCastNames[name] then return entries end
+    local replaced = {}
+    for _, write in ipairs(graph.fieldWrites) do
+        local receiver = ast.first[write.target]
+        if ast.kind[receiver] == 'read' then
+            local binding = graph.definitions[receiver]
+            local origin = binding and graph.declaredInitializers[binding]
+            if type(origin) == 'number' and ls.vm.sharedGlobalName(graph, ast, origin) == name then
+                local key = ls.vm.getFixedFieldKey(ast, receiver)
+                if key == nil then return entries end
+                replaced[key] = true
+            end
+        end
+    end
+    for _, target in ipairs(nodes) do
+        local write = graph.fieldWritesByNode[target]
+        if not write or write.scope ~= ast.root or write.conditional or write.loop then goto continue end
+        local root, path = declarations.environmentRoot(ast, target)
+        local binding = root and graph.definitions[root]
+        if not binding or not path or path[2] == nil or replaced[path[1]] or graph.reassignedLocals[binding]
+        or graph.capturedWrites[binding] or graph.declaredTypes[binding] or graph.castTargets[binding] then goto continue end
+        local class = graph.classTypes[binding]
+        if class and (ast.data[class] ~= name or graph.localTypes?[name]) then goto continue end
+        local source = graph.declaredInitializers[binding]
+        if type(source) ~= 'number' or ls.vm.sharedGlobalName(graph, ast, source) ~= name then goto continue end
+        entries[#entries+1] = {
+            target = target, name = name, path = path, finish = write.finish,
+            initializer = write.initializer, returnIndex = write.returnIndex,
+        }
+        ::continue::
+    end
+    return entries
+end
+
 --- 记录顶层固定字段写入时仍指向同一张原表的全局名字。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph

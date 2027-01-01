@@ -107,7 +107,7 @@ local function classify(ast, node, owner, generic)
     if kind == 'cat-tail' then return 'comment' end
     if kind == 'cat-import-source' then return 'string' end
     if kind == 'cat-string' then return 'string', mods.static end
-    if kind == 'cat-integer' then return 'number', mods.static end
+    if kind == 'cat-integer' or kind == 'cat-float' then return 'number', mods.static end
     if kind == 'cat-boolean' then return 'keyword', mods.readonly end
     if kind == 'cat-operator-name' then return 'operator' end
     if kind == 'cat-diagnostic-name' then return 'event', mods.static end

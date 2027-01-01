@@ -317,3 +317,8 @@
 - 反例：单独开启公开检查不要求内部表、受限成员和普通匿名回调写文档。完整的返回组不会因分支较短而缺项。旧签名规则不要求为完全没有注解的局部函数补签名。
 - 代码：`script/feature/diagnostic/signature-doc.lua`、`script/feature/diagnostic/providers/strict-signature-doc.lua`、`script/metaprogram/exports.lua`。
 - 状态：成立。
+
+## 数字候选
+
+- 证据：`test/parser/snapshot.lua`、`test/feature/completion-vm.lua`、`test/feature/diagnostic-vm.lua` 覆盖带符号的十六进制数字、小数与后续联合成员，按值匹配并按原拼写补全。普通十进制整数联合保留原有默认候选规则。
+- 代码：`script/parser/cats.lua` 使用运行时代码同一数字扫描入口，原拼写与数值不同时单独保存。

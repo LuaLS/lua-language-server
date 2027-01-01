@@ -7,6 +7,7 @@ local M = {}
 ---@field expected? VM.Value
 ---@field cause? VM.FieldMismatch
 ---@field forbiddenKey? true
+---@field undeclaredKey? true
 
 ---@alias VM.LiteralBase 'integer' | 'string'
 
@@ -333,6 +334,29 @@ function M.field(compare, source, key, value, expected, strict, seen, depth)
         return false, { node = node, key = key, actual = value, expected = expected, cause = cause }
     end
     return result
+end
+
+--- 精确类的直接构造式只接受声明中的键，类绑定本身交由字段注入检查。
+---@async
+---@param source VM.Value
+---@param target VM.Type
+---@param seen table
+---@return VM.FieldMismatch?
+function M.extraClassField(source, target, seen)
+    if not seen.constructing?[source] or not ls.vm.classAttribute(target, 'exact') then return nil end
+    local literal = seen.sources[source]
+    if not literal or literal.uri ~= seen.uri or seen.vm:getBindings(seen.uri)?.tableClassBindings[literal.node] then
+        return nil
+    end
+    local first
+    for key, node in pairs(literal.fields) do
+        if (type(key) == 'string' or type(key) == 'number' or type(key) == 'boolean')
+        and (not first or node < first.node)
+        and seen.vm:getDeclaredClassFieldStatus(target, key) == 'missing' then
+            first = { node = node, key = key, undeclaredKey = true }
+        end
+    end
+    return first
 end
 
 --- 检查构造表的数组元素或索引字段，按源码顺序选择失败位置。

@@ -1,10 +1,12 @@
 local guide = require 'parser.guide'
 
---- 读取字面量数字值。
+--- 读取数字字面量或局部变量在起点处的确定值。
+---@async
 ---@param ast LuaParser.Ast
 ---@param node? integer
+---@param param? Feature.Diagnostic.Param
 ---@return number?
-local function literalNumber(ast, node)
+local function literalNumber(ast, node, param)
     local kind = ast.kind[node]
     local negative = false
     while kind == 'paren' or kind == 'unary' and ast.data[node] == '-' do
@@ -14,11 +16,15 @@ local function literalNumber(ast, node)
         node = ast.first[node]
         kind = ast.kind[node]
     end
+    local value
     if kind == 'integer' or kind == 'float' then
-        local value = ast.data[node]
-        if type(value) ~= 'number' then return nil end
-        return negative and -value or value
+        value = ast.data[node]
+    elseif param and kind == 'read' and param.scope.vm:getGraph(param.uri)?.definitions[node] then
+        local result, complete = param.scope.vm:evaluate(param.uri, node)
+        if complete then value = result end
     end
+    if type(value) ~= 'number' then return nil end
+    return negative and -value or value
 end
 
 ---@async
@@ -35,7 +41,7 @@ local function countDownLoopProvider(param, callback)
         if init and max then
             local maxNumber = literalNumber(ast, max)
             if maxNumber then
-                local initNumber = literalNumber(ast, init)
+                local initNumber = literalNumber(ast, init, maxNumber == 1 and param or nil)
                 local countingDown = initNumber and initNumber > maxNumber
                                or not initNumber and maxNumber == 1
                 if countingDown then

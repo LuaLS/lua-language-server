@@ -134,7 +134,7 @@ push(text)
     scope.fs = { readResource = function () ---@async
         return ls.await.yield(function (resume) wake = resume end)
     end }
-    local entry = registry.get(scope.vm).hover.guarded[1]
+    local entry = assert(registry.get(scope.vm)).hover.guarded[1]
     local function start()
         return ls.task.create():executeSync(function ()
             local output
@@ -267,7 +267,7 @@ return workspace:readDiskBytes(path.join(scriptDir, 'data'))
     end
     restricted()
     assert(reads == 0)
-    assert(ls.feature.hover(uri, 0).value:find('AB', 1, true))
+    assert(ls.feature.hover(uri, 0)?.value:find('AB', 1, true))
     restricted()
     lt.assertEquals(reads, 2)
     vm:publish(scriptA, nil)
@@ -292,7 +292,7 @@ push(workspace:readServerText('delayed.json'))
         now = now + 10000
         return ls.await.yield(function (resume) wake = resume end)
     end }
-    local entry = registry.get(scope.vm).hover.delayed[1]
+    local entry = assert(registry.get(scope.vm)).hover.delayed[1]
     local cost = 3000
     local function start()
         return ls.task.create { background = true }:executeSync(function ()
@@ -335,7 +335,7 @@ push(workspace:readServerText('delayed.json'))
     local document = assert(scope:getDocument(uri))
     document.file:setServerText((document.text:gsub('delayed.json', 'updated.json')))
     assert(scope:awaitSnapshot(uri))
-    local fresh = registry.get(scope.vm).hover.delayed[1]
+    local fresh = assert(registry.get(scope.vm)).hover.delayed[1]
     assert(fresh ~= entry)
     wake { allowed = true, bytes = 'late' }
     assert(not pending:await())

@@ -79,7 +79,7 @@ local function nextPartial(v) end
 ---@param v Pair<integer>
 local function complete(v) end
 ]], function (_, uri, scope)
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local counts = {}
     for _, d in ipairs(ls.feature.diagnostic(uri)) do
         if d.code == 'cats-type-argument-count' then

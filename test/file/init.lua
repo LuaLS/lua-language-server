@@ -9,8 +9,9 @@ do
         range = { start = { line = 0, character = 1 }, ['end'] = { line = 0, character = 1 } },
         text = 'X',
     }}, 2, 'utf-16')
-    lt.assertEquals(ls.file.get(uri):getText(), 'aXbc')
-    ls.file.get(uri):removeByClient()
+    local file = assert(ls.file.get(uri))
+    lt.assertEquals(file:getText(), 'aXbc')
+    file:removeByClient()
 end
 
 do
@@ -27,8 +28,9 @@ do
         range = { start = { line = 0, character = 5 }, ['end'] = { line = 0, character = 5 } },
         text = '!',
     }}, 4, 'utf-16')
-    lt.assertEquals(ls.file.get(uri):getText(), 'hello!')
-    ls.file.get(uri):removeByClient()
+    local file = assert(ls.file.get(uri))
+    lt.assertEquals(file:getText(), 'hello!')
+    file:removeByClient()
 end
 
 do
@@ -39,8 +41,9 @@ do
     ls.file.applyClientChanges(uri, {{
         text = 'xyz',
     }}, 2, 'utf-16')
-    lt.assertEquals(ls.file.get(uri):getText(), 'xyz')
-    ls.file.get(uri):removeByClient()
+    local file = assert(ls.file.get(uri))
+    lt.assertEquals(file:getText(), 'xyz')
+    file:removeByClient()
 end
 
 do
@@ -52,14 +55,15 @@ do
         range = { start = { line = 0, character = 5 }, ['end'] = { line = 0, character = 5 } },
         text = '!',
     }}, 2, 'utf-16')
-    ls.file.get(uri):removeByClient()
+    assert(ls.file.get(uri)):removeByClient()
     ls.file.setClientText(uri, 'brand new text', 10)
     ls.file.applyClientChanges(uri, {{
         range = { start = { line = 0, character = 14 }, ['end'] = { line = 0, character = 14 } },
         text = '?',
     }}, 11, 'utf-16')
-    lt.assertEquals(ls.file.get(uri):getText(), 'brand new text?')
-    ls.file.get(uri):removeByClient()
+    local file = assert(ls.file.get(uri))
+    lt.assertEquals(file:getText(), 'brand new text?')
+    file:removeByClient()
 end
 
 do
@@ -72,13 +76,14 @@ do
         text = 'X',
     }}, 2, 'utf-16')
     -- merger 基态为 'aXbc'，但 clientText 被外部重设为 'zzz'（未清 merger）
-    ls.file.get(uri).clientText = 'zzz'
+    local file = assert(ls.file.get(uri))
+    file.clientText = 'zzz'
     ls.file.applyClientChanges(uri, {{
         range = { start = { line = 0, character = 3 }, ['end'] = { line = 0, character = 3 } },
         text = 'Y',
     }}, 3, 'utf-16')
-    lt.assertEquals(ls.file.get(uri):getText(), 'zzzY')
-    ls.file.get(uri):removeByClient()
+    lt.assertEquals(file:getText(), 'zzzY')
+    file:removeByClient()
 end
 
 do

@@ -1139,3 +1139,15 @@
 - `test/feature/diagnostic-vm.lua` 同时检查 `weakUnionCheck` 的两个取值。已知玩家类型时，法力值字段名自身报错，期望值包含生命值字段。实参为玩家和法师的联合时，只有默认设置拒绝只支持玩家的名字。中间有一个合法整数实参仍定位到名字。
 - 同步函数中调用声明为普通和泛型异步函数别名的两个局部函数，各产生一处 `await-in-sync`。`test/feature/hover.lua` 同时检查具体化的返回值和异步标记。
 - `test/feature/stdlib.lua` 中，LuaJIT 的 `ffi.C` 和 `ffi.load` 所得命名空间均保留 `userdata`，两个未声明符号均显示为 `any`。
+
+## 直接调用结果判空与循环起点
+
+- 证据：`test/feature/diagnostic/nil-field.lua` 的 Registry 与 MaybeRunner 用例覆盖方法返回值、括号、下标和连续调用。明确可空结果在普通后缀处报告，未知值、推测可空和可选后缀不报告。括号结束短路后恢复检查。
+- 证据：`test/feature/diagnostic-vm.lua` 中起点为负的局部值和一元负号均不提示倒序。重赋为 2 后和长度表达式仍提示。
+- 反例：`test/tools/platform.lua` 模拟架构查询无法启动、没有输出及空行。`make/detect_platform.lua` 使用宿主架构回退，有输出时仍优先使用查询结果。
+- 代码：`script/feature/diagnostic/providers/need-check-nil.lua`、`script/feature/diagnostic/providers/count-down-loop.lua`。
+
+## 精确类的构造式
+
+- 证据：`test/feature/diagnostic/closed-table.lua` 的 Options 与 Either 用例分别覆盖赋值、参数、返回、嵌套字段和可区分的联合。整数索引不能接收额外字符串键，继承字段和普通类仍接受。
+- 代码：`script/vm/constructor-check.lua` 根据原始表键位置检查显式声明。`script/vm/type.lua` 在每个联合候选内检查，包括无法枚举出完整记录的索引类。

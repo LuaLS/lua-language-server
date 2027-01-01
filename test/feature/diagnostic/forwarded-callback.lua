@@ -1,7 +1,7 @@
 ---@async
 local function check(code, expected)
     TEST_FRAME(code, function (_, uri, scope)
-        local source = scope:getDocument(uri).text
+        local source = assert(scope:getDocument(uri)).text
         local errors = {}
         for _, issue in ipairs(ls.feature.diagnostic(uri)) do
             if issue.code == 'type-param-mismatch' then
@@ -462,7 +462,7 @@ send(true, 'ok')
 send(true, 1)
 run(send, 1, 'mismatch')
 ]], function (_, uri, scope)
-    local source = scope:getDocument(uri).text
+    local source = assert(scope:getDocument(uri)).text
     local found = {}
     for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
         if diagnostic.code == 'type-param-mismatch' or diagnostic.code == 'missing-parameter'

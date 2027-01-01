@@ -1161,7 +1161,7 @@ local function choose(option) end
 choose('alpha')
 ]], function (_, uri)
     local scope = assert(ls.scope.find(uri))
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local cursor = assert(text:find("alpha')", 1, true)) + 2
     local results = ls.feature.completion(uri, cursor)
     lt.assertEquals(#results, 1)
@@ -4970,7 +4970,7 @@ use({
 ]], function (marks, uri)
     local scope = assert(ls.scope.find(uri))
     local visible = scope.vm:getVisibleLocals(uri, marks['?'][1][1])
-    local text = scope:getDocument(uri).text
+    local text = assert(scope:getDocument(uri)).text
     local ast = assert(scope.vm.files[uri])
     local innerOutside = assert(text:find('local outside', assert(text:find('local outside', 1, true)) + 1, true))
     assert(visible.outside and visible.inner and visible.parameter and visible.use)
@@ -7221,4 +7221,22 @@ return other.<??>name
         lt.assertEquals(found.hidden or false, index == 1)
         assert(found.name and found.shared)
     end
+end)
+
+TEST_FRAME([[
+---@alias Flags
+---| 0x10
+---| 0.125
+---| -0x20
+---@param flag Flags
+local function set(flag) end
+set(<??>)
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            found[item.label] = assert(item.textEdit).newText
+        end
+    end
+    lt.assertEquals(found, { ['0x10'] = '0x10', ['0.125'] = '0.125', ['-0x20'] = '-0x20' })
 end)

@@ -861,7 +861,9 @@ local coverage = {}; do
     end
 
     local function debug_hook(_, lineno)
-        local file = include[debug.getinfo(2, "S").source]
+        local info = debug.getinfo(2, "S")
+        if not info then return end
+        local file = include[info.source]
         if file then
             file[lineno] = true
         end

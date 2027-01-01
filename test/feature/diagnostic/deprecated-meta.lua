@@ -504,16 +504,17 @@ return <?other?>.source
 
     local target = assert(ls.feature.definition(uri, offset + 1)[1])
     lt.assertEquals(target.uri, tools.uri)
-    local text = scope:getDocument(tools.uri).text
+    local text = assert(scope:getDocument(tools.uri)).text
     lt.assertEquals(text:sub(target.range[1]+1, target.range[2]), 'source')
     assert(text:sub(1, target.range[1]):find('@field%s+$', 1))
 
+    local document = assert(scope:getDocument(uri))
     local warnings, mismatches = {}, {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         if diag.code == 'type-need-check-nil' then
             warnings[#warnings+1] = { diag.start, diag.finish }
         elseif diag.code == 'type-assign-mismatch' then
-            mismatches[#mismatches+1] = scope:getDocument(uri).text:sub(diag.start+1, diag.finish)
+            mismatches[#mismatches+1] = document.text:sub(diag.start+1, diag.finish)
         end
         assert(diag.code ~= 'type-param-mismatch', diag.message)
     end

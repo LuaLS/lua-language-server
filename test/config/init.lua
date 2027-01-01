@@ -301,8 +301,10 @@ do
     local zhDir = builder.compile('Lua 5.5', 'zh_CN', 'utf-8')
     local enDir = builder.compile('Lua 5.5', 'auto', 'utf-8')
     assert(zhDir ~= enDir)
-    assert(ls.fs.read(zhDir / 'basic.lua'):find('接收任意数量的参数', 1, true))
-    assert(ls.fs.read(enDir / 'basic.lua'):find('Receives any number of arguments', 1, true))
+    local zhBasic = assert(ls.fs.read(zhDir / 'basic.lua'))
+    assert(zhBasic:find('接收任意数量的参数', 1, true))
+    local enBasic = assert(ls.fs.read(enDir / 'basic.lua'))
+    assert(enBasic:find('Receives any number of arguments', 1, true))
     ls.args.LOCALE = 'zh-cn'
     ls.locale.select('en-US')
     lt.assertEquals(builder.compile('Lua 5.5', 'auto', 'utf-8'), zhDir)
@@ -557,8 +559,10 @@ do
     assert(osText:find('function os.clock', 1, true))
     assert(osText:find('%-%-%-@deprecated%s+function os%.exit'))
     assert(osText:find('%-%-%-@return never%s+%-%-%-@deprecated%s+function os%.exit'))
-    assert(not ls.fs.read(restricted / 'debug.lua'):find('function debug', 1, true))
-    assert(ls.fs.read(ordinary / 'os.lua'):find('function os.execute', 1, true))
+    local restrictedDebug = assert(ls.fs.read(restricted / 'debug.lua'))
+    assert(not restrictedDebug:find('function debug', 1, true))
+    local ordinaryOS = assert(ls.fs.read(ordinary / 'os.lua'))
+    assert(ordinaryOS:find('function os.execute', 1, true))
 end
 
 test.require 'test.config.compatibility'

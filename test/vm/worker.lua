@@ -380,7 +380,7 @@ do
     local prefix = 'local v = answer\n'
     vm:publish('b.lua', snapshot.parse('answer = 1'))
     finishParse(startParse(vm, 1, 1), snapshot.parse(prefix), true)
-    local name = vm:getDeclarations('v')['a.lua'][1]
+    local name = assert(vm:getDeclarations('v'))['a.lua'][1]
     local read = vm.files['a.lua'].next[name]
     lt.assertEquals(vm:evaluate('a.lua', read), 1)
     local generation = vm.generation

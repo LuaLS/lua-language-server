@@ -55,6 +55,27 @@ To test [CLI and editor sessions](cli.en.md#reuse-a-workspace), install Node.js 
 node test/tools/session.mjs
 ```
 
+### Write your first regression test
+
+Reduce the bug to a small example and put it next to a similar test. Here’s an example from the [hover suite](../test/feature/hover.lua).
+
+```lua
+TEST_HOVER([[
+local <?x?> = 1
+]], 'local x: 1')
+```
+
+[`TEST_HOVER`](../test/feature/init.lua) removes `<?` and `?>` and requests a hover at the marked position. A string as the second argument checks the first label. To check the description, pass a callback and inspect `result.value`, as in the [hover choices tests](../test/feature/hover/choices.lua).
+
+| Scope | Windows | Linux and macOS |
+| --- | --- | --- |
+| Hover suite | `.\bin\luals.exe --test feature.hover` | `./bin/luals --test feature.hover` |
+| Hover choices and parent modules | `.\bin\luals.exe --test feature.hover.choices` | `./bin/luals --test feature.hover.choices` |
+
+Check that the test fails for the reason you expect. Fix the implementation, rerun the same suite, then run the full `--test` suite before submitting.
+
+If you create a test file, register it with `test.require` in its parent module. Follow the registrations from the [test runner](../test.lua) to the [feature suite](../test/feature/init.lua) for an example. Omit the leading `test.` from the module name on the command line.
+
 ## Performance options
 
 ### Lua 5.5 performance patch

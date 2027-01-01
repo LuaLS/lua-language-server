@@ -55,6 +55,27 @@ luamake
 node test/tools/session.mjs
 ```
 
+### 写第一个回归测试
+
+先把问题缩成一个能复现的例子，放在同类测试旁边。例如，[悬浮测试](../test/feature/hover.lua)里有这样一个用例。
+
+```lua
+TEST_HOVER([[
+local <?x?> = 1
+]], 'local x: 1')
+```
+
+[`TEST_HOVER`](../test/feature/init.lua) 会去掉 `<?` 和 `?>`，在标记的位置请求悬浮。第二个参数是字符串时，它只比对第一条标签。要检查说明文字，可以像[候选说明测试](../test/feature/hover/choices.lua)那样传入回调，检查 `result.value`。
+
+| 步骤 | Windows | Linux 和 macOS |
+| --- | --- | --- |
+| 悬浮测试 | `.\bin\luals.exe --test feature.hover` | `./bin/luals --test feature.hover` |
+| 候选说明测试及其父模块 | `.\bin\luals.exe --test feature.hover.choices` | `./bin/luals --test feature.hover.choices` |
+
+先确认新用例能复现问题，再修改实现，重跑同一套测试。提交前再跑一次完整的 `--test`。
+
+如果新建了测试文件，在所属模块里用 `test.require` 注册它。可以从[测试入口](../test.lua)沿注册关系找到[功能测试入口](../test/feature/init.lua)。运行命令时省略模块名开头的 `test.`。
+
 ## 性能选项
 
 ### Lua 5.5 性能补丁

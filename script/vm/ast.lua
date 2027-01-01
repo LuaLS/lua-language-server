@@ -2594,7 +2594,7 @@ function VM:getDefinitions(uri, nodeId)
     end
     local writes = globalSource.visibleWrites(self, uri, nodeId, name)
     if not writes or next(writes) == nil then
-        return nil
+        return ls.vm.environmentDeclaration(self, uri, name)?.sources
     end
     -- 全局表的成员写入不能替代根变量自身的定义。没有直接赋值时保留隐式表来源。
     local direct = {}
@@ -2852,6 +2852,12 @@ function VM:getGlobalCompletionInfo(uri, offset, name)
                         candidates[#candidates+1] = candidate
                     end
                 end
+            end
+        end
+        if not candidates[1] then
+            local field = ls.vm.environmentDeclaration(self, uri, name)
+            for source, nodes in pairs(field?.sources or {}) do
+                candidates[#candidates+1] = { uri = source, node = nodes[1], value = field?.value }
             end
         end
         return candidates

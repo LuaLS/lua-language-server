@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## 共享环境字段的全局可见性
+
+#2714 在当前读点没有实际全局来源时，使用共享环境别名所绑定类的公开具名字段。定义、补全和未定义全局检查共用该声明。见[绑定诊断台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md#共享环境别名的具名字段)。
+
 ## 判空组合的分支合流
 
 #2189 只在两个局部绑定的连续判空中计算四种组合，在失败路径补充确定的事实，后续写入沿用已有失效规则。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#连续分支中的双变量判空)。

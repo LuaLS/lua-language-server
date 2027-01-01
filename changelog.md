@@ -26,6 +26,7 @@
 * `FIX` Report incompatible values passed to `table.insert` and other declared array writers, including calls with a position argument.
 * `FIX` Narrow both locals in the remaining branch after consecutive nil checks rule out the other combinations.
 * `FIX` Find references and rename fields from their constructor keys in global and nested tables, keeping different array elements separate.
+* `FIX` Use named fields declared on shared environment aliases such as `Lua.Global` for bare globals, completion and go to definition.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

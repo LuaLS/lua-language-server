@@ -510,7 +510,8 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
             value, resolved, status = evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus, localClass)
         end
     end
-    if  status == 'missing' and type(key) == 'string' and receiver
+    if  type(key) == 'string' and receiver
+    and (status == 'missing' or status == 'found' and declarations and ls.vm.hasEnvironmentKey(context.vm, key))
     and context.vm:hasEnvironmentMemberValue(uri, receiver, nodeId, key, queryStatus) then
         if queryStatus then return nil, false, 'found' end
         value, resolved = ls.vm.evaluateEnvironmentField(context, uri, nodeId, key)

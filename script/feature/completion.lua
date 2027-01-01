@@ -881,6 +881,7 @@ stableProvider(function (param, action) ---@async
         return
     end
     local names = param.vm:getGlobalCompletionNames()
+    ls.vm.completeEnvironmentDeclarations(param.vm, param.uri, names)
     if word ~= '' then
         local fields = param.vm:getSharedEnvironmentFieldCompletionNames(param.uri, start - 1, word, function (name)
             return not isBareFieldName(name, version, unicodeName)

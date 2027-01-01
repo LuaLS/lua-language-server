@@ -1320,6 +1320,8 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
         if plan.bases[1] or #plan.levels > 0 then
             return evaluateGlobalFieldTable(context, uri, plan, fieldKey, partialExport, projection)
         end
+        local field = ls.vm.environmentDeclaration(vm, uri, name)
+        if field then return field.value, true end
         if writes and vm:hasSharedEnvironmentDeclaration(uri, name) then
             return nil, true
         end

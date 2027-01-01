@@ -706,6 +706,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys, pr
             if field then addRecord(field) end
         end
     end
+    ls.vm.completeEnvironmentDeclarations(vm, uri, names, receiverId, records)
     return names, records
 end
 

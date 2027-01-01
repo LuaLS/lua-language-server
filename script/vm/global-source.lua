@@ -296,7 +296,7 @@ end
 ---@return boolean
 function VM:hasSharedEnvironmentDeclaration(uri, name)
     local writes = M.collectAt(self, uri, nil, name)
-    return writes ~= nil and next(writes) ~= nil
+    return writes ~= nil and next(writes) ~= nil or ls.vm.environmentDeclaration(self, uri, name) ~= nil
 end
 
 --- 取得定义与求值共用的候选，按需补入函数可见的晚写。

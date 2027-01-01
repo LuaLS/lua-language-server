@@ -39,6 +39,7 @@ end
 ---@param cache VM.ValueCache
 local function clearQueries(cache)
     cache.globalFactories = nil
+    cache.environmentFields = nil
     cache.preferredGlobals = {}
     cache.sharedFieldValues = {}
     cache.recentFieldPlans = nil

@@ -1466,6 +1466,22 @@ await session('utf-16', 'luajit-extensions', async ({ request, notify, change, t
     await configure({ version: 'Lua 5.5' })
     change('global n=1\nfunction f(...args) return  args end\n', 11)
     assert.equal((await format())?.[0].newText.replaceAll('\r', ''), 'global n = 1\nfunction f(...args) return args end\n')
+
+    change('local  count=1\n# 123 "generated.file"\nreturn count', 12)
+    assert.ok((await diagnostics()).length)
+    await configure({ version: 'LuaJIT', enableLuaJITExtensions: true })
+    assert.deepEqual(await diagnostics(), [])
+    const [physical] = await request('textDocument/definition', { textDocument, position: pos(2, 8) })
+    assert.equal(physical.targetUri, textDocument.uri)
+    assert.deepEqual(physical.targetSelectionRange.start, pos(0, 7))
+    assert.equal(await format(), null)
+    assert.equal(await format('rangeFormatting', { range }), null)
+    await configure({ version: 'Lua 5.4', nonstandardSymbol: ['line_directive'] })
+    assert.deepEqual(await diagnostics(), [])
+    change('# 100 "unrelated.file"\nlocal x = )', 13)
+    assert.equal((await diagnostics())[0].range.start.line, 1)
+    change('local  n=#"ok"\n', 14)
+    assert.equal((await format())?.[0].newText.trimEnd(), 'local n = #"ok"')
 })
 
 await session('utf-16', 'function-docs', async ({ request, change, textDocument }) => {

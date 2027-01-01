@@ -382,3 +382,8 @@
 - 反例：不写说明或可见来源的说明不一致时只有原提示，未弃用来源仍可使整名全局读取免于报告。标签与位置不变，中文和百分号按原文显示。
 - 证据：`test/feature/diagnostic/deprecated-meta.lua`。
 - 代码：`script/feature/diagnostic/providers/deprecated.lua`。
+
+## LuaJIT 生成代码的行号指令（#3508）
+
+- 在 4.0.11-preview 使用 LuaJIT 扩展开关，连续分号和数字分隔符已能解析。第二行的行号指令仍报告语法错误。开启扩展后，[解析用例](../../../../../test/parser/luajit-extensions.lua)验证行首、转义、连续指令、行号越界和普通取长度的边界。参照 [LuaJIT 行号指令](https://github.com/LuaJIT/LuaJIT/issues/1475#issuecomment-4769582883)。
+- [LSP 回放](../../../../../test/lsp/stdio-restoration.mjs)验证开启及关闭开关、单独配置、真实行列和格式化保护。块名只供运行时使用，指令不改变当前文档身份，也不更改源位置。

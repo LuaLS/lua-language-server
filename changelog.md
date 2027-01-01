@@ -3,6 +3,7 @@
 ## Unreleased
 
 * `NEW` Expand Selection now selects string contents, whole strings, field accesses and functions in Lua files. [#3455](https://github.com/LuaLS/lua-language-server/issues/3455)
+* `NEW` Recognize LuaJIT line directives in generated files with `runtime.enableLuaJITExtensions` or the `line_directive` nonstandard symbol. [#3508](https://github.com/LuaLS/lua-language-server/issues/3508)
 * `FIX` Keep files in their workspace when the client sends repeated path separators or a trailing slash on the workspace URI.
 * `FIX` Restore glibc 2.17 compatibility for the Linux x64 and ARM64 servers bundled with the VS Code extension.
 * `FIX` Warn when the result of a call can be nil and is immediately indexed or called without a guard.

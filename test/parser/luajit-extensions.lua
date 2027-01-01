@@ -31,6 +31,8 @@ for _, case in ipairs {
     { '->', 'return || -> do return 1 end' },
     { '->', 'return |...| -> ...' },
     { 'number_underscore', 'return 1_000, 1_2.3_4e+1_0, 0xFF_FF' },
+    { 'line_directive', 'local x = 1\n# 123 "input.file"\nreturn x' },
+    { 'line_directive', 'local x =\n#0\n#\t2"dir\\\"name"\t\n1' },
     { 'continue', 'while true do continue end' },
     { '!', 'return !x' },
     { '!=', 'return a != b' },
@@ -72,6 +74,35 @@ do
         if kind == 'call' then calls = calls + 1 end
     end
     lt.assertEquals(calls, 1)
+end
+
+do
+    local ast = parse('#!/usr/bin/env luajit\r\n# 123 "input.file"\r\nlocal x = 1\r\n#0', enabled)
+    lt.assertEquals(#ast.errors, 0)
+    lt.assertEquals(ast.hasLineDirectives, true)
+    lt.assertEquals(ast.data[ast.comments[1]], 'shebang')
+    check('# 0\nlocal x =\r# 12\r1', enabled, true)
+    check('local x = 1\n# 00000 "t\\x20\\n"', enabled, true)
+    check('local x = 1\n# 1 "bad\\z\nname"', enabled, false)
+    check('local x = 1\n# 1 "bad\\q"', enabled, false)
+    check('local x = 1\n# 1 "name" -- extra', enabled, false)
+    check("local x = 1\n# 1 'name'", enabled, false)
+    local overflow = parse('# 99999999999999999   "name"', enabled)
+    lt.assertEquals(overflow.errors[1].start, 2)
+    lt.assertEquals(overflow.errors[1].finish, 19)
+    local tail = parse('return\n# 10 "name" -- extra\n1', enabled)
+    lt.assertEquals(tail.errors[1].start, 19)
+    lt.assertEquals(#tail.errors, 1)
+    check('local x = 1\n # 42', enabled, false)
+    check('local x = 1\n# -1', enabled, false)
+    for _, code in ipairs {
+        'local t = {} return\n#t', 'return\n# "word"', 'return\n # 1',
+        'return [[\n# 123 "file"\n]]', '--[[\n# 123\n]]\nreturn 1',
+    } do
+        local ordinary = parse(code, enabled)
+        lt.assertEquals(#ordinary.errors, 0, code)
+        lt.assertEquals(ordinary.hasLineDirectives, nil, code)
+    end
 end
 
 check('return a ~= b', enabled, true)

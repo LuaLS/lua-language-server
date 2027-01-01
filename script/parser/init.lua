@@ -20,7 +20,7 @@ local compound = {
 local jitSymbols = {
     '+=', '-=', '*=', '/=', '//=', '%=', '^=', '|=', '&=', '<<=', '>>=', '~>>=', '..=', '~=',
     '||', '&&', '!', '!=', 'continue', '?.', '?.:', '?.(', '?.[', '??', 'ternary', '~>>',
-    'const', '->', 'number_underscore',
+    'const', '->', 'number_underscore', 'line_directive',
 }
 local identifiers = { name = true, read = true, param = true, ['field-name'] = true, ['label-name'] = true }
 local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until'] = true }
@@ -31,6 +31,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field jit? boolean
 ---@field optionalChainFalsy? boolean
 ---@field binary? boolean
+---@field hasLineDirectives? true
 ---@field environment? integer
 ---@field unpackings? table<integer, LuaParser.Unpacking>
 ---@field kind string[]
@@ -126,15 +127,6 @@ local function parse(text, options, termOnly, destination)
         guide.setRange(ast, ast.root, 0, #text)
     end
 
-    ---@return ...[string, Lexer.Type, integer] | ...[nil, nil, nil]
-    local function peek()
-        local token, kind, start = tokens:peek()
-        while kind == 'NL' do
-            token, kind, start = tokens:next()
-        end
-        return token, kind, start
-    end
-
     ---@param code string
     ---@param token? string
     ---@param start? integer
@@ -149,6 +141,26 @@ local function parse(text, options, termOnly, destination)
             related = related,
             annotation = annotation,
         }
+    end
+
+    ---@return ...[string, Lexer.Type, integer] | ...[nil, nil, nil]
+    local function peek()
+        local token, kind, start = tokens:peek()
+        while true do
+            while kind == 'NL' do
+                token, kind, start = tokens:next()
+            end
+            if token ~= '#' or not nonstandard.line_directive or not start then
+                return token, kind, start
+            end
+            local finish = lexer:scanLineDirective(text, start, report)
+            if not finish then
+                return token, kind, start
+            end
+            ast.hasLineDirectives = true
+            tokens:fastForward(finish)
+            token, kind, start = tokens:peek()
+        end
     end
 
     local function reportAnnotation(code, token, start)
@@ -1334,7 +1346,7 @@ local function parse(text, options, termOnly, destination)
     elseif termOnly then
         ast.first[ast.root] = expressions.term(nil, termOnly == 'cast')
     else
-        if text:sub(1, 1) == '#' then
+        if text:sub(1, 1) == '#' and (not nonstandard.line_directive or text:sub(2, 2) == '!') then
             local finish = (text:find('[\r\n]') or #text + 1) - 1
             ast.comments[#ast.comments+1] = add('comment', 0, finish, 'shebang')
             tokens:fastForward(finish)

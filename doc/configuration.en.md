@@ -68,11 +68,19 @@ local getLimit = obj -> obj?.limit ?? limit
 | Syntax | Setting values |
 | --- | --- |
 | Constants, continue statements, short functions and digit separators | `const`, `continue`, `->`, `number_underscore` |
+| Line directives in generated code (the hash must be in column one) | `line_directive` |
 | Optional chaining | `?.`, `?.:`, `?.[`, `?.(` |
 | Nil coalescing and ternary expressions | `??`, `ternary` |
 | Logical operators and inequality | `!`, `!=`, `&&`, `\|\|` |
 | Arithmetic right shift | `~>>` |
 | Compound assignment | `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `^=`, `&=`, `\|=`, `<<=`, `>>=`, `~>>=`, `..=`, `~=` |
+
+Line directives identify the source of generated code. Diagnostics and navigation still point to the file and line you see in the editor. The built-in formatter currently skips files containing these directives.
+
+```lua
+# 123 "input.file"
+local value = 1
+```
 
 To enable individual extensions, list them in `runtime.nonstandardSymbol`. This setting works with any Lua version.
 

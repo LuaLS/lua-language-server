@@ -97,6 +97,40 @@ end
 ---@alias LuaParser.SnapshotReport fun(code: string, token: string?, start: integer)
 ---@alias LuaParser.SnapshotRecordComment fun(kind: string, start: integer, finish: integer): (integer, integer)
 
+--- 识别列首 LuaJIT 行号指令，并保留编辑器的物理位置。
+---@param text string
+---@param start integer
+---@param report LuaParser.SnapshotReport
+---@return integer? finish
+function Lexer:scanLineDirective(text, start, report)
+    if start > 0 and text:byte(start) ~= 10 and text:byte(start) ~= 13 then
+        return nil
+    end
+    local first, digits, cursor = text:match('^#[ \t]*()(%d+)[ \t]*()', start + 1)
+    if not digits then
+        return nil
+    end
+    local finish = (text:find('[\r\n]', cursor) or #text + 1) - 1
+    local line = tonumber(digits)
+    if not line or line >= (0x7fffff00 - 9) // 10 * 10 then
+        report('malformed-number', digits, first - 1)
+    end
+    local tail = cursor
+    if text:sub(cursor, cursor) == '"' then
+        local name = text:sub(cursor, finish)
+        local nameStart = cursor - 1
+        local _, close = self:scanShortString(name, 0, '"', 3, function (code, token, offset)
+            report(code, token, nameStart + offset)
+        end)
+        tail = cursor + close
+    end
+    local extra = text:find('[^ \t]', tail)
+    if extra and extra <= finish then
+        report('unsupported-statement', text:sub(extra, finish), extra - 1)
+    end
+    return finish
+end
+
 --- 扫描注释并按源码顺序记录，返回注解正文的零基范围及所属注释。
 ---@param text string
 ---@param tokens Lexer.Result

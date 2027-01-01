@@ -239,7 +239,7 @@ local template = {
                                                 '|lambda|',
                                                 '?.', '?.:', '?.(', '?.[', '?:', '?[', '?(',
                                                 '??', 'ternary', '~>>', '~>>=', '..=', '~=',
-                                                'const', '->', 'number_underscore',
+                                                'const', '->', 'number_underscore', 'line_directive',
                                             }),
     ['Lua.runtime.plugin']                  = Type.Or(Type.String, Type.Array(Type.String)) ,
     ['Lua.runtime.pluginArgs']              = Type.Or(Type.Array(Type.String), Type.Hash(Type.String, Type.String)),

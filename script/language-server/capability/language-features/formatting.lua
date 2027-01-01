@@ -42,6 +42,9 @@ end
 ---@param text string
 ---@return boolean
 local function supportsSyntax(snapshot, text)
+    if snapshot.hasLineDirectives then
+        return false
+    end
     for _, err in ipairs(snapshot.errors) do
         if err.code == 'nonstandard-symbol' then
             return false

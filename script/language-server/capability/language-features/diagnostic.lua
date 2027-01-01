@@ -72,7 +72,7 @@ ls.capability.register('workspace/diagnostic', function (server, params, task) -
         checkpoint()
         local uri = previous.uri
         if ls.file.get(uri)?.uri ~= uri then
-            uri = ls.uri.normalize(uri)
+            uri = ls.capability.documentUri(uri)
         end
         previousResultIds[uri] = previous.value
     end

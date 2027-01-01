@@ -273,7 +273,7 @@ async function session(encoding, mode, scenario) {
                 }, completion: { completionItem: {
                     documentationFormat: ['markdown'], resolveSupport: { properties: ['detail', 'documentation'] },
                 } } } : {}),
-                ...(['pull', 'fault-pull', 'luajit-extensions', 'callback'].includes(mode) ? { diagnostic: {} } : {}),
+                ...(['pull', 'fault-pull', 'luajit-extensions', 'callback', 'case-rename'].includes(mode) ? { diagnostic: {} } : {}),
             },
         }
         const initializationOptions = mode === 'preload' ? { addonsPath: library } : extended ? { statusBar: true, languageConfiguration: true, fixIndents: true, useSemanticByRange: true, codeLensViewReferences: true } : undefined
@@ -1672,6 +1672,36 @@ await session('utf-16', 'watch', async ({ request, notify, root, folder, uri, te
     notify('textDocument/didClose', { textDocument })
     await run('onlyOnDisk', 1)
     console.log('watch, overlap, association, encoding and reload passed')
+})
+
+await session('utf-16', 'case-rename', async ({ request, notify, root, folder, textDocument }) => {
+    const insensitive = process.platform === 'win32' || process.platform === 'darwin'
+    const renamed = { uri: folder + '/Disk.lua' }
+    if (insensitive) {
+        renameSync(join(root, 'disk.lua'), join(root, 'Disk.lua'))
+        notify('textDocument/didClose', { textDocument })
+    }
+    const text = '---@class CaseRename\n---@field Y string\nlocal x = { Y = "a" }\nreturn x\n'
+    notify('textDocument/didOpen', { textDocument: { ...renamed, languageId: 'lua', version: 1, text } })
+    const at = { textDocument: renamed, position: pos(3, 7) }
+    assert.match((await request('textDocument/hover', at))?.contents.value ?? '', /CaseRename/)
+    const [link] = await request('textDocument/definition', at)
+    assert.equal(link.targetUri.toLowerCase(), renamed.uri.toLowerCase())
+    assert.equal(link.targetSelectionRange.start.line, 2)
+    const changed = text.replace('CaseRename', 'ChangedCase')
+    notify('textDocument/didChange', { textDocument: { ...renamed, version: 2 }, contentChanges: [{ text: changed }] })
+    assert.match((await request('textDocument/hover', at)).contents.value, /ChangedCase/)
+    const previous = await request('textDocument/diagnostic', { textDocument: renamed })
+    assert.deepEqual(previous.items, [])
+    const report = await request('workspace/diagnostic', { previousResultIds: [{ uri: renamed.uri, value: previous.resultId }] })
+    const matches = report.items.filter(item => item.uri.toLowerCase() === renamed.uri.toLowerCase())
+    assert.equal(matches.length, insensitive ? 1 : 2)
+    assert.ok(matches.some(item => item.kind === 'unchanged'))
+    if (!insensitive) {
+        const other = await request('textDocument/hover', { textDocument, position: pos(1, 8) })
+        assert.match(other.contents.value, /42/)
+    }
+    notify('textDocument/didClose', { textDocument: renamed })
 })
 
 await session('utf-8', 'schedule', async ({ request, notify, change, uri, folder, textDocument, waitFor, events }) => {

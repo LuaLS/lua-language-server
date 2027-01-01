@@ -36,3 +36,14 @@ function ls.capability.register(method, callback, options)
         options  = ls.util.tableDefault(options or {}, ls.capability.defaultOptions),
     }
 end
+
+---将文档请求的本地路径对齐到文件表中已登记的 URI。
+---@param uri Uri
+---@return Uri
+function ls.capability.documentUri(uri)
+    uri = ls.uri.normalize(uri)
+    if ls.env.IGNORE_CASE and ls.uri.isFile(uri) then
+        return ls.file.getRealUri(uri)
+    end
+    return uri
+end

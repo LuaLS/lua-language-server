@@ -92,9 +92,9 @@ function M:startTransport()
     end)
 end
 
-local function normalizeDocument(item)
+local function normalizeDocument(item, folder)
     if type(item) == 'table' and type(item.uri) == 'string' then
-        item.uri = ls.uri.normalize(item.uri)
+        item.uri = folder and ls.uri.normalize(item.uri) or ls.capability.documentUri(item.uri)
     end
 end
 
@@ -111,7 +111,7 @@ local function normalizeUris(method, params)
         items = params.workspaceFolders
     elseif method == 'workspace/didChangeWorkspaceFolders' then
         for _, folder in ipairs(params.event?.added or {}) do
-            normalizeDocument(folder)
+            normalizeDocument(folder, true)
         end
         items = params.event?.removed
     elseif method == 'workspace/executeCommand' then
@@ -121,7 +121,7 @@ local function normalizeUris(method, params)
     end
     if type(items) == 'table' then
         for _, item in ipairs(items) do
-            normalizeDocument(item)
+            normalizeDocument(item, method ~= 'workspace/executeCommand')
         end
     end
 end

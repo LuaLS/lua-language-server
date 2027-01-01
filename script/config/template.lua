@@ -136,7 +136,7 @@ register('Hash', {}, function (self, value)
         end
         return true
     end
-    if type(value) == 'string' then
+    if type(value) == 'string' and self.sep and self.sep ~= '' then
         return  self.subkey:checker('')
             and self.subvalue:checker(true)
     end
@@ -155,7 +155,7 @@ end, function (self, value)
         end
         return t
     end
-    if type(value) == 'string' then
+    if type(value) == 'string' and self.sep and self.sep ~= '' then
         local t = {}
         for s in value:gmatch('[^' .. self.sep .. ']+') do
             t[s] = true

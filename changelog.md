@@ -45,6 +45,7 @@
 * `FIX` Avoid false parameter and incomplete signature warnings when several functions share a line. [#3001](https://github.com/LuaLS/lua-language-server/issues/3001)
 * `FIX` Recognize inherited class tables inside arrays, records and dictionaries when checking assignments, arguments and returns. [#3345](https://github.com/LuaLS/lua-language-server/issues/3345)
 * `FIX` Avoid an internal error when an editor requests code actions without sending a diagnostics list. [#3413](https://github.com/LuaLS/lua-language-server/issues/3413)
+* `FIX` Avoid a startup error when a client sends a string for a map setting such as `files.exclude`. [#2944](https://github.com/LuaLS/lua-language-server/issues/2944)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

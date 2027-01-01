@@ -16,6 +16,11 @@
 - **THEN** 服务 SHALL NOT 仅因这条通知重新加载工作区
 - **AND** 首次加载、修改或移除配置项、改变文件关联时 SHALL 正常应用配置
 
+#### Scenario: 客户端为没有分隔符的映射传入字符串
+- **WHEN** 客户端把 `configuredByTheme` 之类的字符串传给没有声明分隔符的布尔映射设置
+- **THEN** 校验器 SHALL 拒绝该值并使配置回退到默认值，加载器 SHALL NOT 尝试拼接空分隔符
+- **AND** 该设置接受的布尔映射和键名数组 SHALL 继续保留原有含义
+
 #### Scenario: 启动配置与客户端提供不同的数组
 - **GIVEN** 客户端设置 `diagnostics.disable` 为 `["unused-local"]`，并设置 `diagnostics.enable` 为 `false`
 - **WHEN** 启动配置只设置 `diagnostics.disable` 为 `["unused-function"]`

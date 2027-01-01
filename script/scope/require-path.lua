@@ -275,6 +275,15 @@ function Scope:getRequireNameByPath(path, searcher, configUri, stemSearcher)
     return nil
 end
 
+---@param scope Scope
+---@param uri Uri
+---@return string
+local function modulePath(scope, uri)
+    local relative = scope:getRelativePath(uri)
+    local path = relative and ls.uri.decodeComponent(relative) or ls.uri.decode(uri)
+    return (path:gsub('\\', '/'))
+end
+
 --- 纯计算：从文件 uri 反向推导它可能被 require 的名称及命中搜索器。
 --- pathStrict=false 时在相对 root 路径上多级尝试，返回所有可能的 require 名。
 ---@param uri Uri 文件 uri
@@ -292,11 +301,7 @@ function Scope:computeVisiblePath(uri, configUri, searchers, strict, separator, 
         end
         return { { name = metaName, searcher = '[[meta]]' } }
     end
-    local path = ls.uri.decode(uri):gsub('\\', '/')
-    local rel = self:getRelativePath(uri)
-    if rel then
-        path = rel:gsub('\\', '/')
-    end
+    local path = modulePath(self, uri)
 
     if not stemSearchers then
         stemSearchers = {}
@@ -403,7 +408,7 @@ function Scope:searchFilesByPartial(partial, suri)
     ---@return integer, string
     local function matchTemplate(uri, escaped, fallback)
         if cache.metaNames[uri] then return 0, fallback end
-        local path = (self:getRelativePath(uri) or ls.uri.decode(uri)):gsub('\\', '/')
+        local path = modulePath(self, uri)
         for i, template in ipairs(searchers) do
             local file = expandSearcher(template, escaped)
             if path == file then

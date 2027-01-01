@@ -299,3 +299,16 @@ do
     lt.assertEquals(scope:searchFiles('pkg'), {})
     lt.assertEquals(scope:searchFiles('nested.pkg'), { nested })
 end
+
+do
+    local scope <close> = ls.scope.create('require-escaped-paths', 'file:///root')
+    local root = createRoot(scope, 'workspace', scope.uri)
+    local uri = ls.uri.encode('/root/原目录/子 目录/文件%20名.lua')
+    local name = '原目录.子 目录.文件%20名'
+    root.uriSet[uri] = true
+    lt.assertEquals(scope:searchFiles(name), { uri })
+    lt.assertEquals(scope:getVisiblePath(uri)[1].name, name)
+    lt.assertEquals(scope:searchFilesByPartial('原目录.'), {
+        { name = name, uri = uri, searcher = '?.lua' },
+    })
+end

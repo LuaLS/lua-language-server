@@ -151,6 +151,8 @@ async function session(encoding, mode, scenario) {
     const args = ['--mem-limit=2', '--logpath=' + temp]
     if (extended) {
         writeFileSync(join(root, 'override.jsonc'), '{"Lua.runtime.unicodeName":true}')
+        mkdirSync(join(root, '原目录', '子目录'), { recursive: true })
+        writeFileSync(join(root, '原目录', '子目录', '文件名.lua'), 'return 42')
         mkdirSync(library)
         writeFileSync(join(root, '.luarc.jsonc'), JSON.stringify({
             'runtime.unicodeName': false, 'window.progressBar': false,
@@ -746,6 +748,21 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     await run('setConfig', { key: 'Lua.window.statusBar', value: false })
     await waitFor('$/status/hide', () => true)
     notify('textDocument/didSave', { textDocument })
+    change([
+        '---@param path Lua.RequireName',
+        'local function include(path) end',
+        "include '原目录.子目录.文件名'",
+        "local x = require '原目录.子目录.文件名'",
+        "local s = '原目录.子目录.文件名'",
+    ].join('\n'), 17)
+    notify('workspace/didRenameFiles', { files: [{
+        oldUri: uriOf(join(root, '原目录')), newUri: uriOf(join(root, '新目录')),
+    }] })
+    const moved = await waitFor('workspace/applyEdit', p => p.label === '更新模块路径')
+    assert.deepEqual(moved.edit.documentChanges[0].edits, [
+        { newText: '新目录.子目录.文件名', range: { start: pos(2, 9), end: pos(2, 20) } },
+        { newText: '新目录.子目录.文件名', range: { start: pos(3, 19), end: pos(3, 30) } },
+    ])
     console.log('editing and private protocols passed')
 }
 await session('utf-16', 'editing', editing)

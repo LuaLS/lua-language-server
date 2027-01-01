@@ -54,6 +54,7 @@
 * `FIX` Include replacement advice written after `@deprecated` in the diagnostic. [#2202](https://github.com/LuaLS/lua-language-server/issues/2202)
 * `FIX` Hover and navigation could stop working after changing only the capitalization of a file or folder name. [#3478](https://github.com/LuaLS/lua-language-server/issues/3478)
 * `FIX` A trailing comment on a function header could interfere with folding the function. [#2552](https://github.com/LuaLS/lua-language-server/issues/2552)
+* `FIX` Module name completions and rename edits could miss files with non-ASCII characters, spaces or percent signs in their paths. [#2593](https://github.com/LuaLS/lua-language-server/issues/2593)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

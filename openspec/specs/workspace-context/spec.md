@@ -69,6 +69,16 @@
 - **WHEN** 两个项目分别使用相同的相对路径加载文件
 - **THEN** 各项目 SHALL 分别在自己的项目根目录中查找，SHALL NOT 自动回退到客户端目录或另一个项目
 
+### Requirement: 从文件 URI 生成模块名
+
+语言服务 SHALL 按解码一次的文件路径生成模块名、比较模块搜索模板和更新移动后的模块引用。定位文件时 SHALL 保留原始 URI。
+
+#### Scenario: 目录移动且模块名含非 ASCII 字符
+- **GIVEN** 项目内有中文目录名和文件名，文件名中还可以包含空格或字面百分号
+- **WHEN** 用户补全模块名或移动目录并确认更新模块引用
+- **THEN** 模块名 SHALL 保留原字符，SHALL NOT 将 URI 转义写入源码，也 SHALL NOT 再次解码文件名中的字面转义
+- **AND** 只有能确认指向旧模块的引用才可被修改，内容相同的普通字符串 SHALL 保持原样
+
 ### Requirement: 自动预加载保留文件数量和单文件大小限制
 
 语言服务 SHALL 保留 `Lua.workspace.maxPreload` 和 `Lua.workspace.preloadFileSize`，默认值分别为 5000 个文件和 500 KB。两项限制 SHALL 只约束服务端自主扫描时的预加载。客户端主动打开文件时，语言服务 SHALL NOT 仅因达到预加载上限而拒绝分析该文件。

@@ -1,3 +1,6 @@
+local guide = require 'parser.guide'
+local globalSource = require 'vm.global-source'
+local globalBinding = require 'vm.global-binding'
 local fieldKey = require 'vm.field-key'
 local fieldReceiver = require 'vm.field-receiver'
 local classField = require 'vm.class-field'
@@ -407,6 +410,50 @@ local function declaredEntry(abstract, key)
     return nil, nil
 end
 
+---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver integer
+---@return Uri?
+---@return integer?
+local function writeClass(vm, uri, ast, receiver)
+    local source, class = vm:getClassTypeDeclaration(uri, receiver)
+    if class then return source, class end
+    local graph = assert(vm:getBindings(uri))
+    local node = receiver
+    while ast.kind[node] == 'read' and graph.definitions[node] do
+        local binding = graph.definitions[node]
+        if graph.parameters[binding] or graph.reassignedLocals[binding] or graph.capturedWrites[binding]
+        or graph.castTargets[binding] or graph.declaredTypes[binding] then return nil end
+        if graph.classTypes[binding] then return uri, graph.classTypes[binding] end
+        local init = graph.declaredInitializers[binding]
+        if type(init) ~= 'number' then return nil end
+        while ast.kind[init] == 'paren' do init = ast.first[init] end
+        node = init
+    end
+    local name = ls.vm.sharedGlobalName(graph, ast, node)
+    if not name and (ast.kind[node] == 'field' or ast.kind[node] == 'index') then
+        local root = ast.first[node]
+        local key = root and ls.vm.getFixedFieldKey(ast, root)
+        if type(key) == 'string' and root and globalBinding.isSharedEnvironment(vm, uri, root) then
+            name = key
+        end
+    end
+    if not name or graph.environmentCastNames[name] then return nil end
+    if node == receiver and not vm:getDeclarations('field-write:' .. name) then return nil end
+    local origin, target = globalSource.soleRoot(vm, uri, name)
+    if not origin or not target then return nil end
+    local owner = assert(vm:getBindings(origin))
+    local declared = owner.classTypes[target]
+    local field = owner.fieldWritesByNode[target]
+    if not declared or owner.declaredTypes[target] or field?.loop or field?.declaredType then return nil end
+    local write = owner.globalWrites?[target] or field
+    if not write or write.conditional or origin == uri and write.finish > guide.getRange(ast, node)
+    or vm.files[origin].kind[write.initializer] ~= 'table' then return nil end
+    return origin, declared
+end
+
 --- 查询写入约束，并区分明确声明的具名字段与可删除的索引条目。
 ---@async
 ---@param vm VM
@@ -432,7 +479,7 @@ local function fieldWriteTarget(vm, uri, nodeId, declarationOnly)
             return nil, false
         end
         local abstract = ls.vm.asType(ls.vm.expandAliases(base))
-        local source, class = vm:getClassTypeDeclaration(uri, receiver)
+        local source, class = writeClass(vm, uri, ast, receiver)
         if source and class then
             abstract = ls.vm.asType(ls.vm.evaluateType(vm, source, class))
         end

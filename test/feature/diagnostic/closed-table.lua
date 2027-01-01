@@ -552,3 +552,96 @@ take({ tag = 'a', x = 1, y = 'no' })
     "type-assign-mismatch/{ tag = 'b', y = 'yes', x = 1 }",
     "type-param-mismatch/{ tag = 'a', x = 1, y = 'no' }",
 })
+
+check([[
+---@class Lua.Global
+_G = _ENV
+---@class Settings
+---@field enabled? boolean
+_G.Options = {
+    ---@type integer
+    count = 1,
+    tag = 'open',
+}
+Options.count = 2
+Options.count = 'first'
+_G.Options.count = 'second'
+local current = Options
+current.count = 'third'
+current.enabled = 'fourth'
+current.tag = false
+local copy = current
+copy.enabled = 5
+copy.enabled = true
+local other = Options
+other = {}
+other.count = 'free'
+]], {
+    "type-assign-mismatch/'first'",
+    "type-assign-mismatch/'second'",
+    "type-assign-mismatch/'third'",
+    "type-assign-mismatch/'fourth'",
+    'type-assign-mismatch/5',
+})
+
+check([[
+---@class Original
+---@field enabled? boolean
+local original = {}
+local copy = (original)
+copy.enabled = 'bad'
+---@type { enabled?: string }
+local typed = {}
+typed.enabled = 'ok'
+local separate = {}
+separate.enabled = 1
+]], { "type-assign-mismatch/'bad'" })
+
+check([[
+---@class Lua.Global
+_G = _ENV
+---@class Config
+---@field enabled? boolean
+_G.Config = {}
+local _G = { Config = {} }
+local config = _G.Config
+config.enabled = 1
+]], {})
+
+TEST_FRAME([[
+local current = SharedOptions
+current.enabled = 'off'
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local root = scope.roots[1]
+    local source = root.uri / 'settings-declaration.lua'
+    root.uriSet[uri] = true
+    root.uriSet[source] = true
+    local text = [[
+SharedEnv = _ENV
+---@class SharedOptionsType
+---@field enabled? boolean
+SharedEnv.SharedOptions = {}
+]]
+    local file <close> = ls.file.setServerText(source, text)
+    ---@async
+    local function count()
+        assert(scope:awaitSnapshot(source))
+        local hits = 0
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'type-assign-mismatch' then hits = hits + 1 end
+        end
+        return hits
+    end
+    lt.assertEquals(count(), 1)
+    local changed = text:gsub('boolean', 'string')
+    file:setServerText(changed)
+    lt.assertEquals(count(), 0)
+    file:setServerText(text)
+    lt.assertEquals(count(), 1)
+    file:setServerText(text .. 'SharedEnv.SharedOptions = {}')
+    lt.assertEquals(count(), 0)
+    root.uriSet[uri] = nil
+    root.uriSet[source] = nil
+    scope.vm:publish(source, nil)
+end, { ['Lua.diagnostics.neededFileStatus'] = { ['type-assign-mismatch'] = 'Any' } })

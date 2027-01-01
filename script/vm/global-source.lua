@@ -212,24 +212,37 @@ function M.collectAt(vm, uri, offset, name)
     return writes, reusable
 end
 
+--- 查询唯一的共享环境根赋值，忽略成员写入并保留来源文件。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@return Uri?
+---@return integer?
+function M.soleRoot(vm, uri, name)
+    local writes = M.collectAt(vm, uri, nil, name)
+    local origin, target
+    for source, nodes in pairs(writes or {}) do
+        local graph = assert(vm:getBindings(source))
+        for _, node in ipairs(nodes) do
+            if not M.isMember(graph, node, name) then
+                if origin and (source ~= origin or target ~= node) then return nil end
+                origin, target = source, node
+            end
+        end
+    end
+    return origin, target
+end
+
 --- 查找包含共享环境别名在内的唯一直接赋值，忽略其成员写入。
 ---@async
 ---@param uri Uri
 ---@param name string
 ---@return integer?
 function VM:getSoleEnvironmentWrite(uri, name)
-    local writes = M.collectAt(self, uri, nil, name)
-    local target
-    for source, nodes in pairs(writes or {}) do
-        local graph = assert(self:getBindings(source))
-        for _, node in ipairs(nodes) do
-            if not M.isMember(graph, node, name) then
-                if source ~= uri or target and target ~= node then return nil end
-                target = node
-            end
-        end
-    end
-    return target
+    local source, target = M.soleRoot(self, uri, name)
+    if source == uri then return target end
+    return nil
 end
 
 --- 工厂初始化只有在写入来源唯一时才能保留实例身份。

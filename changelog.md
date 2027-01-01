@@ -32,6 +32,7 @@
 * `FIX` Show the class description once when hovering a class table or type name with a `@see` annotation.
 * `FIX` Show the documentation of a numeric table key when hovering a read of that entry.
 * `FIX` Find references and rename methods across module boundaries when a module returns a local table with a unique method definition.
+* `FIX` Check assignments through stable aliases of class tables, including fields declared on a table assigned through the global environment.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

@@ -24,6 +24,7 @@
 * `FIX` Recognize callable tables in direct calls and callbacks such as `pcall`, including tables whose metatable was set in a separate statement.
 * `FIX` Preserve table fields and call signatures when a generic `__index` returns its key, and infer the value of each missing field from that key.
 * `FIX` Report incompatible values passed to `table.insert` and other declared array writers, including calls with a position argument.
+* `FIX` Narrow both locals in the remaining branch after consecutive nil checks rule out the other combinations.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

@@ -3754,3 +3754,97 @@ x = normalize(x)
 return x
 ]], 'integer')
 end
+
+do
+    ---@async
+    local function check(body, expected)
+        local vm = newVM()
+        local code = [[
+---@param a true?
+---@param b false?
+local function choose(a, b)
+]] .. body .. '\nend'
+        local ast = snapshot.parse(code)
+        lt.assertEquals(#ast.errors, 0, code)
+        vm:publish('pair.lua', ast)
+        local actual = {}
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'call' and ast.data[ast.first[node]] == 'use' then
+                local arg = ast.next[ast.first[node]]
+                while arg do
+                    local value, ready = vm:evaluate('pair.lua', arg)
+                    lt.assertEquals(ready, true, code)
+                    actual[#actual+1] = ls.vm.viewValue(value)
+                    arg = ast.next[arg]
+                end
+            end
+        end
+        lt.assertEquals(actual, expected, code)
+    end
+
+    check([[
+if a == nil and b == nil then use(a, b)
+elseif a ~= nil and b == nil then use(a, b)
+elseif a == nil and b ~= nil then use(a, b)
+else use(a, b) end
+]], { 'nil', 'nil', 'true', 'nil', 'nil', 'false', 'true', 'false' })
+
+    check([[
+if nil == b and a == nil then return end
+if (a ~= nil and b == nil) then return end
+if b ~= nil and nil == a then return end
+use(a, b)
+]], { 'true', 'false' })
+
+    check([[
+if a == nil and b == nil then return end
+if a ~= nil and b == nil then return end
+use(a, b)
+]], { 'true | nil', 'false' })
+
+    check([[
+if a == nil and b == nil then return end
+if a ~= nil and b ~= nil then return end
+use(a, b)
+]], { 'true | nil', 'false | nil' })
+
+    check([[
+if a == nil and b == nil then use(a, b) end
+if a ~= nil and b == nil then return end
+use(a, b)
+]], { 'nil', 'nil', 'true | nil', 'false | nil' })
+
+    check([[
+if a == nil and b == nil then return end
+b = nil
+if a ~= nil and b == nil then return end
+use(b)
+]], { 'nil' })
+
+    check([[
+if a == nil and b == nil then return end
+if a ~= nil and b ~= nil then return end
+if a ~= nil and b == nil then return end
+use(a, b)
+]], { 'nil', 'false' })
+
+    check([[
+local c = a
+if a == nil and b == nil then return end
+if c ~= nil and b == nil then return end
+use(b)
+]], { 'false | nil' })
+
+    check([[
+if a == nil and b == nil then return end
+if a ~= nil and b == nil then return end
+b = nil
+use(b)
+]], { 'nil' })
+
+    check([[
+if a ~= nil and b == nil then use(a, b)
+elseif a ~= nil and b ~= nil then use(a, b)
+else use(a, b) end
+]], { 'true', 'nil', 'true', 'false', 'nil', 'false | nil' })
+end

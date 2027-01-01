@@ -3,6 +3,7 @@ local arrayFlow = require 'vm.flow-array'
 local appendFlow = require 'vm.flow-append'
 local sourceFlow = require 'vm.flow-sources'
 local linkedFlow = require 'vm.flow-linked'
+local collectPair = require 'vm.flow-pair'
 local returnedTable = require 'vm.returned-table'
 local masks = require 'vm.flow-mask'
 local subjects = require 'vm.flow-subject'
@@ -627,9 +628,15 @@ local function buildFlow(build, root, jumps, exit, terminates)
         ---@type VM.FlowScope
         local scope = { parent = parent, labels = {} }
         local statements = {}
+        local pair, pairFacts
         local node = ast.first[block]
         while node do
             if ast.kind[node] ~= 'cat-diagnostic' then
+                if ast.kind[node] == 'if' and not build.unreachable then
+                    pair, pairFacts = collectPair(ast, graph, node, pair, pairFacts)
+                else
+                    pair = nil
+                end
                 statements[#statements+1] = node
             end
             node = ast.next[node]
@@ -697,6 +704,9 @@ local function buildFlow(build, root, jumps, exit, terminates)
                         local body = ast.next[first]
                         local entry = body and buildBlock(terminates, body, following, scope, breakTarget, continueTarget) or following
                         if entry and entry ~= following then sourceFlow.markFill(build, first, entry) end
+                        if alternative and pairFacts?[first] then
+                            alternative = { edges = { { target = alternative } }, assertions = pairFacts[first] }
+                        end
                         branch(build, condition, first, entry, alternative)
                         alternative = condition
                     end

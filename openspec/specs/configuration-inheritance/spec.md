@@ -23,13 +23,19 @@
 
 ### Requirement: VS Code 的 Lua 设置以窗口为单位
 
-扩展清单中生成的 Lua 设置 SHALL 统一声明为 `window`。向 VS Code 请求 `Lua` 和 `files.associations` 时，语言服务 SHALL 省略 `scopeUri`，使同一窗口的各项目取得相同的客户端基础配置。目录差异 SHALL 由 `.luarc.json` 或 `.luarc.jsonc` 表达。仅从根配置读取的 `workspace.folders` SHALL 在目录配置 Schema 中提供，SHALL NOT 注册为 VS Code 设置。
+扩展清单中生成的 Lua 设置 SHALL 统一声明为 `window`。向 VS Code 请求 `Lua`、`files.associations` 和 `editor.acceptSuggestionOnEnter` 时，语言服务 SHALL 省略 `scopeUri`，使同一窗口的各项目取得相同的客户端基础配置。目录差异 SHALL 由 `.luarc.json` 或 `.luarc.jsonc` 表达。仅从根配置读取的 `workspace.folders` SHALL 在目录配置 Schema 中提供，SHALL NOT 注册为 VS Code 设置。
 
 #### Scenario: 多根窗口共享客户端配置但分别应用目录设置
 - **GIVEN** VS Code 同时打开 `server` 与 `client`，工作区设置启用诊断
 - **WHEN** 两个项目载入或刷新配置，且 `client/.luarc.json` 关闭诊断
 - **THEN** 两个项目请求客户端配置时 SHALL 都省略目录地址
 - **AND** `server` SHALL 保持诊断开启，`client` SHALL 关闭诊断
+
+#### Scenario: 自动补全遵循编辑器的回车接受设置
+- **GIVEN** 客户端支持 `workspace/configuration`，且用户正在给有具名字段的形参传入表构造式
+- **WHEN** 初始加载或刷新配置时，编辑器返回 `editor.acceptSuggestionOnEnter` 为 `off`
+- **THEN** 语言服务 SHALL 允许由左花括号、逗号和换行触发的补全，左花括号后可返回形参类的字段
+- **AND** 未提供该项或返回其他值时 SHALL 保留原有的回车保护，手动请求始终不受该项限制
 
 ### Requirement: 命令行生成扩展设置和目录配置 Schema
 

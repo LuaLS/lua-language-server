@@ -371,6 +371,7 @@ function M:loadClientConfig(scope)
         items = {
             { scopeUri = scopeUri, section = 'Lua' },
             { scopeUri = scopeUri, section = 'files.associations' },
+            { scopeUri = scopeUri, section = 'editor.acceptSuggestionOnEnter' },
         },
     })
     if not class.isValid(scope) or scope.clientRevision ~= revision or self.status == 'shutdown' then
@@ -384,6 +385,9 @@ function M:loadClientConfig(scope)
     end
     if type(configs[2]) == 'table' then
         scope.config:setClient('files.associations', configs[2])
+    end
+    if type(configs[3]) == 'string' then
+        scope.config:setClient('editor.acceptSuggestionOnEnter', configs[3])
     end
     return true
 end

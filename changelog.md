@@ -41,6 +41,7 @@
 * `FIX` Calls to callable tables through `:` could report missing or mistyped arguments and miss extra ones. [#2576](https://github.com/LuaLS/lua-language-server/issues/2576)
 * `FIX` Clarify how `rawset` bypasses `__newindex` and what `tonumber` returns when conversion fails. [#3483](https://github.com/LuaLS/lua-language-server/issues/3483)
 * `FIX` Keep escaped line breaks and tabs on one line in hover types and table keys. [#2440](https://github.com/LuaLS/lua-language-server/issues/2440)
+* `FIX` Typing `{`, `,` or a newline could suppress completions even with `editor.acceptSuggestionOnEnter` set to `off`. [#1439](https://github.com/LuaLS/lua-language-server/issues/1439)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

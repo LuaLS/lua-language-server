@@ -299,12 +299,18 @@ async function session(encoding, mode, scenario) {
         if (mode === 'multi') {
             for (const _ of workspaceFolders) {
                 const config = await waitFor('workspace/configuration', () => true)
-                assert.deepEqual(config.items, [{ section: 'Lua' }, { section: 'files.associations' }])
+                assert.deepEqual(config.items, [
+                    { section: 'Lua' }, { section: 'files.associations' }, { section: 'editor.acceptSuggestionOnEnter' },
+                ])
             }
         }
         if (mode === 'startup') {
             const config = await waitFor('workspace/configuration', () => true)
-            assert.deepEqual(config.items, [{ scopeUri: folder, section: 'Lua' }, { scopeUri: folder, section: 'files.associations' }])
+            assert.deepEqual(config.items, [
+                { scopeUri: folder, section: 'Lua' },
+                { scopeUri: folder, section: 'files.associations' },
+                { scopeUri: folder, section: 'editor.acceptSuggestionOnEnter' },
+            ])
             const canceled = request('textDocument/hover', at)
             notify('$/cancelRequest', { id: canceled.id })
             await assert.rejects(canceled, { code: -32800 })

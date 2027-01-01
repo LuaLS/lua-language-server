@@ -24,6 +24,7 @@ const closed = once(child, 'close')
 let nextId = 0
 let buffer = Buffer.alloc(0)
 let postfix = '%'
+let acceptSuggestionOnEnter
 let waiting
 const pending = new Map()
 const utf8 = new TextDecoder('utf-8', { fatal: true })
@@ -56,7 +57,12 @@ function receive(message) {
     }
     if (id != null) {
         const config = { diagnostics: { neededFileStatus: { 'undefined-global': 'Opened' } }, completion: { postfix, requireSeparator: '/' } }
-        send({ id, result: method === 'workspace/configuration' ? [config] : null })
+        const settings = { Lua: config, 'files.associations': {}, 'editor.acceptSuggestionOnEnter': acceptSuggestionOnEnter }
+        let result = null
+        if (method === 'workspace/configuration') {
+            result = acceptSuggestionOnEnter === undefined ? [config] : params.items.map(item => settings[item.section])
+        }
+        send({ id, result })
     }
     if (method === 'textDocument/publishDiagnostics' || method.startsWith('client/')) {
         events.push({ method, params })
@@ -113,7 +119,7 @@ async function run() {
     const registration = await waitFor('client/registerCapability', p => p.registrations[0].method === 'textDocument/completion')
     const options = registration.registrations[0].registerOptions
     assert.equal(options.resolveProvider, true)
-    for (const trigger of ['%', '/', '@', '-', '+']) assert.ok(options.triggerCharacters.includes(trigger))
+    for (const trigger of ['%', '/', '@', '-', '+', '{']) assert.ok(options.triggerCharacters.includes(trigger))
     await diagnostics(false)
     open(20, disk)
     await diagnostics(true)
@@ -373,6 +379,28 @@ async function run() {
         notify('textDocument/didClose', { textDocument: tools })
     }
     notify('textDocument/didClose', { textDocument })
+    const optionsDoc = { uri: folder + '/options.lua' }
+    const source = [
+        '---@class Options',
+        '---@field page number',
+        '---@field active boolean',
+        '---@param opts Options',
+        'local function acceptOptions(opts) end',
+        'acceptOptions({})',
+    ]
+    notify('textDocument/didOpen', { textDocument: {
+        ...optionsDoc, version: 1, languageId: 'lua', text: source.join('\n'),
+    } })
+    const optionFields = async context => {
+        const response = await request('textDocument/completion', {
+            textDocument: optionsDoc, position: { line: 5, character: 'acceptOptions({'.length }, context,
+        })
+        return (response?.items ?? response ?? []).map(item => item.label).sort()
+    }
+    const brace = { triggerKind: 2, triggerCharacter: '{' }
+    assert.deepEqual(await optionFields(brace), [])
+    assert.deepEqual(await optionFields({ triggerKind: 1 }), ['active', 'page'])
+    acceptSuggestionOnEnter = 'off'
     postfix = '!'
     notify('workspace/didChangeConfiguration', { settings: {} })
     const removed = await waitFor('client/unregisterCapability', p => p.unregisterations[0].method === 'textDocument/completion')
@@ -380,6 +408,8 @@ async function run() {
     const updated = await waitFor('client/registerCapability', p => p.registrations[0].method === 'textDocument/completion')
     const triggers = updated.registrations[0].registerOptions.triggerCharacters
     assert.ok(triggers.includes('!') && !triggers.includes('%'))
+    assert.deepEqual(await optionFields(brace), ['active', 'page'])
+    notify('textDocument/didClose', { textDocument: optionsDoc })
     await request('shutdown', null)
     notify('exit')
     const [code] = await closed

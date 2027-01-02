@@ -467,6 +467,9 @@ function M:getClassFieldNavigation(uri, nodeId)
         local key = classNavigationKey(context, uri, ast, receiver)
         if not key then return nil, nil end
         local base, complete = ls.vm.evaluateNode(context, uri, receiver)
+        if not complete and ast.kind[receiver] == 'read' then
+            base, complete = fieldReceiver.commonGlobalType(self, uri, receiver)
+        end
         if not complete then
             return nil, nil
         end
@@ -500,6 +503,14 @@ function M:getClassFieldNavigation(uri, nodeId)
                         self, classes, key, arguments, abstract?.prototype, uri, nodeId, inherited ~= nil
                     )
                     implementations = ls.vm.mergeFieldSources(implementations, methods)
+                end
+            elseif abstract and type(key) == 'string' then
+                for source, targets in pairs(ls.vm.recordFieldSources(abstract, key) or {}) do
+                    for _, target in ipairs(targets) do
+                        if self.files[source]?.kind[target] == 'cat-entry-name' then
+                            declarations = ls.vm.mergeFieldSources(declarations, { [source] = { target } })
+                        end
+                    end
                 end
             end
         end

@@ -15,6 +15,7 @@ local classMemberKinds = navigation.fieldKinds
 ---@field customOrder table<Location, integer>
 ---@field lexicalNode? integer
 ---@field classMemberWithImplementation? integer
+---@field declaredGlobalWrite? integer
 
 ---@type Feature.Provider<Feature.Definition.Param>
 local providers = ls.feature.helper.providers()
@@ -462,7 +463,12 @@ ls.feature.provider.definition(function (param, action) ---@async
         local graph = param.vm:getBindings(param.uri)
         if receiver and graph and ls.vm.sharedGlobalName(graph, ast, receiver) then
             local sources = param.vm:getDefinitions(param.uri, receiver)
-            if sources and next(sources, next(sources)) then param.classMemberWithImplementation = node end
+            if sources and next(sources, next(sources)) then
+                param.classMemberWithImplementation = node
+                if graph.globalFieldWritesByNode?[node] and not graph.declaredTypes[node] and not graph.classTypes[node] then
+                    param.declaredGlobalWrite = node
+                end
+            end
         end
     elseif declarations and implementations then
         param.classMemberWithImplementation = node
@@ -539,7 +545,7 @@ ls.feature.provider.definition(function (param, action) ---@async
         return
     end
     local kind = param.snapshot.kind[nodeId]
-    if kind == 'vararg-param' or typeKinds[kind] then
+    if kind == 'vararg-param' or typeKinds[kind] or param.declaredGlobalWrite == nodeId then
         return
     end
     if kind == 'name' or kind == 'param' then

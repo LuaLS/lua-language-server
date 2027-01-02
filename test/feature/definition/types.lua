@@ -1640,3 +1640,75 @@ function P:run() end
 local C = {}
 C.<?<!run!>?> = function(self) end
 ]]
+
+for _, prefix in ipairs { '', 'local ' } do
+    TEST_FRAME(prefix .. [[NewShipType = StartShipConfig()
+NewShipType.<?displayedName?> = 'ship1'
+]], function (marks, uri, scope)
+        local library = scope.uri / 'ship-meta.lua'
+        local code, source = test.catch([[
+---@meta
+
+---@class Ship
+---@field <!displayedName!> string
+
+---@return Ship
+function StartShipConfig() end
+]], '!')
+        local meta <close> = ls.file.setServerText(library, code)
+        assert(scope:awaitSnapshot(library))
+        local other = scope.uri / 'ship2.lua'
+        local peer <close> = ls.file.setServerText(other, prefix .. [[NewShipType = StartShipConfig()
+NewShipType.displayedName = 'ship2'
+]])
+        assert(scope:awaitSnapshot(other))
+        local at = marks['?'][1][1] + 1
+        for _, request in ipairs { ls.feature.definition, ls.feature.declaration } do
+            local result = request(uri, at)
+            lt.assertEquals(#result, 1, prefix)
+            lt.assertEquals(result[1].uri, library)
+            lt.assertEquals(result[1].range, source['!'][1])
+        end
+        local writes = ls.feature.implementation(uri, at)
+        lt.assertEquals(#writes, prefix == '' and 2 or 1)
+        for _, write in ipairs(writes) do
+            assert(write.uri == uri or prefix == '' and write.uri == other)
+        end
+        if prefix == '' then
+            peer:setServerText([[
+NewShipType = {}
+NewShipType.displayedName = 'ship2'
+]])
+            assert(scope:awaitSnapshot(other))
+            lt.assertEquals(#ls.feature.declaration(uri, at), 0)
+            peer:setServerText([[
+NewShipType = StartShipConfig()
+NewShipType.displayedName = 'ship2'
+]])
+            assert(scope:awaitSnapshot(other))
+            local restored = ls.feature.declaration(uri, at)
+            lt.assertEquals(#restored, 1)
+            lt.assertEquals(restored[1].uri, library)
+        end
+        scope.vm:publish(library, nil)
+        scope.vm:publish(other, nil)
+        scope.vm:flushPublications()
+    end)
+end
+
+TEST_FRAME([[
+---@type { <!id!>: integer }
+local user
+user.<?id?> = 1
+local a = user[<?'id'?>]
+local other = { id = 1 }
+other.id = 2
+local b = other.<?id?>
+]], function (marks, uri)
+    for i = 1, 2 do
+        local result = ls.feature.declaration(uri, marks['?'][i][1] + 1)
+        lt.assertEquals(#result, 1)
+        lt.assertEquals(result[1].range, marks['!'][1])
+    end
+    lt.assertEquals(#ls.feature.declaration(uri, marks['?'][3][1]), 0)
+end)

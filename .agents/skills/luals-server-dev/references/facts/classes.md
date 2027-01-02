@@ -629,3 +629,11 @@
 - 证据：`test/vm/cache.lua` 的 Bound、`test/vm/narrowing.lua` 的 Pending 和 Flags、`test/feature/diagnostic-vm.lua` 的 Pending。
 - 代码：`script/vm/field.lua` 和 `script/vm/semantic.lua`。
 - 状态：已验证。
+
+## 实例赋值左侧的字段导航（2027-01-02）
+
+- 断言：各文件独立获得同一类的实例时，字段声明来自类。全局同路径的实例写入可由转到实现查找，不混入赋值左侧的声明查询。行内记录的具名键也是显式声明。
+- 实测：按 #3222 的视频从 `NewShipType.displayedName` 的左侧请求跳转。4.0.11-preview 的局部变量已能跳转。两个全局脚本时定义只到另一个脚本的赋值，三个时定义能到注解，两者的转到声明均为空。修复后 1 至 4 个脚本均只跳到 `meta.lua` 第 4 行，转到实现分别列出 1 至 4 处赋值。
+- 反例：将第二个脚本改成普通表或不同类时不返回共同声明，恢复后可再次跳到注解。无注解的构造键与普通写入仍不属于声明。
+- 证据：`test/feature/definition/types.lua` 的 NewShipType 和行内记录用例，`script/vm/field-navigation.lua` 与 `script/feature/definition.lua`。
+- 状态：已验证。

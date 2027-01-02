@@ -280,3 +280,41 @@ end
     table.sort(warnings)
     lt.assertEquals(warnings, { 22, 32 })
 end)
+
+TEST_FRAME([[
+---@type fun(kind: number, ...: string)
+local function read(kind, a, b)
+    local copy = b
+    print(copy:sub(1))
+end
+
+---@type fun(kind: number, ...: string?)
+local function maybe(kind, a, b)
+    local copy = b
+    print(copy:sub(1))
+end
+
+---@type fun(kind: number, ...: integer)
+local function numeric(kind, a, b)
+    local copy = b
+    print(copy:sub(1))
+end
+
+read(1, 'a', 3)
+print(read, maybe, numeric)
+]], function (_, uri, scope)
+    local text = assert(scope:getDocument(uri)).text
+    local warnings = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-need-check-nil' or diag.code == 'type-not-indexable' or diag.code == 'type-param-mismatch' then
+            local _, line = text:sub(1, diag.start):gsub('\n', '')
+            warnings[#warnings+1] = { line + 1, diag.code }
+        end
+    end
+    table.sort(warnings, function (a, b) return a[1] < b[1] end)
+    lt.assertEquals(warnings, {
+        { 10, 'type-need-check-nil' },
+        { 16, 'type-not-indexable' },
+        { 19, 'type-param-mismatch' },
+    })
+end)

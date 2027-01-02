@@ -3878,3 +3878,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 跨行赋值之间的多余逗号
 
 [#2564](https://github.com/LuaLS/lua-language-server/issues/2564) 的下一条赋值左侧已被前一个表达式列表解析。遇到赋值符号时把该节点交给语句解析，保留下一条语句及其独立错误，见[绑定台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md#赋值语句之间的多余逗号)。
+
+## 2027-01-02 · 函数类型末尾的变参
+
+[#2556](https://github.com/LuaLS/lua-language-server/issues/2556) 的类字段实现能取到所有变参，直接为实现指定函数类型时却只读到首个变参。统一按签名查询位置，保留固定项和可空元素的边界，见[求值台账](../skills/luals-server-dev/references/facts/eval-context.md#具名形参接收变长输入)。

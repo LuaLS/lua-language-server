@@ -659,7 +659,7 @@ function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
     if not signature or ls.vm.isOverloadSet(signature) then
         return nil, true
     end
-    local entry = signature.parameters[slot.index]
+    local entry = ls.vm.signatureParameterAt(signature, slot.index)
     if not entry then
         return nil, true
     end

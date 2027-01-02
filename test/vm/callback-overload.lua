@@ -181,6 +181,34 @@ local Sink = {}
 function Sink.set(a, b, input) return input end
 ]], 'string')
 
+check([[
+---@class Handler
+---@field receive fun(self: Handler, kind: number, ...: string)
+local handler = {}
+function handler:receive(kind, a, b, input) return input end
+]], 'string')
+check([[
+---@type fun(kind: number, ...: string)
+local function receive(kind, a, b, input) return input end
+]], 'string')
+check([[
+---@type fun(...: integer)
+local receive = function (a, b, input) return input end
+]], 'integer')
+check([[
+---@type fun(kind: number, ...: string?)
+local function receive(kind, a, b, input) return input end
+]], 'string | nil')
+check([[
+---@type fun(kind: number, text: string)
+local function receive(kind, a, b, input) return input end
+]], 'nil')
+check([[
+---@type fun(kind: number, ...: string)
+---@param input integer
+local function receive(kind, a, b, input) return input end
+]], 'integer')
+
 local spreadInputs = [[
 ---@alias Mapper<T> fun(key: T): string
 ---@alias MapperList<T> T[]

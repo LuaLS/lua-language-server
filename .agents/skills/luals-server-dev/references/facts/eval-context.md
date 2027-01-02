@@ -1457,3 +1457,10 @@ return result, package.searchpath(42, '?.lua')
 - 证据：#2355 首例在 4.0.11-preview 的参数为 `any`，修复后为 `string`。把它赋给整型变量时出现 `type-assign-mismatch`。见 `test/vm/function-context.lua` 与 `script/vm/signature-context.lua`。
 - 反例：直接开启所有同名泛型的上下文时，动态名称和另一个整数回调也会给目标回调提供整数形参。限制为只有一个类型名来源后，该例与冲突名称都保留 `any`。显式形参注解仍优先。
 - 边界：没有修改裸泛型的实参检查和返回推断。单独传入错误的回调返回值仍可能没有实参诊断；类型名和实际回调同时参与同一返回泛型时仍可能合并为 `any`。
+
+## 具名形参接收变长输入
+
+- 断言：函数实现用多个具名形参接收一个明确的普通变参时，每个位置均保留元素类型。
+- 证据：#2556 的类方法在 4.0.11-preview 已获得尾部三个字符串形参。相同签名直接写在局部函数或函数表达式上时，第三、第四个形参却为 `nil`，读取其局部副本的方法会报 `type-need-check-nil`。复用 `signatureParameterAt` 后，声明、读点和悬浮均为 `string`，该警告消失。
+- 反例：可空字符串变参仍需判空，整型变参访问字符串方法仍报不可索引。固定签名未覆盖的位置仍为空。显式形参注解和传入错误类型实参的检查保持原样。
+- 入口：`script/vm/signature-function.lua`、`test/vm/callback-overload.lua`、`test/feature/diagnostic/nil-signature.lua`。

@@ -3870,3 +3870,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 字典构造时的索引值
 
 [#3295](https://github.com/LuaLS/lua-language-server/issues/3295) 的普通字典允许额外键。显式限制键后，已能检查多余键，却对符合索引的键漏查了值。让这部分值复用构造式检查，具体示例与边界见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#封闭表与精确类的索引值)。
+
+## 2027-01-02 · 从类型名获取回调参数
+
+[#2355](https://github.com/LuaLS/lua-language-server/issues/2355) 可从类型名解析函数别名，直接用该泛型接收回调时却没有上下文。排除回调自身后可恢复形参，保持其他来源的合并规则。实参检查的单独边界见[求值台账](../skills/luals-server-dev/references/facts/eval-context.md#用类型名指定回调签名)。

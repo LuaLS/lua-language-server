@@ -639,6 +639,30 @@ function ls.vm.callbackBranch(value, vm, owner, expression)
 end
 
 ---@async
+---@param vm VM
+---@param signature VM.Signature
+---@param entry? VM.SignatureEntry
+---@return boolean
+local function needsCallbackInference(vm, signature, entry)
+    if entry?.expression then return true end
+    if not entry?.generic or entry.genericPack or not signature.uri then return false end
+    local ast = vm.files[signature.uri]
+    if not ast then return false end
+    local captured = false
+    for _, input in ipairs(signature.parameters) do
+        if input == entry then goto continue end
+        if input.generic and input.type == entry.type then return false end
+        local expression = input.typeNameExpression or input.expression
+        if expression and ls.vm.signatureUsesGeneric(ast, expression, entry.type) then
+            if not input.typeNameExpression or captured then return false end
+            captured = true
+        end
+        ::continue::
+    end
+    return captured
+end
+
+---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -689,7 +713,7 @@ local function inferCallbackSignature(context, uri, ast, callee, callable, posit
         return shared
     end
     local entry = ls.vm.signatureParameterAt(ls.vm.signatureForCall(vm, signature, false), position)
-    if entry?.expression then
+    if entry and needsCallbackInference(vm, signature, entry) then
         local value, resolved = ls.vm.inferExpectedParameter(context, uri, ast, signature, entry, call, position)
         if not resolved then return nil end
         local item = ls.vm.signatureInputElement(entry, value)
@@ -735,7 +759,7 @@ local function callbackSignature(context, uri, ast, site, callable, position)
     if not callable.signatures and not callable.forwarding then
         local signature = ls.vm.signatureForCall(context.vm, callable, false)
         local entry = ls.vm.signatureParameterAt(signature, position)
-        if not entry?.expression then return ls.vm.callbackBranch(entry?.value) end
+        if not needsCallbackInference(context.vm, signature, entry) then return ls.vm.callbackBranch(entry?.value) end
         if not context.diagnostic then direct = signature end
     end
     local outer = context.callbacks

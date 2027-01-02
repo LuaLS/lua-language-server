@@ -1066,3 +1066,55 @@ local numbers
     expect(reduce:gsub('number%[%]', 'float[]') .. 'return reduce(function(a, b) return a + b end, numbers, 0)', 'number')
     expect(reduce:gsub('number%[%]', 'integer[]') .. 'return reduce(function(a, b) return b end, numbers, 0)', 'integer')
 end
+
+do
+    local aliases = [[
+---@alias Handler fun(text: string): integer
+---@alias Counter fun(count: integer)
+---@generic T
+---@param name `T`
+---@param fn T
+local function on(name, fn) end
+]]
+    expectInput(aliases .. [[
+on('Handler', function(input) return #input end)
+on('Counter', function(input) print(input) end)
+]], { 'string', 'string', 'integer', 'integer' })
+    expectInput(aliases .. [[
+---@type fun<T>(fn: T, name: `T`)
+local register
+register(function(input) return input end, 'Handler')
+]], 'string')
+    expectInput(aliases .. [[
+---@type string
+local name
+on(name, function(input) return input end)
+]], 'any')
+    expectInput(aliases .. [[
+---@type 'Handler' | 'Counter'
+local name
+on(name, function(input) return input end)
+]], 'any')
+    expectInput(aliases .. [[
+---@generic T
+---@param name `T`
+---@param other T
+---@param fn T
+local function register(name, other, fn) end
+---@type string
+local dynamic
+---@type Counter
+local other
+register(dynamic, other, function(input) return input end)
+]], 'any')
+    expectInput(aliases .. [[
+local function handler(input) return #input end
+on('Handler', handler)
+]], 'string')
+    expectInput(aliases .. [[
+on('Handler',
+    ---@param input boolean
+    function(input) return input end
+)
+]], 'boolean')
+end

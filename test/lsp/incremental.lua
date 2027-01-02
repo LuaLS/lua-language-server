@@ -335,3 +335,46 @@ after = compare()
 assert(after.returnFlows[a] ~= before.returnFlows[a])
 assert(after.returnFlows[b] ~= before.returnFlows[b])
 lt.assertEquals(after.rootFieldCallWrites, before.rootFieldCallWrites)
+
+-- 全局名前缀补全不需要函数体。中间版本只做绑定时，后续仍可复用一直未修改的函数。
+do
+    local library = scope.uri / 'symbols.lua'
+    local symbols <close> = ls.file.setServerText(library, 'Starter = 1')
+    assert(scope:awaitSnapshot(library))
+    local first = 'local function one() return 1 end'
+    local second = 'local function two() return 1 end'
+    local original = loadSource(table.concat({
+        first, second, 'local n = 1', 'local result = Sta',
+    }, '\n'))
+    local one, two = functions()
+    edit(3, 18, 18, 'r')
+    assert(scope:awaitSnapshot(uri))
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, #assert(file:getText()))) do
+        if item.label == 'Starter' and item.kind == ls.spec.CompletionItemKind.Field then
+            found = true
+        end
+    end
+    assert(found)
+    local bindings = assert(vm:getBindings(uri))
+    assert(not bindings.flowReady and not bindings.pendingFlow)
+    edit(3, 19, 19, 't')
+    local current = compare()
+    assert(current.returnFlows[one] == original.returnFlows[one])
+    assert(current.returnFlows[two] == original.returnFlows[two])
+
+    -- 后一次编辑不能越过中间版本中更早的改动。
+    local offset = #second - #'1 end'
+    edit(1, offset, offset + 1, '2')
+    assert(scope:awaitSnapshot(uri))
+    edit(3, 20, 20, 'e')
+    local changed = compare()
+    assert(changed.returnFlows[one] == current.returnFlows[one])
+    assert(changed.returnFlows[two] ~= current.returnFlows[two])
+
+    edit(0, #first - #'1 end', #first - #' end', '3')
+    assert(scope:awaitSnapshot(uri))
+    edit(3, 21, 21, 'r')
+    local rebuilt = compare()
+    assert(rebuilt.returnFlows[one] ~= changed.returnFlows[one])
+end

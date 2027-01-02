@@ -271,6 +271,7 @@ function M:flushPublications()
             local state = self.parseStates[uri]
             local old = self.files[uri]
             local graph = self.graphs[uri]
+            local prior = self.previousFlows[uri]
             self.previousFlows[uri] = nil
             local keep
             if change.request and state?.prefix and old and change.ast
@@ -279,6 +280,8 @@ function M:flushPublications()
                 local limit, before, after = ls.vm.unchangedStatements(old, change.ast, state.prefix)
                 if limit > 0 and graph?.flowReady and next(graph.functionParents) then
                     self.previousFlows[uri] = { graph = graph, limit = limit }
+                elseif limit > 0 and prior then
+                    self.previousFlows[uri] = { graph = prior.graph, limit = math.min(limit, prior.limit) }
                 end
                 if not reset and not old.metaBlocks and not change.ast.metaBlocks
                 and not self.trustedCustomSnapshots[old] and not self.trustedCustomSnapshots[change.ast] then

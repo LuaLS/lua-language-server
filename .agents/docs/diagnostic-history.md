@@ -3906,3 +3906,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 监听刷新后的会话检查
 
 macOS 的 CLI 会话测试偶发失败，在 Windows 上也能通过连续改写模块引用复现。事件队列已清空时，解析仍可能在后台运行。刷新磁盘正文时等待同一次解析发布，保留检查开始后对并发修改的保护，见[绑定诊断台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md#监听刷新与会话诊断2027-01-02)。
+
+## 2027-01-02 · 连续输入与共享环境
+
+[#2803](https://github.com/LuaLS/lua-language-server/issues/2803) 的大文件里，普通全局名补全为了检查环境触发了所有函数的流分析。对中间只查询绑定的版本，按连续未变的语句范围保留已完成的函数结果，复用后和完整分析逐项比较，见[交互台账](../skills/luals-server-dev/references/facts/view.md#连续输入时的共享环境补全2027-01-02)。

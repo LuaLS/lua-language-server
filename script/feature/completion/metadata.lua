@@ -386,6 +386,11 @@ local function globalLocals(document, snapshot, start, offset, anchor)
     local vm = assert(document.scope).vm
     local uri = document.file.uri
     local locals = vm:getVisibleLocals(uri, anchor or offset)
+    local bindings = vm:getBindings(uri)
+    if bindings and not locals._ENV and not snapshot.environment
+    and not next(bindings.implicitEnvironmentWrites) and not next(bindings.environmentBindings) then
+        return locals
+    end
     local read = document:findSnapshotNode(start, 'read', snapshot)
     local graph = vm:getGraph(uri)
     if read then

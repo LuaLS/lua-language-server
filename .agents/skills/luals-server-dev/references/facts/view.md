@@ -531,3 +531,9 @@
 - 反例：列表、空行和代码块保留换行；参数整体说明只出现一次，不成为最后一个候选的说明。签名帮助仍保留续行原文。
 - 代码：`script/feature/documentation.lua`、`script/feature/hover/choices.lua`、`script/feature/hover/providers.lua`。
 - 状态：成立。
+
+## 连续输入时的共享环境补全（2027-01-02）
+
+- 证据：按 #2803 的分支和调用结构生成 7,837 行文件，两个解析线程。相同源码改动前后，六种输入各四次，24 次补全的可见项、编辑范围和排序一致。条件后输入单个 t 的四次中位耗时从约 363 毫秒降至 269 毫秒。局部函数名前缀从 49 毫秒到 44 毫秒，具体数字随请求次序变化。
+- 反例：只改成按词法绑定查环境，会漏掉把隐式环境恢复原值后的共享候选。跳过完整流分析后直接丢弃上次的可用函数结果，会使后续局部函数补全反而变慢。中间修改函数体后再改文件末尾，不得复用该函数的旧结果。
+- 测试：`test/lsp/incremental.lua`、`test/feature/environment.lua`、`test/feature/completion-vm.lua`。实现见 `script/feature/completion/metadata.lua`、`script/vm/vm.lua`。

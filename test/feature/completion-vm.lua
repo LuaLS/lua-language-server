@@ -1433,11 +1433,30 @@ do
 Catalog = { first = 1, second = 2 }
 ]]
     local holder = '---@class Holder\nHolder = {}\n' .. catalog:gsub('Catalog', 'Holder.items')
+    local nested = [[
+---@class Car
+---@field model string
+
+Catalog = {
+    ---@type table<string, Car>
+    items = { first = { model = 'A' }, second = { model = 'B' } },
+}
+]]
+    local external = '--!include indexTable\nCatalog.items.<??>'
+    local replacement = [[
+---@type table<string, Car>
+Catalog.items = { other = { model = 'C' } }
+Catalog.items.<??>
+]]
     for _, example in ipairs {
         { catalog .. 'Catalog.<??>' },
         { 'Catalog.<??>', catalog },
         { holder .. 'Holder.items.<??>' },
         { 'Holder.items.<??>', holder },
+        { nested .. 'Catalog.items.<??>' },
+        { external, nested },
+        { external, (nested:gsub('items =', '["items"] ='):gsub('first =', '["first"] =')) },
+        { nested .. replacement, nil, { other = true } },
         { 'local Catalog = { own = true }\nCatalog.<??>', catalog, { own = true } },
     } do
         TEST_FRAME(example[1], function (marks, uri, scope)
@@ -1452,13 +1471,13 @@ Catalog = { first = 1, second = 2 }
                 end
                 return found
             end
-            lt.assertEquals(fields(), example[3] or { first = true, second = true }, example[1])
-            if file and example[2] == catalog and not example[3] then
-                file:setServerText((catalog:gsub('first', 'third')))
+            lt.assertEquals(fields(), example[3] or { first = true, second = true }, (example[2] or '') .. example[1])
+            if file and not example[3] and (example[2] == catalog or example[2] == nested) then
+                file:setServerText((example[2]:gsub('first', 'third')))
                 assert(scope:awaitSnapshot(source))
                 lt.assertEquals(fields(), { third = true, second = true })
                 local other = scope.uri / 'conflict.lua'
-                local conflict <close> = ls.file.setServerText(other, catalog)
+                local conflict <close> = ls.file.setServerText(other, example[2])
                 assert(scope:awaitSnapshot(other))
                 lt.assertEquals(fields(), {})
                 scope.vm:publish(other, nil)

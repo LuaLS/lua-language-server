@@ -95,6 +95,7 @@
 * `FIX` Keep annotated flag suggestions and their descriptions when combining flags with `|`, `&`, or `~` in a call. [#1748](https://github.com/LuaLS/lua-language-server/issues/1748)
 * `FIX` Class intersections now satisfy their individual class types and keep each class’s generic arguments. [#1272](https://github.com/LuaLS/lua-language-server/issues/1272)
 * `FIX` Report functions that exceed the upvalue limit for the selected Lua version. [#2578](https://github.com/LuaLS/lua-language-server/issues/2578)
+* `FIX` Restore key completions for typed dictionaries nested in global table constructors. [#1577](https://github.com/LuaLS/lua-language-server/issues/1577)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

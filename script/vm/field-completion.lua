@@ -114,11 +114,14 @@ local function addTableLiteralNames(ast, tableNode, path, names)
         end
         local field = ast.first[target]
         target = nil
+        local sequence = 1
         while field do
-            if ast.kind[field] == 'table-name' and ast.data[field] == key then
-                target = ast.first[field]
-                break
+            local name, value = ls.vm.constructorField(ast, field, sequence)
+            if name == key then
+                if target then return end
+                target = value
             end
+            if ast.kind[field] == 'table-item' then sequence = sequence + 1 end
             field = ast.next[field]
         end
         if not target then
@@ -130,11 +133,9 @@ local function addTableLiteralNames(ast, tableNode, path, names)
     end
     local field = ast.first[target]
     while field do
-        if ast.kind[field] == 'table-name' then
-            local name = ast.data[field]
-            if type(name) == 'string' then
-                names[name] = true
-            end
+        local name = ls.vm.constructorField(ast, field, 1)
+        if type(name) == 'string' then
+            names[name] = true
         end
         field = ast.next[field]
     end
@@ -417,26 +418,23 @@ local function collectSharedKeys(vm, uri, ast, receiver, names)
     if not root or not path then return end
     local name = ls.vm.sharedGlobalName(assert(vm:getBindings(uri)), ast, root)
     if not name then return end
-    local source, initializer
-    if #path == 0 then
-        local writes = vm:getSharedEnvironmentWrites(uri, receiver, name)
-        if not writes then return end
-        local owner, target = next(writes)
-        if not owner or next(writes, owner) then return end
-        source = owner
-        initializer = vm:getBindings(owner)?.globalWrites?[target]?.initializer
-    else
-        local owner, target, field, value = vm:getGlobalFieldSource(uri, receiver)
-        if not owner or not target then return end
-        source = owner
-        if field then
-            initializer = value
-        else
-            initializer = vm:getBindings(owner)?.fieldWritesByNode[target]?.initializer
+    if #path > 0 then
+        local source, target, field, value = vm:getGlobalFieldSource(uri, receiver)
+        if source and target then
+            local initializer = field and value or vm:getBindings(source)?.fieldWritesByNode[target]?.initializer
+            if type(initializer) == 'number' then
+                addTableLiteralNames(assert(vm.files[source]), initializer, {}, names)
+            end
+            return
         end
     end
-    if type(initializer) == 'number' then
-        addTableLiteralNames(assert(vm.files[source]), initializer, {}, names)
+    local writes = vm:getSharedEnvironmentWrites(uri, receiver, name)
+    if not writes then return end
+    local owner, target = next(writes)
+    if not owner or next(writes, owner) then return end
+    local write = vm:getBindings(owner)?.globalWrites?[target]
+    if write and (#path == 0 or not write.conditional) and type(write.initializer) == 'number' then
+        addTableLiteralNames(assert(vm.files[owner]), write.initializer, path, names)
     end
 end
 

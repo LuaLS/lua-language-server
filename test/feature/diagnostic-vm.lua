@@ -11227,8 +11227,61 @@ Consume(t:bar())
 
 expectDiagnostics([[
 local t = { foo = 1 }
-Consume(t['bar'])
-]], {})
+Consume(t['foo'], t[<?'bar'?>], t[(<?'missing'?>)])
+]], { 'type-undefined-field', 'type-undefined-field' }, nil, nil, true)
+
+expectDiagnostics([=[
+---@class Player
+---@field hp integer
+---@field ['max-hp'] integer
+---@param p Player
+local function read(p)
+    Consume(p.hp, p['hp'], p["max-hp"], p['\x68p'])
+    Consume(p.<?health?>, p[<?'health'?>], p[<?"max-mp"?>], p[ <?[[max-mp]]?> ])
+end
+]=], {
+    'type-undefined-field', 'type-undefined-field',
+    'type-undefined-field', 'type-undefined-field',
+}, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+---@type { data: { count: integer } }
+local t
+Consume(t['data'].count, t.data[<?'missing'?>], t[<?'other'?>].count)
+]], { 'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+---@class Options
+---@field [string] integer
+---@param options Options
+---@param key string
+local function read(options, key)
+    local t = { ok = true }
+    local k = 'absent'
+    t['present'] = t.present or 1
+    t.extra = t['extra'] or 2
+    t.value = t[('value')] or 3
+    Consume(t['present'], t['extra'], t[k], t[key], t[1], t[false])
+    Consume(options['anything'], options['max-hp'])
+end
+]], {}, nil, 'type-undefined-field')
+
+expectDiagnostics([[
+---@class Player
+---@field hp integer
+---@param p Player
+local function read(p)
+    Consume(p?['missing'], p?.missing)
+end
+]], {}, { ['Lua.runtime.nonstandardSymbol'] = { '?.', '?[' } }, 'type-undefined-field')
+
+expectDiagnostics([[
+Registry = {}
+function Registry.get()
+    return Registry['later']()
+end
+function Registry.later() end
+]], {}, nil, 'type-undefined-field')
 
 expectDiagnostics([[
 ---@type table<string, integer>

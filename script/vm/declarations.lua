@@ -117,6 +117,7 @@ end
 ---@return table<string, integer[]>
 ---@return VM.MemberPermissions?
 local function collect(ast, matchName)
+    ---@type table<string, integer[]>
     local declarations = {}
     local permissions, explicitMembers, fieldOwner
     ---@param name string

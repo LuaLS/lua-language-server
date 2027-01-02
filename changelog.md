@@ -7,6 +7,7 @@
 * `FIX` Initializing a subclass declared with `@class` by calling a factory that returns its parent no longer triggers a false assignment warning. [#2468](https://github.com/LuaLS/lua-language-server/issues/2468) [#2978](https://github.com/LuaLS/lua-language-server/issues/2978)
 * `FIX` LuaCats annotations in long comments now work on the same line or on consecutive lines. Place `@type` after each name to annotate multiple locals in one declaration. [#3350](https://github.com/LuaLS/lua-language-server/issues/3350)
 * `FIX` Semantic highlighting now covers LuaCats array, optional and union operators, including those after backtick generics and inside long comments. [#3032](https://github.com/LuaLS/lua-language-server/issues/3032)
+* `FIX` Reading a missing field with a string literal such as `player["health"]` now reports the same warning as `player.health`. [#1964](https://github.com/LuaLS/lua-language-server/issues/1964)
 
 ## 4.0.12 (Preview)
 `2027-01-02`

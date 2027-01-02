@@ -810,6 +810,15 @@
 
 ## T6 新 VM 诊断只对封闭结构与可判定比较报告类型问题
 
+### 固定字符串下标（2027-01-02）
+
+- 复现：#1964 在 `2b22bbc78` 中，类、精确类、记录、普通表上点号缺失访问报告 `type-undefined-field`，同名字符串下标未报告。两种写入均能触发 `type-inject-field`。
+- 断言：`test/feature/diagnostic-vm.lua` 按字符串字面量的完整范围核对诊断，含括号、长字符串、转义、嵌套字段和非标识符键。`test/feature/diagnostic/version.lua` 核对内置库版本提示与保护条件。
+- 反例：动态键、数值和布尔下标、可选访问、已有字段、字符串字典、同路径默认值、稍后定义的全局方法均不新增诊断。
+- 代码：`script/vm/field.lua`、`script/feature/diagnostic/providers/undefined-field.lua`。
+
+### 初版对照（2026-12-05）
+
 - 断言：`undefined-field` 对类（`abstract.classes`）、注解记录（`abstract.fields`）以及普通表值的具名字段读取都检查，三者均以 `getFieldStatus` 为 `missing` 才报；`---@param t table`、`table<string, integer>` 一类注解表、动态键写入、非表基值、普通表上的方法读取与方括号键读取仍按不可判定跳过。`need-check-nil` 对读点值显式包含 `nil` 成员时报告；`any` 不算（2026-12-06 用户确认继续保持此规则），无类型且无初始化的局部按 flow 求得 `nil` 并报告；无初始来源且值未能判定的形参、变参和循环变量不视为 `nil`。`assign-type-mismatch` 只比较声明了 `---@type`/`---@class` 的目标，实际值为 `nil` 或求值未完成时跳过；`param-type-mismatch` 比较实参值与签名槽位期望类型，重载任一接受即通过，变参槽位复用末位条目；`return-type-mismatch` 跳过调用与 `...` 返回表达式。所有比较使用 `ls.vm.canCast`，无法判定（返回 `nil`）时不报告。
 - 证据：`test/feature/diagnostic-vm.lua`（普通表：字面量命中 `t.foo` 不报、缺失 `t.bar`／空字面量／`timeout` 拼错 `timout`／函数返回表／数组字面量／经别名读取／写 `bar` 后读 `baz`／全局表／嵌套 `t.a.c` 与 `t.zz.a`／读点早于写入均报且带 `<?...?>` 范围标记；`t.bar = 1` 后读取、条件写入、`---@param t table`、`t[k] = 1`、`t:m()`、`t['bar']`、`table<string, integer>` 均不报；`t.a, t.b = 1` 时 `t.b` 报；类字段命中/缺失、显式 nil 与 `any` 对照（包括 any 接收者读取不报告）、无类型未初始化局部的精确接收者范围回归，以及赋值与参数/返回的不匹配与兼容）。
 - 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`need-check-nil.lua`、`assign-type-mismatch.lua`、`param-type-mismatch.lua`、`return-type-mismatch.lua`；槽位期望类型见 `signature-info.lua` 的 `expectedOf`。`undefined-field` 的写入目标排除按 `assign` 目标序列与函数声明目标收集，`isCheckable` 按 `kind == 'field'` 区分字段与方法，普通表分支只接受无元表的裸表值。

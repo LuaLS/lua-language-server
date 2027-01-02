@@ -50,8 +50,9 @@ local function undefinedFieldProvider(param, callback)
         checkpoint()
         if kind == 'field' or kind == 'method' then
             local key = ast.next[ast.first[node]]
+            while ast.kind[key] == 'paren' do key = ast.first[key] end
             if  key
-            and ast.kind[key] == 'field-name'
+            and (ast.kind[key] == 'field-name' or ast.kind[key] == 'string')
             and not targets.assignments[node] and not targets.functions[node] then
                 local receiver = ast.first[node]
                 -- 先按字段查询，命中时无需展开共享表上其他成员的值。

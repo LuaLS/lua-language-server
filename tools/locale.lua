@@ -162,6 +162,10 @@ local function needSplit(key, lastKey)
     return key:match '%w+' ~= lastKey:match '%w+'
 end
 
+---@param localeName string
+---@param allKeys string[]
+---@param localeMap table<string, { map: table<string, { content: string[], comment?: string }> }>
+---@return string
 local function buildLocaleFile(localeName, allKeys, localeMap)
     local lines = {}
     local lastKey

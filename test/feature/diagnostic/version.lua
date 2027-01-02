@@ -100,6 +100,16 @@ local unpack = (table.unpack) or unpack
 ]]
 checkRuntime('Lua 5.5', {}, fallback, {}, {})
 checkRuntime('Lua 5.1', {}, fallback, {}, {})
+checkRuntime('Lua 5.1', {}, [[
+local unpacked = table['unpack'] or unpack
+if table['unpack'] then table.unpack({}) end
+local missing = table["unpack"]
+local typo = table['unpakk']
+]], { '"unpack"' }, { "'unpakk'" })
+checkRuntime('Lua 5.4', {}, [[
+if table.create then table['create'](10) end
+if table['create'] ~= nil then table['create'](10) end
+]], {}, {})
 checkRuntime('Lua 5.5', {}, [[
 local get = debug.getfenv
 local result = debug.getfenv(1) or {}

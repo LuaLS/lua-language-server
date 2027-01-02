@@ -639,7 +639,7 @@ end
 ---@param node integer
 ---@return boolean
 local function readsOwnFallback(vm, uri, ast, node)
-    local key = ast.data[ast.next[ast.first[node]]]
+    local key = ls.vm.getFixedFieldKey(ast, ast.first[node])
     local candidates = vm.fileDeclarations[uri]?['field-write:' .. tostring(key)]
     if not candidates then return false end
     local graph = assert(vm:getBindings(uri))

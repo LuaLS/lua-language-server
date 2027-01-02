@@ -17,6 +17,8 @@ elseif platform.os == 'windows' then
         lm.arch = "x86"
     elseif lm.platform == "win32-x64" then
         lm.arch = "x86_64"
+    elseif lm.platform == "win32-arm64" then
+        lm.arch = "arm64"
     else
         error "unknown platform"
     end
@@ -83,8 +85,13 @@ local function targetPlatformArch()
     return lm.platform:match "^[^-]*-([^-]+)"
 end
 
-if not lm.notest then
-    lm.notest = (platform.os ~= 'windows' and targetPlatformArch() ~= detectArch())
+local targetArch = targetPlatformArch()
+if platform.os == 'windows' and targetArch == 'arm64' then
+    lm.fast_setjmp = 'off'
 end
 
-return targetPlatformArch()
+if not lm.notest then
+    lm.notest = (platform.os ~= 'windows' and targetArch ~= detectArch())
+end
+
+return targetArch

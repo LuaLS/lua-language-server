@@ -5,7 +5,9 @@
 ---@param hostArch? string
 ---@return boolean
 ---@return string
+---@return string?
 local function skipsTests(system, arch, target, configuredArch, hostArch)
+    ---@type { platform?: string, arch?: string, notest: boolean, fast_setjmp?: string }
     local lm = { platform = target, arch = configuredArch, notest = false }
     local env = setmetatable({
         require = function (name)
@@ -22,7 +24,10 @@ local function skipsTests(system, arch, target, configuredArch, hostArch)
         },
     }, { __index = _ENV })
     local targetArch = assert(loadfile('make/detect_platform.lua', 't', env))()
-    return lm.notest, targetArch
+    if target == 'win32-arm64' then
+        lt.assertEquals(lm.arch, 'arm64')
+    end
+    return lm.notest, targetArch, lm.fast_setjmp
 end
 
 lt.assertEquals(skipsTests('Linux', 'aarch64', 'linux-arm64'), false)
@@ -38,6 +43,10 @@ lt.assertEquals({ skipsTests('Linux', 'x86_64') }, { false, 'x64' })
 lt.assertEquals({ skipsTests('Linux', 'aarch64') }, { false, 'arm64' })
 lt.assertEquals({ skipsTests('windows', 'x86_64', nil, 'x86') }, { false, 'ia32' })
 lt.assertEquals({ skipsTests('windows', 'x86_64', 'win32-x64', 'x86') }, { false, 'x64' })
+lt.assertEquals({ skipsTests('windows', 'arm64', nil, 'arm64') }, { false, 'arm64', 'off' })
+lt.assertEquals({ skipsTests('windows', 'arm64', 'win32-arm64', 'x86_64') }, { false, 'arm64', 'off' })
+lt.assertEquals({ skipsTests('windows', 'arm64', 'win32-x64', 'arm64') }, { false, 'x64' })
+lt.assertEquals({ skipsTests('windows', 'arm64', 'win32-ia32', 'arm64') }, { false, 'ia32' })
 
 lt.assertEquals({ skipsTests('Linux', false, nil, nil, 'x86_64') }, { false, 'x64' })
 lt.assertEquals({ skipsTests('Linux', nil, 'linux-x64', nil, 'arm64') }, { true, 'x64' })

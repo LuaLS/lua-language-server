@@ -15,6 +15,20 @@
 - **THEN** Windows 的可执行文件 SHALL 为 `bin/luals.exe`
 - **AND** Linux 和 macOS 的可执行文件 SHALL 为 `bin/luals`
 
+### Requirement: Windows ARM64 独立发行包
+
+Windows ARM64 构建 SHALL 使用原生 ARM64 宿主，并独立于其他平台验证。
+
+#### Scenario: 使用 MSVC 构建原生 ARM64 宿主
+- **WHEN** 构建目标为 `win32-arm64` 或本机默认目标为 Windows ARM64
+- **THEN** 构建 SHALL 使用标准的 `setjmp` 与 `longjmp`，跳过当前锁定的 bee.lua 中不完整的 ARM64 快速跳转汇编
+- **AND** Windows x64 和 ia32 的快速跳转选择 SHALL 保持不变
+
+#### Scenario: 交付可选 Windows ARM64 包
+- **WHEN** 在 Windows ARM64 运行器构建 `win32-arm64`
+- **THEN** 仅当宿主自报架构为 `arm64` 且通过版本和运行测试时，才可在发布时上传普通包和全量包
+- **AND** 该平台失败 SHALL 发出警告，其他平台仍独立构建和发布
+
 ### Requirement: Linux 独立发行包兼容性
 
 服务端 SHALL 在打包前检查 Linux 可执行文件的运行库依赖，并为不同运行库使用独立的附件名。

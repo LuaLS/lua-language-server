@@ -22,6 +22,8 @@
 | Linux | GCC 和 G++ |
 | macOS | Xcode 命令行工具 |
 
+在 Windows ARM64 设备上，请同时安装 Visual Studio 的 MSVC ARM64 编译工具。已安装 LuaMake 后，可在仓库根目录运行 `luamake -platform win32-arm64` 构建原生宿主。
+
 ## 构建 Lua 宿主
 
 LuaLS 用自己的 Lua 宿主运行服务端脚本。构建脚本会初始化 Git 子模块，编译仓库自带的 [LuaMake](https://github.com/actboy168/luamake)，再构建宿主并运行 bee.lua 和 LuaLS 的测试。

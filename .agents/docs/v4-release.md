@@ -10,6 +10,7 @@
 - [服务端工作流](../../.github/workflows/build.yml)以 `4.0.9-preview` 形式的标签触发预览发布，扩展沿用 `v4.0.9-preview`。两仓的 GitHub Release 标题均与各自的标签同名。两边运行时均使用 `VERSION` 中的纯版本号。先核对版本、运行时文件、提交和性能，再推送到对应仓库。预览 Release 必须指定 `--prerelease --latest=false`，检查正式版入口不变。已发布的同名预览附件保持原样。
 - 服务端独立包按平台提供 Windows x86 / x64 ZIP、Linux x64 / ARM64 和 macOS Intel / ARM64 tar.gz。逐包核对运行时文件、目标架构、Unix 执行权限和摘要。先解压到干净目录再核对 CLI 版本、LSP 和离线安装。预览失败时记录未验收的平台。
 - Linux 独立包保留 `linux-x64`、`linux-arm64` 名称。按 [Zig 工具链锁定文件](../../make/zig-requirements.txt)安装编译器，使用 `USE_ZIG=1 luamake -platform linux-x64` 或 `linux-arm64` 构建。运行 `python3 make/check-linux.py linux-x64 bin/luals` 时换成对应平台名，最高 glibc 符号版本不得超过 2.17。升级工具链时同时核对两个架构的安装摘要、目标运行库、许可文件和启动结果。
+- Windows ARM64 独立包使用 `windows-11-arm` 原生运行器和 `win32-arm64` 目标。锁定的 bee.lua 缺少完整 ARM64 快速跳转实现，暂用标准跳转，更新依赖时对照 [上游修复](https://github.com/actboy168/bee.lua/commit/263c35deb02faea780633615c180bfa08067cdaf) 复验。核对宿主报告 `arm64`、普通包与全量包的版本和运行库。此平台为可选项，失败时单独检查和重跑，不阻塞常规平台。
 - Linux 扩展构建与独立包使用同一份 Zig 版本锁和目标平台。轻量版、全量版 VSIX 均解压检查 `extension/server/bin/luals` 的 glibc 符号上限和 `licenses` 下的 Zig、libc++、libc++abi、libunwind 许可。发布后抽查下载到的 VSIX，避免独立包通过而扩展内宿主不兼容。
 - `linux-x64-musl`、`linux-arm64-musl` 是独立的可选平台。使用相同工具链与检查命令，确认无动态加载器和共享库依赖。核对普通包及 `-full` 包中都有 `bin/licenses`，在 Alpine 上验收版本和 LSP。任一可选任务失败时记录缺失的附件，单独重跑该任务，常规平台照常发布。
 - [x] 两个仓库的默认分支已切到 `main`，保留 `master` 维护 V3。服务端保留 `4.0.0` 供已有手册链接访问，扩展从 `codex/v4-release` 原生改名并更新工作流和文档。切换时服务端 `main` 受保护，扩展 `main` 沿用原分支设置，未启用分支保护。

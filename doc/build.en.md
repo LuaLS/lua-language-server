@@ -22,6 +22,8 @@ The build scripts use Git and Ninja. Install the compiler tools for your platfor
 | Linux | GCC and G++ |
 | macOS | Xcode Command Line Tools |
 
+On Windows ARM64, include the MSVC ARM64 build tools in your Visual Studio installation. With LuaMake installed, run `luamake -platform win32-arm64` at the repository root to build a native host.
+
 ## Build the Lua host
 
 LuaLS runs its server scripts with its own Lua host. The build scripts initialize Git submodules, compile the bundled [LuaMake](https://github.com/actboy168/luamake), build the host and run the bee.lua and LuaLS tests.

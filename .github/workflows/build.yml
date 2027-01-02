@@ -37,6 +37,7 @@ jobs:
           - { os: macos-15,         target: darwin,  platform: darwin-arm64 }
           - { os: windows-latest,   target: windows, platform: win32-ia32   }
           - { os: windows-latest,   target: windows, platform: win32-x64    }
+          - { os: windows-11-arm,   target: windows, platform: win32-arm64, optional: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

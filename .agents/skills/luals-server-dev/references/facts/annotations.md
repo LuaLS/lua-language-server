@@ -348,3 +348,12 @@
 - 证据：`test/parser/cats.lua` 和 `test/feature/hover/choices.lua`。
 - 代码：`script/parser/cats.lua`、`script/feature/documentation.lua`、`script/feature/hover/choices.lua`、`script/feature/hover/providers.lua`。
 - 状态：已验证。
+
+## 形参列表中的注释（2027-01-02）
+
+- 断言：形参列表中以标签开头的注释不截断形参和函数体，函数前的具名参数注解仍约束调用。
+- 反例：省略闭括号时不吞掉后面局部声明的注解；重复逗号仍报缺少参数。列表中的标签不按所在位置自动绑定到参数。
+- 实测：#2250 的布局在 4.0.11-preview 会令参数在函数体中成为未定义全局。修正后能解析函数体，省略参数名的回调类型仍有独立的注解错误。
+- 证据：`test/parser/snapshot-grammar.lua` 和 `test/feature/diagnostic-vm.lua`。
+- 代码：`script/parser/init.lua`。
+- 状态：已验证。

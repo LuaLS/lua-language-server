@@ -3890,3 +3890,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 类型说明中的列表
 
 [#2389](https://github.com/LuaLS/lua-language-server/issues/2389) 的说明续行可能把链接当成类型表达式，或在 Markdown 粗体前误报缺失类型。保留真正的跨行差集，见[注解台账](../skills/luals-server-dev/references/facts/annotations.md#说明中的-markdown-列表2027-01-02)。
+
+## 2027-01-02 · 形参列表中的注释
+
+[#2250](https://github.com/LuaLS/lua-language-server/issues/2250) 的行尾标签会提前终止形参解析，导致函数体误报未定义全局。修复参数列表边界，保留缺失右括号和注解自身的错误，见[注解台账](../skills/luals-server-dev/references/facts/annotations.md#形参列表中的注释2027-01-02)。

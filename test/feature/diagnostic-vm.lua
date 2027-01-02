@@ -855,6 +855,17 @@ local _ =<??>
 ]], { 'syntax-expected-expression' }, nil, nil, true)
 
 expectDiagnostics([[
+---@param key string
+---@return string
+local function lookup(
+    key ---@type integer
+)
+    return key
+end
+Consume(lookup('ok'), lookup(<?1?>))
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
 ---@class Item
 ---@field id integer
 local Item = {}

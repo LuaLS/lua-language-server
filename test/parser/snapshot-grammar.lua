@@ -213,3 +213,60 @@ for _, literal in ipairs { "''", '""', '[[text]]', '{}' } do
     assert(#parser.parse(invalid).errors > 0, invalid)
     assert(#parser.parse(valid).errors == 0, valid)
 end
+
+do
+    local ast = parser.parse([[
+local function collect(
+    ---@custom heading
+    key, ---@type string
+    count ---@type integer
+    , ... ---@custom rest
+)
+    return key, count, ...
+end
+]])
+    lt.assertEquals(#ast.errors, 0)
+    lt.assertEquals(#ast.comments, 4)
+    local statement = assert(ast.first[ast.root])
+    local fn = assert(ast.next[ast.first[statement]])
+    lt.assertEquals(ast.kind[fn], 'function')
+    local params = ast.first[fn]
+    local key = ast.first[params]
+    local count = ast.next[key]
+    lt.assertEquals(ast.data[key], 'key')
+    lt.assertEquals(ast.data[count], 'count')
+    lt.assertEquals(ast.kind[ast.next[count]], 'vararg-param')
+    lt.assertEquals(ast.kind[ast.first[ast.next[params]]], 'return')
+end
+
+do
+    local ast = parser.parse([=[
+local function collect(
+    ---@type string
+    --[[ ) ]]
+    ---@custom rest
+    ...args
+)
+    return args
+end
+]=], { version = 'Lua 5.5' })
+    lt.assertEquals(#ast.errors, 0)
+    lt.assertEquals(#ast.comments, 3)
+    local fn = ast.next[ast.first[ast.first[ast.root]]]
+    local parameter = ast.first[ast.first[fn]]
+    lt.assertEquals(ast.kind[parameter], 'vararg-param')
+    lt.assertEquals(ast.data[ast.first[parameter]], 'args')
+end
+
+do
+    local ast = parser.parse([[
+local function open(x
+---@type string
+local nextVar = 1
+]])
+    lt.assertEquals(ast.errors[1].code, 'expected-close-paren')
+    local first = assert(ast.first[ast.root])
+    local annotation = assert(ast.next[first])
+    lt.assertEquals(ast.kind[annotation], 'cat-type')
+    lt.assertEquals(ast.kind[ast.next[annotation]], 'local')
+end

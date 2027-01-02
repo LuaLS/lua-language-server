@@ -765,6 +765,50 @@ local function parse(text, options, termOnly, destination)
         return statement
     end
 
+    ---@param delimiter string
+    ---@param allowName boolean
+    ---@return ...[string, Lexer.Type, integer] | ...[nil, nil, nil]
+    local function parameterPeek(delimiter, allowName)
+        local token, kind, start = expressionPeek()
+        if token ~= '--' then return token, kind, start end
+
+        local restore = tokens:savePoint()
+        local function skip() return 0, 0 end
+        local function afterComments()
+            local word, category, at = tokens:peek()
+            while at do
+                if category == 'NL' then
+                    tokens:next()
+                elseif word == '--' or word == '/*' or (word == '//' and nonstandard['//']) then
+                    lexer:scanComment(text, tokens, at, word, nonstandard, skip, skip)
+                else
+                    break
+                end
+                word, category, at = tokens:peek()
+            end
+            return word, category
+        end
+        local following, category = afterComments()
+        if allowName and (following == '...' or category == 'Word' and not isReserved(following)) then
+            tokens:next()
+            if following == '...' then
+                local name, kind = tokens:peek()
+                if kind == 'Word' and not isReserved(name) then
+                    tokens:next()
+                end
+            end
+            following = afterComments()
+        end
+        restore()
+        if following == delimiter or following == ',' then
+            while token == '--' and start do
+                parseComment(start, token)
+                token, kind, start = expressionPeek()
+            end
+        end
+        return token, kind, start
+    end
+
     ---@param start integer
     ---@param delimiter? string
     ---@return integer list
@@ -776,9 +820,9 @@ local function parse(text, options, termOnly, destination)
         local finish = start + 1
         local first, previous
         local hasVarargs = false
-        if expressionPeek() ~= delimiter then
+        if parameterPeek(delimiter, true) ~= delimiter then
             while true do
-                local token, kind, position = expressionPeek()
+                local token, kind, position = parameterPeek(delimiter, true)
                 local parameter
                 if token == '...' then
                     ---@cast position -nil
@@ -815,7 +859,7 @@ local function parse(text, options, termOnly, destination)
                     first = parameter
                 end
                 previous = parameter
-                local separator, _, separatorStart = expressionPeek()
+                local separator, _, separatorStart = parameterPeek(delimiter, false)
                 if separator ~= ',' then
                     break
                 end
@@ -823,7 +867,7 @@ local function parse(text, options, termOnly, destination)
                 finish = separatorStart + 1
             end
         end
-        local closing, _, closeStart = expressionPeek()
+        local closing, _, closeStart = parameterPeek(delimiter, false)
         local closed = closing == delimiter
         if closed and closeStart then
             tokens:next()

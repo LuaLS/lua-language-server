@@ -62,10 +62,11 @@ local value = <?Item?>
 ]], function (marks, uri)
     for i, mark in ipairs(marks['?']) do
         local hover = assert(ls.feature.hover(uri, mark[1] + 1), i)
+        local see = '- @see [`Other`](' .. uri .. '#2)'
         if i == 5 then
-            lt.assertEquals(hover.items[1].description, nil)
+            lt.assertEquals(hover.items[1].description, see)
         else
-            lt.assertEquals(hover.items[1].description, 'A class description.')
+            lt.assertEquals(hover.items[1].description, 'A class description.\n\n' .. see)
             local _, occurrences = hover.value:gsub('A class description%.', '')
             lt.assertEquals(occurrences, 1)
         end
@@ -210,4 +211,59 @@ local message = <?"one\ntwo"?>
     assert(fields.value:find([=[['some\\path']: 'value']=], 1, true), fields.value)
     local preview = assert(ls.feature.hover(uri, marks['?'][2][1] + 2))
     assert(preview.value:find('one\ntwo', 1, true), preview.value)
+end)
+
+TEST_FRAME([[
+---@class Topic
+---@field title string
+local Topic = {}
+
+--- Read [the topic](lua://Topic).
+---@see Topic.title
+---@see absent_name # Other package
+---@see `:help autocmd-groups`
+---@param item Topic
+local function get(item) end
+
+<?get?>(Topic)
+]], function (marks, uri)
+    local hover = assert(ls.feature.hover(uri, marks['?'][1][1] + 1))
+    local text = hover.value
+    assert(text:find('[the topic](' .. uri .. '#3)', 1, true), text)
+    assert(text:find('[`Topic.title`](' .. uri .. '#2)', 1, true), text)
+    assert(text:find('@see `absent_name` # Other package', 1, true), text)
+    assert(text:find('@see `:help autocmd-groups`', 1, true), text)
+    assert(not text:find('~absent_name~', 1, true))
+    assert(not text:find('lua://absent_name', 1, true))
+end)
+
+TEST_FRAME([[
+---@see missing
+---@overload fun(n: integer)
+---@param n string
+local function show(n) end
+
+<?show?>('hi')
+]], function (marks, uri)
+    local text = assert(ls.feature.hover(uri, marks['?'][1][1] + 1)).value
+    local _, occurrences = text:gsub('@see `missing`', '')
+    lt.assertEquals(occurrences, 1, text)
+end)
+
+TEST_FRAME([[
+---@class Duplicate
+local A = {}
+
+---@class Duplicate
+local B = {}
+
+---@see
+---@seeAlso ignored
+---@see Duplicate
+local function <?show?>() end
+]], function (marks, uri)
+    local text = assert(ls.feature.hover(uri, marks['?'][1][1] + 1)).value
+    assert(text:find('@see `Duplicate`', 1, true), text)
+    assert(not text:find('ignored', 1, true))
+    assert(not text:find('](', 1, true))
 end)

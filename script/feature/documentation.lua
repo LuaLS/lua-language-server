@@ -33,6 +33,12 @@ local function adjacent(ast, text, index)
     return isAdjacentCommentGap(text:sub(finish + 1, start))
 end
 
+---@param line string
+---@return string?
+local function seeText(line)
+    return line:match('^%-%-%-%s*@see%s+(%S.-)%s*$')
+end
+
 ---@param ast LuaParser.Ast
 ---@param text string
 ---@param last integer
@@ -45,7 +51,7 @@ local function descriptionEnd(ast, text, last, runs)
     while not cache[index] do
         local start, finish = guide.getRange(ast, ast.comments[index])
         local line = text:sub(start + 1, finish)
-        if not line:find('^%-%-%-?%s*[@|]') or line:find('[\r\n]') then
+        if not line:find('^%-%-%-?%s*[@|]') or line:find('[\r\n]') or seeText(line) then
             cache[index] = index
             break
         end
@@ -368,7 +374,7 @@ function M.parameterHover(scope, uri, node, name, comments)
     return require 'feature.symbol-link'.render(scope, uri, node, paragraph(body))
 end
 
---- 去掉注释前缀和注解行，按来源位置渲染正文中的符号链接。
+--- 按来源位置渲染正文中的符号链接，依次附上交叉引用。
 ---@param scope Scope
 ---@param uri Uri
 ---@param node integer
@@ -376,16 +382,27 @@ end
 ---@return string?
 ---@async
 function M.description(scope, uri, node, raw)
+    local links = require 'feature.symbol-link'
     local lines = {}
+    local references
     for line in raw:gmatch('[^\r\n]+') do
         local body = line:match('^%-%-%-? ?(.*)$')
         if body and not body:find('^%s*[@|]') then
             lines[#lines+1] = body
+        else
+            local reference = seeText(line)
+            if reference then
+                references = references or {}
+                references[#references+1] = '- @see ' .. links.reference(scope, uri, node, reference)
+            end
         end
     end
     local text = table.concat(lines, '\n'):match('^%s*(.-)%s*$')
+    if references then
+        text = (text ~= '' and text .. '\n\n' or '') .. table.concat(references, '\n')
+    end
     if text == '' then return nil end
-    return require 'feature.symbol-link'.render(scope, uri, node, text)
+    return links.render(scope, uri, node, text)
 end
 
 --- 只读取别名声明首行的说明，续行候选保留各自的说明。

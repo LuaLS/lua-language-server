@@ -231,6 +231,45 @@ function M.completion(param, action)
     end)
 end
 
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param node integer
+---@param name string
+---@return string?
+local function link(scope, uri, node, name)
+    if name == '' then return nil end
+    local matches = resolve(scope.vm, uri, node, name)
+    if not matches then return nil end
+    local source, nodes = next(matches)
+    if not source or not nodes or #nodes ~= 1 or next(matches, source) then return nil end
+    if not ls.uri.isFile(source) or source:find('[%c%s<>%(%)\\]') then return nil end
+    local document = scope:getDocument(source)
+    local ast = scope.vm.files[source]
+    if not ast or not document or document.ast ~= ast then return nil end
+    local start = range(ast, nodes[1])
+    local line = document.positionConverter:offsetToPosition(start)
+    return source .. '#' .. (line + 1)
+end
+
+--- 为交叉引用生成可点击的唯一目标，无法定位时保留名称。
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param node integer
+---@param text string
+---@return string
+function M.reference(scope, uri, node, text)
+    local name, note = text:match('^(%S+)(.*)$')
+    if not name or not name:match('^[%a_\128-\255][%w_\128-\255%.:]*$') then return text end
+    local targetUri = link(scope, uri, node, name)
+    local label = '`' .. name .. '`'
+    if targetUri then
+        label = '[{}]({})' % { label, targetUri }
+    end
+    return label .. note
+end
+
 --- 将有唯一目标的文档符号链接转换为本地文件和行号。
 ---@async
 ---@param scope Scope
@@ -240,24 +279,9 @@ end
 ---@return string
 function M.render(scope, uri, node, text)
     if not text:find('](lua://', 1, true) then return text end
-    ---@async
-    local function link(name)
-        if name == '' then return nil end
-        local matches = resolve(scope.vm, uri, node, name)
-        if not matches then return nil end
-        local source, nodes = next(matches)
-        if not source or not nodes or #nodes ~= 1 or next(matches, source) then return nil end
-        if not ls.uri.isFile(source) or source:find('[%c%s<>%(%)\\]') then return nil end
-        local document = scope:getDocument(source)
-        local ast = scope.vm.files[source]
-        if not ast or not document or document.ast ~= ast then return nil end
-        local start = range(ast, nodes[1])
-        local line = document.positionConverter:offsetToPosition(start)
-        return source .. '#' .. (line + 1)
-    end
     local parts, cursor = {}, 1
     for _, first, name, after in text:gmatch(target) do
-        local replacement = text:sub(after, after) == ')' and link(name)
+        local replacement = text:sub(after, after) == ')' and link(scope, uri, node, name)
         if replacement then
             parts[#parts+1] = text:sub(cursor, first - #'lua://' - 1)
             parts[#parts+1] = replacement

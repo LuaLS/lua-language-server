@@ -288,6 +288,8 @@ You can also use `@see` to reference `Player` from the example above or one of i
 local function start() end
 ```
 
+Hover over the function to see the references in order below its description. A name with a single known definition links to it. If the target is missing or ambiguous, the name still appears as text.
+
 ## Marking an API as deprecated
 
 Mark an API with `@deprecated`. Add a message on the same line to tell callers what to use instead. LuaLS includes it in the deprecation diagnostic.

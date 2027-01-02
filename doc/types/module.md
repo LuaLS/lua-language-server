@@ -232,6 +232,16 @@ local timestamp = clock.now() --> integer
 
 💡 从 V3 迁移时，原来用 `runtime.special` 配置的加载函数可以直接在函数定义上加注解。原来的 `@module` 变量注解可以改用 `Lua.Module`。
 
+如果入口文件用加载名拼接子模块名，LuaLS 会把本次加载名作为文件顶层 `...` 的第一项。
+
+```lua
+-- ui/init.lua
+local prefix = (...) .. '.'
+return { Button = require(prefix .. 'Button') }
+```
+
+加载 `ui` 时，调用方可以补全 `ui.Button` 导出的成员。如果同一个入口以 `app.ui` 加载，这次查找的就是 `app.ui.Button`。直接打开入口文件或按文件路径加载时，LuaLS 不会根据路径猜测模块名。
+
 ### 按文件路径加载
 
 把参数标注为 `Lua.FilePath`，就可以补全文件路径、查看文件说明或打开对应的文件。

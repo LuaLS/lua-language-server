@@ -339,8 +339,12 @@ function ls.vm.evaluateVarargs(context, uri, ast, nodeId, index)
     local vm = context.vm
     local graph = assert(vm:getNodeGraph(uri, nodeId))
     local functionNode = graph.varargs?[nodeId]
-    if functionNode == ast.root and vm.chunkArguments then
-        return vm.chunkArguments[index or 1], true
+    if functionNode == ast.root then
+        if vm.chunkArguments then return vm.chunkArguments[index or 1], true end
+        local load = context.cache.moduleLoad
+        if load and load.uri == uri and (not index or index == 1) then
+            return load.name, true
+        end
     end
     if not functionNode then
         return ls.vm.typeValue('any'), true

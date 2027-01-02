@@ -2,6 +2,8 @@ local guide = require 'parser.guide'
 local M = {}
 
 ---@class VM.ValueCache
+---@field namedModules? table<Uri, table<string, VM.Type>>
+---@field moduleLoad? { root: VM.ValueCache, uri: Uri, name: string }
 ---@field values table<Uri, table<integer, VM.Value?>?>
 ---@field observedModules table<Uri, true|VM.Type> # true 只表示模块已被读取，完整的导出类与其他求值结果同代失效。
 ---@field sharedFieldValues table<string, VM.SharedFieldCache>
@@ -49,6 +51,7 @@ end
 
 ---@param cache VM.ValueCache
 local function clearValues(cache)
+    cache.namedModules = nil
     cache.classTables = nil
     cache.values = {}
     cache.optionalSteps = nil
@@ -57,7 +60,7 @@ end
 ---@param previous? VM.DiagnosticCache
 ---@param keepValues? boolean
 ---@return VM.DiagnosticCache
-local function newDiagnosticCache(previous, keepValues)
+local function newIsolatedCache(previous, keepValues)
     ---@type VM.DiagnosticCache
     local cache = {
         observedModules = previous?.observedModules or {},
@@ -81,19 +84,53 @@ end
 ---@return VM.DiagnosticCache? diagnostic
 function M.current(vm, thread)
     local threads = vm.diagnosticThreads
-    if not threads then return vm end
     if not thread then
         thread = coroutine.running()
         local context = vm.evaluations[thread]
         if context then return context.cache, context.diagnostic end
     end
-    if not threads[thread] then return vm end
+    if not threads?[thread] then return vm end
     local diagnostic = vm.diagnosticCache
     if not diagnostic then
-        diagnostic = newDiagnosticCache()
+        diagnostic = newIsolatedCache()
         vm.diagnosticCache = diagnostic
     end
     return diagnostic, diagnostic
+end
+
+--- 隔离按加载名求值的中间结果。嵌套的普通模块仍使用当前模式的主缓存。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param name? string
+---@return GCNode?
+function M.enterModule(context, uri, name)
+    local previous = context.cache
+    if not name and not previous.moduleLoad then return nil end
+    local root = previous.moduleLoad?.root or previous
+    local diagnostic = context.diagnostic
+    local query, projection = context.fieldQuery, context.fieldProjection
+    if name then
+        local cache = newIsolatedCache()
+        cache.moduleLoad = { root = root, uri = uri, name = name }
+        context.cache = cache
+        if diagnostic then context.diagnostic = cache end
+    else
+        context.cache = root
+        if diagnostic then context.diagnostic = context.vm.diagnosticCache end
+    end
+    context.fieldQuery, context.fieldProjection = nil, nil
+    return ls.gc.node(function ()
+        local exported = context.cache.observedModules[uri]
+        context.cache, context.diagnostic = previous, diagnostic
+        context.fieldQuery, context.fieldProjection = query, projection
+        if name and exported and exported ~= true then
+            local modules = root.namedModules or {}
+            local results = modules[uri] or {}
+            results[name] = exported
+            modules[uri] = results
+            root.namedModules = modules
+        end
+    end)
 end
 
 --- 返回诊断专用存储，普通编辑请求没有这一项。
@@ -150,7 +187,7 @@ function M.invalidate(vm, mode)
         vm.observedModules = {}
         vm.tableSources = setmetatable({}, { __mode = 'k' })
     elseif vm.diagnosticCache then
-        vm.diagnosticCache = newDiagnosticCache(vm.diagnosticCache, mode == 'edit')
+        vm.diagnosticCache = newIsolatedCache(vm.diagnosticCache, mode == 'edit')
     end
 end
 

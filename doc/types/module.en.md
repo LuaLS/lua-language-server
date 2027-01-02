@@ -232,6 +232,16 @@ For a variable annotation, LuaLS starts the search in the file containing the an
 
 💡 When migrating from V3, annotate loaders previously configured with `runtime.special` directly on their definitions. Use `Lua.Module` in place of `@module` on variables.
 
+When a module builds submodule names from its own name, LuaLS uses the name passed to the loader as the first value of the file’s top-level `...`.
+
+```lua
+-- ui/init.lua
+local prefix = (...) .. '.'
+return { Button = require(prefix .. 'Button') }
+```
+
+Loading `ui` gives the caller completion for members exported by `ui.Button`. Loading the same entry point as `app.ui` looks up `app.ui.Button` instead. When you open the file directly or load it by file path, LuaLS leaves the module name unknown.
+
 ### Loading by file path
 
 Annotate the parameter with `Lua.FilePath` to complete paths, read file documentation on hover or open the file.

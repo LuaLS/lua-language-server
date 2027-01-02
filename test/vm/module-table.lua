@@ -309,3 +309,45 @@ return ]] .. result)
     lt.assertEquals(status, 'unknown', result)
     lt.assertEquals(vm.observedModules[uri], true, result)
 end
+
+do
+    local unnamed, complete = loadModule([[
+local name, data = ...
+return { name = name, data = data }
+]])
+    assert(complete)
+    checkField(unnamed, 'name', 'any')
+    local a, ready = vm:getModuleReturn(uri, 'one')
+    assert(ready)
+    checkField(a, 'name', '"one"')
+    checkField(a, 'data', 'any')
+    local b = vm:getModuleReturn(uri, 'two')
+    checkField(b, 'name', '"two"')
+    checkField(vm:getModuleReturn(uri, 'one'), 'name', '"one"')
+    checkField(vm:getModuleReturn(uri), 'name', 'any')
+    vm:releaseValues()
+    checkField(vm:getModuleReturn(uri, 'two'), 'name', '"two"')
+    checkField(vm:getModuleReturn(uri, 'one'), 'name', '"one"')
+    checkField(vm:getModuleReturn(uri), 'name', 'any')
+end
+
+do
+    loadModule([[
+do
+    local prefix = (...) .. '.'
+    return { path = prefix .. 'Button' }
+end
+]])
+    local ui = vm:getModuleReturn(uri, 'ui')
+    checkField(ui, 'path', '"ui.Button"')
+    assert(rawequal(vm:getModuleReturn(uri, 'ui'), ui))
+end
+
+do
+    local ordinary = loadModule([[
+local function inner(...) return ... end
+return { run = inner }
+]])
+    assert(rawequal(vm:getModuleReturn(uri, 'one'), ordinary))
+    assert(rawequal(vm:getModuleReturn(uri, 'two'), ordinary))
+end

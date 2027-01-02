@@ -1473,3 +1473,9 @@ return result, package.searchpath(42, '?.lua')
 - 证据：`test/vm/constructor-callback.lua`、`test/vm/function-context.lua`、`test/feature/hover/constructor-callback.lua`。
 - 代码：`script/vm/constructor-callback.lua`、`script/vm/signature-context.lua`。
 - 状态：已验证。
+
+## 同一入口按不同名称加载（2027-01-02）
+
+- 证据：#3409。原帖的九个子模块使用顶层变长参数拼接名称。修复前从入口取 ImageButton 只得到 any，修复后和直接加载一样，能补全 render、跳转到 ImageButton.lua 并推断返回值 42。
+- 对照：两个名称 ui 和 src.ui 指向同一入口，子模块分别提供 left 和 right。反向查询、先查看入口、先诊断或往返修改子模块后，两个调用方仍分别得到对应结果。普通路径加载没有名称，第二个变长参数不取模块名，嵌套函数独有的变长参数不引入按名缓存。
+- 测试：`test/feature/module-name.lua`、`test/vm/module-table.lua`。实现见 `script/vm/semantic-module.lua` 与 `script/vm/value-cache.lua`。

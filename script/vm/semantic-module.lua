@@ -153,18 +153,38 @@ function M:getFileReturns(uri)
     end)
 end
 
+---@param graph? VM.Graph
+---@param root integer
+---@return boolean
+local function usesChunkArguments(graph, root)
+    if not graph then return false end
+    for _, owner in pairs(graph.varargs) do
+        if owner == root then return true end
+    end
+    return false
+end
+
 --- 求取当前模块快照的首返回值，保留具名字段来源。
 ---@async
 ---@param uri Uri
+---@param name? string # 本次模块加载使用的名称，按路径读取文件时省略
 ---@return VM.Value? value
 ---@return boolean complete
-function M:getModuleReturn(uri)
+function M:getModuleReturn(uri, name)
     -- 即使暂时取不到返回值，调用方也可能缓存了回退结果。
     self.observedModules[uri] = self.observedModules[uri] or true
-    local observed = valueCache.current(self).observedModules[uri]
     local ast = self:getCurrentSnapshot(uri)
     if not ast or ast.binary then
         return nil, false
+    end
+    if name and not usesChunkArguments(self:getBindings(uri), ast.root) then name = nil end
+    local cache = valueCache.current(self)
+    local root = cache.moduleLoad?.root or cache
+    local observed
+    if name then
+        observed = root.namedModules?[uri]?[name]
+    else
+        observed = root.observedModules[uri]
     end
     if observed and observed ~= true then
         return observed, true
@@ -185,6 +205,7 @@ function M:getModuleReturn(uri)
         if not result then
             return nil, false
         end
+        local load <close> = valueCache.enterModule(context, uri, name)
         return returnValue(context, uri, ast, result, true)
     end)
 end

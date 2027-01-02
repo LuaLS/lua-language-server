@@ -1300,7 +1300,7 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
             if type(name) ~= 'string' then return nil end
             local uri = resolveModule(name, callUri)
             if not uri then return nil end
-            local value, complete = vm:getModuleReturn(uri)
+            local value, complete = vm:getModuleReturn(uri, name)
             return complete and wrap(value) or nil
         end
     end

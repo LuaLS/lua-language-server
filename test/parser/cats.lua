@@ -117,6 +117,15 @@ return function (TEST, expectRange)
 	checkType('T [K]', node('cat-index', nil, name('T'), name('K')))
 	check('---@param x A - B', node('cat-param', nil,
 		node('cat-param-entry', nil, key('x'), node('cat-subtract', nil, name('A'), name('B')))))
+	check([[
+---@param x A
+--- - B
+]], node('cat-param', nil,
+		node('cat-param-entry', nil, key('x'), node('cat-subtract', nil, name('A'), name('B')))))
+	check([[
+---@field url string
+--- - [Guide](https://example.org)
+]], node('cat-field', nil, node('cat-field-entry', nil, key('url'), name('string'))))
 	check('---@return ... Item', node('cat-return', nil, node('cat-return-entry', 'spread', key('...'), name('Item'))))
 	checkType('A, B, C', name('A'), name('B'), name('C'))
 	checkType('A?~ | B~?[]', union(node('cat-optional', '~', name('A')),

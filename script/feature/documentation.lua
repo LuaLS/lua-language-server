@@ -353,6 +353,26 @@ local function paragraph(body)
     return (body:gsub('\n[ \t]*', ' '))
 end
 
+--- 按返回槽读取本行说明和续文，同一行的尾注只属于最后一项。
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param annotation integer
+---@param entry integer
+---@param value? integer
+---@return string?
+function M.returnHover(scope, uri, annotation, entry, value)
+    local ast = scope.vm.files[uri]
+    local document = scope.documents[uri] or ls.scope.findDocument(uri)
+    if not ast or not document or document.ast ~= ast then return nil end
+    local tail = ast.next[entry]
+    if ast.kind[tail] == 'cat-return-entry' then return nil end
+    local first = parameterNote(ast, annotation, value, tail)
+    local body = parameterLines(ast, document.text, annotation, first)
+    if not body then return nil end
+    return require 'feature.symbol-link'.render(scope, uri, annotation, paragraph(body))
+end
+
 --- 在悬浮中按声明位置渲染形参说明，普通折行合并为一段。
 ---@async
 ---@param scope Scope

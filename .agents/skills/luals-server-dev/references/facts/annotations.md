@@ -339,3 +339,12 @@
 - 证据：`test/feature/diagnostic-vm.lua` 中 `Wrapped<T: Base>` 及相邻用例。
 - 代码：`script/feature/diagnostic/providers/undefined-doc-class.lua`。
 - 状态：已验证。
+
+## 说明中的 Markdown 列表（2027-01-02）
+
+- 断言：字段、参数和返回值的说明续行以短横线加粗体或链接开头时，保留正文，不解析为类型差集。
+- 反例：`A` 和 `- B` 分两行书写时仍生成差集节点。多个字段定义不任选一份说明，续行候选的说明不作为返回槽说明。
+- 实测：#2389 的带链接列表在 4.0.11-preview 产生两个未定义类型和缺少闭合符的错误。修复后列表可从字段读取处悬浮，原例的五个具名返回值各自保留说明。
+- 证据：`test/parser/cats.lua` 和 `test/feature/hover/choices.lua`。
+- 代码：`script/parser/cats.lua`、`script/feature/documentation.lua`、`script/feature/hover/choices.lua`、`script/feature/hover/providers.lua`。
+- 状态：已验证。

@@ -3886,3 +3886,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 类直接继承类型参数
 
 [#2645](https://github.com/LuaLS/lua-language-server/issues/2645) 的字段求值已使用类型实参，父类名称检查却只查全局声明。补查当前类自己的参数，保留相邻类和继承字段类型错误，见[注解台账](../skills/luals-server-dev/references/facts/annotations.md#类的类型参数作为父类2027-01-02)。
+
+## 2027-01-02 · 类型说明中的列表
+
+[#2389](https://github.com/LuaLS/lua-language-server/issues/2389) 的说明续行可能把链接当成类型表达式，或在 Markdown 粗体前误报缺失类型。保留真正的跨行差集，见[注解台账](../skills/luals-server-dev/references/facts/annotations.md#说明中的-markdown-列表2027-01-02)。

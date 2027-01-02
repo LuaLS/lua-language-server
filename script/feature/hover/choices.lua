@@ -296,7 +296,11 @@ local function appendReturns(item, param, signature, seen)
                     local source = ast.first[entry]
                     if ast.kind[source] == 'cat-entry-name' then source = ast.next[source] end
                     local name = slot.variadic and '...(return)' or slot.name or 'return #' .. index
-                    append(item, param, name, uri, source, seen, signature.generics)
+                    local note
+                    if not nested then
+                        note = docs.returnHover(param.scope, uri, annotation, entry, source)
+                    end
+                    append(item, param, name, uri, source, seen, signature.generics, note)
                 end
                 entry = ast.next[entry]
             end

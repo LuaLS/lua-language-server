@@ -484,3 +484,75 @@ end
         assert(not text:find('External alias', 1, true) and not text:find("- `'x'`", 1, true), text)
     end
 end)
+
+TEST_HOVER([[
+---Position.
+---@param t table # Input
+--- - **point**
+---@return string anchor # Output
+--- - **fallback** if missing
+---@return number x, number y # Last axis
+--- - In pixels
+local function <?locate?>(t) end
+]], function (result)
+    local value = assert(result).value
+    local previous = 0
+    for _, label in ipairs {
+        'Position.', '#### `t`', 'Input', '- **point**', '#### `anchor`', 'Output',
+        '- **fallback** if missing', '#### `y`', 'Last axis', '- In pixels',
+    } do
+        local start = assert(value:find(label, 1, true), value)
+        assert(start > previous and not value:find(label, start + 1, true), value)
+        previous = start
+    end
+    assert(not value:find('#### `x`', 1, true), value)
+end)
+
+TEST_HOVER([[
+---@return string # Read result
+---More details.
+---@return
+---| 'ok' # Successful
+---| 'error' # Failed
+local function <?read?>() end
+]], function (result)
+    local value = assert(result).value
+    assert(value:find('#### `return #1`\n\nRead result More details.', 1, true), value)
+    assert(value:find("#### `return #2`\n\n- `'ok'` — Successful", 1, true), value)
+    local _, count = value:gsub('Successful', '')
+    assert(count == 1, value)
+end)
+
+TEST_FRAME([[
+---@class Texture
+---@field path? string # Path to file
+--- - **Format** must match
+--- - [Guide](https://example.org)
+---@field label string # Next field
+
+---Unrelated
+---@type Texture
+local t
+local a = t.<?path?>
+local b = t.<?label?>
+]], function (marks, uri)
+    local path = assert(ls.feature.hover(uri, marks['?'][1][1])).value
+    assert(path:find('Path to file\n- **Format** must match\n- [Guide](https://example.org)', 1, true), path)
+    assert(not path:find('Next field', 1, true), path)
+    local label = assert(ls.feature.hover(uri, marks['?'][2][1])).value
+    assert(label:find('Next field', 1, true), label)
+    assert(not label:find('Format', 1, true) and not label:find('Unrelated', 1, true), label)
+end)
+
+TEST_FRAME([[
+---@class Left
+---@field id string # Left identifier
+---@class Right
+---@field id string # Right identifier
+---@type Left | Right
+local obj
+local id = obj.<?id?>
+]], function (marks, uri)
+    local text = assert(ls.feature.hover(uri, marks['?'][1][1])).value
+    assert(not text:find('identifier', 1, true), text)
+end)

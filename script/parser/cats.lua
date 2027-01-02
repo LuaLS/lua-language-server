@@ -758,7 +758,9 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             end
             if operator == '-' and nesting == 0 and offset + position > finish
             and (outer == 'cat-param-entry' or outer == 'cat-field-entry' or outer == 'cat-return-entry')
-            and not builtinTypes[tokens:peek(1)] and startsProse(1) then
+            and (not builtinTypes[tokens:peek(1)] and startsProse(1)
+              or text:find('^%-[ \t]+%*%*', position + 1)
+              or text:find('^%-[ \t]+%[[^%]\r\n]+%]%(', position + 1)) then
                 return left, grouped
             end
             local nextMarker, note = consumeOperator(operator)

@@ -215,9 +215,10 @@ function moduleReports() {
     const b = join(dir, 'b.lua')
     writeFileSync(a, "return require 'sample'\n")
     writeFileSync(b, "return require 'sample.init'\n")
-    const checked = JSON.parse(run(['check', dir, '--check-level=Hint', '--json'], 1))
-    const expected = Object.entries(checked.diagnostics).flatMap(([uri, items]) =>
+    const moduleConflicts = report => Object.entries(report.diagnostics).flatMap(([uri, items]) =>
         items.filter(d => d.code === 'different-requires').map(() => uri)).sort()
+    const checked = JSON.parse(run(['check', dir, '--check-level=Hint', '--json'], 1))
+    const expected = moduleConflicts(checked)
     assert.deepEqual(expected.map(uri => uri.split('/').pop()), ['a.lua', 'b.lua'])
     const id = json('open', dir).id
     const events = run(['diagnostic', ...byId(id), '--jsonl']).trim().split('\n').map(s => JSON.parse(s))
@@ -225,9 +226,12 @@ function moduleReports() {
     assert.deepEqual(conflicts.map(e => e.uri).sort(), expected)
     assert.equal(events.at(-1).type, 'done')
     assert.ok(!events.some(e => e.diagnostic?.moduleTarget))
-    writeFileSync(b, "return require 'sample'\n")
-    const updated = json('diagnostic', ...byId(id))
-    assert.ok(!Object.values(updated.diagnostics).flat().some(d => d.code === 'different-requires'))
+    // Keep the parser busy after the file watcher has finished reading the new text.
+    const padding = ';'.repeat(32768) + '\n'
+    writeFileSync(b, padding + "return require 'sample'\n")
+    assert.deepEqual(moduleConflicts(json('diagnostic', ...byId(id))), [])
+    writeFileSync(b, padding + "return require 'sample.init'\n")
+    assert.deepEqual(moduleConflicts(json('diagnostic', ...byId(id))), expected)
     assert.deepEqual(json('close', '#' + id).stopped, [id])
 }
 

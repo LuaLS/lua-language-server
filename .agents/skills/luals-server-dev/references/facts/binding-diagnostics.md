@@ -393,3 +393,9 @@
 - 证据：#2564 的两条字段赋值在 4.0.11-preview 将后一条的左值当成前一条的多余返回值，产生三种诊断。修复后只有逗号处的 `syntax-unexpected-comma`。后一字段读到第二个字符串，定义定位到该字段。
 - 反例：两个合法跨行值含有相等比较时没有错误。局部声明后紧接对该变量的写入，恢复后的作用域仍是局部。连续两处错误后调用未定义函数，仍单独报告未定义全局。同行的歧义表达式保留原结果。
 - 测试：`test/parser/snapshot.lua`、`test/feature/diagnostic-vm.lua`。实现见 `script/parser/expression.lua`、`script/parser/init.lua`。
+
+## 监听刷新与会话诊断（2027-01-02）
+
+- 证据：同一会话里的两个文件分别引用同一模块的短名和带 `.init` 的名字。切换第二处引用后立刻诊断，旧版在 14 次检查中有 8 次报告诊断期间文档变化。等待监听读取的版本发布后，同一回放的 14 次结果均与当前磁盘正文一致。改成相同名字时两处 `different-requires` 一起消失，改回后一起恢复。
+- 反例：客户端已经打开并编辑文件时，磁盘重读仅更新服务端正文，客户端快照和正文保持不变。
+- 测试：`test/project/ignore.lua`、`test/tools/session.mjs`。实现见 `script/scope/load.lua`、`script/scope/scope.lua`。

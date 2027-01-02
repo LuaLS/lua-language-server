@@ -50,6 +50,33 @@ do
     root:_onFileDelete(uri)
 end
 
+-- 监听刷新返回时，磁盘变更已经发布，未保存的客户端正文仍优先。
+do
+    local folder = 'file:///watch-snapshot'
+    local uri = folder / 'module.lua'
+    local scope <close> = ls.scope.create('watch-snapshot', folder)
+    local content = 'return 1'
+    local root = createRoot(scope, folder, {
+        read = function () return content end,
+    })
+    root:_onFileCreate(uri)
+    local first = assert(scope.vm:getCurrentSnapshot(uri))
+    content = 'return 2'
+    root:refreshFile(uri)
+    local second = assert(scope.vm:getCurrentSnapshot(uri))
+    assert(first ~= second)
+
+    local file = ls.file.setClientText(uri, 'return 3', 1)
+    local edited = assert(scope:awaitSnapshot(uri))
+    content = 'return 4'
+    root:refreshFile(uri)
+    assert(scope.vm:getCurrentSnapshot(uri) == edited)
+    lt.assertEquals(file:getText(), 'return 3')
+    lt.assertEquals(file.serverText, content)
+    ls.file.removeByClient(uri)
+    root:_onFileDelete(uri)
+end
+
 -- 默认编码在首次加载和监听重读时都要修复非法 UTF-8。
 do
     local folder = 'file:///source-encoding'

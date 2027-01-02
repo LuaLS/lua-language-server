@@ -3902,3 +3902,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 局部类表的字段判空
 
 [#1664](https://github.com/LuaLS/lua-language-server/issues/1664) 的字段在定义所在函数内跳过了有效条件。按确认的边界保留普通赋值后的字段契约，仅叠加当前绑定的读点条件，见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#局部类表在定义处的字段判空2027-01-02)。
+
+## 2027-01-02 · 监听刷新后的会话检查
+
+macOS 的 CLI 会话测试偶发失败，在 Windows 上也能通过连续改写模块引用复现。事件队列已清空时，解析仍可能在后台运行。刷新磁盘正文时等待同一次解析发布，保留检查开始后对并发修改的保护，见[绑定诊断台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md#监听刷新与会话诊断2027-01-02)。

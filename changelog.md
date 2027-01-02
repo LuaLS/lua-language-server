@@ -83,6 +83,7 @@
 * `FIX` Keep LuaCats comments inside a parameter list from breaking the rest of the function. [#2250](https://github.com/LuaLS/lua-language-server/issues/2250)
 * `FIX` Infer callback parameters in arrays and table fields that also accept non-function values. [#2250](https://github.com/LuaLS/lua-language-server/issues/2250)
 * `FIX` Respect nil and truthiness checks on fields of local class tables in their defining function. [#1664](https://github.com/LuaLS/lua-language-server/issues/1664)
+* `FIX` Avoid a spurious “Document changed during diagnosis” error when a CLI session checks a module immediately after a disk edit.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

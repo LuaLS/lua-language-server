@@ -603,7 +603,10 @@ function Root:refreshFile(uri)
             self.scope:reload({})
             return
         end
-        ls.file.setServerText(uri, content)
+        local file = ls.file.setServerText(uri, content)
+        if not file:isOpenedByClient() and not self.scope.vm:getCurrentSnapshot(uri) then
+            self.scope:awaitSnapshot(uri)
+        end
     end
 end
 

@@ -1,3 +1,5 @@
+local semantic = require 'feature.semantic'
+
 ---@async
 ---@param source string
 ---@param expected table<string, string>
@@ -79,4 +81,40 @@ c = 'bad'
     end
     table.sort(found)
     lt.assertEquals(found, { "'bad'", '12', 'false' })
+end)
+
+TEST_FRAME([====[
+---@generic T
+---@param a `T`[]?Comment []?|
+---@return T|integer?, string?~
+local function example(a) end
+--[===[@param values string[]]===]
+local function consume(values) end
+--[[ordinary @type T[]?]]
+--[[@notALuaCatsTag T[]?]]
+---@type 'a|b[]?'
+local value
+]====], function (_, uri, scope)
+    local document = assert(scope:getDocument(uri))
+    local ast = assert(document.ast)
+    local text = document.text
+    local tokens = semantic.tokens(scope, uri, ast, text, 0, #text)
+    local operators, byText = {}, {}
+    local last = 0
+    for _, token in ipairs(tokens) do
+        local word = text:sub(token.start + 1, token.finish)
+        local kind = semantic.legend[token.token + 1]
+        assert(token.start >= last, word)
+        last = token.finish
+        byText[word] = kind
+        if kind == 'operator' then operators[#operators+1] = word end
+    end
+    lt.assertEquals(operators, { '[]', '?', '|', '?', '?~', '[]' })
+    lt.assertEquals(byText['`T`'], 'type')
+    lt.assertEquals(byText['string'], 'type')
+    lt.assertEquals(byText['--[===['], 'comment')
+    lt.assertEquals(byText[']===]'], 'comment')
+    lt.assertEquals(byText['--[[ordinary @type T[]?]]'], 'comment')
+    lt.assertEquals(byText['--[[@notALuaCatsTag T[]?]]'], 'comment')
+    lt.assertEquals(byText['consume'], 'function')
 end)

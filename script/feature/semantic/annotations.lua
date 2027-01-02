@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local annotationTags = require 'parser.annotation-tags'
 local mods = require 'feature.semantic.modifiers'.masks
 
 local parameter = ls.util.arrayToHash {
@@ -133,7 +134,26 @@ return function (ast, text, parents, add)
         end
         local start, finish = guide.getRange(ast, node)
         local owner = ast.kind[parents[node]]
-        if kind == 'cat-payload' and owner == 'cat-version' then
+        if kind == 'cat-array' then
+            local _, inner = guide.getRange(ast, ast.first[node] or node)
+            local opening = text:match('^%s*()%[', inner + 1)
+            if opening and opening < finish and text:sub(finish, finish) == ']' then
+                if opening + 1 == finish then
+                    add(opening - 1, finish, 'operator')
+                else
+                    add(opening - 1, opening, 'operator')
+                    add(finish - 1, finish, 'operator')
+                end
+            end
+        elseif kind == 'cat-optional' or kind == 'cat-maybe' then
+            add(finish - (ast.data[node] == '~' and 2 or 1), finish, 'operator')
+        elseif kind == 'cat-union' then
+            local _, inner = guide.getRange(ast, ast.first[node] or node)
+            local separator = text:match('^[ \t]*()|', inner + 1)
+            if separator and separator <= finish then
+                add(separator - 1, separator, 'operator')
+            end
+        elseif kind == 'cat-payload' and owner == 'cat-version' then
             versionTokens(add, ast.data[node], start)
         elseif kind == 'cat-payload' and owner == 'cat-meta' then
             metaTokens(add, ast.data[node], start)
@@ -171,6 +191,14 @@ return function (ast, text, parents, add)
             goto continue
         end
         if tagged[comment] then
+            local tag, offset = annotationTags.long(text, start)
+            if tag and offset then
+                add(start, offset - 1, 'comment')
+                add(offset - 1, offset + #tag, 'keyword', mods.documentation)
+                local closing = text:match('^%-%-(%[=*%[)', start + 1)
+                if closing then add(finish - #closing, finish, 'comment') end
+                goto continue
+            end
             local nameStart, afterName = text:match('^%-%-%[=*%[@+[ \t]*()[%w_]+()', start + 1)
             if nameStart and afterName then
                 add(start, nameStart - 1, 'comment', mods.documentation)

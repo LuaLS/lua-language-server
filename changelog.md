@@ -88,6 +88,7 @@
 * `FIX` Keep the MSVC runtime and UTF-8 options out of MinGW builds. [#3240](https://github.com/LuaLS/lua-language-server/issues/3240)
 * `FIX` Show cross-file inlay hints on first open in clients that cannot refresh hints after indexing. [#3344](https://github.com/LuaLS/lua-language-server/issues/3344)
 * `FIX` Accept integer stack levels in `setfenv` on Lua 5.1 and LuaJIT and show no return values for level zero. [#2503](https://github.com/LuaLS/lua-language-server/issues/2503)
+* `FIX` Restore namespace completions for generated `@meta` declarations that omit intermediate tables or contain an unrelated conflicting branch. [#1948](https://github.com/LuaLS/lua-language-server/issues/1948) [#2306](https://github.com/LuaLS/lua-language-server/issues/2306)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

@@ -681,6 +681,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys, pr
         end
         ::NEXT_FIELD_WRITE::
     end
+    ls.vm.completeMetaNamespaces(vm, uri, ast, receiverId, names)
     globalAlias.completeMetaMethods(context, uri, ast, receiverId, names, records, preview?.name)
     for key in pairs(names) do
         if not vm:canAccessMember(uri, receiverId, key) then

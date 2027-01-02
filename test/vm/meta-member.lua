@@ -302,3 +302,60 @@ return m.convert('x'), typed.convert(1), Example.convert(), _ENV.Example.convert
 ]])
     check(vm, 'caller', ast, { 'string', 'integer', 'true', 'true' })
 end
+
+do
+    local vm = create()
+    publish(vm, 'root', [[
+---@meta
+---@class Host
+Host = {}
+]])
+    local declarations = [[
+---@meta
+---@class Vector
+Host.Engine.Vector = {}
+---@class Box<T>
+Host.Engine.Box = {}
+function Host.Engine.Box:clear() end
+]]
+    publish(vm, 'library', declarations)
+    local usage = publish(vm, 'caller', 'return Host.Engine.Vector')
+    local field = returnRead(usage)
+    local parent = assert(usage.first[field])
+    local root = assert(usage.first[parent])
+    ---@async
+    local function check()
+        local names = vm:getFieldCompletionNames('caller', root)
+        assert(names.Engine)
+        local children = vm:getFieldCompletionList('caller', parent, nil, nil, 'V')
+        assert(children.Vector)
+        lt.assertEquals(vm:getGlobalFieldSource('caller', field), 'library')
+    end
+    check()
+    vm:resetValues()
+    check()
+    local shadow = publish(vm, 'shadow', 'local Host = {}\nreturn Host.Engine')
+    assert(not vm:getFieldCompletionNames('shadow', assert(shadow.first[returnRead(shadow)])).Engine)
+    vm:publish('library', nil)
+    assert(not vm:getFieldCompletionNames('caller', root).Engine)
+    publish(vm, 'library', declarations)
+    publish(vm, 'bridge', '---@meta\nHost.Engine = {}')
+    check()
+    vm:publish('bridge', nil)
+    for _, conflict in ipairs {
+        'function Host.Events.Action() end\nfunction Host.Events.Action.run() end',
+        'function Host.Events.Action.run() end\nfunction Host.Events.Action() end',
+    } do
+        publish(vm, 'events', '---@meta\n' .. conflict)
+        check()
+    end
+    vm:publish('events', nil)
+    publish(vm, 'library', '---@meta\nHost.Engine.Vector = {}\nHost.Engine = {}')
+    assert(not vm:getFieldCompletionNames('caller', parent).Vector)
+    publish(vm, 'library', '---@meta\nHost.Engine = {}\nHost.Engine.Vector = {}\nHost.Engine = {}')
+    assert(not vm:getFieldCompletionNames('caller', parent).Vector)
+    publish(vm, 'library', 'Host.Engine.Vector = {}')
+    assert(not vm:getFieldCompletionNames('caller', root).Engine)
+    publish(vm, 'library', '---@meta\nHost.Engine.Vector = {}\nHost[key] = {}')
+    assert(not vm:getFieldCompletionNames('caller', root).Engine)
+end

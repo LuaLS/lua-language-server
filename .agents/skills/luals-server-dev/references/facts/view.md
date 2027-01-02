@@ -551,3 +551,11 @@
 - 依据：[Lua 5.1 手册](https://www.lua.org/manual/5.1/manual.html#pdf-setfenv)、[LuaJIT 的实现](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lib_base.c#L151-L175)。
 - 测试：`test/feature/stdlib.lua` 中的返回包与六个目标版本的参数检查。实现见 `meta/template/basic.lua`。
 - 状态：成立。
+
+## 外部元数据的中间表补全（2027-01-02）
+
+- 证据：[#1948 原包](https://github.com/LuaLS/lua-language-server/files/10938136/default.07cbe424.utf8.zip) 作为 `workspace.library` 加载，含 153 份声明。4.0.11-preview 在 `CS`、`CS.UnityEngine`、继续输入 V、`CS.UnityEngine.Vector3` 四处各提供 2、0、0、63 项。修复后十轮均为 5、769、11、63 项，直接跳转到 Vector3 的位置不变。
+- 原因：根类省略中间表初始化。带方法的泛型子表还会妨碍整个接收者求值，另一个分支的函数和容器冲突会使原静态索引整体失效。补全沿用共享命名空间的独立路径。冲突索引不用于字段诊断。
+- 边界：仅补显式元数据的静态表名，不合成值或声明。局部遮蔽、动态改写、重绑和普通文件不额外补入。类名参数直接出现在 Lua 赋值名称中的语法问题仍须生成器处理。
+- 测试：`test/vm/meta-member.lua` 覆盖缺少中间表、泛型子表、冲突两种顺序、重新发布、撤回、同名局部绑定和重绑。实现见 `script/vm/namespace-field.lua`、`script/vm/field-completion.lua`。
+- 状态：成立。

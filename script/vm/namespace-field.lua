@@ -8,6 +8,8 @@ local fieldKeys = require 'vm.field-key'
 ---@field base? boolean
 ---@field written? Uri
 ---@field conflict? boolean
+---@field rebound? boolean
+---@field partial? boolean
 ---@field terminal? boolean
 ---@field plainAt? integer
 ---@field plainPaths? boolean
@@ -114,15 +116,18 @@ local function build(vm, name)
                     if write.declaredType or graph.declaredTypes[target] or graph.classTypes[target] then plain = false end
                     local node = root
                     for _, key in ipairs(entry.path) do
-                        if node.terminal or graph.environmentCastNames[key] then return false end
+                        if graph.environmentCastNames[key] then return false end
+                        if node.terminal then root.partial = true end
                         if type(key) ~= 'string' then data = true end
                         node = add(node, key, source, entry.finish)
                     end
                     if node.written and node.written ~= source then
                         node.conflict = true
+                    elseif node.written or node.source == source and node.first < entry.finish then
+                        node.rebound = true
                     end
                     if terminal then
-                        if node.children then return false end
+                        if node.children then root.partial = true end
                         node.terminal = true
                     end
                     if not terminal and not node.written and kind == 'table' and not write.declaredType
@@ -208,6 +213,58 @@ local function tableStart(vm, uri, name)
     return start or false
 end
 
+---@async
+---@param vm VM
+---@param name string
+---@return VM.NamespaceField|false
+local function namespace(vm, name)
+    local index = vm.namespaceFields
+    local node = index[name]
+    if node == nil then
+        node = build(vm, name)
+        index[name] = node
+    end
+    return node
+end
+
+--- 补充外部元数据静态路径中的子表名，不为隐含的中间表构造类型。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver integer
+---@param names table<string, true>
+function ls.vm.completeMetaNamespaces(vm, uri, ast, receiver, names)
+    if vm.resolveEnvironment then return end
+    local root, path = ls.vm.fieldPathRoot(ast, receiver)
+    if not root or not path then return end
+    local graph = assert(vm:getBindings(uri))
+    local name = ls.vm.sharedGlobalName(graph, ast, root)
+    if not name or graph.environmentCastNames[name] or graph.globalGuardNames[name]
+    or next(graph.implicitEnvironmentWrites) or vm:getDeclarations('dynamic-member:' .. name) then return end
+    local globals = vm:getDeclarations('global:' .. name)
+    if not globals then return end
+    local members = vm:getDeclarations('global-member:' .. name)
+    for _, sources in ipairs({ globals, members }) do
+        for owner in pairs(sources) do
+            if owner == uri or not vm.fileDeclarations[owner]?['meta:file']
+            or vm.resolveTypeRoot?(owner)?.kind == 'builtin' then return end
+        end
+    end
+    local node = namespace(vm, name)
+    if not node or not node.base then return end
+    for _, key in ipairs(path) do
+        local child = node.children?[key]
+        if not child or child.conflict or child.rebound or child.terminal then return end
+        node = child
+    end
+    for key, child in pairs(node.children or {}) do
+        if type(key) == 'string' and not child.conflict and not child.rebound and not child.terminal then
+            names[key] = true
+        end
+    end
+end
+
 --- 按顶层固定路径查询共享全局表成员和无类型约束的空表写入。
 ---@async
 ---@param vm VM
@@ -232,14 +289,9 @@ local function lookup(vm, uri, nodeId, tableStarts)
         end
         if start and guide.getRange(ast, root) >= start then return 'unknown' end
     end
-    local index = vm.namespaceFields
-    local node = index[name]
-    if node == nil then
-        node = build(vm, name)
-        index[name] = node
-    end
+    local node = namespace(vm, name)
     local offset = guide.getRange(ast, root)
-    if not node or not visible(node, uri, offset) then return nil end
+    if not node or node.partial or not visible(node, uri, offset) then return nil end
     local writing = graph.globalFieldWritesByNode[nodeId]
     local plain = node.plainPaths and node.source == uri
     for i, key in ipairs(path) do

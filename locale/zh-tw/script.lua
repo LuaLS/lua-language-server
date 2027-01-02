@@ -173,4 +173,5 @@ return {
     ["{} peak CPU time was {%.3f} ms. Executions over {} ms: {}."] = "{} 的尖峰 CPU 時間為 {%.3f} ms。超過 {} ms 的執行次數：{}。", -- AI:en-us:aa9c4f0d5d997ba9:84c7a724c70ef3c1
     ["{} · Executions 0 | CPU time 0 ms | Wall time 0 ms"] = "{} · 執行 0 次 | CPU 時間 0 ms | 實際時間 0 ms", -- AI:en-us:89475765e5a0dff7:13bc453c7eb6c68c
     ["{} · Executions {} | CPU time {%.3f} ms (avg {%.3f} ms) | Wall time {%.3f} ms (avg {%.3f} ms)"] = "{} · 執行 {} 次 | CPU 時間 {%.3f} ms（平均 {%.3f} ms）| 實際時間 {%.3f} ms（平均 {%.3f} ms）", -- AI:en-us:0d37a0ec2361e5ec:cde58426ea3f01c9
+    ["Unexpected comma before the next assignment."] = "下一個賦值陳述式前多了一個逗號。", -- AI:en-us:91f6ce8065e467bb:4c0e1c1b5ad8e35a
 }

@@ -1684,3 +1684,46 @@ do
         assert(finish <= #code)
     end
 end
+
+do
+    local text = 'L.FOO = "one",\r\nL.BAR = "two", -- next\r\nL["BAZ"] = "three"'
+    local ast = snapshot.parse(text)
+    lt.assertEquals(#ast.errors, 2)
+    local statement = ast.first[ast.root]
+    local start = 0
+    for i = 1, 2 do
+        local pos = assert(text:find(',', start + 1, true))
+        local err = ast.errors[i]
+        lt.assertEquals(err.code, 'unexpected-comma')
+        lt.assertEquals({ err.start, err.finish }, { pos - 1, pos })
+        lt.assertEquals(ast.kind[statement], 'assign')
+        expectRange(ast, statement, start, pos - 1)
+        local value = ast.next[ast.first[statement]]
+        lt.assertEquals(ast.kind[value], 'string')
+        lt.assertEquals(ast.next[value], nil)
+        statement = ast.next[statement]
+        start = assert(text:find('L', pos, true)) - 1
+    end
+    lt.assertEquals(ast.kind[statement], 'assign')
+    expectRange(ast, statement, start, #text)
+    lt.assertEquals(ast.next[statement], nil)
+end
+
+TEST 'local a = 1,\na = 2' {
+    tree = { kind = 'chunk',
+        { kind = 'local', { kind = 'name', data = 'a' }, { kind = 'integer', data = 1 } },
+        { kind = 'assign', data = 1, { kind = 'read', data = 'a' }, { kind = 'integer', data = 2 } },
+    },
+    errors = { { code = 'unexpected-comma', start = 11, finish = 12 } },
+}
+
+for _, code in ipairs {
+    'local a, b = 1,\nL.BAR',
+    'a, b = 1,\nL.BAR == 2',
+    'f(1,\nL.BAR)',
+    'return 1,\nL.BAR',
+    'for i, v in iter,\nL.BAR do end',
+    'local L = { x = 1,\ny = 2 }',
+} do
+    lt.assertEquals(snapshot.parse(code).errors, {}, code)
+end

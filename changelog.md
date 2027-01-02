@@ -72,6 +72,7 @@
 * `FIX` Use the callback's declared receiver and parameters for methods defined on factory results, keeping inherited methods' more specific receivers. [#3120](https://github.com/LuaLS/lua-language-server/issues/3120)
 * `FIX` Report incompatible values at valid keys in tables with a `[any]: never` fallback and in exact class constructors. [#3295](https://github.com/LuaLS/lua-language-server/issues/3295)
 * `FIX` Infer callback parameters when another argument names the callback's type alias. [#2355](https://github.com/LuaLS/lua-language-server/issues/2355)
+* `FIX` Point to the stray comma before an assignment on the next line and keep that assignment intact. [#2564](https://github.com/LuaLS/lua-language-server/issues/2564)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

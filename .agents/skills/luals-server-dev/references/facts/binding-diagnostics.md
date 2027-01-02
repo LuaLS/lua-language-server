@@ -387,3 +387,9 @@
 
 - 在 4.0.11-preview 使用 LuaJIT 扩展开关，连续分号和数字分隔符已能解析。第二行的行号指令仍报告语法错误。开启扩展后，[解析用例](../../../../../test/parser/luajit-extensions.lua)验证行首、转义、连续指令、行号越界和普通取长度的边界。参照 [LuaJIT 行号指令](https://github.com/LuaJIT/LuaJIT/issues/1475#issuecomment-4769582883)。
 - [LSP 回放](../../../../../test/lsp/stdio-restoration.mjs)验证开启及关闭开关、单独配置、真实行列和格式化保护。块名只供运行时使用，指令不改变当前文档身份，也不更改源位置。
+
+## 赋值语句之间的多余逗号
+
+- 证据：#2564 的两条字段赋值在 4.0.11-preview 将后一条的左值当成前一条的多余返回值，产生三种诊断。修复后只有逗号处的 `syntax-unexpected-comma`。后一字段读到第二个字符串，定义定位到该字段。
+- 反例：两个合法跨行值含有相等比较时没有错误。局部声明后紧接对该变量的写入，恢复后的作用域仍是局部。连续两处错误后调用未定义函数，仍单独报告未定义全局。同行的歧义表达式保留原结果。
+- 测试：`test/parser/snapshot.lua`、`test/feature/diagnostic-vm.lua`。实现见 `script/parser/expression.lua`、`script/parser/init.lua`。

@@ -3874,3 +3874,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 从类型名获取回调参数
 
 [#2355](https://github.com/LuaLS/lua-language-server/issues/2355) 可从类型名解析函数别名，直接用该泛型接收回调时却没有上下文。排除回调自身后可恢复形参，保持其他来源的合并规则。实参检查的单独边界见[求值台账](../skills/luals-server-dev/references/facts/eval-context.md#用类型名指定回调签名)。
+
+## 2027-01-02 · 跨行赋值之间的多余逗号
+
+[#2564](https://github.com/LuaLS/lua-language-server/issues/2564) 的下一条赋值左侧已被前一个表达式列表解析。遇到赋值符号时把该节点交给语句解析，保留下一条语句及其独立错误，见[绑定台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md#赋值语句之间的多余逗号)。

@@ -58,6 +58,7 @@ return {
     ['nonstandard-symbol'] = 'This nonstandard symbol is not enabled.',
     ['parameter-after-varargs'] = '`...` should be the last arg.',
     ['statement-after-return'] = '<eof> expected after `return`.',
+    ['unexpected-comma'] = 'Unexpected comma before the next assignment.',
     ['unfinished-comment'] = 'Unfinished comment.',
     ['unfinished-string'] = 'Unfinished string.',
     ['unfinished-cat-string'] = 'Unfinished string in the annotation.',

@@ -40,7 +40,7 @@ local rightAssociative = { ['..'] = true, ['^'] = true }
 
 ---@class LuaParser.SnapshotExpressions
 ---@field parse fun(minimum?: integer, noMethod?: boolean, statement?: boolean): integer? # 解析完整表达式。
----@field list fun(previous?: integer, finish: integer): (integer?, integer) # 解析并链接逗号分隔的表达式。
+---@field list fun(previous?: integer, finish: integer, mode?: 'assignment'): (integer?, integer, integer?) # 解析表达式列表，返回恢复出的下一条赋值目标。
 ---@field fieldAccess fun(base: integer, token: string, position: integer, start: integer, safe?: boolean): integer # 解析字段或方法访问。
 ---@field term fun(noMethod?: boolean, castTarget?: boolean): integer? # 仅解析一个表达式项及其后缀。
 ---@field uniqueFunctionArgument fun(callee: integer): integer? # 查找唯一的直接函数字面量参数。
@@ -326,11 +326,12 @@ local function create(context)
 
     ---@param previous? integer
     ---@param finish integer
-    ---@param inCall? boolean
+    ---@param mode? 'call'|'assignment'
     ---@return integer? first
     ---@return integer finish
-    local function expressionList(previous, finish, inCall)
-        local first
+    ---@return integer? nextTarget
+    local function expressionList(previous, finish, mode)
+        local first, beforeComma
         local pendingAsync
         local signature, annotationGroup, annotationRow
         while true do
@@ -348,7 +349,7 @@ local function create(context)
                     if not ast.trailingAnnotations[annotation] and ast.kind[annotation] == 'cat-async' then
                         pendingAsync = annotation
                     end
-                    if  inCall and position and not ast.trailingAnnotations[annotation]
+                    if  mode == 'call' and position and not ast.trailingAnnotations[annotation]
                     and tokens:rowcol(position) > tokens:rowcol(finish) then
                         local group = ast.annotationGroups[annotation]
                         if group ~= annotationGroup then
@@ -369,6 +370,14 @@ local function create(context)
             local item = expression()
             if not item then
                 return first, finish
+            end
+            if mode == 'assignment' and beforeComma and position and tokens:peek() == '='
+            and tokens:rowcol(position) > tokens:rowcol(finish - 1) then
+                local target = ast.kind[item]
+                if target == 'read' or target == 'field' or target == 'safe-field' then
+                    report('unexpected-comma', ',', finish - 1)
+                    return first, beforeComma, item
+                end
             end
             if  signature and ast.kind[item] == 'function' and position and annotationRow
             and tokens:rowcol(position) == annotationRow + 1 then
@@ -408,6 +417,7 @@ local function create(context)
                 return first, finish
             end
             tokens:next()
+            beforeComma = finish
             finish = separatorStart + 1
         end
     end
@@ -584,7 +594,7 @@ local function create(context)
                 tokens:next()
                 finish = position + 1
                 if expressionPeek() ~= ')' then
-                    local _, argumentsFinish = expressionList(callee, finish, true)
+                    local _, argumentsFinish = expressionList(callee, finish, 'call')
                     finish = argumentsFinish
                 end
                 local closing, _, closeStart = expressionPeek()

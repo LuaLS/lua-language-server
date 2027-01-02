@@ -173,4 +173,5 @@ return {
     ["`...` should be the last arg."] = "`...` 必须是最后一个参数。",
     ["Standard library member `{}` is unavailable in {}. Supported runtimes include {}."] = "标准库成员 `{}` 在当前运行时 {} 中不可用。可用版本包括 {}。",
     ["Requires {} {}, but this workspace uses {}."] = "需要 {} {}，当前工作区使用的版本为 {}。",
+    ["Unexpected comma before the next assignment."] = "下一条赋值语句前多了一个逗号。", -- AI:en-us:91f6ce8065e467bb:ccfb2f7b396a0b4c
 }

@@ -173,4 +173,5 @@ return {
     ["{} peak CPU time was {%.3f} ms. Executions over {} ms: {}."] = "{} の最大 CPU 時間は {%.3f} ms でした。{} ms を超える実行: {}。", -- AI:en-us:aa9c4f0d5d997ba9:ab205e5491b86ada
     ["{} · Executions 0 | CPU time 0 ms | Wall time 0 ms"] = "{} · 実行 0 | CPU 時間 0 ms | 実時間 0 ms", -- AI:en-us:89475765e5a0dff7:c62080b810ec6d2e
     ["{} · Executions {} | CPU time {%.3f} ms (avg {%.3f} ms) | Wall time {%.3f} ms (avg {%.3f} ms)"] = "{} · 実行 {} | CPU 時間 {%.3f} ms (平均 {%.3f} ms) | 実時間 {%.3f} ms (平均 {%.3f} ms)", -- AI:en-us:0d37a0ec2361e5ec:8093d3bafc5a8d3f
+    ["Unexpected comma before the next assignment."] = "次の代入文の前に余分なカンマがあります。", -- AI:en-us:91f6ce8065e467bb:4269adb5d35e947f
 }

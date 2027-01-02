@@ -870,6 +870,13 @@ take(create('Item').id)
 create(<?true?>)
 ]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
 
+expectDiagnostics([[
+local L = {}
+L.FOO = 'one'<?,?>
+L.BAR = 'two'
+Consume(L.FOO, L.BAR)
+]], { 'syntax-unexpected-comma' }, nil, nil, true)
+
 local expectedThenDiagnostics = expectDiagnostics([[
 if true do
 end

@@ -404,6 +404,7 @@ local function parse(text, options, termOnly, destination)
 
     ---@param first integer
     ---@return integer
+    ---@return integer? nextTarget
     local function assignment(first)
         local start, finish = guide.getRange(ast, first)
         local target = first
@@ -432,7 +433,7 @@ local function parse(text, options, termOnly, destination)
         end
         local equal, _, equalStart = peek()
         local operator, tokenCount = assignmentOperator(equal, equalStart, true)
-        local unpacking
+        local unpacking, nextTarget
         if equal == 'in' and equalStart then
             finish, unpacking = unpackValues(first, target, equalStart)
         elseif operator and equalStart then
@@ -440,8 +441,8 @@ local function parse(text, options, termOnly, destination)
                 report('nonstandard-symbol', operator, equalStart)
             end
             tokens:next(tokenCount)
-            local _, valuesFinish = expressions.list(target, equalStart + #operator)
-            finish = valuesFinish
+            local _, valuesFinish, recovered = expressions.list(target, equalStart + #operator, 'assignment')
+            finish, nextTarget = valuesFinish, recovered
         else
             report('expected-equals', equal, equalStart)
         end
@@ -457,7 +458,7 @@ local function parse(text, options, termOnly, destination)
             ast.first[statement] = marker
             ast.next[marker] = first
         end
-        return statement
+        return statement, nextTarget
     end
 
     ---@type fun(parent: integer, stopAtBlockEnd?: boolean): integer?
@@ -1028,7 +1029,7 @@ local function parse(text, options, termOnly, destination)
             prefix, finish = attribute('prefix-attribute', position, keyword)
             opening, _, position = peek()
         end
-        local first, last, unpacking
+        local first, last, unpacking, nextTarget
         if keyword == 'global' and opening == '*' then
             ---@cast position -nil
             tokens:next()
@@ -1044,7 +1045,8 @@ local function parse(text, options, termOnly, destination)
                 return nil
             elseif equals == '=' then
                 tokens:next()
-                local child, valuesFinish = expressions.list(last, finish)
+                local child, valuesFinish, recovered = expressions.list(last, finish, 'assignment')
+                nextTarget = recovered
                 if child then
                     finish = valuesFinish
                 else
@@ -1061,7 +1063,7 @@ local function parse(text, options, termOnly, destination)
         if prefix then
             ast.next[prefix] = first
         end
-        return statement
+        return statement, nextTarget
     end
 
     local function isContinue()
@@ -1134,7 +1136,7 @@ local function parse(text, options, termOnly, destination)
     ---@return integer?
     function block(parent, stopAtBlockEnd)
         local previous
-        local previousStatement
+        local previousStatement, nextTarget
         local pendingAsyncGroup, pendingAsync
         local enumBodies = {}
         local returned = false
@@ -1160,7 +1162,9 @@ local function parse(text, options, termOnly, destination)
             local commentFinish = previousCommentFinish
             local detached = not isComment and previous and ast.annotationGroups[previous]
                          and commentFinish and tokens:rowcol(start) > tokens:rowcol(commentFinish) + 1
-            if isComment then
+            if nextTarget then
+                statement, nextTarget = assignment(nextTarget)
+            elseif isComment then
                 statement = parseComment(start, token)
                 if not statement then
                     pendingAsyncGroup = nil
@@ -1186,7 +1190,7 @@ local function parse(text, options, termOnly, destination)
                 end
             elseif token == 'local' or startsGlobalDeclaration(token)
             or     (token == 'const' and nonstandard.const and select(2, tokens:peek(1)) == 'Word') then
-                statement = declaration(token, start)
+                statement, nextTarget = declaration(token, start)
                 if not statement then
                     recover(stopAtBlockEnd)
                     goto continue
@@ -1226,7 +1230,7 @@ local function parse(text, options, termOnly, destination)
                 statement = expressions.parse(nil, false, true)
                 local following, _, position = peek()
                 if statement and (following == ',' or following == 'in' or assignmentOperator(following, position, true)) then
-                    statement = assignment(statement)
+                    statement, nextTarget = assignment(statement)
                 elseif not statement
                 or     (ast.kind[statement] ~= 'call' and ast.kind[statement] ~= 'safe-call') then
                     report('unsupported-statement', token, start)

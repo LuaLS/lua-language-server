@@ -173,4 +173,5 @@ return {
     ["{} peak CPU time was {%.3f} ms. Executions over {} ms: {}."] = "O pico de tempo de CPU de {} foi {%.3f} ms. Execuções acima de {} ms: {}.", -- AI:en-us:aa9c4f0d5d997ba9:13d7214676d8deeb
     ["{} · Executions 0 | CPU time 0 ms | Wall time 0 ms"] = "{} · Execuções 0 | Tempo de CPU 0 ms | Tempo de parede 0 ms", -- AI:en-us:89475765e5a0dff7:c9ffe33daaa15d08
     ["{} · Executions {} | CPU time {%.3f} ms (avg {%.3f} ms) | Wall time {%.3f} ms (avg {%.3f} ms)"] = "{} · Execuções {} | Tempo de CPU {%.3f} ms (média {%.3f} ms) | Tempo de parede {%.3f} ms (média {%.3f} ms)", -- AI:en-us:0d37a0ec2361e5ec:61f28f6c697dfad7
+    ["Unexpected comma before the next assignment."] = "Há uma vírgula extra antes da próxima atribuição.", -- AI:en-us:91f6ce8065e467bb:a683a30f074ca817
 }

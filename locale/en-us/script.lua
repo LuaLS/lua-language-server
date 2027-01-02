@@ -147,6 +147,7 @@ return {
     ["Type argument {} of `{}` must match `{}`, got `{}`."] = "Type argument {} of `{}` must match `{}`, got `{}`.",
     ["Undefined variable `{}`."] = "Undefined variable `{}`.",
     ["Unexpected block after `else`."] = "Unexpected block after `else`.",
+    ["Unexpected comma before the next assignment."] = "Unexpected comma before the next assignment.",
     ["Unexpected field name."] = "Unexpected field name.",
     ["Unfinished comment."] = "Unfinished comment.",
     ["Unfinished string."] = "Unfinished string.",

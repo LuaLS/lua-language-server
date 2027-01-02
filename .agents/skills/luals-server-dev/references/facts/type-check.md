@@ -339,9 +339,10 @@
 
 - 断言：返回父类的普通工厂初始化显式子类时，局部绑定的稳定读取保留子类方法、定义和补全。直接调用工厂仍返回父类。
 - 反例：父类值赋给子类仍报告 `type-assign-mismatch`。工厂返回无关类、更具体的子类、泛型实参不相容的父类或绑定被重新赋值时，读取保留实际结果。
-- 实测：`a9fdec158` 把 Penlight 的 `OrderedMap.set` 和 `OrderedMap.iter` 判为未定义。修复后两条消失，原有赋值诊断保留。
+- 实测：`a9fdec158` 把 Penlight 的 `OrderedMap.set` 和 `OrderedMap.iter` 判为未定义。修复后两条消失，当时保留了初始化处的赋值诊断。
+- 复核（2027-01-02）：#2468 和 #2978 在 `57a386fd4` 用父类工厂直接初始化局部子类时均报告 `type-assign-mismatch`，去掉 `@overload` 仍报告。修复后两者均通过，泛型父类的实参相容时也通过。普通 `@type`、后续赋值、现有父类表和实例、返回可空父类、无关类或泛型实参冲突的调用仍报告。
 - 证据：`test/vm/global-class.lua`、`test/feature/diagnostic/class-return.lua`。
-- 代码：`script/vm/semantic.lua`。
+- 代码：`script/vm/semantic.lua`、`script/vm/class-initializer.lua`、`script/feature/diagnostic/providers/assign-type-mismatch.lua`。
 
 ## 方法体内接收者的泛型约束（2026-12-26）
 

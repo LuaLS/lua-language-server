@@ -4,6 +4,7 @@
 
 * `NEW` Enable `//` floor division on LuaJIT and older Lua runtimes with `"floor_division"` in `runtime.nonstandardSymbol`. The `"//"` entry still enables line comments and takes precedence. [#3504](https://github.com/LuaLS/lua-language-server/issues/3504)
 * `FIX` Checking one parameter of an overloaded function now narrows the others. Type guards such as `type` also narrow related return values and parameters from tuple unions. [#2342](https://github.com/LuaLS/lua-language-server/issues/2342)
+* `FIX` Initializing a subclass declared with `@class` by calling a factory that returns its parent no longer triggers a false assignment warning. [#2468](https://github.com/LuaLS/lua-language-server/issues/2468) [#2978](https://github.com/LuaLS/lua-language-server/issues/2978)
 
 ## 4.0.12 (Preview)
 `2027-01-02`

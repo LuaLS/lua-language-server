@@ -1,6 +1,7 @@
 local assignment = require 'feature.diagnostic.assignment'
 local meta = require 'feature.diagnostic.meta'
 local readonly = require 'feature.diagnostic.readonly-parameter'
+local classInitializer = require 'vm.class-initializer'
 local namespaceField = require 'vm.namespace-field'
 local fieldWriteTarget = require 'vm.field-type'.fieldWriteTarget
 
@@ -26,7 +27,8 @@ end
 ---@param valueNode integer
 ---@param declared integer
 ---@param comparisons table
-local function checkAssignment(param, callback, valueNode, declared, comparisons)
+---@param initializingClass? boolean
+local function checkAssignment(param, callback, valueNode, declared, comparisons, initializingClass)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
     if  ast.kind[declared] == 'class'
@@ -55,6 +57,8 @@ local function checkAssignment(param, callback, valueNode, declared, comparisons
         and source.node == ast.next[ast.first[valueNode]]
         and (not result?.classes or class and ls.vm.classBase(class, result)) then
             valueNode, actual = source.node, original
+        elseif initializingClass and classInitializer.isFactoryBase(class, result) then
+            return
         end
     end
     local ok, mismatch = ls.vm.canAssign(vm, uri, valueNode, actual, expect, comparisons)
@@ -97,7 +101,7 @@ local function assignTypeMismatchProvider(param, callback)
                 local value = values[index]
                 if declared and value then
                     beforeQuery()
-                    checkAssignment(param, callback, value, declared, comparisons)
+                    checkAssignment(param, callback, value, declared, comparisons, graph.classTypes[target] == declared)
                 end
             end
         elseif kind == 'assign' then

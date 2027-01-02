@@ -24,6 +24,19 @@ function M.stableLocalClass(ast, graph, node)
     return class, ast.kind[graph.declaredInitializers[binding]]
 end
 
+--- 判断单一的工厂返回类型是否为声明子类的相容父类。
+---@async
+---@param child? VM.Type
+---@param result? VM.Type
+---@return boolean
+function M.isFactoryBase(child, result)
+    if not child or not result?.classes or result.prototype or result.refinement
+    or child.type == result.type or not ls.vm.classBase(child, result) then
+        return false
+    end
+    return ls.vm.isSubtype(child, result) == true
+end
+
 --- 稳定的类绑定可在工厂返回兼容父类时保留显式子类。
 ---@async
 ---@param vm VM
@@ -39,11 +52,10 @@ function M.factoryValue(vm, uri, class, value, complete)
     if not complete or not known or actual?.type == 'any' or actual?.type == 'unknown' then
         return ls.vm.evaluateType(vm, uri, class)
     end
-    if actual and actual.classes and not actual.prototype and not actual.refinement
-    and actual.type ~= vm.files[uri].data[class] then
+    if actual?.classes and actual.type ~= vm.files[uri].data[class] then
         local declared, ready = ls.vm.evaluateType(vm, uri, class)
         local child = ls.vm.asType(declared)
-        if ready and child and ls.vm.classBase(child, actual) and ls.vm.isSubtype(child, actual) then
+        if ready and M.isFactoryBase(child, actual) then
             return child, true
         end
     end

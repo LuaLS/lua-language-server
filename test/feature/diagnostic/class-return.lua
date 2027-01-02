@@ -117,15 +117,60 @@ end
 check([[
 ---@class Parent
 local Parent = {}
+---@param name? string
 ---@return Parent
-local function create() end
+local function create(name) end
 ---@class Child: Parent
 local Child = create()
 function Child:iter() end
 Child.__pairs = Child.iter
 ---@type Child
-local wrong = create()
-]], { 'type-assign-mismatch/create()', 'type-assign-mismatch/create()' })
+local wrong = create('instance')
+]], { "type-assign-mismatch/create('instance')" }, { "type-assign-mismatch/create('instance')" })
+
+check([[
+---@class Parent
+local Parent = {}
+---@param name string
+---@return Parent
+function Parent:extend(name) end
+---@class Child: Parent
+---@overload fun(): Child
+local Child = Parent:extend('Child')
+---@class GlobalChild: Parent
+---@overload fun(): GlobalChild
+GlobalChild = Parent:extend('GlobalChild')
+Child = Parent:extend('again')
+---@class Other: Parent
+local Other = Parent
+local parent = Parent:extend('parent')
+---@class Derived: Parent
+local Derived = parent
+]], {
+    "type-assign-mismatch/Parent:extend('again')",
+    'type-assign-mismatch/Parent', 'type-assign-mismatch/parent',
+})
+
+check([[
+---@class Parent<T>
+---@field value T
+---@param name string
+---@return Parent<integer>
+local function create(name) end
+---@return Parent<integer>?
+local function maybe() end
+---@class Good: Parent<integer>
+local Good = create('Good')
+---@class Bad: Parent<string>
+local Bad = create('Bad')
+---@class Missing: Parent<integer>
+local Missing = maybe()
+---@class Unrelated
+local Unrelated = create('Unrelated')
+]], {
+    "type-assign-mismatch/create('Bad')", 'type-assign-mismatch/maybe()',
+    "type-assign-mismatch/create('Unrelated')",
+})
 
 check([[
 ---@meta _

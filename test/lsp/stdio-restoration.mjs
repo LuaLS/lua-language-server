@@ -1067,7 +1067,7 @@ for (const encoding of ['utf-8', 'utf-16']) {
             'local f = function(arg) return arg end',
             'f(1)',
             'print(f)',
-            'local t = { field = f }',
+            'local t = { field = f, direct = function() end, size = 1, nested = { call = f } }',
             'function t:run() return self.field end',
             'local method = t.run',
             'method(t)',
@@ -1145,6 +1145,10 @@ for (const encoding of ['utf-8', 'utf-16']) {
             '    1',
             'local function functionName() end',
             'function functionOther() end',
+            '---@type (fun(): integer) | false',
+            'local optional',
+            'local handlers = { maybe = optional, plain = false }',
+            'local unfinished = { pending = }',
         ]
         lines.splice(0, lines.length, ...sample)
         change(lines.join('\n'), 3)
@@ -1166,6 +1170,11 @@ for (const encoding of ['utf-8', 'utf-16']) {
         expect(0, 'arg', 'parameter', 'declaration')
         expect(1, 'f', 'function')
         expect(2, 'f', 'function')
+        for (const name of ['field', 'direct', 'call']) expect(3, name, 'method', 'declaration')
+        for (const name of ['size', 'nested']) expect(3, name, 'property', 'declaration')
+        expect(83, 'maybe', 'method', 'declaration')
+        expect(83, 'plain', 'property', 'declaration')
+        expect(84, 'pending', 'property', 'declaration')
         expect(2, 'print', 'function', 'defaultLibrary')
         expect(4, 'self', 'variable', 'definition')
         expect(4, 'run', 'method', 'declaration')
@@ -1251,7 +1260,7 @@ for (const encoding of ['utf-8', 'utf-16']) {
             const libraryOrGlobal = (1 << legend.tokenModifiers.indexOf('defaultLibrary')) | (1 << legend.tokenModifiers.indexOf('global'))
             assert.ok(colored.every(t => t[0] !== i || !(t[3] & libraryOrGlobal)))
         }
-        for (const [a, b] of [[4, 11], [20, 24], [27, 30], [32, 34], [59, 64], [66, 67], [69, 71]]) {
+        for (const [a, b] of [[3, 11], [20, 24], [27, 30], [32, 34], [59, 64], [66, 67], [69, 71]]) {
             assert.deepEqual(await tokens({start: pos(a, 0), end: pos(b, 0)}), colored.filter(t => a <= t[0] && t[0] < b))
         }
         await configure({ variable: false, keyword: false, annotation: true })

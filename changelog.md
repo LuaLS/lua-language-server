@@ -77,6 +77,7 @@
 * `FIX` Keep unchanged lines outside formatting edits so editors can preserve folds and virtual text. [#1049](https://github.com/LuaLS/lua-language-server/issues/1049), [#1471](https://github.com/LuaLS/lua-language-server/issues/1471)
 * `FIX` Keep the variadic element type for every named parameter that receives it in a function implementation. [#2556](https://github.com/LuaLS/lua-language-server/issues/2556)
 * `FIX` Show `@see` references in hover documentation and keep unresolved names readable without strikethrough. [#2889](https://github.com/LuaLS/lua-language-server/issues/2889)
+* `FIX` Highlight function-valued keys in table constructors as methods at their declaration. [#3318](https://github.com/LuaLS/lua-language-server/issues/3318)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

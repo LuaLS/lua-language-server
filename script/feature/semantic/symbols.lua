@@ -1,6 +1,8 @@
 local meta = require 'feature.diagnostic.meta'
 local mods = require 'feature.semantic.modifiers'.masks
 
+local scalarLiterals = ls.util.arrayToHash { 'integer', 'float', 'boolean', 'nil', 'string' }
+
 ---@class Feature.Semantic.State
 ---@field scope Scope
 ---@field vm VM
@@ -76,7 +78,14 @@ end
 return function (state, node)
     local ast, graph, writes = state.ast, state.graph, state.writes
     local kind = ast.kind[node]
-    if kind == 'table-name' then return 'property', mods.declaration end
+    if kind == 'table-name' then
+        local value = ast.first[node]
+        if value and not scalarLiterals[ast.kind[value]]
+        and (ast.kind[value] == 'function' or hasFunction(valueAt(state, value))) then
+            return 'method', mods.declaration
+        end
+        return 'property', mods.declaration
+    end
     local target = kind == 'field-name' and state.parents[node] or node
     local parent = state.parents[target]
     local declaration = kind == 'name' or kind == 'param' or writes.functions[target]

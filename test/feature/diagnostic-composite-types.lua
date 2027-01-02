@@ -234,3 +234,124 @@ push(list, 1)
 push(list, <?1.5?>)
 push(list, <?'str'?>)
 ]], { param, param })
+
+check([[
+---@class Entry
+local entry
+---@type Entry[]
+local entries
+---@param items Entry[]
+---@return Entry
+local function take(items)
+    items = <?entry?>
+    return <?entries?>
+end
+take(<?entry?>)
+]], { assign, returns, param })
+
+check([[
+---@class Element
+local Element = {}
+---@class Other
+local Other = {}
+---@type Element[]
+local values = { Element, <?Other?> }
+values = <?Element?>
+values = <?Other?>
+]], { assign, assign, assign })
+
+check([[
+---@param items number[]
+local function take(items) end
+local dict = { a = 'a' }
+---@type number[]
+local list = <?dict?>
+take(<?{ a = 1 }?>)
+take(<?dict?>)
+---@type { id: integer }
+local rec
+take(<?rec?>)
+---@type { [string]: integer }
+local byName
+take(<?byName?>)
+---@type { [integer]: string }
+local wrong
+take(<?wrong?>)
+---@type { [integer]: number }
+local index
+take(index)
+take({})
+take({ 1, label = 'x' })
+take({ [2] = 1, label = 'x' })
+take({ <?'oops'?>, label = 'x' })
+---@type table
+local broad
+take(broad)
+---@type any
+local unknown
+take(unknown)
+]], { assign, param, param, param, param, param, param })
+
+check([[
+---@class Vec<T>: T[]
+---@field name string
+---@class Points: Vec<integer>
+---@class Named
+---@field name string
+---@class Indexed
+---@field [integer] number
+---@type Points, Vec<string>, Named, Indexed
+local points, labels, named, indexed
+---@param items number[]
+local function take(items) end
+take(points)
+take(<?labels?>)
+take(<?named?>)
+take(indexed)
+---@type MissingBase
+local missing
+take(missing)
+]], { param, param })
+
+check([[
+---@alias Numbers number[]
+---@param items? Numbers
+local function take(items)
+    items = nil
+    items = <?{ label = 'name' }?>
+end
+local mixed = { label = 'name' }
+take(<?mixed?>)
+mixed[1] = 1
+take(mixed)
+mixed[1] = 'bad'
+take(<?mixed?>)
+local appended = { name = 'list' }
+appended[#appended + 1] = 1
+take(appended)
+local built = {}
+built.name = 'record'
+take(<?built?>)
+---@type { [0]: integer }
+local zero
+take(<?zero?>)
+take(<?{ [0] = 2 }?>)
+]], { assign, param, param, param, param, param })
+
+check([[
+---@param items number[]
+local function take(items) end
+---@param ok boolean
+---@param value number?
+local function run(ok, value)
+    local list = {}
+    if ok then list[1] = 1 end
+    take(list)
+    local wrong = {}
+    if ok then wrong[1] = 'bad' end
+    take(<?wrong?>)
+    local optional = {}
+    optional[1] = value
+    take(<?optional?>)
+end
+]], { param, param })

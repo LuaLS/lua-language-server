@@ -1458,6 +1458,13 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         local constructing = seen.constructing?[source] == true
                           or not strict and seen.appended and sourceType?.inferredFields == 'append'
         local shape = ls.vm.classAttribute(targetType, 'shape')
+        if sourceArray and not shape then
+            local element, found, status = ls.vm.classArrayElement(targetType)
+            if status == 'missing' then return false end
+            if found and compareTypes(sourceArray[1], element, strict, seen, depth + 1) == false then
+                return false
+            end
+        end
         local base = not shape and sourceType?.classes and ls.vm.classBase(sourceType, targetType)
         local constructingShape = constructing and sourceType?.classes and not base and not shape
             and tableClass and ls.vm.classAttribute(sourceType, 'shape')
@@ -1586,7 +1593,12 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             return false
         end
         local values, count
-        if sourceTuple then
+        if sourceType?.classes then
+            local element, found, status = ls.vm.classArrayElement(sourceType)
+            if status == 'missing' then return false end
+            if not found then return nil end
+            return compareTypes(element, targetArray[1], strict, seen, depth + 1)
+        elseif sourceTuple then
             values, count = sourceTuple, sourceTuple.n
         elseif sourceIndexer or sourceIndexers then
             values, count = {}, 0
@@ -1601,6 +1613,9 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
                 if not field.key then
                     return nil
                 end
+                if type(field.key) == 'number' and (field.key < 1 or not math.tointeger(field.key)) then
+                    goto continue
+                end
                 local keyCanBeInteger = ls.vm.canCast(integerType, field.key)
                 local integerCanBeKey = ls.vm.canCast(field.key, integerType)
                 if keyCanBeInteger == nil or integerCanBeKey == nil then
@@ -1610,11 +1625,12 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
                     count = count + 1
                     values[count] = field.value
                 end
+                ::continue::
             end
+            if count == 0 then return false end
         elseif sourceType then
-            if recordFields(source, sourceType, true) then
-                return true
-            end
+            if sourceType.inferredFields == 'open' then return nil end
+            if sourceType.fields then return #sourceType.fields == 0 end
             return nil
         elseif type(source) == 'table' and getmetatable(source) == nil then
             return constructor.entries(compareTypes, source, targetType, strict, seen, depth + 1)

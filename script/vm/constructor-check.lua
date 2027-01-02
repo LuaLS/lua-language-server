@@ -441,6 +441,7 @@ end
 ---@return VM.FieldMismatch?
 function M.entries(compare, source, target, strict, seen, depth)
     local complete = true
+    local hasElement = false
     local firstMismatch
     for key, value in pairs(source) do
         local expected
@@ -451,6 +452,7 @@ function M.entries(compare, source, target, strict, seen, depth)
             if not resolved then complete = false end
             if not resolved or not found then goto continue end
         elseif type(key) == 'number' and key >= 1 and math.tointeger(key) and target.array then
+            hasElement = true
             expected = target.array[1]
         else
             goto continue
@@ -467,6 +469,7 @@ function M.entries(compare, source, target, strict, seen, depth)
         ::continue::
     end
     if firstMismatch then return false, firstMismatch end
+    if target.array and not hasElement and next(source) ~= nil then return false end
     if complete then return true end
     return nil
 end

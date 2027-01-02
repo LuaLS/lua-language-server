@@ -138,9 +138,10 @@ end
 ---@param node integer
 ---@param base table
 ---@param fixedOnly boolean
+---@param elementsOnly? boolean
 ---@return table?
 ---@return table<any, integer>?
-local function constructionAtRead(context, uri, node, base, fixedOnly)
+local function constructionAtRead(context, uri, node, base, fixedOnly, elementsOnly)
     local ast = assert(context.vm.files[uri])
     local writes = relevantFieldWrites(context, uri, ast, node, base, nil, true, nil, not fixedOnly)
     if not writes then return nil end
@@ -156,6 +157,7 @@ local function constructionAtRead(context, uri, node, base, fixedOnly)
         local value, ready = evaluateRawField(context, uri, ast, node, base, key, false, {
             writes = group,
             initializers = written,
+            arrayElement = elementsOnly and type(key) == 'number' or nil,
         })
         if ready then
             fields[key] = value
@@ -184,9 +186,10 @@ end
 ---@param uri Uri
 ---@param node integer
 ---@param base table
+---@param elementsOnly? boolean
 ---@return table?
-function ls.vm.indexedFieldsAtRead(context, uri, node, base)
-    local fields = constructionAtRead(context, uri, node, base, true)
+function ls.vm.indexedFieldsAtRead(context, uri, node, base, elementsOnly)
+    local fields = constructionAtRead(context, uri, node, base, true, elementsOnly)
     return fields
 end
 

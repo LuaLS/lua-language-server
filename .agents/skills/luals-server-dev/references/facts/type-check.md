@@ -2,6 +2,14 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 数组与非序列表的相容性
+
+- 断言：数组可以带具名字段。仅含具名字段的非空表、仅有字符串索引的字典和未声明整数索引的普通类不满足数组要求。
+- 证据：`test/feature/diagnostic-composite-types.lua`。#1721 的形参重新赋值、返回数组和传入单个实例分别报告赋值、返回值和参数不匹配。#2827 在 Lua 5.1 下报告错误元素及三处错误赋值。#3101 的具名表通过局部变量传递后仍报告赋值不匹配。
+- 反例：空表、带名称的数字列表、继承泛型数组的类和声明了整数索引的类均可传入。固定键的条件写入按实际元素检查，未写入的分支不额外加入空值。显式写入可空表达式仍受元素类型约束。
+- 代码：`script/vm/type.lua`、`script/vm/constructor-check.lua`、`script/vm/signature-index.lua`、`script/feature/diagnostic/providers/assign-type-mismatch.lua`。
+- 状态：成立。
+
 ## 类表满足具名类约束
 
 - 断言：泛型约束按类表绑定的声明检查。计算别名能按子类名找到实例，直接返回和类型索引保留类表字段。

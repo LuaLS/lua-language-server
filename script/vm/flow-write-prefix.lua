@@ -1,6 +1,6 @@
 local commonPrefixes = require 'luals.native'.commonPrefixes
 
----@class VM.FieldWritePrefix
+---@class VM.FieldWritePrefix: VM.FlowReadWrite[]
 ---@field history VM.FlowReadWrite[]
 ---@field limit integer
 local Prefix = {}
@@ -51,9 +51,9 @@ end
 ---@return VM.FlowReadWrite[]
 local function view(history, limit)
     if limit == 0 then return {} end
-    local view = setmetatable({ history = history, limit = limit }, Prefix)
-    ---@cast view VM.FlowReadWrite[]
-    return view
+    ---@type VM.FieldWritePrefix
+    local view = { history = history, limit = limit }
+    return setmetatable(view, Prefix)
 end
 
 ---@param build { ast: LuaParser.Ast, graph: VM.Graph }

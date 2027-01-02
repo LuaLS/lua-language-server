@@ -9,7 +9,7 @@
 ---@class repro.Src
 ---@field returns? repro.Obj[]
 
----@param list repro.Obj[] | nil
+---@param list repro.Obj[] | repro.Obj | nil
 ---@return integer
 local function countList(list)
     return 0

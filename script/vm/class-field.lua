@@ -1861,14 +1861,15 @@ end
 ---@param class VM.Type
 ---@return VM.Value?
 ---@return boolean found
+---@return VM.FieldStatus status
 function ls.vm.classArrayElement(class)
     local vm = class.owner
-    if not vm or vm.valueGeneration ~= class.generation or not class.classes then return nil, false end
+    if not vm or vm.valueGeneration ~= class.generation or not class.classes then return nil, false, 'unknown' end
     local value, ready, status = evaluateClassField(vm, class.classes, ls.vm.typeValue('integer'), false, class.arguments, {
         source = 'declarations',
         requireCoverage = true,
     })
-    return value, ready and status == 'found'
+    return value, ready and status == 'found', status
 end
 
 --- 按类字段导航的可见性和继承顺序收集方法实现的名称位置。

@@ -288,6 +288,13 @@ Append `[]` to the element type to describe an array.
 ---@alias Players Player[] -- Each element is a Player
 ```
 
+You can start an array with an empty table and add named fields alongside its elements. A nonempty record with only named fields or a dictionary with only string keys cannot serve as an array. To name an array type and add fields, let a class extend the array.
+
+```lua
+---@class Team: Player[]
+---@field name string
+```
+
 💡 **Check an array element for nil**
 
 Add `?` to the element type if you want LuaLS to prompt you to check for `nil` before reading a field.

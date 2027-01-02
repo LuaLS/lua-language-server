@@ -37,12 +37,18 @@ local function checkAssignment(param, callback, valueNode, declared, comparisons
     and meta.isFile(param.scope, uri) then
         return
     end
-    local actual, actualComplete = vm:evaluate(uri, valueNode)
-    if not actualComplete or actual == nil then
+    local expect, expectComplete
+    if ast.kind[declared] == 'param' then
+        expect, expectComplete = vm:evaluateDeclaration(uri, declared)
+        if not expectComplete or not ls.vm.asType(ls.vm.splitNil(expect))?.array then return end
+    else
+        expect, expectComplete = ls.vm.evaluateType(vm, uri, declared)
+    end
+    if not expectComplete or expect == nil then
         return
     end
-    local expect, expectComplete = ls.vm.evaluateType(vm, uri, declared)
-    if not expectComplete or expect == nil then
+    local actual, actualComplete = vm:evaluate(uri, valueNode)
+    if not actualComplete or actual == nil then
         return
     end
     local expression = valueNode
@@ -127,6 +133,7 @@ local function assignTypeMismatchProvider(param, callback)
                     local declaration = graph.definitions[current]
                     if declaration then
                         declared = graph.declaredTypes[declaration] or graph.classTypes[declaration]
+                                or graph.parameters[declaration]?.typeNode and declaration
                     end
                 end
                 if declared and value then

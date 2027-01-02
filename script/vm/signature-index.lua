@@ -135,10 +135,11 @@ end
 ---@param array? table
 ---@param depth? integer
 ---@param requested? VM.RecordField[]|VM.RecordFieldNode[]
+---@param elementsOnly? boolean
 ---@return table?
 ---@return boolean? localTable
 ---@return boolean? projected
-local function fieldsAtRead(vm, uri, node, actual, array, depth, requested)
+local function fieldsAtRead(vm, uri, node, actual, array, depth, requested, elementsOnly)
     local source, ast = vm.tableSources[actual], vm.files[uri]
     if not source or not ast then return nil end
     local root = staticRoot(ast, node)
@@ -156,7 +157,7 @@ local function fieldsAtRead(vm, uri, node, actual, array, depth, requested)
     if depth and array == actual and vm:withEvaluation(ls.vm.mayInvalidateElements, uri, ast, node, depth) then
         return nil, true
     end
-    local fields = vm:withEvaluation(ls.vm.indexedFieldsAtRead, uri, node, actual)
+    local fields = vm:withEvaluation(ls.vm.indexedFieldsAtRead, uri, node, actual, elementsOnly)
     if fields or not requested then return fields, true end
     local keys = {}
     for _, field in ipairs(requested) do keys[field.name] = true end
@@ -220,10 +221,12 @@ local function projectRecord(vm, uri, node, actual, target, seen, cache)
     local expanded, complete = ls.vm.expandAliases(target)
     if not complete then return nil end
     local union = ls.vm.asUnion(expanded)
+    local elementsOnly = ls.vm.asType(union and ls.vm.splitNil(expanded) or expanded)?.array ~= nil
+    if elementsOnly then cache = nil end
     local fields, copy
     for index = 1, union and union.n or 1 do
         local shape = ls.vm.asType(union and union[index] or expanded)
-        if not shape or not shape.fields and not (seen and (shape.array or shape.tuple or shape.indexer)) then
+        if not shape or not shape.fields and not shape.array and not (seen and (shape.tuple or shape.indexer)) then
             goto continue
         end
         if not fields then
@@ -238,7 +241,7 @@ local function projectRecord(vm, uri, node, actual, target, seen, cache)
                     requested = shape.fields
                 end
                 local eligible, projected
-                fields, eligible, projected = fieldsAtRead(vm, uri, node, actual, nil, nil, requested)
+                fields, eligible, projected = fieldsAtRead(vm, uri, node, actual, nil, nil, requested, elementsOnly)
                 if not eligible then return nil end
                 if not fields then return ls.vm.createType('unknown') end
                 if cache and not projected then cache[actual] = fields end
@@ -268,7 +271,7 @@ local function projectRecord(vm, uri, node, actual, target, seen, cache)
     return copy or fields
 end
 
---- 为具名记录的相容性检查取得局部实参在当前读点的字段。
+--- 为记录和数组的相容性检查取得局部实参在当前读点的字段。
 ---@async
 ---@param vm VM
 ---@param uri Uri

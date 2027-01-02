@@ -419,6 +419,7 @@ end
 ---    writes?: VM.ReachableFieldWrite[],
 ---    definitions?: VM.Declarations,
 ---    includeNilWrites?: boolean,
+---    arrayElement?: boolean,
 ---    atReturn?: boolean,
 ---    reuseInitial?: boolean,
 ---    initial?: { value?: VM.Value, uncertain: boolean, covered: boolean },
@@ -666,7 +667,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             and (instanceElement or type(candidate) == 'number' and candidate >= 1 and math.tointeger(candidate))
             and not context.vm.tableSources[base]?.fields[candidate] then
                 values:add(ls.vm.speculate(nil))
-            else
+            elseif value ~= nil or not options?.arrayElement or returned or values.n == 0 then
                 values:add(value)
             end
             written = value ~= nil

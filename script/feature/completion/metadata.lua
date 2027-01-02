@@ -550,7 +550,8 @@ local function localInfo(vm, uri, name, declaration, statement)
                     or nil
     local values = {}
     if complete and value ~= nil then
-        values[1] = ls.vm.displayValue(value)
+        local displayed = ls.vm.displayValue(value)
+        if displayed ~= nil then values[1] = displayed end
     end
     local info = getLocalCompletionMetadata(uri, statement or declaration, values)
     info.symbol = (graph?.parameters[declaration] and '(parameter) ' or 'local ') .. name

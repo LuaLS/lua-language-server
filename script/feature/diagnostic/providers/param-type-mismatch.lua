@@ -54,6 +54,15 @@ local function accepts(vm, uri, signature, index, actual, comparisons, slots, po
     end
     if signature.effects then
         for _, effect in ipairs(signature.effects) do
+            if effect.element and effect.receiver == index then
+                local nextIndex = ls.vm.tupleAppendIndex(actual)
+                if nextIndex then
+                    local expect, view = info.expectedSlot(vm, uri, signature, entry)
+                    return false, assignment.typeView(expect, view), {
+                        node = argument, key = nextIndex, tupleAppend = true, actual = actual,
+                    }
+                end
+            end
             if effect.element and effect.value == index then
                 local element = arrayElement(slots[position + effect.receiver - index])
                 if element ~= nil and not ls.vm.isSpeculative(element) then

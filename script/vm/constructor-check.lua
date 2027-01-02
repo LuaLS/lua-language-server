@@ -9,6 +9,7 @@ local M = {}
 ---@field cause? VM.FieldMismatch
 ---@field forbiddenKey? true
 ---@field undeclaredKey? true
+---@field tupleAppend? true
 
 ---@alias VM.LiteralBase 'integer' | 'string'
 

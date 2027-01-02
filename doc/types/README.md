@@ -344,6 +344,15 @@ local named = { 'item', 1, id = 2 }  -- 没有声明 id
 local valid = { 'item', 1, id = 2 }
 ```
 
+LuaLS 会检查元组的越界读写和追加操作。需要增减元素时，请使用数组。`Entry[2]` 取的是第二项的类型 `integer`。
+
+```lua
+---@type [integer, integer]
+local point = { 10, 20 }
+point[3] = 30            -- 越界
+table.insert(point, 30)  -- 不能向固定长度的元组追加元素
+```
+
 写重载和泛型时，经常需要把多个类型组装成元组，或把元组拆成参数或返回值。详见[元组的组装和拆包](function.md#元组的组装和拆包)。
 
 ### 取字段

@@ -16,6 +16,7 @@ return {
     ["Async function can only be called in async function."] = "只能在標記為非同步的函式中呼叫非同步函式。",
     ["Callback"] = "回呼", -- AI:en-us:32e8d276eeb97960:1d5fd29f9bb21414
     ["Cannot add undeclared field `{}`."] = "無法新增未宣告的欄位 `{}`。", -- AI:en-us:3ee8debc32b4281b:5be4fd08156154ad
+    ["Cannot append to fixed-length tuple `{}`."] = "無法在固定長度的元組 `{}` 後附加元素。",
     ["Cannot assign `{}` to `{}`."] = "無法將 `{}` 指定給 `{}`。", -- AI:en-us:daddd2f7afc6a7f5:def699e8a42ae102
     ["Cannot assign `{}` to parameter `{}`."] = "無法將 `{}` 指定給參數 `{}`。", -- AI:en-us:64f50830bfe3aa1e:c8e72b665891d48b
     ["Cannot assign to a constant variable."] = "無法指定給常數變數。", -- AI:en-us:3c39b57b4b47cdb3:dc2c2c89187711c3

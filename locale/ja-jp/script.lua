@@ -16,6 +16,7 @@ return {
     ["Async function can only be called in async function."] = "非同期関数は、非同期としてマークされた関数内でのみ呼び出すことができます。",
     ["Callback"] = "コールバック", -- AI:en-us:32e8d276eeb97960:b9d96b6a99bd7479
     ["Cannot add undeclared field `{}`."] = "未宣言のフィールド `{}` を追加できません。", -- AI:en-us:3ee8debc32b4281b:1e01accf87e63feb
+    ["Cannot append to fixed-length tuple `{}`."] = "固定長のタプル `{}` に要素を追加できません。",
     ["Cannot assign `{}` to `{}`."] = "`{}` を `{}` に代入できません。", -- AI:en-us:daddd2f7afc6a7f5:a7f83dea62b170ff
     ["Cannot assign `{}` to parameter `{}`."] = "`{}` を引数 `{}` に代入できません。", -- AI:en-us:64f50830bfe3aa1e:6b07d651e606edc6
     ["Cannot assign to a constant variable."] = "定数変数に代入できません。", -- AI:en-us:3c39b57b4b47cdb3:639eb205528dbd2d

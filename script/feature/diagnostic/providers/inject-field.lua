@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local classInitializer = require 'vm.class-initializer'
+local missingTupleKey = require 'vm.field-type'.missingTupleKey
 
 ---@param ast LuaParser.Ast
 ---@param node? integer
@@ -36,8 +37,11 @@ local function injectField(param, callback)
         local target = write.target
         local node = ast.next[ast.first[target]]
         local key = literalKey(ast, node)
-        if key ~= nil and vm:getFieldWriteStatus(uri, target, key) == 'missing' then
-            report(node, key)
+        if key ~= nil then
+            if vm:getFieldWriteStatus(uri, target, key) == 'missing' then report(node, key) end
+        elseif node then
+            local missing = missingTupleKey(vm, uri, target)
+            if missing ~= nil then report(node, missing) end
         end
     end
     for binding, class in pairs(graph.classTypes) do

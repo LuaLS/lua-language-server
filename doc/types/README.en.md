@@ -344,6 +344,15 @@ local named = { 'item', 1, id = 2 }  -- Undeclared field id
 local valid = { 'item', 1, id = 2 }
 ```
 
+LuaLS checks out-of-range reads, writes and appends. Use an array if the list needs to grow or shrink. The type expression `Entry[2]` selects the second element's type, `integer`.
+
+```lua
+---@type [integer, integer]
+local point = { 10, 20 }
+point[3] = 30            -- Out of bounds
+table.insert(point, 30)  -- Cannot append to a fixed-length tuple
+```
+
 Overloads and generics often combine several types into a tuple or unpack one into parameters or return values. See [Packing and unpacking tuples](function.en.md#packing-and-unpacking-tuples).
 
 ### Field lookup

@@ -16,6 +16,7 @@ return {
     ["Async function can only be called in async function."] = "Funções assíncronas apenas podem ser chamada em funções assíncronas.",
     ["Callback"] = "Retorno de chamada", -- AI:en-us:32e8d276eeb97960:50d865e8dccd535f
     ["Cannot add undeclared field `{}`."] = "Não é possível adicionar o campo não declarado `{}`.", -- AI:en-us:3ee8debc32b4281b:efe59f04792729e4
+    ["Cannot append to fixed-length tuple `{}`."] = "Não é possível adicionar elementos à tupla de tamanho fixo `{}`.",
     ["Cannot assign `{}` to `{}`."] = "Não é possível atribuir `{}` a `{}`.", -- AI:en-us:daddd2f7afc6a7f5:833222d51ac33acc
     ["Cannot assign `{}` to parameter `{}`."] = "Não é possível atribuir `{}` ao parâmetro `{}`.", -- AI:en-us:64f50830bfe3aa1e:f8ece68deb8bc93a
     ["Cannot assign to a constant variable."] = "Não é possível atribuir a uma variável constante.", -- AI:en-us:3c39b57b4b47cdb3:5ee75114e423c8e3

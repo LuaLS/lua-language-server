@@ -1047,6 +1047,12 @@ local function inspect(ids, single, labels, opaque)
     ---@type IntValues
     local items
     ipairs(items)
+    ---@type [integer, integer]
+    local fixed = { 1, 2 }
+    table.insert(fixed, 3)
+    table.insert(fixed, 2, 3)
+    local inferred = { 1, 2 }
+    table.insert(inferred, 3)
     local rawIds = ids
     rawget(rawIds, 1)
     local wrongValue = ids
@@ -1061,6 +1067,7 @@ end
         local dir = assert(root).uri
         local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
         local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
+        local tableLib <close> = test.openBuiltin(scope, dir / 'table.lua')
         local debugLib <close> = test.openBuiltin(scope, dir / 'debug.lua')
         local ioLib <close> = test.openBuiltin(scope, dir / 'io.lua')
         local osLib <close> = test.openBuiltin(scope, dir / 'os.lua')
@@ -1110,8 +1117,8 @@ end
             end
         end
         table.sort(mismatches)
-        local expected = { 'byName', 'labels', 'named', 'opaque', 'rawIds', 'single', 'wrongDate', 'wrongValue' }
-        if index < 3 or index == 6 then table.insert(expected, 2, 'ids') end
+        local expected = { 'byName', 'fixed', 'fixed', 'labels', 'named', 'opaque', 'rawIds', 'single', 'wrongDate', 'wrongValue' }
+        if index < 3 or index == 6 then table.insert(expected, 4, 'ids') end
         if index == 1 or index == 6 then table.insert(expected, #expected, 'wrongLevel') end
         lt.assertEquals(mismatches, expected, version)
         if index == 4 or index == 5 then

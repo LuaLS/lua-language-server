@@ -2,6 +2,7 @@ local guide = require 'parser.guide'
 local globalSource = require 'vm.global-source'
 local globalBinding = require 'vm.global-binding'
 local fieldKey = require 'vm.field-key'
+local appendFlow = require 'vm.flow-append'
 local fieldReceiver = require 'vm.field-receiver'
 local classField = require 'vm.class-field'
 local evaluateFieldKeyUnion = fieldKey.evaluateUnion
@@ -392,6 +393,10 @@ local function declaredEntry(abstract, key)
     if kind == 'any' or kind == 'unknown' or kind == 'never' then
         return nil, nil
     end
+    if abstract.tuple and abstract.declaredContainer and type(key) == 'number' then
+        local value, known, status = evaluateTupleField(abstract.tuple, key, false)
+        if known and status == 'found' then return value, 'field' end
+    end
     local array = abstract.array
     if array then
         if not fieldKey.arrayIndex(key, true) then return nil, nil end
@@ -541,7 +546,10 @@ local function fieldWriteTarget(vm, uri, nodeId, declarationOnly, onBroadIndex)
         if abstract and not abstract.classes and not abstract.inferredFields
         and (abstract.declaredContainer or abstract.typeSources or ls.vm.hasNeverFallback(abstract)) then
             local expected, direction = declaredEntry(abstract, key)
-            if direction then return expected, true, direction, direction == 'field' and type(key) == 'string' end
+            if direction then
+                local required = direction == 'field' and (type(key) == 'string' or abstract.tuple ~= nil)
+                return expected, true, direction, required
+            end
         end
         if declarationOnly then return nil, type(origin) == 'table' or abstract?.classes ~= nil end
         local expected, known = ls.vm.evaluateTypeField(vm, base, key, uri)
@@ -746,7 +754,59 @@ function M:getClassFieldViews(classes, arguments, includeWrites, classBinding, h
     return fields
 end
 
+--- 只在每个候选都是固定元组且都没有该键时判定缺失。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param value? VM.Value
+---@param key string|number|boolean
+---@return boolean
+local function tupleKeyMissing(vm, uri, value, key)
+    local members = ls.vm.asUnion(value)
+    if members then
+        if members.n == 0 or members.speculative then return false end
+        for _, member in members:each() do
+            if not tupleKeyMissing(vm, uri, member, key) then return false end
+        end
+        return true
+    end
+    local tuple = ls.vm.declaredTuple(value)
+    if not tuple then return false end
+    local _, _, status = evaluateAbstractField(vm, tuple, key, true, uri)
+    return status == 'missing'
+end
+
+--- 取得访问固定元组时确定越界的下标。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return string|number|boolean?
+local function missingTupleKey(vm, uri, node)
+    local ast = assert(vm.files[uri])
+    local receiver = ast.first[node]
+    if not receiver then return nil end
+    local value, ready = vm:withEvaluation(ls.vm.evaluateFieldReceiver, uri, receiver)
+    if not ready or ls.vm.isSpeculative(value) then return nil end
+    if ast.kind[node] == 'safe-field' or ast.kind[node] == 'safe-method' then
+        local active, present, _, complete = ls.vm.splitChain(vm, uri, receiver, value, true)
+        if not complete or not present then return nil end
+        value = active
+    end
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete or not ls.vm.asUnion(expanded) and not ls.vm.asType(expanded)?.tuple then return nil end
+    if appendFlow.appendTarget(ast, receiver) and appendFlow.isAppendIndex(ast, receiver, vm:getNodeGraph(uri, node)) then
+        return ls.vm.tupleAppendIndex(expanded)
+    end
+    local key, known = vm:withEvaluation(evaluateFieldKey, uri, ast, receiver)
+    if not known or type(key) ~= 'number' and type(key) ~= 'string' and type(key) ~= 'boolean' then return nil end
+    if tupleKeyMissing(vm, uri, expanded, key) then return key end
+    return nil
+end
+
 return {
+    tupleKeyMissing       = tupleKeyMissing,
+    missingTupleKey       = missingTupleKey,
     fieldWriteTarget      = fieldWriteTarget,
     evaluateRecordField   = evaluateRecordField,
     evaluateAbstractField = evaluateAbstractField,

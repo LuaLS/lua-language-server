@@ -67,6 +67,7 @@ return {
     ["Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead."] = "注解指定第 {} 个返回值的类型为 `{}`，实际返回了 `{}`。",
     ["Async function can only be called in async function."] = "异步函数只能在异步函数内调用。",
     ["Cannot add undeclared field `{}`."] = "不能添加未声明的字段 `{}`。",
+    ["Cannot append to fixed-length tuple `{}`."] = "不能向固定长度的元组 `{}` 追加元素。",
     ["Cannot assign `{}` to `{}`."] = "不能将 `{}` 赋给 `{}`。",
     ["Cannot assign `{}` to parameter `{}`."] = "不能将 `{}` 赋给类型为 `{}` 的参数。",
     ["Cannot assign to a constant variable."] = "不能给常量赋值。",

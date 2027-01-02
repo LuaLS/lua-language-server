@@ -1,11 +1,14 @@
 local param = 'type-param-mismatch'
 local assign = 'type-assign-mismatch'
 local returns = 'type-return-mismatch'
+local inject = 'type-inject-field'
+local undefined = 'type-undefined-field'
 
 ---@async
 ---@param text string
 ---@param codes string[]
-local function check(text, codes)
+---@param config? table<string, any>
+local function check(text, codes, config)
     TEST_FRAME(text, function (marks, uri)
         local expected, found = {}, {}
         lt.assertEquals(#marks['?'], #codes, text)
@@ -13,13 +16,13 @@ local function check(text, codes)
             expected[i] = { codes[i], mark[1], mark[2] }
         end
         for _, d in ipairs(ls.feature.diagnostic(uri)) do
-            if d.code == param or d.code == assign or d.code == returns then
+            if d.code == param or d.code == assign or d.code == returns or d.code == inject or d.code == undefined then
                 found[#found+1] = { d.code, d.start, d.finish }
             end
         end
         table.sort(found, function (a, b) return a[2] < b[2] end)
         lt.assertEquals(found, expected, text)
-    end)
+    end, config)
 end
 
 check([[
@@ -403,3 +406,85 @@ local long = { 1, 2, <?3?> }
 ---@type Point
 local zero = { 1, 2, [<?0?>] = 3 }
 ]], { assign, assign, assign, assign, assign, assign, assign })
+
+check([[
+---@alias Point [integer, integer]
+---@type Point
+local pair = { 1, 2 }
+local alias = pair
+alias[<?3?>] = 3
+alias.<?name?> = 'bad'
+pair[<?#pair + 1?>] = 3
+pair[1] = <?'wrong'?>
+pair[2] = <?nil?>
+pair[2] = 3
+local a = pair[<?0?>]
+local b = pair[<?-1?>]
+local c = pair[<?3?>]
+local d = pair.<?name?>
+---@type integer
+local i
+local ok = pair[i]
+pair[i] = 4
+---@type Point & { label: string }
+local tagged
+tagged.label = 'x'
+local label = tagged.label
+tagged.<?other?> = 4
+---@type [integer, string?]
+local optional
+optional[2] = nil
+local list = { 1, 2 }
+list[#list + 1] = 3
+list.name = 'ok'
+]], { inject, inject, inject, assign, assign, undefined, undefined, undefined, undefined, inject })
+
+check([[
+---@param list integer[]
+---@writes list[]: integer
+local function push(list) end
+---@type [integer, integer]
+local point = { 1, 2 }
+push(<?point?>)
+---@param list integer[]
+local function inspect(list) end
+inspect(point)
+local list = { 1, 2 }
+push(list)
+]], { param })
+
+check([[
+---@type [integer, integer] | [integer, integer, integer]
+local point
+local third = point[3]
+local fourth = point[<?4?>]
+point[<?4?>] = 1
+local extra = point.<?extra?>
+---@type [integer, integer?]
+local holes = { 1 }
+holes[#holes + 1] = 2
+---@param pos [integer, integer]?
+local function read(pos)
+    local a = pos?[<?3?>]
+    local b = pos?.<?extra?>
+    local c = pos?[1]
+end
+]], { undefined, inject, undefined, undefined, undefined }, {
+    ['Lua.runtime.nonstandardSymbol'] = { '?.', '?[' },
+})
+
+check([[
+---@overload fun(point: [integer, integer], mode: string)
+---@param list integer[]
+---@param mode integer
+---@writes list[]: integer
+local function append(list, mode) end
+---@type [integer, integer]
+local point
+append(point, 'inspect')
+local other = {}
+---@param t any
+function other.insert(t, v) end
+other.insert(point, 3)
+point[<?0?>] = 3
+]], { inject })

@@ -2,6 +2,14 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 固定元组的访问边界
+
+- 断言：#1081 的定长列表可以用显式固定元组表示。额外字段、确定越界的下标和超过长度上限的追加分别在键或实参上报告。
+- 证据：`test/feature/diagnostic-composite-types.lua` 覆盖别名、可选访问、联合、同路径长度加一及自定义追加签名。`test/feature/stdlib.lua` 在六种运行时检查标准库的两种插入签名。
+- 反例：可能命中某个元组成员的下标、合法的另一条重载、末项可空而无法确定长度的列表和推断出的普通列表均不会据此报警。
+- 代码：`script/vm/field-type.lua`、`script/vm/type.lua`、`script/feature/diagnostic/providers/param-type-mismatch.lua`。
+- 状态：成立。
+
 ## 显式固定元组的键
 
 - 断言：#2980 的二元组拒绝第三项、额外具名字段和范围外的固定键。交集允许显式声明的额外字段，并核对字段的类型与可选性。

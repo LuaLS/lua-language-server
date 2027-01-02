@@ -382,7 +382,7 @@ function ls.vm.mergeFieldMismatch(first, other)
     local seen
     while a ~= b do
         if not a or not b or a.node ~= b.node or a.key ~= b.key or a.forbiddenKey ~= b.forbiddenKey
-        or a.undeclaredKey ~= b.undeclaredKey then
+        or a.undeclaredKey ~= b.undeclaredKey or a.tupleAppend ~= b.tupleAppend then
             return false
         end
         if a.expected ~= b.expected or a.actual ~= b.actual then
@@ -564,6 +564,32 @@ function ls.vm.createTuple(slots)
     local tuple = ls.vm.createType('table')
     tuple.tuple = slots
     return tuple
+end
+
+--- 识别有明确长度契约的元组，排除普通列表推断出的槽位。
+---@async
+---@param value? VM.Value
+---@return VM.Type?
+function ls.vm.declaredTuple(value)
+    if ls.vm.isSpeculative(value) then return nil end
+    local expanded, complete = ls.vm.expandAliases(value)
+    local record = complete and ls.vm.asType(expanded)
+    if record and record.declaredContainer and record.tuple and not record.tuple.variadic then return record end
+    return nil
+end
+
+--- 仅当元组每个位置都确定非空时，追加才一定超出声明范围。
+---@async
+---@param value? VM.Value
+---@return integer?
+function ls.vm.tupleAppendIndex(value)
+    local slots = ls.vm.declaredTuple(value)?.tuple
+    if not slots then return nil end
+    for index = 1, slots.n do
+        local _, _, nullable, complete = ls.vm.splitNil(slots[index])
+        if not complete or nullable then return nil end
+    end
+    return slots.n + 1
 end
 
 --- 取得抽象类型对象；普通 Lua 值返回 nil。

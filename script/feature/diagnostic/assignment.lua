@@ -56,6 +56,10 @@ function M.mismatch(ast, code, node, message, mismatch)
     if mismatch then
         local lines = { message }
         while mismatch do
+            if mismatch.tupleAppend then
+                lines[1] = ~'Cannot append to fixed-length tuple `{}`.' % { M.typeView(mismatch.actual) }
+                break
+            end
             if mismatch.undeclaredKey then
                 node = mismatch.node
                 lines[#lines+1] = ~'Cannot add undeclared field `{}`.' % { mismatch.key }

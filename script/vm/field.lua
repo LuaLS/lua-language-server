@@ -860,6 +860,9 @@ function M:getFieldWriteStatus(uri, target, key)
     local expanded, resolved = ls.vm.expandAliases(value)
     local abstract = resolved and ls.vm.asType(expanded)
     if not abstract then
+        if resolved and ls.vm.asUnion(expanded) and fieldType.tupleKeyMissing(self, uri, expanded, key) then
+            return 'missing'
+        end
         return 'unknown'
     end
     if abstract.classes then
@@ -879,7 +882,7 @@ function M:getFieldWriteStatus(uri, target, key)
         end
         return status
     end
-    if abstract.fields and not abstract.inferredFields then
+    if (abstract.fields or abstract.declaredContainer and abstract.tuple) and not abstract.inferredFields then
         if self.tableSources[abstract.original or abstract]?.uri == uri
         and ls.vm.callResultOrigin(ast, graph, receiver) then
             return 'unknown'

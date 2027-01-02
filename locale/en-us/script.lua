@@ -58,6 +58,7 @@ return {
     ["Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead."] = "Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead.",
     ["Async function can only be called in async function."] = "Async function can only be called in async function.",
     ["Cannot add undeclared field `{}`."] = "Cannot add undeclared field `{}`.",
+    ["Cannot append to fixed-length tuple `{}`."] = "Cannot append to fixed-length tuple `{}`.",
     ["Cannot assign `{}` to `{}`."] = "Cannot assign `{}` to `{}`.",
     ["Cannot assign `{}` to parameter `{}`."] = "Cannot assign `{}` to parameter `{}`.",
     ["Cannot assign to a constant variable."] = "Cannot assign to a constant variable.",

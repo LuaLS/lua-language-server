@@ -61,6 +61,7 @@
 * `FIX` Keep the exact value of concatenated constant strings so that modules loaded with a known prefix retain their members. [#3409](https://github.com/LuaLS/lua-language-server/issues/3409)
 * `FIX` Opening a virtual workspace or a filesystem root could scan local files outside the intended project. [#2317](https://github.com/LuaLS/lua-language-server/issues/2317), [#3275](https://github.com/LuaLS/lua-language-server/issues/3275)
 * `FIX` LuaLS could exhaust Linux file watches on ignored directories, keep old watchers after a reload, or miss edits inside a moved folder. [#1709](https://github.com/LuaLS/lua-language-server/issues/1709)
+* `FIX` Editing a file on Linux could leave stale results when both a directory and a symlink to it were in the workspace. [#2003](https://github.com/LuaLS/lua-language-server/issues/2003)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

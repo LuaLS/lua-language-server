@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -31,6 +31,11 @@ async function session(encoding, mode, scenario) {
         writeFileSync(join(root, 'protected.lua'), Buffer.from('FXAP\x01\x00\xff\nBinaryPayloadWord = 42', 'latin1'))
     }
     writeFileSync(join(root, 'disk.lua'), disk)
+    if (mode === 'linked') {
+        mkdirSync(join(root, 'lua', 'stream'), { recursive: true })
+        writeFileSync(join(root, 'lua', 'stream', 'init.lua'), 'return 161')
+        symlinkSync('lua/stream', join(root, 'stream'), 'dir')
+    }
     if (mode === 'links') {
         writeFileSync(join(root, 'player.lua'), [
             '---@class Player', 'local Player = {}', 'function Player:login() end',
@@ -1712,6 +1717,48 @@ return markdown.concat(cache.label, ' ', markdown.link('manual', markdown.links.
         const clean = await request('textDocument/hover', { textDocument, position: pos(1, 10) })
         assert.ok(!clean.contents.value.includes('NoResource'))
         console.log(mode, 'resource invalidation, rendering and withdrawal passed')
+    })
+}
+
+if (process.platform === 'linux') {
+    await session('utf-16', 'linked', async ({ change, request, notify, root, folder, textDocument }) => {
+        change("local a = require 'stream'\nlocal b = require 'lua.stream'\nreturn a, b", 2)
+        const hover = async column => {
+            const h = await request('textDocument/hover', { textDocument, position: pos(2, column) })
+            return h?.contents.value.match(/local [ab]: (\w+)/)?.[1]
+        }
+        const check = async (a, b) => {
+            let values
+            for (let i = 0; i < 100; i++) {
+                values = [await hover(7), await hover(10)]
+                if (values[0] === a && values[1] === b) return
+                await delay(40)
+            }
+            assert.deepEqual(values, [a, b])
+        }
+        const target = join(root, 'lua', 'stream', 'init.lua')
+        const alias = { uri: folder + '/stream/init.lua' }
+        await check('161', '161')
+        writeFileSync(target, 'return 328')
+        await check('328', '328')
+        unlinkSync(target)
+        await check('any', 'any')
+        writeFileSync(target, 'return 446')
+        await check('446', '446')
+        notify('textDocument/didOpen', { textDocument: { ...alias, version: 1, languageId: 'lua', text: 'return 777' } })
+        await check('777', '446')
+        writeFileSync(target, 'return 506')
+        await check('777', '506')
+        notify('textDocument/didClose', { textDocument: alias })
+        await check('506', '506')
+        const other = join(root, '..', 'other')
+        mkdirSync(other)
+        writeFileSync(join(other, 'init.lua'), 'return 809')
+        symlinkSync(other, join(root, 'next'), 'dir')
+        renameSync(join(root, 'next'), join(root, 'stream'))
+        await check('809', '506')
+        writeFileSync(join(other, 'init.lua'), 'return 464')
+        await check('464', '506')
     })
 }
 

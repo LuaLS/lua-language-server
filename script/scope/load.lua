@@ -428,6 +428,11 @@ function Root:_onWatchEvent(eventType, nativePath)
         return
     end
 
+    if eventType == 'relink' then
+        self:_expandDirDelete(uri)
+        if not class.isValid(self.scope) or self.scope:findRoot(uri) ~= self then return end
+    end
+
     -- 'rename' 事件：通过 exists + is_directory 区分四种情况
     local bPath = bfs.path(nativePath)
     ---@type 'file' | 'directory' | nil

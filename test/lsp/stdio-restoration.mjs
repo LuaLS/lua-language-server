@@ -37,11 +37,13 @@ async function session(encoding, mode, scenario) {
     const uri = folder + '/disk.lua'
     const textDocument = { uri }
     // Open the consumer before the workspace index has published the other file.
-    const disk = mode === 'startup'
-        ? 'local answer = ExternalAnswer\r\nreturn answer\r\n'
+    const refreshHints = mode === 'startup-refresh'
+    const startup = mode === 'startup' || refreshHints
+    const disk = startup
+        ? 'local answer = ExternalAnswer\r\nreturn answer, paint("red")\r\n'
         : 'local x = "中文😀"; local answer = 42\r\nreturn answer\r\n'
-    if (mode === 'startup') {
-        writeFileSync(join(root, 'globals.lua'), 'ExternalAnswer = 42\n')
+    if (startup) {
+        writeFileSync(join(root, 'globals.lua'), 'ExternalAnswer = 42\nfunction paint(color) return color end\n')
     }
     if (mode === 'pull') {
         writeFileSync(join(root, 'protected.lua'), Buffer.from('FXAP\x01\x00\xff\nBinaryPayloadWord = 42', 'latin1'))
@@ -221,7 +223,7 @@ async function session(encoding, mode, scenario) {
     function receive(m) {
         if (m.method) {
             events.push(m)
-            if (m.method === 'workspace/configuration' && mode === 'startup') {
+            if (m.method === 'workspace/configuration' && startup) {
                 replyConfig = () => send({ id: m.id, result: [{}, {}] })
                 wake?.()
                 return
@@ -288,8 +290,9 @@ async function session(encoding, mode, scenario) {
         const capabilities = {
             general: { positionEncodings: [encoding] },
             workspace: {
-                workspaceEdit: { documentChanges: true }, applyEdit: true, configuration: ['watch', 'failure', 'startup', 'multi', 'virtual'].includes(mode),
+                workspaceEdit: { documentChanges: true }, applyEdit: true, configuration: startup || ['watch', 'failure', 'multi', 'virtual'].includes(mode),
                 didChangeConfiguration: { dynamicRegistration: extended },
+                ...(refreshHints ? { inlayHint: { refreshSupport: true } } : {}),
                 ...(mode === 'fault-pull' ? { diagnostics: { refreshSupport: true } } : {}),
             },
             textDocument: {
@@ -343,7 +346,7 @@ async function session(encoding, mode, scenario) {
                 ])
             }
         }
-        if (mode === 'startup') {
+        if (startup) {
             const config = await waitFor('workspace/configuration', () => true)
             assert.deepEqual(config.items, [
                 { scopeUri: folder, section: 'Lua' },
@@ -353,13 +356,30 @@ async function session(encoding, mode, scenario) {
             const canceled = request('textDocument/hover', at)
             notify('$/cancelRequest', { id: canceled.id })
             await assert.rejects(canceled, { code: -32800 })
+            const requestHints = () => request('textDocument/inlayHint', {
+                textDocument, range: { start: pos(0, 0), end: pos(2, 0) },
+            })
+            const staleHints = refreshHints ? null : requestHints()
             const stale = request('textDocument/hover', at)
             notify('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ text: disk + '\n' }] })
+            let firstHints = requestHints()
             const first = request('textDocument/hover', at)
             const results = await request('textDocument/completion', at)
             assert.ok((results.items ?? results).some(item => item.label === 'answer'))
             assert.ok(pending.has(first.id), 'Hover should wait for the workspace index')
-            replyConfig()
+            if (refreshHints) {
+                await firstHints
+                replyConfig()
+                await waitFor('workspace/inlayHint/refresh', () => true)
+                firstHints = requestHints()
+            } else {
+                assert.ok(pending.has(firstHints.id), 'Hints should wait for cross-file signatures without refresh support')
+                replyConfig()
+                assert.equal(await staleHints, null)
+            }
+            const color = (await firstHints).find(hint => hint.label[0]?.value === 'color:')
+            assert.deepEqual(color?.position, pos(1, 21))
+            assert.equal(color.label[0].location.uri, folder + '/globals.lua')
             assert.equal(await stale, null)
             assert.match((await first).contents.value, /42/)
         }
@@ -490,6 +510,8 @@ await session('utf-16', 'startup', async ({ request, textDocument, folder }) => 
     const [definition] = await request('textDocument/definition', { textDocument, position: pos(0, 18) })
     assert.equal(definition.targetUri, folder + '/globals.lua')
 })
+
+await session('utf-16', 'startup-refresh', async () => {})
 
 await session('utf-16', 'virtual', async () => {})
 

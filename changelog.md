@@ -86,6 +86,7 @@
 * `FIX` Avoid a spurious “Document changed during diagnosis” error when a CLI session checks a module immediately after a disk edit.
 * `FIX` Reduce completion delays and peak memory use while typing in large files. [#2803](https://github.com/LuaLS/lua-language-server/issues/2803)
 * `FIX` Keep the MSVC runtime and UTF-8 options out of MinGW builds. [#3240](https://github.com/LuaLS/lua-language-server/issues/3240)
+* `FIX` Show cross-file inlay hints on first open in clients that cannot refresh hints after indexing. [#3344](https://github.com/LuaLS/lua-language-server/issues/3344)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

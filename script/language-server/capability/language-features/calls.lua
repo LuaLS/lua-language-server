@@ -49,6 +49,15 @@ end)
 ---@async
 local function hints(server, params, task)
     local uri = params.textDocument.uri
+    if task.context.method == 'textDocument/inlayHint'
+    and not server.client?.capabilities?.workspace?.inlayHint?.refreshSupport then
+        local file = ls.file.get(uri)
+        local version, session = file?.clientVersion, file?.clientSession
+        ls.scope.waitReady(uri)
+        if ls.file.get(uri) ~= file or file?.clientVersion ~= version or file?.clientSession ~= session then
+            return
+        end
+    end
     local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)
     if not scope or not document or not ast or not scope.config:get(uri, 'Lua.hint.enable') then
         return

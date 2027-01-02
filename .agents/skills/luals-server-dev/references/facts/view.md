@@ -537,3 +537,10 @@
 - 证据：按 #2803 的分支和调用结构生成 7,837 行文件，两个解析线程。相同源码改动前后，六种输入各四次，24 次补全的可见项、编辑范围和排序一致。条件后输入单个 t 的四次中位耗时从约 363 毫秒降至 269 毫秒。局部函数名前缀从 49 毫秒到 44 毫秒，具体数字随请求次序变化。
 - 反例：只改成按词法绑定查环境，会漏掉把隐式环境恢复原值后的共享候选。跳过完整流分析后直接丢弃上次的可用函数结果，会使后续局部函数补全反而变慢。中间修改函数体后再改文件末尾，不得复用该函数的旧结果。
 - 测试：`test/lsp/incremental.lua`、`test/feature/environment.lua`、`test/feature/completion-vm.lua`。实现见 `script/feature/completion/metadata.lua`、`script/vm/vm.lua`。
+
+## 初次索引期间的行内提示（2027-01-02）
+
+- 证据：#3344。先发送 initialized 和 didOpen，不预热工作区，立即请求参数名提示。4.0.11-preview 在同一文件中能查到形参，声明移到另一文件后首次为空，完成索引后才得到一项。修复后两次均指向声明文件中的同一形参。
+- 边界：支持刷新时，配置响应尚未返回也能取得首轮结果，加载完成后由服务端请求刷新。不能刷新时等待项目就绪，等待期间修改文件则放弃旧版本。其他补全仍可在加载期间返回。
+- 测试：`test/lsp/stdio-restoration.mjs` 的 startup 和 startup-refresh 场景。实现见 `script/language-server/capability/language-features/calls.lua`。
+- 状态：成立。

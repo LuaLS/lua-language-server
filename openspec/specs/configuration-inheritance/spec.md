@@ -741,6 +741,12 @@ Addon SHALL 能在包清单中声明具名的可选功能。功能选项 SHALL �
 - **THEN** 补全文档 SHALL 保留原有说明，并追加至多指定行数的源码，到函数末尾停止
 - **AND** 值为 `0` 或来源是 meta 声明时 SHALL 省略源码
 
+#### Scenario: 首次行内提示等待跨文件签名
+- **GIVEN** 调用文件已打开，项目的配置或跨文件声明仍在加载
+- **WHEN** 客户端请求 `textDocument/inlayHint` 且未声明 `workspace.inlayHint.refreshSupport`
+- **THEN** 服务端 SHALL 等待所属项目就绪后读取签名和配置。等待中若文件被替换、关闭重开或客户端版本变化，SHALL 放弃旧请求的提示
+- **AND** 支持刷新的客户端 MAY 在加载期间取得当前已知的提示。项目加载完成后服务端 SHALL 请求 `workspace/inlayHint/refresh`，允许客户端用完整索引重新查询
+
 #### Scenario: 调用处的参数名提示
 - **WHEN** 用户未配置 `hint.paramName` 或显式选择 `Literal`
 - **THEN** 服务端 SHALL 只为数字、字符串、布尔值、`nil` 和表字面量提示对应的参数名，包括负数字面量及括号包裹的字面量

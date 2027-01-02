@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## 双斜杠整除与行注释
+
+#3504 为支持整除的旧版运行时单独放行双斜杠运算符的版本检查，保留已有行注释优先级。见[绑定诊断台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md#双斜杠整除与行注释3504)。
+
 ## 共享环境字段的全局可见性
 
 #2714 在当前读点没有实际全局来源时，使用共享环境别名所绑定类的公开具名字段。定义、补全和未定义全局检查共用该声明。见[绑定诊断台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md#共享环境别名的具名字段)。

@@ -27,7 +27,7 @@
 
 ### Requirement: 按运行时配置启用 LuaJIT 扩展语法
 
-解析器 SHALL 在 `runtime.version` 为 `LuaJIT` 且 `runtime.enableLuaJITExtensions` 为真时启用 V3 的扩展语法集合。开关 SHALL 默认为假。各版本均 SHALL 支持通过 `runtime.nonstandardSymbol` 独立启用单项，且总开关 SHALL 保留显式配置的其他语法。同时启用相互冲突的语法时，行为未定义。以下场景均以语法不冲突为前提。
+解析器 SHALL 在 `runtime.version` 为 `LuaJIT` 且 `runtime.enableLuaJITExtensions` 为真时启用 V3 的扩展语法集合。开关 SHALL 默认为假。各版本均 SHALL 支持通过 `runtime.nonstandardSymbol` 独立启用单项，且总开关 SHALL 保留显式配置的其他语法。除下文明确规定的优先级外，同时启用相互冲突的语法时，行为未定义。
 
 #### Scenario: 总开关与单项独立生效
 - **WHEN** 仅选择 LuaJIT，或在其他版本只打开总开关
@@ -44,6 +44,12 @@
 - **WHEN** LuaJIT 项目开启总开关
 - **THEN** 快照 SHALL 支持带点号的安全访问和调用、空值合并、三元表达式、算术右移、复合赋值、逻辑别名、常量声明、循环继续、箭头函数及数字分隔符
 - **AND** 不带点号的安全调用、索引及方法、额外的注释语法和反引号字符串 SHALL 仍由各自的非标准符号控制
+
+#### Scenario: 单独启用向下取整除法
+- **WHEN** Lua 5.1、Lua 5.2 或 LuaJIT 项目在 `runtime.nonstandardSymbol` 中启用 `floor_division`
+- **THEN** 表达式中的 `//` SHALL 按 Lua 5.3 的向下取整除法解析，且不报告 `syntax-unsupported-version-symbol`
+- **AND** LuaJIT 扩展总开关 SHALL NOT 自动启用 `floor_division`。Lua 5.3 及以上版本 SHALL 继续默认支持整除
+- **AND** 若同时配置 `//`，解析器 SHALL 优先把双斜杠及该行剩余内容识别为行注释，与两项的排列顺序无关
 
 #### Scenario: 生成代码的行号指令
 - **WHEN** LuaJIT 扩展总开关生效或单独开启 `line_directive`，行首井号后有十进制非负行号及可选的双引号块名

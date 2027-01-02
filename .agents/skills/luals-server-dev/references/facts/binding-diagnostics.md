@@ -385,6 +385,13 @@
 - 证据：`test/feature/diagnostic/deprecated-meta.lua`。
 - 代码：`script/feature/diagnostic/providers/deprecated.lua`。
 
+## 双斜杠整除与行注释（#3504）
+
+- 断言：在同一份 LuaJIT 文档里，负七整除二只开扩展总开关时悬浮为 `-4` 且报告 `syntax-unsupported-version-symbol`，加入 `floor_division` 后仍为 `-4` 且不再报版本错误。
+- 反例：单开 `//` 或同时开启两项时，除数被当作行注释，悬浮为 `-7`。Lua 5.1 单开 `floor_division` 不会放行左移和整除复合赋值。
+- 证据：`test/parser/luajit-extensions.lua`、`test/tools/configuration.lua`、`test/lsp/stdio-restoration.mjs` 的 `luajit-extensions` 会话。
+- 代码：`script/parser/expression.lua`、`script/config/template.lua`。
+
 ## LuaJIT 生成代码的行号指令（#3508）
 
 - 在 4.0.11-preview 使用 LuaJIT 扩展开关，连续分号和数字分隔符已能解析。第二行的行号指令仍报告语法错误。开启扩展后，[解析用例](../../../../../test/parser/luajit-extensions.lua)验证行首、转义、连续指令、行号越界和普通取长度的边界。参照 [LuaJIT 行号指令](https://github.com/LuaJIT/LuaJIT/issues/1475#issuecomment-4769582883)。

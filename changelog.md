@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* `NEW` Enable `//` floor division on LuaJIT and older Lua runtimes with `"floor_division"` in `runtime.nonstandardSymbol`. The `"//"` entry still enables line comments and takes precedence. [#3504](https://github.com/LuaLS/lua-language-server/issues/3504)
+
 ## 4.0.12 (Preview)
 `2027-01-02`
 

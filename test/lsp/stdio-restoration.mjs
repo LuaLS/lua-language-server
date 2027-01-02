@@ -1828,6 +1828,21 @@ await session('utf-16', 'luajit-extensions', async ({ request, notify, change: u
     assert.equal((await diagnostics())[0].range.start.line, 1)
     change('local  n=#"ok"\n', 14)
     assert.equal((await format()).trimEnd(), 'local n = #"ok"')
+
+    change('local n = -7 // 2\nreturn n', 15)
+    for (const [nonstandardSymbol, expected, codes] of [
+        [[], -4, ['syntax-unsupported-version-symbol']],
+        [['floor_division'], -4, []],
+        [['floor_division', '//'], -7, []],
+        [['//', 'floor_division'], -7, []],
+        [['//'], -7, []],
+        [[], -4, ['syntax-unsupported-version-symbol']],
+    ]) {
+        await configure({ version: 'LuaJIT', enableLuaJITExtensions: true, nonstandardSymbol })
+        assert.deepEqual((await diagnostics()).map(item => item.code), codes)
+        const info = await request('textDocument/hover', { textDocument, position: pos(1, 7) })
+        assert.equal(info.contents.value.match(/n: (-?\d+)/)?.[1], String(expected), info.contents.value)
+    }
 })
 
 await session('utf-16', 'function-docs', async ({ request, change, textDocument }) => {

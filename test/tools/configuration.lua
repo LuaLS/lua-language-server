@@ -162,10 +162,11 @@ end
 local symbols = rc.definitions['Lua.runtime.nonstandardSymbol'].items.enum
 for _, token in ipairs {
     '...', '- ...', '+=', '+ +=', '- +=', 'in', '?.', '?.:', '?.(', '?.[', '??', 'ternary',
-    '~>>', '~>>=', '..=', '~=', 'const', '->', 'number_underscore', 'line_directive',
+    '~>>', '~>>=', '..=', '~=', 'const', '->', 'number_underscore', 'line_directive', 'floor_division',
 } do
     assert(ls.util.arrayHas(symbols, token))
 end
+assert(ls.util.arrayHas(props['Lua.runtime.nonstandardSymbol'].items.enum, 'floor_division'))
 assert(not ls.util.arrayHas(props['Lua.runtime.nonstandardSymbol'].items.enum, '...'))
 
 do

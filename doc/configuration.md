@@ -96,6 +96,22 @@ local limit = config.limit ?? 1_000  -- config.limit 为 nil 时使用 1000
 
 💡 在 `runtime.nonstandardSymbol` 里，`?.` 用于访问字段，`?.:` 用于调用方法。两种写法都用时，需要同时填入这两项。开启 LuaJIT 扩展语法后，两项都会自动启用。
 
+### 向下取整除法
+
+Lua 5.3 及以上版本默认支持 `//` 整除。如果使用的 LuaJIT 或旧版 Lua 也支持这个运算符，请单独开启 `floor_division`。`runtime.enableLuaJITExtensions` 不会自动开启它。
+
+```json
+{
+  "runtime.nonstandardSymbol": ["floor_division"]
+}
+```
+
+```lua
+local n = -7 // 2  -- -4
+```
+
+配置值 `"//"` 用于开启行注释。两项同时启用时，行注释优先，示例中的 `n` 会变成 `-7`。
+
 ### 可选链的短路条件
 
 用 `runtime.nonstandardSymbol` 开启需要的可选链语法，再用 `runtime.optionalChainMode` 指定遇到什么值时停止访问。

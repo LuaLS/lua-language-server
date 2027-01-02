@@ -795,7 +795,8 @@ local function create(context)
             if shift then
                 tokens:next()
             end
-            if operator == '//' or (level >= 4 and level <= 7 and not context.jit and operator ~= '~>>') then
+            if  (operator == '//' and not nonstandard.floor_division)
+            or  (level >= 4 and level <= 7 and not context.jit and operator ~= '~>>') then
                 requireVersion(3, operator, operatorStart)
             end
             if (aliases[operator] or operator == '??' or operator == '~>>') and not nonstandard[operator] then

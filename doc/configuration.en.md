@@ -96,6 +96,22 @@ local limit = config.limit ?? 1_000  -- Use 1000 when config.limit is nil
 
 💡 In `runtime.nonstandardSymbol`, `?.` enables field access and `?.:` enables method calls. To use both, list both symbols. The LuaJIT extensions setting enables both automatically.
 
+### Floor division
+
+Lua 5.3 and later support `//` by default. If your LuaJIT build or older Lua runtime also supports floor division, enable `floor_division` explicitly. The `runtime.enableLuaJITExtensions` setting does not enable it.
+
+```json
+{
+  "runtime.nonstandardSymbol": ["floor_division"]
+}
+```
+
+```lua
+local n = -7 // 2  -- -4
+```
+
+The `"//"` setting enables line comments. If both settings are active, line comments take precedence and `n` in the example becomes `-7`.
+
 ### When optional chains stop
 
 Enable the desired operators with `runtime.nonstandardSymbol`, then use `runtime.optionalChainMode` to choose when a chain stops.

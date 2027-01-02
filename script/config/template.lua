@@ -230,7 +230,7 @@ local template = {
     ['Lua.runtime.environment']             = Type.String >> '',
     ['Lua.runtime.optionalChainMode']       = Type.String >> 'nil' << { 'nil', 'falsy' },
     ['Lua.runtime.nonstandardSymbol']       = Type.Array(Type.String << {
-                                                '//', '/**/',
+                                                '//', '/**/', 'floor_division',
                                                 '`',
                                                 '+=', '-=', '*=', '/=', '%=', '^=', '//=',
                                                 '|=', '&=', '<<=', '>>=',

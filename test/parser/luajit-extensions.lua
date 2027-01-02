@@ -109,6 +109,16 @@ check('return a ~= b', enabled, true)
 check('return a ~= b', disabled, true)
 check('return a << 1, a >> 1', disabled, true)
 check('return a // 2', enabled, false)
+do
+    local code = 'return -7 // 2'
+    local floor = { version = 'Lua 5.1', nonstandardSymbols = { 'floor_division' } }
+    check(code, floor, true)
+    check(code, { version = 'Lua 5.2', nonstandardSymbols = { 'floor_division' } }, true)
+    check(code, { version = 'Lua 5.3' }, true)
+    check(code, { version = 'Lua 5.2' }, false)
+    check('return 1 << 2', floor, false)
+    check('n //= 2', floor, false)
+end
 check('return |x| x', { nonestandardSymbols = { '|lambda|' } }, true)
 check('return |x| -> x', { nonestandardSymbols = { '|lambda|' } }, true)
 check('return |x| x', disabled, false)

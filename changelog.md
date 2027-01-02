@@ -68,6 +68,7 @@
 * `FIX` Formatting could remove the indentation of a table index on a new line. [#3460](https://github.com/LuaLS/lua-language-server/issues/3460)
 * `FIX` Keep callback snippets visible while typing `function` in a completion list. [#857](https://github.com/LuaLS/lua-language-server/issues/857)
 * `FIX` Apply member visibility patterns to class fields defined by assignment, including fixed string keys. [#2754](https://github.com/LuaLS/lua-language-server/issues/2754)
+* `FIX` Restore last-element and append completions after `[#`, including the closing bracket in the suggestion. [#2404](https://github.com/LuaLS/lua-language-server/issues/2404)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

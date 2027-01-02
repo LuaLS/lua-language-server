@@ -125,3 +125,56 @@ end)
         },
     })
 end)
+
+for _, case in ipairs {
+    { 'context.snippets[ft][#<??>]', '#context.snippets[ft]+1]', ' = ' },
+    { 't[#<??>', '#t+1]', ' = ' },
+    { 't[#<??>] = 1', '#t+1]' },
+    { 't[#<??>\n', '#t+1]', ' = ' },
+    { 'x, t[#<??>] = 1, 2', '#t+1]' },
+    { 't[#<??>], x = 1, 2', '#t+1]' },
+    { 'local function f() t[#<??>] = 1 end', '#t+1]' },
+    { 'local function f() t[#<??>] end', '#t+1]', ' = ' },
+    { 'local function f() return t[#<??>] end', '#t]' },
+    { 'local a = f(t[#<??>])', '#t]' },
+    { 'do t[#<??>] end', '#t+1]', ' = ' },
+    { 'self.results.list[#self.re<??>]', '#self.results.list+1]', ' = ' },
+    { 'local b = list[#li<??>]', '#list]' },
+    { 't[#<??>].y = 1', '#t]' },
+    { 'x = list[#<??>]', '#list]' },
+    { 'return tbl[1][#<??>]', '#tbl[1]]' },
+    { 'return t[ # <??>]', '# t]' },
+    { 't[#other<??>]' },
+    { 't[#<??>other]' },
+    { 't[#<??>t + 1]' },
+    { 't[#<??>] -- keep', '#t+1]', ' = ' },
+    { 'f()[#<??>]' },
+    { 't[f()][#<??>]' },
+    { 't\n.list[#<??>]' },
+    { 't[#<??>\n]' },
+    { 't[#<??> -- key\n]' },
+    { '-- list[#<??>]' },
+    { 'return "list[#<??>]"' },
+    { 'list[#<??>]', nil, nil, false },
+} do
+    local code, label, suffix = case[1], case[2], case[3]
+    TEST_FRAME(code, function (marks, uri)
+        local offset = marks['?'][1][1]
+        local found
+        for _, item in ipairs(ls.feature.completion(uri, offset, { snippetSupport = case[4] ~= false })) do
+            if item.label:sub(1, 1) == '#' then
+                assert(not found, code)
+                found = item
+            end
+        end
+        if not label then
+            assert(not found, code)
+            return
+        end
+        assert(found and found.label == label, code)
+        assert(found.kind == ls.spec.CompletionItemKind.Snippet, code)
+        local hash = assert(code:find('#', 1, true))
+        local finish = code:find('<??>]', 1, true) and offset + 1 or offset
+        lt.assertEquals(found.textEdit, { start = hash - 1, finish = finish, newText = label .. (suffix or '') }, code)
+    end)
+end

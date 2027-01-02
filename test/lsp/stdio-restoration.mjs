@@ -279,7 +279,7 @@ async function session(encoding, mode, scenario) {
             textDocument: {
                 hover: { contentFormat: [contentFormat] }, definition: { linkSupport: true },
                 documentSymbol: { hierarchicalDocumentSymbolSupport: true },
-                ...(mode === 'callback-keyword' ? { completion: { completionItem: { snippetSupport: true } } } : {}),
+                ...(mode === 'callback-keyword' || mode === 'array-index' ? { completion: { completionItem: { snippetSupport: true } } } : {}),
                 ...(['function-docs', 'meta-methods'].includes(mode) ? { signatureHelp: {
                     signatureInformation: { parameterInformation: { labelOffsetSupport: true } },
                 }, completion: { completionItem: {
@@ -1335,6 +1335,22 @@ await session('utf-16', 'compound-assignment', async ({ request, notify, change,
     assert.match(await hover(), /\b3\b/)
     change('local n = 1\nn += 4\nreturn n', 3)
     assert.match(await hover(), /\b5\b/)
+})
+
+await session('utf-16', 'array-index', async ({ request, change, textDocument }) => {
+    const receiver = 'context.snippets[ft]'
+    const code = receiver + '[#]'
+    for (const [version, tail] of [[2, ''], [3, ' = item']]) {
+        change('local context = {}\ncontext.snippets = {}\n' + code + tail, version)
+        const position = pos(2, code.length - 1)
+        const context = { triggerKind: 2, triggerCharacter: '#' }
+        const result = await request('textDocument/completion', { textDocument, position, context })
+        const label = '#' + receiver + '+1]'
+        const item = (result?.items ?? result ?? []).find(item => item.label === label)
+        assert.equal(item?.kind, 15)
+        assert.deepEqual(item.textEdit.range, { start: pos(2, code.length - 2), end: pos(2, code.length) })
+        assert.equal(item.textEdit.newText, label + (tail ? '' : ' = '))
+    }
 })
 
 await session('utf-16', 'callback-keyword', async ({ request, change, textDocument }) => {

@@ -4959,6 +4959,7 @@ end)
 for _, case in ipairs {
     { '---@type CallbackOptions\n', 'local options = { run = <??> }' },
     { '---@type CallbackOptions\n', 'local options = { run = fun<??> }' },
+    { '---@type CallbackOptions\n', 'local options = { run = function<??> }' },
     { '---@type CallbackOptions\n', 'local options = { ["run"] = <??> }' },
     { '---@param options CallbackOptions\n', 'local function use(options) end\nuse({ run = <??> })' },
 } do
@@ -5096,6 +5097,21 @@ local options = { run = <??> }
 end)
 
 TEST_FRAME([[
+---@type fun(id: integer)
+local callback = function<??>
+]], function (marks, uri)
+    local callback
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'fun(id: integer)' then
+            callback = item
+        end
+    end
+    assert(callback and callback.textEdit)
+    lt.assertEquals(callback.filterText, 'function')
+    lt.assertEquals(callback.textEdit.start, marks['?'][1][1] - 8)
+end)
+
+TEST_FRAME([[
 ---@param callback fun(first: string, second: number): boolean
 local function use(callback) end
 use(fun<??>)
@@ -5114,6 +5130,7 @@ use(fun<??>)
         end
     end
     assert(foundFunction and foundKeyword and foundSnippet)
+    lt.assertEquals(foundFunction.filterText, 'function')
     lt.assertEquals(foundFunction.textEdit, {
         start = marks['?'][1][1] - 3,
         finish = marks['?'][1][1],

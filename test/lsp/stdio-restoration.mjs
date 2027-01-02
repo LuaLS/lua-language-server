@@ -279,6 +279,7 @@ async function session(encoding, mode, scenario) {
             textDocument: {
                 hover: { contentFormat: [contentFormat] }, definition: { linkSupport: true },
                 documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+                ...(mode === 'callback-keyword' ? { completion: { completionItem: { snippetSupport: true } } } : {}),
                 ...(['function-docs', 'meta-methods'].includes(mode) ? { signatureHelp: {
                     signatureInformation: { parameterInformation: { labelOffsetSupport: true } },
                 }, completion: { completionItem: {
@@ -1334,6 +1335,25 @@ await session('utf-16', 'compound-assignment', async ({ request, notify, change,
     assert.match(await hover(), /\b3\b/)
     change('local n = 1\nn += 4\nreturn n', 3)
     assert.match(await hover(), /\b5\b/)
+})
+
+await session('utf-16', 'callback-keyword', async ({ request, change, textDocument }) => {
+    const head = '---@param cb fun(text: string)\nlocal function use(cb) end\n'
+    let version = 1
+    const complete = async (word, rest = '') => {
+        change(head + 'use(' + word + rest + ')\n', ++version)
+        const position = pos(2, 4 + word.length)
+        const result = await request('textDocument/completion', { textDocument, position })
+        return (result?.items ?? result ?? []).find(item => item.label === 'fun(text: string)')
+    }
+    for (const word of ['', 'fun', 'func', 'functio', 'function']) {
+        const item = await complete(word)
+        assert.equal(item?.filterText, 'function')
+        assert.deepEqual(item.textEdit.range, { start: pos(2, 4), end: pos(2, 4 + word.length) })
+        assert.equal(item.textEdit.newText, 'function (${1:text})\n\t$0\nend')
+    }
+    assert.equal(await complete('function', '(text) end'), undefined)
+    assert.equal(await complete('funcs'), undefined)
 })
 
 await session('utf-16', 'callback', async ({ request, notify, change, textDocument }) => {

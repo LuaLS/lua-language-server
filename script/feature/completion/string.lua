@@ -194,6 +194,7 @@ return function (param, action, callAnchor) ---@async
                     % { table.concat(documentationParameters, ', '), '\t' }
                 action.push {
                     label = label,
+                    filterText = 'function',
                     kind = ls.spec.CompletionItemKind.Function,
                     insertTextFormat = 2,
                     textEdit = {
@@ -295,6 +296,19 @@ return function (param, action, callAnchor) ---@async
             collect(value)
         end
     end
+    ---@param node? integer
+    ---@return boolean
+    local function editingCode(node)
+        if not node or stringNode or codePrefix == '' then
+            return false
+        end
+        local kind = ast.kind[node]
+        if kind == 'function' and codePrefix == 'function' then
+            local first, last = guide.getRange(ast, node)
+            return first == codeStart - 1 and last == param.offset and not ast.first[node]
+        end
+        return (kind == 'read' or kind == 'field') and guide.getRange(ast, node) == codeStart - 1
+    end
     local tableSources = stringNode and sources or param.sourcesAtCursor
     for _, source in ipairs(tableSources) do
         if ast.kind[source] == 'table' then
@@ -354,10 +368,7 @@ return function (param, action, callAnchor) ---@async
                         end
                     end
                 end
-                if value and (value == stringNode or value == tableNode
-                    or not stringNode and codePrefix ~= ''
-                    and (ast.kind[value] == 'read' or ast.kind[value] == 'field')
-                    and guide.getRange(ast, value) == codeStart - 1) then
+                if value and (value == stringNode or value == tableNode or editingCode(value)) then
                     table.insert(path, 1, key)
                     tableNode = source
                     break
@@ -396,9 +407,7 @@ return function (param, action, callAnchor) ---@async
                 end
             end
             for index, valueNode in ipairs(values) do
-                if valueNode == stringNode or tableNode and valueNode == tableNode
-                or not stringNode and codePrefix ~= '' and (ast.kind[valueNode] == 'read' or ast.kind[valueNode] == 'field')
-                and guide.getRange(ast, valueNode) == codeStart - 1 then
+                if valueNode == stringNode or tableNode and valueNode == tableNode or editingCode(valueNode) then
                     local value, complete = targetValue(targets[index])
                     if tableNode then
                         for _, key in ipairs(path) do
@@ -429,9 +438,7 @@ return function (param, action, callAnchor) ---@async
                     expression = ast.first[expression]
                 end
                 if expression == tableNode and tableNode or stringNode and expression == stringNode
-                or not stringNode and codePrefix ~= '' and expression
-                and (ast.kind[expression] == 'read' or ast.kind[expression] == 'field')
-                and guide.getRange(ast, expression) == codeStart - 1 then
+                or editingCode(expression) then
                     matched = true
                     break
                 end

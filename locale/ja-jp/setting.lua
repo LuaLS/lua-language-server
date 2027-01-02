@@ -130,4 +130,5 @@ return {
     ["config.workspace.shared"] = "複数のプロジェクトで共有されるソースディレクトリ。各プロジェクトは自身のコンテキストでそれらを分析します。", -- AI:en-us:dc9fe2ac589fba6d:b54e8374d139a316
     ["config.workspace.useGitIgnore"] = "ワークスペースのスキャン時に`.gitignore`を尊重します。", -- AI:en-us:82eb4c524bfd3228:4f0225353a85e4d9
     ["config.workspace.userThirdParty"] = "(非推奨) V4 はサードパーティの設定ディレクトリをスキャンしなくなりました。ライブラリパスを`workspace.library`に追加してください。", -- AI:en-us:6fec5fae5ecaed10:09c1aff5657c199b
+    ["config.hint.maxTypeLength"] = "変数またはパラメータの型ヒントに含める Unicode 文字の最大数（プレフィックスを含む）。-1 で無制限、0 で型ヒントを非表示にします。", -- AI:en-us:bc3834c6d1ad08ba:7cbd48a59de5cd14
 }

@@ -130,4 +130,5 @@ return {
     ["config.workspace.shared"] = "由多個專案共用的原始碼目錄。各專案會在自己的情境中分析這些目錄。", -- AI:en-us:dc9fe2ac589fba6d:f34579548aecf776
     ["config.workspace.useGitIgnore"] = "掃描工作區時遵循 `.gitignore`。", -- AI:en-us:82eb4c524bfd3228:c7cbfccc58ad108d
     ["config.workspace.userThirdParty"] = "(已棄用) V4 不再掃描第三方設定目錄。請將函式庫路徑加入 `workspace.library`。", -- AI:en-us:6fec5fae5ecaed10:6032c2a27cdf330f
+    ["config.hint.maxTypeLength"] = "變數或參數型別提示的最大 Unicode 字元數（含前綴）。使用 -1 表示不限制，或使用 0 隱藏型別提示。", -- AI:en-us:bc3834c6d1ad08ba:99d25a82b8dd78ba
 }

@@ -394,7 +394,11 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
                 }, uri, nodeId)
             end
             if abstract and key ~= nil then
-                definitions = ls.vm.mergeFieldSources(definitions, ls.vm.recordFieldSources(abstract, key))
+                local record = abstract
+                if navigation and abstract.fallback and abstract.original and self:getBindings(uri)?.fieldWritesByNode[nodeId] then
+                    record = abstract.original
+                end
+                definitions = ls.vm.mergeFieldSources(definitions, ls.vm.recordFieldSources(record, key))
             end
         end
         if not definitions and type(key) == 'string' then

@@ -751,7 +751,7 @@ local function evaluateWrittenRecord(context, uri, nodeId, fieldKey)
     if complete and not skip and graph and type(value) == 'table' then
         local record = ls.vm.asType(value)
         if record and (graph.callWrites and graph.fieldReadWrites[nodeId]
-        or graph.fieldWrites[1] and record.aliases and record.arguments) then
+        or graph.fieldWrites[1] and (record.aliases and record.arguments or record.original and record.fallback)) then
             return ls.vm.recordAfterCallWrites(context, uri, assert(vm.files[uri]), graph, nodeId, record)
         end
         local union = graph.fieldWrites[1] and ls.vm.asUnion(value)

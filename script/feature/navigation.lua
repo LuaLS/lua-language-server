@@ -79,6 +79,7 @@ end
 ---@param graph? VM.Graph
 ---@param offset integer
 ---@return integer?
+---@return integer? literal
 local function tableOwner(ast, graph, offset)
     if not graph then
         return nil
@@ -89,7 +90,41 @@ local function tableOwner(ast, graph, offset)
     end
     for declaration, initializer in pairs(graph.declaredInitializers) do
         if initializer == node then
-            return declaration
+            return declaration, node
+        end
+    end
+    return nil, node
+end
+
+---@async
+---@param param Feature.References.Param|Feature.Implementation.Param
+---@param node integer
+---@return VM.Type?
+local function recordAt(param, node)
+    local value, ready = param.vm:evaluate(param.uri, node)
+    if not ready then return nil end
+    local expanded, resolved = ls.vm.expandAliases(value)
+    if resolved then return ls.vm.asType(expanded) end
+end
+
+--- 调用中的表构造只有在返回值保留同一原表时才属于结果绑定。
+---@async
+---@param param Feature.References.Param|Feature.Implementation.Param
+---@param graph? VM.Graph
+---@param offset integer
+---@return integer?
+local function fieldTableOwner(param, graph, offset)
+    local ast = param.snapshot
+    local owner, literal = tableOwner(ast, graph, offset)
+    if owner or not literal or not graph then return owner end
+    for binding, init in pairs(graph.declaredInitializers) do
+        if type(init) == 'number' and ast.kind[init] == 'call' and ast.kind[binding] == 'name' then
+            local first, last = guide.getRange(ast, init)
+            if first <= offset and offset < last then
+                local record = recordAt(param, init)
+                local source = record?.original and param.vm.tableSources[record.original]
+                if source and source.uri == param.uri and source.node == literal then return binding end
+            end
         end
     end
 end
@@ -312,6 +347,45 @@ local function fieldDeclaration(param, graph, receiver)
     return nil, currentPath, root
 end
 
+--- 直接读取后备表的唯一具名构造键时，按该表的局部绑定归组。
+---@async
+---@param param Feature.References.Param|Feature.Implementation.Param
+---@param graph VM.Graph?
+---@param node integer
+---@param key string
+---@param owners? table<integer, integer|false>
+---@return integer? declaration
+---@return VM.FlowKey[]? path
+---@return integer? root
+local function fieldBinding(param, graph, node, key, owners)
+    local ast = param.snapshot
+    local receiver = ast.first[node]
+    if not receiver then return nil end
+    local owner, path, root = fieldDeclaration(param, graph, receiver)
+    if not owner or not graph or path?[1] ~= nil or graph.fieldWritesByNode[node] then
+        return owner, path, root
+    end
+    if not ls.vm.callResultOrigin(ast, graph, receiver) then return owner, path, root end
+    local record = recordAt(param, receiver)
+    if record and record.fallback and record.original and not record.classes
+    and not ls.vm.recordFieldSources(record.original, key) then
+        local sources = ls.vm.recordFieldSources(record, key)
+        local nodes = sources?[param.uri]
+        if nodes and #nodes == 1 and not next(sources, next(sources)) then
+            local source = nodes[1]
+            if ast.kind[source] == 'table-name' or ast.kind[source] == 'string' then
+                local inherited = owners?[source]
+                if inherited == nil then
+                    inherited = tableOwner(ast, graph, guide.getRange(ast, source)) or false
+                    if owners then owners[source] = inherited end
+                end
+                if inherited then return inherited end
+            end
+        end
+    end
+    return owner, path, root
+end
+
 --- 同一局部接收者另有未归入方法定义的写入时，保留词法范围。
 ---@async
 ---@param vm VM
@@ -345,6 +419,7 @@ local function conflictingFieldWrite(vm, uri, node, writes, methods)
 end
 
 --- 遍历同一文件中属于相同接收者和静态路径的具名字段。
+---@async
 ---@param param Feature.References.Param|Feature.Implementation.Param
 ---@param graph VM.Graph?
 ---@param key string
@@ -355,12 +430,13 @@ end
 local function eachLocalField(param, graph, key, declaration, root, path, visit)
     if not graph or not declaration and not root then return end
     local ast = param.snapshot
+    local owners = {}
     for node, kind in ipairs(ast.kind) do
         if fieldKinds[kind] or kind == 'index' then
             local receiver = ast.first[node]
             local name = receiver and ast.next[receiver]
             if not receiver or not name or ls.vm.getFixedFieldKey(ast, receiver) ~= key then goto continue end
-            local other, keys, otherRoot = fieldDeclaration(param, graph, receiver)
+            local other, keys, otherRoot = fieldBinding(param, graph, node, key, owners)
             if not ls.vm.fieldPathsEqual(keys or {}, path or {}) then goto continue end
             if declaration then
                 if other ~= declaration then goto continue end
@@ -375,7 +451,7 @@ local function eachLocalField(param, graph, key, declaration, root, path, visit)
             if not name or ast.data[name] ~= key or kind == 'table-index' and ast.kind[name] ~= 'string' then
                 goto continue
             end
-            local owner = tableOwner(ast, graph, guide.getRange(ast, node))
+            local owner = fieldTableOwner(param, graph, guide.getRange(ast, node))
             if owner == declaration then visit(node, name) end
         end
         ::continue::
@@ -426,10 +502,12 @@ return {
     appendFieldPath       = appendFieldPath,
     sharedGlobalFieldPath = sharedGlobalFieldPath,
     fieldDeclaration      = fieldDeclaration,
+    fieldBinding          = fieldBinding,
     conflictingFieldWrite = conflictingFieldWrite,
     declarationKinds      = declarationKinds,
     fieldKinds            = fieldKinds,
     numericKey            = numericKey,
     tableOwner            = tableOwner,
+    fieldTableOwner       = fieldTableOwner,
     localLocations        = localLocations,
 }

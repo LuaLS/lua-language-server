@@ -314,6 +314,7 @@ end
 local appendFieldPath = navigation.appendFieldPath
 local sharedGlobalFieldPath = navigation.sharedGlobalFieldPath
 
+---@async
 ---@param param Feature.References.Param
 ---@param graph VM.Graph
 ---@return integer? declaration
@@ -346,7 +347,10 @@ local function constructorOwner(param, graph)
                 end
             end
             return nil
-        elseif current and (kind == 'function' or ls.vm.isCall(kind)) then
+        elseif current and ls.vm.isCall(kind) then
+            if path[1] == nil then return navigation.fieldTableOwner(param, graph, param.offset) end
+            return nil
+        elseif current and kind == 'function' then
             return nil
         end
     end
@@ -404,6 +408,7 @@ ls.feature.provider.references(function (param, action) ---@async
     local graph = param.vm:getGraph(param.uri)
     local push, originStart, originFinish = localLocations(param, nodeId, action)
 
+    ---@async
     ---@param key string
     ---@param declaration? integer
     ---@param root? integer
@@ -443,7 +448,7 @@ ls.feature.provider.references(function (param, action) ---@async
         if not receiver then return end
         key = ls.vm.getFixedFieldKey(ast, receiver)
         if type(key) ~= 'string' then return end
-        local declaration, keys, root = navigation.fieldDeclaration(param, graph, receiver)
+        local declaration, keys, root = navigation.fieldBinding(param, graph, nodeId, key)
         collectFields(key, declaration, root, keys)
         if param.includeDeclaration then navigation.pushTableFields(param, nodeId, action.push, false) end
         sharedName, path = sharedGlobalFieldPath(param.vm, param.uri, ast, graph, receiver)

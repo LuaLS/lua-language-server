@@ -91,6 +91,7 @@
 * `FIX` Restore namespace completions for generated `@meta` declarations that omit intermediate tables or contain an unrelated conflicting branch. [#1948](https://github.com/LuaLS/lua-language-server/issues/1948) [#2306](https://github.com/LuaLS/lua-language-server/issues/2306)
 * `FIX` Check assignments to declared sandbox fields consistently with explicit `_ENV` access and stop flagging them as new globals. [#3198](https://github.com/LuaLS/lua-language-server/issues/3198)
 * `FIX` Go to Declaration could miss an annotated field, and Go to Definition could jump to an assignment in a different file instead. [#3222](https://github.com/LuaLS/lua-language-server/issues/3222)
+* `FIX` Renaming a field on a table with `__index` could change the fallback table’s key. Local aliases could also show a stale value after an assignment. [#2380](https://github.com/LuaLS/lua-language-server/issues/2380)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

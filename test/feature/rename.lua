@@ -337,3 +337,68 @@ print(data.x[1].<!type!>, data.x[2].type)
         lt.assertEquals(edits[2].range, marks['!'][2])
     end
 end)
+
+TEST_FRAME([[
+local parent = { <!key!> = 1 }
+local child = setmetatable({}, { __index = parent })
+local alias = child
+local inherited = alias.<!key!>
+child.<?key?> = 2
+local current = child.<?key?>
+local viaAlias = alias.<?key?>
+local original = parent.<!key!>
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local meta = scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
+    local basic <close> = test.openBuiltin(scope, meta.uri / 'basic.lua')
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    for _, group in ipairs { '?', '!' } do
+        local expected = marks[group]
+        for _, mark in ipairs(expected) do
+            local offset = mark[1] + 1
+            local target = assert(ls.feature.rename.target(scope, ast, doc.text, offset))
+            local edits = assert(ls.feature.rename.locations(scope, uri, target, 'updated', ls.task.create()))
+            lt.assertEquals(#edits, #expected)
+            local changed = {}
+            for _, edit in ipairs(edits) do
+                lt.assertEquals(edit.uri, uri)
+                changed[edit.range[1]] = edit.range[2]
+            end
+            for _, range in ipairs(expected) do
+                lt.assertEquals(changed[range[1]], range[2])
+            end
+            lt.assertEquals(#ls.feature.references(uri, offset, false), #expected - 1)
+            local writes = ls.feature.implementation(uri, offset)
+            lt.assertEquals(#writes, 1)
+            lt.assertEquals(writes[1].range, expected[1])
+        end
+    end
+    scope.roots = {}
+end)
+
+TEST_FRAME([[
+local parent = { key = true }
+local child = setmetatable({ <!key!> = false }, { __index = parent })
+child.<!key!> = 2
+local function separate(opt) return { key = 3 } end
+local other = separate({ <?key?> = 4 })
+print(parent.key, child.<!key!>, other.key)
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local meta = scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
+    local basic <close> = test.openBuiltin(scope, meta.uri / 'basic.lua')
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    for _, mark in ipairs(marks['!']) do
+        local offset = mark[1] + 1
+        local target = assert(ls.feature.rename.target(scope, ast, doc.text, offset))
+        local edits = assert(ls.feature.rename.locations(scope, uri, target, 'other', ls.task.create()))
+        lt.assertEquals(#edits, 3)
+        lt.assertEquals(#ls.feature.implementation(uri, offset), 2)
+    end
+    lt.assertEquals(#ls.feature.references(uri, marks['?'][1][1], true), 0)
+    scope.roots = {}
+end)

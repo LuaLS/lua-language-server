@@ -843,6 +843,10 @@ local other = setmetatable({}, mt)
 local a = t
 ]]
     expect(withDefault .. "a.name = 3\nreturn t.name", '3')
+    expect(withDefault .. "t.id = 7\nreturn a.id", '7')
+    expect(withDefault .. "t.id = false\nreturn a.id", 'false')
+    expect(withDefault .. "t.id = 7\nreturn other.id", '"default"')
+    expect(withDefault .. "t.id = 7\na.id = 8\nreturn t.id", '8')
     expect(withDefault .. "a.name = 3\nreturn t.id", '"default"')
     expect(withDefault .. "a.name = 3\nreturn other.name", 'nil')
     local changed = inherited .. "rawset(t, 'id', false)\n"

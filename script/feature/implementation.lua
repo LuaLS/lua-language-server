@@ -106,12 +106,12 @@ end
 
 ---@param param Feature.Implementation.Param
 ---@param push fun(start: integer, finish: integer)
----@return fun(key: string, declaration?: integer, root?: integer, withValue?: boolean, path?: VM.FlowKey[])
+---@return async fun(key: string, declaration?: integer, root?: integer, withValue?: boolean, path?: VM.FlowKey[])
 local function fieldCollector(param, push)
     local ast = param.snapshot
     local graph = param.vm:getGraph(param.uri)
     local targets = writeTargets.get(ast)
-    return function (key, declaration, root, withValue, path)
+    return function (key, declaration, root, withValue, path) ---@async
         navigation.eachLocalField(param, graph, key, declaration, root, path, function (node, name)
             if ast.kind[node] == 'table-name' or ast.kind[node] == 'table-index' then
                 local start, finish = guide.getRange(ast, name)
@@ -138,7 +138,7 @@ local function findAnnotationSymbol(ast, nodeId)
     end
 end
 
-ls.feature.provider.implementation(function (param, action)
+ls.feature.provider.implementation(function (param, action) ---@async
     local nodeId = param.implementationNode
     local ast = param.snapshot
     local annotationSymbol = nodeId and findAnnotationSymbol(ast, nodeId)
@@ -263,7 +263,7 @@ ls.feature.provider.implementation(function (param, action) ---@async
     local push, originStart = localLocations(param, nodeId, action)
     if kind == 'table-name' or kind == 'table-index' then
         local key = ast.data[kind == 'table-name' and nodeId or ast.first[nodeId]]
-        local owner = navigation.tableOwner(ast, graph, originStart)
+        local owner = navigation.fieldTableOwner(param, graph, originStart)
         if type(key) == 'string' and owner then
             local collectFields = fieldCollector(param, push)
             collectFields(key, owner, nil, true)
@@ -290,7 +290,7 @@ ls.feature.provider.implementation(function (param, action) ---@async
         return
     end
     local collectFields = fieldCollector(param, push)
-    local declaration, keys, root = navigation.fieldDeclaration(param, graph, receiver)
+    local declaration, keys, root = navigation.fieldBinding(param, graph, nodeId, key)
     collectFields(key, declaration, root, true, keys)
 end)
 

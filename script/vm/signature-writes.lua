@@ -681,6 +681,9 @@ function ls.vm.recordAfterCallWrites(context, uri, ast, graph, node, value)
     if not origin then return value, true end
     local vm = context.vm
     local written, changedAfter = argumentWrites(vm, uri, ast, graph, origin, value)
+    if not written and value.original and value.fallback and not value.classes then
+        written = memberWrites(ast, graph)[origin] ~= nil
+    end
     local effects = graph.callWrites and graph.fieldReadWrites[node]
     if not written and effects then
         for _, candidate in ipairs(effects) do

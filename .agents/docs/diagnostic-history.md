@@ -3858,3 +3858,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 LuaJIT 行号指令（#3508）
 
 对照 4.0.11-preview 和当前源码，20 组样例仅 4 组合法行号指令的语法诊断变化。连续分号、数字分隔符、取长度和未启用扩展的行为保持不变。包含指令的文件跳过原生格式化。见[绑定台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md)。
+
+## 2027-01-02 · 类表赋值的命名权限
+
+[#2754](https://github.com/LuaLS/lua-language-server/issues/2754) 的 glob 匹配已能处理单字符与范围。普通类表赋值缺少受限名称索引，导致访问检查与补全均漏掉相同成员。固定键写入现在复用方法的命名权限登记，类归属仍由绑定确定。回放与反例见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#普通赋值贡献的成员命名权限2027-01-02)。

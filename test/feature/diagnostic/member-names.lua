@@ -74,6 +74,8 @@ do
 ---@field _secret integer
 ---@field public _visible integer
 SharedClass = {}
+SharedClass._extra = 1
+SharedClass['_literal'] = 2
 function SharedClass:_method() end
 ]])
     local caller = parse('---@type SharedClass\nlocal obj\nreturn obj')
@@ -83,7 +85,7 @@ function SharedClass:_method() end
         local vm = scope.vm
         local names = vm:getFieldCompletionNames(uri, read)
         lt.assertEquals(names._visible ~= nil, true)
-        for _, key in ipairs { '_secret', '_method' } do
+        for _, key in ipairs { '_secret', '_method', '_extra', '_literal' } do
             lt.assertEquals(vm:canAccessMember(uri, read, key), not hidden)
             lt.assertEquals(names[key] ~= nil, not hidden)
         end
@@ -128,4 +130,47 @@ obj[<?'secret'?>] = 1
 return obj.<?secret?>, obj.<?guarded?>, obj.<?_internal?>, obj._public
 ]], checkInvisible, {
     ['Lua.doc.privateName'] = { '_*' },
+})
+
+TEST_FRAME([=[
+---@class VowelNames
+local C = {}
+C._A, C._Z = 1, 2
+C._a = 3
+C['_e'] = 4
+C._z = 5
+C._AA = 6
+C._aa = 7
+---@public
+C._i = 8
+---@public
+C['_o'] = 9
+function C:read()
+    return self._a, self['_e']
+end
+local plain = {}
+plain._a = 1
+---@type VowelNames
+local obj
+obj.<?_A?> = 2
+return obj.<?_Z?>, obj[<?'_a'?>], obj.<?_e?>, obj._i, obj._o, obj._z, obj._AA, obj._aa, plain._a
+]=], checkInvisible, {
+    ['Lua.doc.privateName'] = { '_[aeiouA-Z]' },
+})
+
+TEST_FRAME([=[
+---@class SuffixNames
+---@field public _visible integer
+local C = {}
+C._a = 1
+C._a1 = 2
+C.__a = 3
+C.__a1 = 4
+C._visible = 5
+C._end_ = 6
+---@type SuffixNames
+local obj
+return obj.<?_a?>, obj.<?_a1?>, obj.<?__a?>, obj.<?__a1?>, obj._visible, obj._end_
+]=], checkInvisible, {
+    ['Lua.doc.privateName'] = { '_*[a-zA-Z0-9]' },
 })

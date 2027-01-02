@@ -612,3 +612,11 @@
 - 证据：`test/feature/diagnostic/class-return.lua` 的 `Bag<T>` 继承和跨文件的 `NotChild`。#3345 的原帖在 4.0.11-preview 误报首个元素，逐一分开时三个元素均误报。
 - 代码：`script/vm/constructor-check.lua`、`script/vm/generic-class-call.lua`。
 - 状态：定向测试通过。
+
+## 普通赋值贡献的成员命名权限（2027-01-02）
+
+- 断言：4.0.11-preview 与修复前的主分支都能正确匹配 `_[aeiouA-Z]` 和 `_*[a-zA-Z0-9]`。相同键通过字段注解或方法声明定义时，各有四处 `invisible`，换成类表的直接赋值时两组均为零。
+- 证据：`test/feature/diagnostic/member-names.lua` 的 `VowelNames`、`SuffixNames` 覆盖赋值及固定字符串下标，`SharedClass` 覆盖同一快照在不同 VM 下改变规则和补全。
+- 反例：同名普通表、显式公开的字段、匹配前缀但不匹配后缀的字段仍可见。子类可用受保护字段，同文件可用包内字段，跨文件不沿用。
+- 代码：`script/vm/declarations.lua`、`script/vm/member-access.lua`、`script/vm/class-field.lua`。
+- 状态：两组赋值样例现各按预期报告四个字段。

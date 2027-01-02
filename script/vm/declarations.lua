@@ -118,13 +118,24 @@ end
 ---@return VM.MemberPermissions?
 local function collect(ast, matchName)
     local declarations = {}
-    local permissions, explicitMethods, fieldOwner
+    local permissions, explicitMembers, fieldOwner
     ---@param name string
     ---@param nodeId integer
     local function add(name, nodeId)
         local nodes = declarations[name] or {}
         nodes[#nodes+1] = nodeId
         declarations[name] = nodes
+    end
+    ---@param target integer
+    ---@param name string
+    local function indexVisibility(target, name)
+        if not matchName or explicitMembers?[target] then return end
+        local visibility = matchName(name)
+        if visibility then
+            permissions = permissions or {}
+            permissions[target] = visibility
+            add('restricted:' .. name, target)
+        end
     end
     local function indexNestedWrite(receiver, target)
         if not isFieldTarget(ast.kind[receiver]) then return end
@@ -191,16 +202,17 @@ local function collect(ast, matchName)
                 statement = ast.next[statement]
             end
             local member = ast.first[statement]
-            local assigned = ast.kind[statement] == 'assign' and ast.data[statement] == 1 and ast.kind[member] == 'field'
+            local assigned = ast.kind[statement] == 'assign' and ast.data[statement] == 1 and isFieldTarget(ast.kind[member])
             if assigned or ast.kind[statement] == 'function-declaration' or ast.kind[statement] == 'global-function' then
-                local name = ast.data[ast.next[ast.first[member]]]
+                local key = ast.next[ast.first[member]]
+                local name = ast.kind[key] == 'field-name' and ast.data[key] or fieldKeys.literalOf(ast, key)
                 if assigned and type(name) == 'string' then
                     permissions = permissions or {}
                     permissions[member] = mergeVisibility(permissions[member], kind:sub(5))
                 end
                 if matchName and member then
-                    explicitMethods = explicitMethods or {}
-                    explicitMethods[member] = true
+                    explicitMembers = explicitMembers or {}
+                    explicitMembers[member] = true
                 end
                 if kind ~= 'cat-public' and type(name) == 'string' then
                     add('restricted:' .. name, member)
@@ -286,6 +298,9 @@ local function collect(ast, matchName)
                     indexNestedWrite(receiver, target)
                     local fixed = ast.kind[key] == 'field-name' and ast.data[key] or fieldKeys.literalOf(ast, key)
                     if fixed ~= nil then add(fieldKeys.writeIndex(fixed), target) end
+                    if matchName and kind == 'assign' and type(fixed) == 'string' then
+                        indexVisibility(target, fixed)
+                    end
                 end
                 target = ast.next[target]
             end
@@ -320,14 +335,7 @@ local function collect(ast, matchName)
                 and type(name) == 'string' then
                     indexNestedWrite(receiver, target)
                     add('field-write:' .. name, target)
-                    if matchName and not explicitMethods?[target] then
-                        local visibility = matchName(name)
-                        if visibility then
-                            permissions = permissions or {}
-                            permissions[target] = visibility
-                            add('restricted:' .. name, target)
-                        end
-                    end
+                    if matchName then indexVisibility(target, name) end
                 end
             end
         end

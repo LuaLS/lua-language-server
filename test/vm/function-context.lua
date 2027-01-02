@@ -490,6 +490,54 @@ end
 local owner = {}
 function owner.hooks:run() return self end
 ]], '{ run: function }')
+    local event = [[
+---@class Zone
+---@class Event
+---@field enter fun(self: Zone, creature: integer)
+---@overload fun(): Event
+local Event = {}
+local listener = Event()
+]]
+    expectSelf(event .. 'function listener:enter() return self end', 'Zone')
+    expectSelf(event .. 'function listener.enter(self) return self end', 'Zone')
+    expectInput(event .. 'function listener:enter(input) print(input) end', 'integer')
+    expectInput(event .. 'function listener.enter(sender, input) print(input) end', 'integer')
+    expectInput(event .. '---@param input any\nfunction listener:enter(input) print(input) end', 'any')
+    expectSelf(event .. '---@param self Event\nfunction listener:enter() return self end', 'Event')
+    expectSelf(event .. 'function listener:other() return self end', 'Event')
+    expectSelf([[
+---@class Sink
+---@field enter fun(self: string, id: integer)
+---@return Sink
+local function make() end
+local listener = make()
+function listener:enter() return self end
+]], 'string')
+    local child = [[
+---@class Listener<T>
+---@field enter fun(self: Listener<T>, value: T)
+local Listener = {}
+---@class Child: Listener<integer>
+---@field title string
+local Child = {}
+---@return Child
+local function make() end
+]]
+    for _, init in ipairs { 'local target = make()', '---@type Child\nlocal target' } do
+        local receiver = child .. init .. '\n'
+        expectSelf(receiver .. 'function target:enter() return self.title end', 'Child')
+        expectInput(receiver .. 'function target:enter(input) print(input) end', 'integer')
+    end
+    expectSelf(event .. 'function listener:enter() return function () return self end end', 'Zone')
+    expectSelf([[
+---@class Zone
+---@class Registry
+---@field enter (fun(self: string)) | (fun(self: Zone))
+---@return Registry
+local function make() end
+local target = make()
+function target:enter() return self end
+]], 'Registry')
     local inherited = publish [[
 ---@class Parent
 ---@field run fun(self: Parent)

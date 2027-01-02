@@ -1444,3 +1444,9 @@ return result, package.searchpath(42, '?.lua')
 - 反例：转义的字面方括号原来无法匹配 URI 编码的方括号。百分号自身被编码时不能再解码第二次。普通 glob 及字符范围继续按原语义匹配。拆分工程、子模块与声明包路径视为字面路径。
 - 证据：`test/project/ignore.lua`、`test/project/addons.lua`。
 - 代码：`script/scope/load.lua`、`script/tools/glob.lua`、`script/tools/uri.lua`。
+
+## 工厂实例上的方法回调
+
+- 证据：`test/vm/function-context.lua` 中给工厂实例定义具名方法的用例。实例初始化为调用时，点号与冒号定义都能从唯一字段签名取得形参。显式声明的首参可以与实例类型不同，嵌套函数捕获的隐式接收者沿用它。
+- 反例：只取首参会把相容子类降成泛型父类。实际子类保留身份，其余形参仍按泛型父类实例化。实现自己的注解优先，缺字段和多个签名不推断接收者。
+- 代码：`script/vm/signature-context.lua` 核对赋值目标，`script/vm/semantic-local.lua` 在隐式接收者读点核对实际继承和类型相容性。

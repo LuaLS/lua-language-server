@@ -351,6 +351,25 @@ local function bindingType(vm, uri, ast, graph, node, declared)
     return ls.vm.evaluateParameter(vm, uri, ast, graph, node)
 end
 
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
+---@param receiver? integer
+---@param expected VM.Value
+---@return VM.Value
+local function callbackSelf(context, uri, receiver, expected)
+    if not receiver then return expected end
+    local base = ls.vm.asType(ls.vm.expandAliases(expected))
+    if not base?.classes then return expected end
+    local value, complete = ls.vm.evaluateNode(context, uri, receiver)
+    if not complete or value == nil then return expected end
+    local child = ls.vm.asType(ls.vm.expandAliases(value))
+    if child?.classes and ls.vm.classBase(child, base) and ls.vm.isSubtype(child, base) then
+        return value
+    end
+    return expected
+end
+
 --- 根据绑定和读点来源求出初始值。
 ---@async
 ---@param context VM.Evaluation
@@ -407,14 +426,14 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
                  and not graph.signatures[slot.functionNode]
     local method = graph.implicitMethodReads[nodeId]
     if declaration and method then
-        if not graph.classTypes[declaration]
-        and (ast.kind[declaration] == 'field' or annotation or ast.kind[graph.declaredInitializers[declaration]] == 'field') then
-            local receiver = ls.vm.contextParameter(vm, uri, ast, graph, method, 0)
-            if receiver ~= nil then
-                return narrowDeclaredLocalAtRead(context, uri, graph, nodeId, declaration, receiver), true
+        local receiver = graph.methodSignatures[method]
+        if not graph.classTypes[declaration] and ls.vm.mayDeclareCallback(ast, graph, declaration) then
+            local expected = ls.vm.contextParameter(vm, uri, ast, graph, method, 0)
+            if expected ~= nil then
+                expected = callbackSelf(context, uri, receiver, expected)
+                return narrowDeclaredLocalAtRead(context, uri, graph, nodeId, declaration, expected), true
             end
         end
-        local receiver = graph.methodSignatures[method]
         if receiver and graph.definitions[receiver] == declaration
         and (graph.reassignedLocals[declaration] or graph.flowReads[receiver] or graph.castReads[receiver] or graph.typeReads[receiver]) then
             return ls.vm.evaluateNode(context, uri, receiver)

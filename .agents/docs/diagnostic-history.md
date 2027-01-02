@@ -3862,3 +3862,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 类表赋值的命名权限
 
 [#2754](https://github.com/LuaLS/lua-language-server/issues/2754) 的 glob 匹配已能处理单字符与范围。普通类表赋值缺少受限名称索引，导致访问检查与补全均漏掉相同成员。固定键写入现在复用方法的命名权限登记，类归属仍由绑定确定。回放与反例见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#普通赋值贡献的成员命名权限2027-01-02)。
+
+## 2027-01-02 · 工厂实例的回调接收者
+
+[#3120](https://github.com/LuaLS/lua-language-server/issues/3120) 在匿名函数赋值时能从字段取到签名，换成具名方法则丢失。修正后原例的 `self` 为 `Zone`，另一个参数为 `Creature`。原例没有为 `Position` 声明构造签名，仍保留不可调用诊断。另测得父类签名可能遮挡子类成员，见[求值台账](../skills/luals-server-dev/references/facts/eval-context.md#工厂实例上的方法回调)。

@@ -75,6 +75,17 @@ local function forwardedInput(vm, uri, ast, graph, fn, callee, index)
     return entry.value or ls.vm.typeValue(entry.type)
 end
 
+--- 判断方法能否从接收者的声明或初始值取得独立的回调签名。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param binding integer
+---@return boolean
+function ls.vm.mayDeclareCallback(ast, graph, binding)
+    if ast.kind[binding] == 'field' or graph.declaredTypes[binding] then return true end
+    local kind = ast.kind[graph.declaredInitializers[binding]]
+    return kind == 'field' or (kind == 'call' and not graph.classTypes[binding])
+end
+
 --- 按文件收集直接调用、回调上下文和接收者用法。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
@@ -159,9 +170,8 @@ function ls.vm.indexCallUses(ast, graph)
             if kind == 'field' and receiver and graph.implicitMethodReads[receiver] and ast.kind[fn] == 'read' then
                 assignment.index(ast, graph, write, receiver, fn)
             end
-            if  ast.kind[fn] == 'function'
-            and (not graph.methodOwners[fn] or ast.kind[receiver] == 'field'
-                or graph.declaredTypes[declaration] or ast.kind[graph.declaredInitializers[declaration]] == 'field') then
+            if  receiver and ast.kind[fn] == 'function'
+            and (not graph.methodOwners[fn] or ls.vm.mayDeclareCallback(ast, graph, declaration or receiver)) then
                 graph.assignedCallbacks = graph.assignedCallbacks or {}
                 graph.assignedCallbacks[fn] = write.target
             end

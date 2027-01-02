@@ -2,6 +2,14 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 显式固定元组的键
+
+- 断言：#2980 的二元组拒绝第三项、额外具名字段和范围外的固定键。交集允许显式声明的额外字段，并核对字段的类型与可选性。
+- 证据：`test/feature/diagnostic-composite-types.lua` 覆盖构造式、形参重赋值、返回和局部表写入前后的传参。`test/vm/type-compatibility.lua` 中二元组不能赋给一元组。
+- 反例：同元素类型但长度未知的数组不因长度报警。普通数组仍允许附加字段。
+- 代码：`script/vm/annotation.lua`、`script/vm/type.lua`、`script/vm/constructor-check.lua`、`script/vm/signature-index.lua`。
+- 状态：成立。
+
 ## 数组迭代的输入检查
 
 - 断言：仅有字符串索引的字典传给标准库 `ipairs` 会报告参数不匹配。

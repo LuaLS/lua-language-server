@@ -40,7 +40,8 @@ local function checkAssignment(param, callback, valueNode, declared, comparisons
     local expect, expectComplete
     if ast.kind[declared] == 'param' then
         expect, expectComplete = vm:evaluateDeclaration(uri, declared)
-        if not expectComplete or not ls.vm.asType(ls.vm.splitNil(expect))?.array then return end
+        local container = expectComplete and ls.vm.asType(ls.vm.splitNil(expect))
+        if not container or not container.array and not container.tuple then return end
     else
         expect, expectComplete = ls.vm.evaluateType(vm, uri, declared)
     end

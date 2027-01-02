@@ -322,6 +322,7 @@ local function intersectTypeMember(left, right, never, seen, active, leftSource,
             return nil, false
         end
         result.tuple = leftTuple or rightTuple
+        result.declaredContainer = leftType?.declaredContainer or rightType?.declaredContainer
         return result, true
     end
     if leftKind == 'unknown' or rightKind == 'unknown' then
@@ -1122,7 +1123,9 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
         if ast.data[nodeId] == 'return-branch' and ls.vm.expandSequence(slots[1], false, seen) then
             return slots[1], true
         end
-        return ls.vm.createTuple(slots), true
+        local result = ls.vm.createTuple(slots)
+        result.declaredContainer = true
+        return result, true
     end
     if kind == 'cat-union' or kind == 'cat-optional'
     or kind == 'cat-intersection' or kind == 'cat-subtract' then

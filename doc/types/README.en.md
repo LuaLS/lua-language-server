@@ -332,6 +332,18 @@ List the element types in order inside square brackets.
 ---@alias Entry [string, integer] -- A string followed by an integer
 ```
 
+A tuple accepts only the declared positions. Both extra elements and undeclared named fields trigger warnings. Use an intersection to declare a named field alongside the tuple.
+
+```lua
+---@type Entry
+local extra = { 'item', 1, 2 }       -- Extra third element
+---@type Entry
+local named = { 'item', 1, id = 2 }  -- Undeclared field id
+
+---@type Entry & { id: integer }
+local valid = { 'item', 1, id = 2 }
+```
+
 Overloads and generics often combine several types into a tuple or unpack one into parameters or return values. See [Packing and unpacking tuples](function.en.md#packing-and-unpacking-tuples).
 
 ### Field lookup

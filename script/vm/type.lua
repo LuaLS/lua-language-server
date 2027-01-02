@@ -9,7 +9,7 @@ local fieldOverload = require 'vm.class-overload'
 ---@field type string
 ---@field array? VM.ValuePack
 ---@field appended? VM.ValuePack # 合并前各追加点的元素，区分单次写入的联合与多次不同写入
----@field declaredContainer? true # 注解明确声明了数组元素或字典条目的类型
+---@field declaredContainer? true # 注解明确声明了数组、元组或字典的类型
 ---@field tuple? VM.ValuePack
 ---@field tupleOrigins? { source?: VM.TableSource, writes?: table<integer, VM.Declarations> }
 ---@field indexer? VM.ValuePack
@@ -1401,6 +1401,23 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             return false
         end
         local complete = true
+        if targetType and targetType.declaredContainer and not targetTuple.variadic then
+            local fits, mismatch = constructor.tupleKeys(source, sourceType, targetType, seen)
+            if not fits then return false, mismatch end
+            local names = targetType.fields
+            if names then
+                local fields = comparisonFields(source, sourceType, seen, true)
+                if fields then
+                    local ok, detail = compareRecordFields(
+                        source, fields, target, names, strict, false, false, seen, depth, returnSlot
+                    )
+                    if ok == false then return false, detail end
+                    if not ok then complete = false end
+                else
+                    complete = false
+                end
+            end
+        end
         for index = 1, targetTuple.n do
             local value, known = tupleSourceSlot(source, sourceType, index)
             if not known then

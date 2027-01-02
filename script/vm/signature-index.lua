@@ -226,7 +226,7 @@ local function projectRecord(vm, uri, node, actual, target, seen, cache)
     local fields, copy
     for index = 1, union and union.n or 1 do
         local shape = ls.vm.asType(union and union[index] or expanded)
-        if not shape or not shape.fields and not shape.array and not (seen and (shape.tuple or shape.indexer)) then
+        if not shape or not shape.fields and not shape.array and not shape.tuple and not (seen and shape.indexer) then
             goto continue
         end
         if not fields then
@@ -271,7 +271,7 @@ local function projectRecord(vm, uri, node, actual, target, seen, cache)
     return copy or fields
 end
 
---- 为记录和数组的相容性检查取得局部实参在当前读点的字段。
+--- 为记录、数组和元组的相容性检查取得局部实参在当前读点的字段。
 ---@async
 ---@param vm VM
 ---@param uri Uri

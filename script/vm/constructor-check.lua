@@ -380,6 +380,45 @@ local function hasNamedField(fields, key)
     return false
 end
 
+--- 检查固定元组的额外键，交集中的具名字段按声明保留。
+---@param source? VM.Value
+---@param abstract? VM.Type
+---@param target VM.Type
+---@param seen table
+---@return boolean
+---@return VM.FieldMismatch?
+function M.tupleKeys(source, abstract, target, seen)
+    local size = assert(target.tuple).n
+    local function allowed(key)
+        if type(key) == 'number' then return key >= 1 and key <= size and math.tointeger(key) ~= nil end
+        if type(key) == 'string' then return target.fields and hasNamedField(target.fields, key) end
+        return type(key) ~= 'boolean'
+    end
+    if abstract then
+        if abstract.tuple and not abstract.tuple.variadic and abstract.tuple.n > size then return false end
+        for _, field in ipairs(abstract.fields or {}) do
+            if not allowed(field.name) then return false end
+        end
+        if abstract.indexer and not allowed(abstract.indexer[1]) then return false end
+        for _, field in ipairs(abstract.indexers or {}) do
+            if not allowed(field.key) then return false end
+        end
+        return true
+    end
+    if type(source) ~= 'table' then return false end
+    local first
+    for key in pairs(source) do
+        if not allowed(key) then
+            local node = seen.constructing?[source] and seen.sources[source]?.fields[key]
+            if not node then return false end
+            if not first or node < first.node then
+                first = { node = node, key = key, undeclaredKey = true }
+            end
+        end
+    end
+    return not first, first
+end
+
 --- 检查带 never 兜底的表中非具名键的限制和具体索引值。
 ---@async
 ---@param compare async fun(source: VM.Value?, target: VM.Value?, strict: boolean, seen?: table, depth?: integer): boolean?, VM.FieldMismatch?

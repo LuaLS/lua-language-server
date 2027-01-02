@@ -355,3 +355,51 @@ local function run(ok, value)
     take(<?optional?>)
 end
 ]], { param, param })
+
+check([[
+---@alias Point [integer, integer]
+---@param p Point
+local function take(p)
+    p = { 1, 2, <?3?> }
+end
+take(<?{ 1 }?>)
+take({ 1, 2 })
+take({ 1, 2, <?3?> })
+take({ 1, 2, <?label?> = 'x' })
+take({ 1, 2, [<?5?>] = 5 })
+local existing = { 1, 2, 3 }
+take(<?existing?>)
+local built = { 1, 2 }
+take(built)
+built[3] = 3
+take(<?built?>)
+---@type [integer, integer, integer]
+local longer
+take(<?longer?>)
+---@type integer[]
+local unknown
+take(unknown)
+---@return Point
+local function make() return { 1, 2, <?3?> } end
+]], { assign, param, param, param, param, param, param, param, returns })
+
+check([[
+---@alias Point [integer, integer]
+---@alias Named Point & { name: string }
+---@type Named
+local good = { 1, 2, name = 'ok' }
+---@type Named
+local wrong = { 1, 2, name = <?false?> }
+---@type Named
+local extra = { 1, 2, name = 'ok', <?other?> = 42 }
+---@type Named
+local missing = <?{ 1, 2 }?>
+---@type Point
+local plain = <?good?>
+---@type Point
+local named = { 1, 2, <?name?> = 'bad' }
+---@type Point
+local long = { 1, 2, <?3?> }
+---@type Point
+local zero = { 1, 2, [<?0?>] = 3 }
+]], { assign, assign, assign, assign, assign, assign, assign })

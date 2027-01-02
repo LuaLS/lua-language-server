@@ -332,6 +332,18 @@ end
 ---@alias Entry [string, integer] -- 第一个元素是字符串，第二个是整数
 ```
 
+元组只接受声明过的位置。下面两种写法都会收到警告。如果还需要具名字段，可以用交集明确写出来。
+
+```lua
+---@type Entry
+local extra = { 'item', 1, 2 }       -- 多了第三项
+---@type Entry
+local named = { 'item', 1, id = 2 }  -- 没有声明 id
+
+---@type Entry & { id: integer }
+local valid = { 'item', 1, id = 2 }
+```
+
 写重载和泛型时，经常需要把多个类型组装成元组，或把元组拆成参数或返回值。详见[元组的组装和拆包](function.md#元组的组装和拆包)。
 
 ### 取字段

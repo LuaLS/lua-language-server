@@ -493,7 +493,7 @@ lt.assertEquals(canCast(integerStringTuple, returnedValue [[
 ---@type [integer]
 local value
 return value
-]]), true)
+]]), false)
 lt.assertEquals(canCast(integerTuple, integerStringTuple), false)
 lt.assertEquals(canCast(integerStringTuple, integerArray), false)
 

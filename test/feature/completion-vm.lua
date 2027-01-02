@@ -5522,6 +5522,51 @@ expectCompletion([=[
 ]]
 ]=], {}, ls.spec.CompletionItemKind.Snippet)
 
+do
+    local function checkContinue(script, labelText, config)
+        TEST_FRAME(script, function (marks, uri)
+            local found
+            for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+                if item.label == 'goto continue ..' then
+                    assert(not found)
+                    found = item
+                end
+            end
+            if labelText == nil then
+                assert(not found, script)
+                return
+            end
+            assert(found, script)
+            lt.assertEquals(found.textEdit, {
+                start = marks['!'][1][1], finish = marks['!'][1][2], newText = 'continue',
+            })
+            if labelText == '' then
+                assert(not found.additionalTextEdits)
+            else
+                local pos = marks['!'][2][1]
+                lt.assertEquals(found.additionalTextEdits, { { start = pos, finish = pos, newText = labelText } })
+            end
+        end, config)
+    end
+
+    checkContinue('for k, v in pairs(t) do\n\tif v then\n\t\tgoto <!continu!><??>\n\tend\n<!!>end', '\t::continue::\n')
+    checkContinue('while a do\r\n  for i = 1, 2 do\r\n    goto <!co!><??>\r\n<!!>  end\r\nend', '    ::continue::\r\n')
+    checkContinue('repeat\n  goto <!con!><??>\n<!!>until done', '  ::continue::\n')
+    checkContinue('while a do\n  goto <!cont!><??>\n  ::continue::\nend', '')
+    checkContinue('while a do\n  goto cont<??>\nend', nil, { ['Lua.runtime.version'] = 'Lua 5.1' })
+    checkContinue('while a do\n  goto cont<??>\nend', nil, { ['Lua.runtime.nonstandardSymbol'] = { 'continue' } })
+    checkContinue('while a do\n  goto cont<??>\nend', nil, { ['Lua.completion.keywordSnippet'] = 'Disable' })
+    checkContinue('while a do\n  local function f()\n    goto cont<??>\n  end\nend')
+    checkContinue('while a do\n  goto cont<??>')
+    checkContinue('while a do\n  ::continue::\n  goto cont<??>\nend')
+    checkContinue('repeat\n  goto cont<??>\n  local x = 1\nuntil x')
+    checkContinue('while a do\n  goto cont<??>\n  return 1\nend')
+    checkContinue('while a do\n  local cont = 42\n  print(cont<??>)\nend')
+    checkContinue('goto cont<??>')
+    checkContinue('while a do\n  goto cont<??>ainer\nend')
+    checkContinue('while a do\n  goto cont<??>\n  if a then end\n  ::continue::\n  f()\nend')
+end
+
 local keywordSnippetConfig = { ['Lua.completion.keywordSnippet'] = 'Both' }
 for _, case in ipairs {
     { '<!do!><??>', 'do', 'do .. end', 'do\n\t$0\nend' },

@@ -214,6 +214,89 @@ local snippets = {
     ['do'] = { label = 'do .. end', build = doSnippet },
 }
 
+local function continuePrefix(line, word)
+    return word ~= '' and ('continue'):sub(1, #word) == word and line:find('%f[%w_]goto[ \t]+%w+$') ~= nil
+end
+
+---@param param Feature.Completion.Param
+---@param start integer
+---@param finish integer
+---@return CompletionItem?
+local function continueItem(param, start, finish)
+    local ast, text = param.snapshot, param.document.text
+    if param.view or ast.version == 'Lua 5.1'
+    or ('continue'):sub(1, finish - start) ~= text:sub(start + 1, finish)
+    or ls.util.arrayHas(param.scope.config:get(param.uri, 'Lua.runtime.nonstandardSymbol'), 'continue') then
+        return nil
+    end
+    local jump, loop, body, label
+    for _, node in ipairs(param.sourcesAtCursor) do
+        local kind = ast.kind[node]
+        if kind == 'function' then return nil end
+        if kind == 'goto' then
+            local name = ast.first[node]
+            if name and guide.getRange(ast, name) == start then jump = node end
+        elseif kind == 'block' then
+            if label then return nil end
+            body = node
+            local statement = ast.first[body]
+            while statement do
+                if ast.kind[statement] == 'label' and ast.data[ast.first[statement]] == 'continue' then
+                    if ast.next[statement] or guide.getRange(ast, statement) < finish then return nil end
+                    label = statement
+                end
+                statement = ast.next[statement]
+            end
+        elseif loops[kind] or kind == 'repeat' then
+            loop = node
+            break
+        end
+    end
+    if not jump or not loop or not body then return nil end
+    ---@type CompletionItem
+    local item = {
+        label = 'goto continue ..',
+        filterText = 'continue',
+        kind = ls.spec.CompletionItemKind.Snippet,
+        insertTextFormat = 2,
+        textEdit = { start = start, finish = finish, newText = 'continue' },
+    }
+    local opening, closing = guide.getRange(ast, loop)
+    local _, last = guide.getRange(ast, body)
+    if ast.kind[loop] == 'repeat' then
+        local at = text:find('%S', last + 1)
+        if not at or at > closing or not text:find('^until%f[%W]', at) then return nil end
+        closing = at - 1
+    else
+        closing = closing - #'end'
+        if closing < last or text:sub(closing + 1, closing + 3) ~= 'end' then return nil end
+    end
+    local outer = linePrefix(text, closing)
+    if outer ~= indentation(text, opening) then return nil end
+    local inner
+    local statement = ast.first[body]
+    while statement do
+        local first, stop = guide.getRange(ast, statement)
+        local kind = ast.kind[statement]
+        if kind == 'return' then return nil end
+        if first <= start and finish <= stop then
+            inner = linePrefix(text, first)
+        elseif first > start and ast.kind[loop] == 'repeat'
+        and (kind == 'local' or kind == 'local-function') then
+            return nil
+        end
+        statement = ast.next[statement]
+    end
+    if label then return item end
+    if not inner or not inner:match('^[ \t]+$') or #inner <= #outer or inner:sub(1, #outer) ~= outer then
+        return nil
+    end
+    local pos = closing - #outer
+    local newline = text:sub(pos - 1, pos) == '\r\n' and '\r\n' or '\n'
+    item.additionalTextEdits = { { start = pos, finish = pos, newText = inner .. '::continue::' .. newline } }
+    return item
+end
+
 ---@param param Feature.Completion.Param
 ---@return string
 local function snippetMode(param)
@@ -231,7 +314,7 @@ function M.needsSnapshot(param)
         return true
     end
     if word == 'd' and param.lineLeft:match('^[ \t]*d$') then word = 'do' end
-    return snippets[word] ~= nil and snippetMode(param) ~= 'Disable'
+    return (snippets[word] ~= nil or continuePrefix(param.lineLeft, word)) and snippetMode(param) ~= 'Disable'
 end
 
 --- 按语法位置和片段配置补全关键字，完整的循环头只接受 do。
@@ -253,6 +336,10 @@ function M.complete(param, action)
     end
     if not loop and (word == '' or param.scanner:getFieldTriggerBack()) then return end
     local mode = snippetMode(param)
+    if mode ~= 'Disable' and continuePrefix(param.lineLeft, word) then
+        local item = continueItem(param, start, finish)
+        if item then action.push(item) end
+    end
     for _, keyword in ipairs(keywords) do
         if (not loop or keyword == 'do') and keyword:sub(1, #word) == word then
             local rule = snippets[keyword]

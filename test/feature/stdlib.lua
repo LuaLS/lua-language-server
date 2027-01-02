@@ -682,6 +682,14 @@ end
     vm:publish('readonly', nil)
     checkPatterns(vm, version)
     checkDebugInfo(vm, version, index)
+    checkIteration(vm, [[
+---@type integer[]
+local numbers
+for k, v in ipairs(numbers) do end
+---@type { [string]: integer }
+local byName
+for k, v in pairs(byName) do end
+]], { 'integer', 'integer', 'string', 'integer' })
     if index >= 3 and index <= 5 then
         checkIteration(vm, [[
 ---@class IntSequence<T>: userdata
@@ -1021,6 +1029,24 @@ local function inspect(ids, single, labels, opaque)
     ipairs(single)
     ipairs(labels)
     ipairs(opaque)
+    ---@type { [string]: integer }
+    local byName
+    ipairs(byName)
+    pairs(byName)
+    ipairs({})
+    ipairs({ 1, label = 'ok' })
+    local mixed = { label = 'ok' }
+    mixed[1] = 1
+    ipairs(mixed)
+    ---@class ArrayRecord
+    ---@field label string
+    ---@type ArrayRecord
+    local named
+    ipairs(named)
+    ---@class IntValues: integer[]
+    ---@type IntValues
+    local items
+    ipairs(items)
     local rawIds = ids
     rawget(rawIds, 1)
     local wrongValue = ids
@@ -1084,8 +1110,8 @@ end
             end
         end
         table.sort(mismatches)
-        local expected = { 'labels', 'opaque', 'rawIds', 'single', 'wrongDate', 'wrongValue' }
-        if index < 3 or index == 6 then table.insert(expected, 1, 'ids') end
+        local expected = { 'byName', 'labels', 'named', 'opaque', 'rawIds', 'single', 'wrongDate', 'wrongValue' }
+        if index < 3 or index == 6 then table.insert(expected, 2, 'ids') end
         if index == 1 or index == 6 then table.insert(expected, #expected, 'wrongLevel') end
         lt.assertEquals(mismatches, expected, version)
         if index == 4 or index == 5 then

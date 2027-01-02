@@ -130,12 +130,12 @@ function getfenv(f) end
 function getmetatable(object) end
 
 ---#DES 'ipairs'
+---@generic T: any[], V
 ---#if VERSION >= 5.3 then
----@generic T: table | { [integer]: any }, V
----#else
----@generic T: table, V
----#end
 ---@param (readonly) t T
+---#else
+---@param (readonly) t T & (T - userdata)
+---#end
 ---@return fun<V>((readonly) table: V[], i?: integer): (integer, V - nil)
 ---@return T
 ---@return integer i

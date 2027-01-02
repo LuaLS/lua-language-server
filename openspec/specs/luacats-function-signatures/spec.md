@@ -351,6 +351,13 @@ LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: f
 - **WHEN** 状态表包含字符串数组和布尔类型的命名字段
 - **THEN** 数组形参推断元素为 `string`
 
+#### Scenario: 标准库的数组迭代与键值迭代
+
+- **WHEN** 在 Lua 5.1 至 5.5 或 LuaJIT 下，把只有字符串索引的字典传给标准库 `ipairs`
+- **THEN** SHALL 在实参上报告 `type-param-mismatch`。只含具名字段的普通类也 SHALL 报告同样的诊断
+- **AND** 同一字典传给 `pairs` SHALL 保留键和值的类型。空表、带具名字段的列表和继承数组的类 SHALL 可以传给 `ipairs`
+- **AND** 标准库声明 SHALL 通过普通泛型约束表达要求，VM SHALL NOT 按被调用函数的名字分派
+
 #### Scenario: 可按整数索引的宿主对象
 - **GIVEN** 一个以 `userdata` 为基础类型的类直接或通过基类声明了覆盖任意整数的索引
 - **WHEN** 在 Lua 5.3 至 5.5 中把该类实例传给标准库 `ipairs`

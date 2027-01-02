@@ -3,7 +3,19 @@ local lm = require 'luamake'
 lm.c = lm.compiler == 'msvc' and 'c89' or 'c11'
 lm.cxx = 'c++17'
 
+local source = '3rd/EmmyLuaCodeStyle/CodeFormatLib/src'
+local patched = '$builddir/patched/code_format'
+lm:runlua 'apply_code_format_patch' {
+    rootdir = '..',
+    script = '3rd/bee.lua/compile/apply_patch.lua',
+    args = { '@' .. source, patched, '@make/code-format.patch' },
+    inputs = { source .. '/CodeFormatLib.cpp', source .. '/LuaCodeFormat.h', source .. '/Types.h', 'make/code-format.patch' },
+    outputs = { patched .. '/CodeFormatLib.cpp', patched .. '/LuaCodeFormat.h', patched .. '/Types.h' },
+    restat = true,
+}
+
 lm:lua_src 'code_format' {
+    objdeps = 'apply_code_format_patch',
     luaversion = 'lua' .. lm.lua,
     rootdir = '../3rd/EmmyLuaCodeStyle',
     includes = {
@@ -14,8 +26,8 @@ lm:lua_src 'code_format' {
     },
     sources = {
         -- codeFormatLib
-        "CodeFormatLib/src/*.cpp",
-        "!CodeFormatLib/src/LuaJIT-Compact.cpp",
+        patched .. "/CodeFormatLib.cpp",
+        "CodeFormatLib/src/LuaCodeFormat.cpp",
         -- LuaParser
         "LuaParser/src/**/*.cpp",
         -- Util

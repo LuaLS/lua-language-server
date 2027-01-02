@@ -761,6 +761,13 @@ Addon SHALL 能在包清单中声明具名的可选功能。功能选项 SHALL �
 
 整篇、选区和回车格式化 SHALL 使用目标文档当前版本和配置对应的语法快照。内置格式化器 SHALL 保留已启用且能识别的扩展符号。文件存在未启用的扩展符号时，服务端 SHALL NOT 让原生格式化器改写该文件。独立的换行缩进补正仍由 `language.fixIndent` 控制。
 
+#### Scenario: 输入换行时同时读取编辑器缩进和输入格式化选项
+- **GIVEN** 编辑器发送带有 `insertSpaces` 和 `tabSize` 的格式化请求
+- **WHEN** 回车触发对上一行的格式化
+- **THEN** 该请求中的缩进方式和宽度 SHALL 与整篇和选区格式化一样优先于默认配置和 `.editorconfig` 中的缩进设置
+- **AND** `typeFormat.config` 中的行格式化和表分隔符选项 SHALL 同时生效
+- **AND** 关闭 `format.enable` 后 SHALL NOT 返回换行编辑
+
 #### Scenario: 各文件的扩展符号相互独立
 - **GIVEN** 两个目录的文件使用相同的可选字段、下标和方法访问
 - **WHEN** 仅一个目录通过 `runtime.nonstandardSymbol` 开启 `?.`、`?[` 和 `?:`

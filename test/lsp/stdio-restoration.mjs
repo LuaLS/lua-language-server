@@ -1403,6 +1403,42 @@ await session('utf-16', 'callback', async ({ request, notify, change, textDocume
     }
 })
 
+await session('utf-16', 'on-type-indent', async ({ request, notify, change, textDocument, root }) => {
+    let version = 1
+    const format = async (insertSpaces, tabSize, code = 'if true then\n\tprint(1)\n\nend') => {
+        change(code, ++version)
+        const edits = await request('textDocument/onTypeFormatting', {
+            textDocument, ch: '\n', position: pos(2, 0), options: { insertSpaces, tabSize },
+        })
+        return edits?.[0].newText
+    }
+    const configure = async Lua => {
+        notify('workspace/didChangeConfiguration', { settings: { Lua } })
+        await request('workspace/symbol', { query: 'test' })
+    }
+    assert.equal(await format(false, 2), '\tprint(1)\n')
+    assert.equal(await format(true, 2), '  print(1)\n')
+    assert.equal(await format(true, 4), '    print(1)\n')
+    const field = 'local a = {\n\tfoo = 42\n\n}\n'
+    assert.equal(await format(false, 2, field), '\tfoo = 42,\n')
+    await configure({ typeFormat: { config: { auto_complete_table_sep: 'false' } } })
+    assert.equal(await format(false, 2, field), '\tfoo = 42\n')
+    assert.equal(await format(false, 2), '\tprint(1)\n')
+    assert.equal(await format(true, 6), '      print(1)\n')
+    await configure({ typeFormat: { config: { format_line: 'false' } } })
+    assert.equal(await format(false, 2), undefined)
+    await configure({ format: { enable: false } })
+    assert.equal(await format(true, 2), undefined)
+    await configure({ format: { defaultConfig: { indent_style: 'tab' } } })
+    assert.equal(await format(true, 2), '  print(1)\n')
+    await configure({})
+    assert.equal(await format(true, 2), '  print(1)\n')
+    writeFileSync(join(root, '.editorconfig'), 'root=true\n[*.lua]\nindent_style = tab\ntab_width = 2\n')
+    assert.equal(await format(true, 2), '  print(1)\n')
+    unlinkSync(join(root, '.editorconfig'))
+    assert.equal(await format(true, 2), '  print(1)\n')
+})
+
 await session('utf-16', 'luajit-extensions', async ({ request, notify, change, textDocument }) => {
     const configure = async runtime => {
         notify('workspace/didChangeConfiguration', { settings: { Lua: { runtime } } })

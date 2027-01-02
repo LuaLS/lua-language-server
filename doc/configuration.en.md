@@ -650,7 +650,7 @@ For both snippet settings, `Disable` offers plain text, `Both` offers plain text
 | `doc.privateName` | array | `[]` | Field name patterns for private members. |
 | `doc.protectedName` | array | `[]` | Field name patterns for protected members. |
 | `doc.regengine` | `glob` / `lua` | `glob` | Pattern syntax for matching field names. |
-| `format.defaultConfig` | object | `{}` | Default formatting options. |
+| `format.defaultConfig` | object | `{}` | Default formatting options. Document, range and on-type formatting use the indentation style and width sent by the editor when available. |
 | `format.enable` | boolean | `true` | Enable code formatting. |
 | `typeFormat.config` | object | See below | Control insertion of `end` and table separators and formatting of the current line. See below. |
 

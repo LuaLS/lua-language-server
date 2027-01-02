@@ -650,7 +650,7 @@ luals --build-config
 | `doc.privateName` | 数组 | `[]` | 私有成员的字段名模式。 |
 | `doc.protectedName` | 数组 | `[]` | 受保护成员的字段名模式。 |
 | `doc.regengine` | `glob`、`lua` | `glob` | 匹配字段名的模式语法。 |
-| `format.defaultConfig` | 对象 | `{}` | 默认格式化选项。 |
+| `format.defaultConfig` | 对象 | `{}` | 默认格式化选项。整篇、选区和回车格式化都优先使用编辑器发送的缩进方式和宽度。 |
 | `format.enable` | 布尔值 | `true` | 启用代码格式化。 |
 | `typeFormat.config` | 对象 | 见表下 | 输入时自动补全 `end`、表分隔符及格式化当前行，详见表下说明。 |
 

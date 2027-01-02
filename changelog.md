@@ -81,6 +81,7 @@
 * `FIX` Do not report an undefined base class when a class inherits from its own type parameter. [#2645](https://github.com/LuaLS/lua-language-server/issues/2645)
 * `FIX` Keep multiline notes with their return values and class fields in hover, including Markdown lists. [#2389](https://github.com/LuaLS/lua-language-server/issues/2389)
 * `FIX` Keep LuaCats comments inside a parameter list from breaking the rest of the function. [#2250](https://github.com/LuaLS/lua-language-server/issues/2250)
+* `FIX` Infer callback parameters in arrays and table fields that also accept non-function values. [#2250](https://github.com/LuaLS/lua-language-server/issues/2250)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

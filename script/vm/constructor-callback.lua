@@ -241,10 +241,13 @@ end
 ---@param previous? VM.Signature
 ---@param value? VM.Value
 ---@return VM.Signature?
+---@async
 local function agreeCallback(previous, value)
     local union = ls.vm.asUnion(value)
     if not union then return agree(previous, value) end
     if union.n == 0 then return nil end
+    local callback = ls.vm.callbackBranch(value)
+    if callback then return agree(previous, callback) end
     for _, member in union:each() do
         previous = agree(previous, member)
         if not previous then return nil end
@@ -272,7 +275,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param site VM.CallbackContext
----@param merge fun(previous: T?, value: VM.Value?): T?
+---@param merge async fun(previous: T?, value: VM.Value?): T?
 ---@param hints? { selected?: true }
 ---@return T?
 ---@return boolean? undeclared

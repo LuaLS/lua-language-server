@@ -626,6 +626,8 @@ function ls.vm.callbackBranch(value, vm, owner, expression)
             signature = member
         elseif member ~= nil then
             local kind = ls.vm.valueType(member)
+            local named = ls.vm.asType(member)
+            if named and not named.classes and not ls.vm.isBasicType(kind) then return nil end
             if kind == 'any' then
                 if not vm or not owner or not expression or not hasGenericFallback(vm, owner, expression) then
                     return nil

@@ -809,8 +809,13 @@ for _, case in ipairs {
     { '(fun(data: integer))|fun(data: string)', 'any' },
     { 'function|fun(data: integer)', 'any' },
     { 'any|fun(data: integer)', 'any' },
+    { 'Unresolved|fun(data: integer)', 'any' },
+    { 'Other|fun(data: integer)', 'integer' },
 } do
     local declaration = [=[
+---@class Other
+local Other
+
 ---@param replacement {}
 local function replace(replacement) end
 ]=] % { case[1] }

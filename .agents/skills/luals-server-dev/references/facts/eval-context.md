@@ -1464,3 +1464,12 @@ return result, package.searchpath(42, '?.lua')
 - 证据：#2556 的类方法在 4.0.11-preview 已获得尾部三个字符串形参。相同签名直接写在局部函数或函数表达式上时，第三、第四个形参却为 `nil`，读取其局部副本的方法会报 `type-need-check-nil`。复用 `signatureParameterAt` 后，声明、读点和悬浮均为 `string`，该警告消失。
 - 反例：可空字符串变参仍需判空，整型变参访问字符串方法仍报不可索引。固定签名未覆盖的位置仍为空。显式形参注解和传入错误类型实参的检查保持原样。
 - 入口：`script/vm/signature-function.lua`、`test/vm/callback-overload.lua`、`test/feature/diagnostic/nil-signature.lua`。
+
+## 联合字段中的唯一回调签名（2027-01-02）
+
+- 断言：给含一个明确函数分支和其他已知非函数分支的数组元素或字段传入函数时，形参声明和读取与直接实参同样取得签名。适用于类型别名、返回表及只读一次的局部回调。
+- 反例：两份冲突签名、宽函数、任意或未知类型、未解析名称及其别名都不确定回调输入。其他已声明的普通类仍可排除。
+- 实测：#2250 讨论中把匿名函数放入字符串与函数的联合数组，4.0.11-preview 的形参为 `any`，修正后为 `string`。交换成员、换为具名字段或整数索引表，结果一致。跨文件修改、移除和恢复类型时，三个回调的成员补全与参数诊断随之更新。
+- 证据：`test/vm/constructor-callback.lua`、`test/vm/function-context.lua`、`test/feature/hover/constructor-callback.lua`。
+- 代码：`script/vm/constructor-callback.lua`、`script/vm/signature-context.lua`。
+- 状态：已验证。

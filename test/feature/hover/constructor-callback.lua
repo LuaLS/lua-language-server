@@ -17,7 +17,7 @@ end
 ]], function (marks, uri, scope)
     local library = scope.uri / 'callback-types.lua'
     local file <close> = ls.file.setServerText(library, '')
-    local function verify(class, member, errors) ---@async
+    local function verify(class, member, errors, entries) ---@async
         local text = ''
         if class then
             text = [[
@@ -27,12 +27,12 @@ end
 ---@class Count
 ---@field name integer
 ---@field countOnly boolean
----@alias Listener fun(item: ]] .. class .. [[)
+---@alias Listener fun(item: {class})
 ---@class CallbackOptions
----@field listeners Listener[]
+---@field listeners {entries}
 ---@param opts CallbackOptions
 function register(opts) end
-]]
+]] % { class = class, entries = entries or 'Listener[]' }
         end
         file:setServerText(text)
         assert(scope:awaitSnapshot(library))
@@ -57,6 +57,8 @@ function register(opts) end
     end
     verify('Word', 'wordOnly', 0)
     verify('Count', 'countOnly', 3)
+    verify('Word', 'wordOnly', 0, '(string | Listener)[]')
+    verify('Count', 'countOnly', 3, '(Listener | string)[]')
     verify(nil, nil, 0)
     verify('Word', 'wordOnly', 0)
     scope.vm:publish(library, nil)

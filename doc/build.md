@@ -44,6 +44,8 @@ luamake
 
 ## 运行测试
 
+要用 LuaMake 按需构建并运行 bee.lua 和 LuaLS 两套测试，在仓库根目录执行 `luamake unit-test`。这是 [LuaLS 的默认构建目标](../make.lua)。`luamake test` 是 LuaMake 自带的命令，会用它自己的 Lua 环境运行 `test.lua`，可能找不到 LuaLS 的模块。
+
 用 `--test` 运行全部已启用的 LuaLS 测试。想单独测试某个模块，可以在后面加上测试套件名。
 
 | 想测试什么 | Windows | Linux 和 macOS |

@@ -44,6 +44,8 @@ luamake
 
 ## Run tests
 
+Run `luamake unit-test` from the repository root to build as needed and run both the bee.lua and LuaLS suites. This is the [default LuaLS build target](../make.lua). The built-in `luamake test` command runs `test.lua` in LuaMake’s own Lua environment, which can fail to find LuaLS modules.
+
 Use `--test` to run all enabled LuaLS tests. Add a suite name to test a specific module.
 
 | Suite | Windows | Linux and macOS |

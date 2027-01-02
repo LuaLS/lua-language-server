@@ -159,11 +159,27 @@ function words(text) {
         .match(/[\p{L}\p{M}\p{N}]+/gu)?.join(' ')
 }
 
+const articles = new Set(['a', 'an', 'the'])
+const prepositions = new Set(['at', 'by', 'for', 'from', 'in', 'into', 'of', 'on', 'to', 'with'])
+
+function sameProse(source, translated) {
+    const original = words(source)
+    if (original === translated) return true
+    if (!original || !translated || nonLatinLetter.test(source)) return false
+
+    const before = original.split(' ')
+    const after = translated.split(' ')
+    if (before.length < 6 || before.length !== after.length) return false
+    const change = before.findIndex((word, i) => word !== after[i])
+    if (before.some((word, i) => i !== change && word !== after[i])) return false
+    return [articles, prepositions].some(group => group.has(before[change]) && group.has(after[change]))
+}
+
 function isEcho(source, result) {
     const translated = words(result)
-    if (translated === words(source)) return true
+    if (sameProse(source, translated)) return true
     const reply = source.replace(/^ {0,3}>[^\r\n]*/gm, '')
-    return reply !== source && translated === words(reply)
+    return reply !== source && sameProse(reply, translated)
 }
 
 async function translateMarkdown(source) {

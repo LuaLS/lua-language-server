@@ -124,3 +124,24 @@ test('keep short translations even when one letter changes', async t => {
     const posts = await replay(t, 'un', () => 'an')
     assert.equal(posts.length, 1)
 })
+
+test('skip a corrected preposition in a longer signed English reply', async t => {
+    const source = 'Fixed on V4 `main` after the preview. The callback gets its receiver.\n\n' + credit
+    assert.deepEqual(await replay(t, source, text => text.replace('Fixed on', 'Fixed in')), [])
+})
+
+test('skip a corrected article in a longer English reply', async t => {
+    const source = 'This is a open issue in the latest preview.'
+    assert.deepEqual(await replay(t, source, text => text.replace('a open', 'an open')), [])
+})
+
+test('skip a corrected preposition in a reply with the quotation omitted', async t => {
+    const source = '> Can I try this?\n\nThis is available on the current preview.'
+    assert.deepEqual(await replay(t, source, () => 'This is available in the current preview.'), [])
+})
+
+test('keep a one-word translation alongside a long English paragraph', async t => {
+    const source = 'Gracias! I tried the latest preview and it worked.'
+    const posts = await replay(t, source, text => text.replace('Gracias', 'Thanks'))
+    assert.equal(posts.length, 1)
+})

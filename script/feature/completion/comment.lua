@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local tags = require 'parser.annotation-tags'.suggested
 local diagnostic = require 'feature.diagnostic.define'
 local word = require 'feature.completion.word'
 local isIdentChar = word.isIdentChar
@@ -88,11 +89,6 @@ ls.feature.provider.completion(function (param, action)
     while param.document.text:sub(finish + 1, finish + 1):match('[%a%-]') do
         finish = finish + 1
     end
-    local tags = {
-        'alias', 'as', 'async', 'cast', 'class', 'declareclass', 'deprecated', 'diagnostic',
-        'enum', 'field', 'generic', 'import', 'meta', 'nodiscard',
-        'operator', 'overload', 'param', 'return', 'see', 'tag', 'type', 'vararg', 'version',
-    }
     for _, tag in ipairs(tags) do
         if tag:sub(1, #prefix) == prefix then
             action.push {

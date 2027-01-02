@@ -1093,6 +1093,22 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     end
                 end
             end
+            local annotations = ast.nameAnnotations
+            if annotations then
+                local name = child
+                while name and ast.kind[name] == 'name' do
+                    local annotation = annotations[name]
+                    local typeNode = annotation and firstLocalName(ast, annotation)
+                    if typeNode then
+                        bindExpression(ast, typeNode, locals, graph)
+                        graph.declaredTypes[name] = typeNode
+                        if name == child then
+                            signature = ast.kind[typeNode] == 'cat-function' and typeNode or nil
+                        end
+                    end
+                    name = ast.next[name]
+                end
+            end
             local initializer = value
             local functionNode = functionLiteral(ast, value, graph, signatureGroup and locals)
             if functionNode then

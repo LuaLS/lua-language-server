@@ -26,6 +26,22 @@ byteCount(123)
 --        警告：这里需要 string，传入的是 integer（type-param-mismatch）
 ```
 
+### 长注释里的注解
+
+在 Lua 长注释开头写一个 `@` 和已知的 LuaCats 标签。每个长注释写一条注解。相邻注解可以放在同一行，也可以分行写。
+
+```lua
+--[[@generic T]] --[[@param x T]] --[[@return T]]
+local function identity(x) return x end
+```
+
+同时声明多个局部变量时，把 `@type` 放在对应变量名后面。类型以 `]` 结尾时，可以用带等号的长括号，避免提前结束注释。
+
+```lua
+local width --[[@type integer]], name --[[@type string]]
+local names --[=[@type string[]]=]
+```
+
 ## 值和组合类型
 
 ### 内置基础类型

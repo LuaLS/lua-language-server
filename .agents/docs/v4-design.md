@@ -1966,6 +1966,8 @@ V4 统一整理[配置名](../../openspec/specs/configuration-inheritance/spec.m
 
 同一个语法错误码可能来自 Lua 正文，也可能来自注解内的字符串或表达式。解析器在错误记录上保留注解来源，快速诊断和完整诊断据此统一分级。注解语法错误使用 `Warning`，只有阻止编译的错误使用 `Error`。长注释未闭合会阻止编译，仍由 Lua 词法层报告。
 
+[长注释中的普通 LuaCats 标签](../../openspec/specs/ast-snapshot/spec.md#requirement-lua-长注释里的普通注解)复用行注解解析，先由词法层确定长括号边界。起始标签限于已知名称，避免把其他工具的指令或示例当成声明。连续的注解共享组，逐变量的类型则按名字节点记录在快照中，不占用声明列表的值槽，也不改变 Lua 的多返回规则。
+
 [语义诊断按用途组织 ID](../../openspec/specs/diagnostic-configuration/spec.md#requirement-语义诊断按-id-前缀和-glob-批量配置)，例如 `unused-*`、`type-*`、`cats-*`。禁用列表、诊断等级和文件生效范围使用同一套 ID 匹配规则，源码抑制也能复用这些模式。元编程作者通过名称前缀组织自己的诊断，取消独立的 `group` 声明机制。
 
 注解系统最初称为 LuaDoc，因名称与已有的 LDoc 太相近，后来定名为 LuaCats。内置注解诊断由 `doc-` 改为 `cats-`，与 LuaCats 对应。文档导出命令 `--doc` 和编译期错误前缀 `syntax-` 保持不变。

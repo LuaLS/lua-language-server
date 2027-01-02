@@ -1,5 +1,6 @@
 local l     = require 'lpeglabel'
 local class = require 'class'
+local annotationTags = require 'parser.annotation-tags'
 
 ---@class Lexer
 local Lexer = class.declare 'Lexer'
@@ -139,7 +140,7 @@ end
 ---@param nonstandard table<string, boolean>
 ---@param report LuaParser.SnapshotReport
 ---@param recordComment LuaParser.SnapshotRecordComment
----@return 'line'|'block'?
+---@return 'line'|'block'|'long'?
 ---@return integer? annotationStart
 ---@return integer? annotationFinish
 ---@return integer? commentId
@@ -174,6 +175,11 @@ function Lexer:scanComment(text, tokens, start, token, nonstandard, report, reco
             report('unfinished-comment', nil, #text)
         elseif text:sub(contentStart, contentStart + 2) == '@@@' then
             return 'block', contentStart + 2, closingStart - 1, commentId, group
+        else
+            local _, offset = annotationTags.long(text, start)
+            if offset then
+                return 'long', offset, closingStart - 1, commentId, group
+            end
         end
         return nil
     end

@@ -1,5 +1,6 @@
 local guide             = require 'parser.guide'
 local cats              = require 'parser.cats'
+local annotationTags    = require 'parser.annotation-tags'
 local metaprogram       = require 'parser.metaprogram'
 local lexer             = require 'parser.lexer'.new()
 local createExpressions = require 'parser.expression'
@@ -55,6 +56,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field annotationGroups table<integer, integer?>
 ---@field detachedStatements? table<integer, true> # 与前置注解之间有空行的语句
 ---@field trailingAnnotations table<integer, integer?>
+---@field nameAnnotations? table<integer, integer> # 声明名后紧跟的长注释类型
 ---@field tableAnnotations table<integer, integer[]?>
 ---@field tableFieldAnnotations table<integer, integer[]?>
 ---@field argumentReturns table<integer, integer?>
@@ -252,7 +254,7 @@ local function parse(text, options, termOnly, destination)
         ast.comments[#ast.comments+1] = commentId
         local currentRow = tokens:rowcol(start)
         if  not previousCommentFinish
-        or  currentRow ~= tokens:rowcol(previousCommentFinish) + 1
+        or  currentRow > tokens:rowcol(previousCommentFinish) + 1
         or  text:match('^[ \t\v\f\r\n]*()', previousCommentFinish + 1) ~= start + 1 then
             commentGroup = commentId
         end
@@ -321,7 +323,10 @@ local function parse(text, options, termOnly, destination)
             end
             return relateAnnotation(add('cat-block', annotationStart, annotationFinish), commentId, group)
         end
-        local payload = text:sub(annotationStart + 1, annotationFinish):gsub('([\r\n][ \t]*)%-%-%-', '%1   ')
+        local payload = text:sub(annotationStart + 1, annotationFinish)
+        if kind == 'line' then
+            payload = payload:gsub('([\r\n][ \t]*)%-%-%-', '%1   ')
+        end
         local annotation = cats.parse(payload, annotationStart, ast, add, reportAnnotation, minor, castTarget)
         return relateAnnotation(annotation, commentId, group)
     end
@@ -334,7 +339,8 @@ local function parse(text, options, termOnly, destination)
             if  token == '--'
             and (text:find('^%-[ \t]*@', start + 3) and not text:find('^%-[ \t]*@diagnostic%f[%W]', start + 3)
               or text:find('^%[=*%[%s*@as[%s]', start + 3)
-              or text:find('^%[=*%[@@@', start + 3)) then
+              or text:find('^%[=*%[@@@', start + 3)
+              or annotationTags.long(text, start)) then
                 break
             end
             parseComment(start, token)
@@ -524,6 +530,17 @@ local function parse(text, options, termOnly, destination)
                 local attr
                 attr, finish = attribute('attribute', separatorStart, declarationKind)
                 ast.first[nodeId] = attr
+                separator, _, separatorStart = expressionPeek()
+            end
+            if  declarationKind and separator == '--' and separatorStart
+            and annotationTags.long(text, separatorStart) == 'type'
+            and tokens:rowcol(finish) == tokens:rowcol(separatorStart) then
+                local annotation = parseComment(separatorStart, separator)
+                if annotation then
+                    ast.nameAnnotations = ast.nameAnnotations or {}
+                    ast.nameAnnotations[nodeId] = annotation
+                    finish = previousCommentFinish or finish
+                end
                 separator, _, separatorStart = expressionPeek()
             end
             if separator ~= ',' or not separatorStart then

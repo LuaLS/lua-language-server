@@ -26,6 +26,22 @@ byteCount(123)
 --        Warning: expected string, got integer (type-param-mismatch)
 ```
 
+### Annotations in long comments
+
+Start a Lua long comment with a single `@` and a recognized LuaCats tag. Use one annotation per comment. Adjacent annotations can share a line or appear on consecutive lines.
+
+```lua
+--[[@generic T]] --[[@param x T]] --[[@return T]]
+local function identity(x) return x end
+```
+
+To annotate several locals in one declaration, put `@type` after each name. When the type ends in `]`, use a long bracket with an equals sign to keep the comment from closing early.
+
+```lua
+local width --[[@type integer]], name --[[@type string]]
+local names --[=[@type string[]]=]
+```
+
 ## Values and type operators
 
 ### Built-in types

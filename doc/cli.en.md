@@ -451,6 +451,8 @@ Run each example separately. Run the last example from the root of the LuaLS sou
 
 In `doc.json`, a class member’s `className` identifies its declaring class when known. If `Child` inherits `Parent.save`, this field is `Parent`. It becomes `Child` when the child overrides the method. Global variable definitions, global field writes and class members with a single source have a boolean `deprecated` flag for `@deprecated`. Unresolved metadata is omitted.
 
+For exported functions, the definition or field includes a `tags` array with one entry per [`@tag`](types/metaprogramming.en.md#tagging-functions), in source order. For example, `---@tag API.Warns Check the path` yields `{"name":"API.Warns","text":"Check the path"}`. Repeated names are preserved. A tag without arguments has an empty `text` string. Inherited methods keep the original declaration’s tags. The array is omitted when there are no tags or no single declaration can be identified.
+
 ```sh
 luals --doc . --doc-out-path out/api
 luals --doc-update=out/api

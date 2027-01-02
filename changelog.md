@@ -11,6 +11,7 @@
 * `NEW` Identify the declaring class of inherited members and deprecated functions in `doc.json`. [#2416](https://github.com/LuaLS/lua-language-server/issues/2416)
 * `NEW` Hover over a string argument to see its documented meaning, or search the descriptions when completing it. [#2436](https://github.com/LuaLS/lua-language-server/issues/2436)
 * `NEW` Add a reason after `@nodiscard` to explain why callers should use the result. [#3173](https://github.com/LuaLS/lua-language-server/issues/3173)
+* `NEW` Export function `@tag` names and text in `doc.json` for documentation tools. [#3314](https://github.com/LuaLS/lua-language-server/issues/3314)
 * `FIX` Keep files in their workspace when the client sends repeated path separators or a trailing slash on the workspace URI.
 * `FIX` Restore glibc 2.17 compatibility for the Linux x64 and ARM64 servers bundled with the VS Code extension.
 * `FIX` Warn when the result of a call can be nil and is immediately indexed or called without a guard.

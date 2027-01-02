@@ -451,6 +451,8 @@ luals check . --check-level Error --check-out-path report.json --json
 
 `doc.json` 的类成员在来源明确时用 `className` 表示声明它的类。比如 `Child` 继承了 `Parent.save`，成员的 `className` 就是 `Parent`。子类重写后变为 `Child`。全局变量定义、全局字段写入和有唯一声明来源的类成员用布尔值 `deprecated` 表示是否带有 `@deprecated` 标记。无法确定的信息会省略。
 
+如果导出的函数带有 [`@tag`](types/metaprogramming.md) 标记，定义或字段的 `tags` 数组按源码顺序保留每个标记，包括同名标记。例如，`---@tag API.Warns Check the path` 会导出 `{"name":"API.Warns","text":"Check the path"}`。没有参数时 `text` 为空字符串。继承的方法沿用原声明的标记。没有标记或无法确定唯一声明时省略 `tags`。
+
 ```sh
 luals --doc . --doc-out-path out/api
 luals --doc-update=out/api

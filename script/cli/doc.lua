@@ -96,6 +96,28 @@ local function deprecated(vm, uri, node)
 end
 
 ---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return { name: string, text: string }[]?
+local function functionTags(vm, uri, node)
+    local ast = vm.files[uri]
+    local graph = vm:getBindings(uri)
+    if not ast or not graph or not next(graph.functionTags) then return nil end
+    local fn = graph.globalWrites?[node]?.initializer or graph.fieldWritesByNode[node]?.initializer
+    if type(fn) ~= 'number' then return nil end
+    while ast.kind[fn] == 'paren' do fn = ast.first[fn] end
+    local annotations = graph.functionTags[fn]
+    if not annotations then return nil end
+    local tags = {}
+    for i, annotation in ipairs(annotations) do
+        local payload = ast.next[ast.first[annotation]]
+        tags[i] = { name = ast.data[annotation], text = ast.data[payload] or '' }
+    end
+    return tags
+end
+
+---@async
 local function addFields(section, views, scope)
     local names = {}
     for _, field in ipairs(section.fields) do
@@ -113,6 +135,7 @@ local function addFields(section, views, scope)
                 end
                 if field.source and field.node then
                     entry.deprecated = deprecated(scope.vm, field.source, field.node)
+                    if field.writeNode then entry.tags = functionTags(scope.vm, field.source, field.writeNode) end
                     if ls.vm.isFunctionSignature(field.value) then
                         entry.desc, entry.rawdesc = description(scope, field.source, field.node)
                     end
@@ -316,6 +339,7 @@ local function collect(sections, root, scope, uri, document, filter)
             }
             if kind == 'field-write' or kind == 'global' then
                 entry.deprecated = deprecated(vm, uri, node)
+                entry.tags = functionTags(vm, uri, node)
             end
             if kind == 'field-write' then
                 section.fields[#section.fields+1] = entry

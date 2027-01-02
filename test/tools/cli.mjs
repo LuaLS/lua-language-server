@@ -223,21 +223,36 @@ try {
         'local Parent = {}',
         '--- Prefer read.',
         '---@deprecated',
+        '---@tag MyLib.Warns keep  two spaces',
+        '---@tag MyLib.Internal',
+        '---@tag MyLib.Warns 第三条',
         'function Parent:old() end',
         '---@deprecated',
+        '---@tag MyLib.Parent save',
         'function Parent:save() end',
         '---@deprecated',
+        '---@tag MyLib.Mixed first',
         'function Parent:mixed() end',
         'function Parent:mixed() end',
         '---@deprecated',
+        '---@tag MyLib.Old',
         'function OldGlobal() end',
         'API = {}',
         '---@deprecated',
+        '---@tag MyLib.API old',
         'function API.old() end',
         '---@deprecated',
+        '---@tag MyLib.API assignment',
         'API.oldAlias = function() end',
-        '--- This comment mentions @deprecated.',
+        '--- This comment mentions @deprecated and @tag MyLib.Mention.',
         'function API.current() end',
+        'API.alias = OldGlobal',
+        '---@tag MyLib.Load global',
+        'Load = function() end',
+        '---@tag MyLib.Call bracket',
+        'API["call"] = function() end',
+        '---@tag MyLib.Unbound',
+        'Value = 1',
     ].join('\n')
     const child = [
         '---@class Child: Parent',
@@ -251,6 +266,25 @@ try {
     const origin = name => origins.find(section => section.name === name)
     const member = (owner, name) => origin(owner).fields.find(field => field.name === name)
     assert.equal(origin('OldGlobal').defines[0].deprecated, true)
+    const tags = [
+        { name: 'MyLib.Warns', text: 'keep  two spaces' },
+        { name: 'MyLib.Internal', text: '' },
+        { name: 'MyLib.Warns', text: '第三条' },
+    ]
+    for (const name of ['Parent', 'Child']) {
+        assert.deepEqual(member(name, 'old').tags, tags)
+        assert.equal(member(name, 'mixed').tags, undefined)
+    }
+    assert.equal(member('Child', 'save').tags, undefined)
+    assert.deepEqual(member('Parent', 'save').tags, [{ name: 'MyLib.Parent', text: 'save' }])
+    assert.deepEqual(origin('OldGlobal').defines[0].tags, [{ name: 'MyLib.Old', text: '' }])
+    assert.deepEqual(member('API', 'old').tags, [{ name: 'MyLib.API', text: 'old' }])
+    assert.deepEqual(member('API', 'oldAlias').tags, [{ name: 'MyLib.API', text: 'assignment' }])
+    assert.equal(member('API', 'current').tags, undefined)
+    assert.equal(member('API', 'alias').tags, undefined)
+    assert.deepEqual(origin('Load').defines[0].tags, [{ name: 'MyLib.Load', text: 'global' }])
+    assert.deepEqual(member('API', 'call').tags, [{ name: 'MyLib.Call', text: 'bracket' }])
+    assert.equal(origin('Value').defines[0].tags, undefined)
     assert.equal(member('API', 'old').deprecated, true)
     assert.equal(member('API', 'oldAlias').deprecated, true)
     assert.equal(member('API', 'current').deprecated, false)

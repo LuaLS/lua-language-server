@@ -775,6 +775,7 @@ end
 ---    owner?: VM.TypeDeclaration,
 ---    source?: Uri,
 ---    node?: integer,
+---    writeNode?: integer,
 ---}
 ---@alias VM.ClassFieldOptions {
 ---    documentation?: VM.ClassFieldView,
@@ -1270,6 +1271,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                 local source, nodes = next(selectedWrites)
                 if source and #nodes == 1 and not next(selectedWrites, source) then
                     doc.source, doc.node = source, fieldKey.writeName(vm.files[source], nodes[1])
+                    doc.writeNode = nodes[1]
                 end
             end
             if onDefinitions then

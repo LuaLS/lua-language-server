@@ -125,6 +125,7 @@ ls.await.call(function ()
         test.require 'test.lsp.completion'
         test.require 'test.lsp.completion-defaults'
         test.require 'test.lsp.whitespace'
+        test.require 'test.lsp.format-edits'
         test.require 'test.lsp.incremental'
         test.require 'test.lsp.value-cache'
         test.require 'test.lsp.diagnostic-edit'

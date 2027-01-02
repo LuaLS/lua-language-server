@@ -13,6 +13,22 @@ const uriOf = path => pathToFileURL(path).href.replace(/^file:\/\/\/([A-Za-z]):/
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const pos = (line, character) => ({ line, character })
 
+function applyFormatting(source, edits) {
+    if (!edits) return null
+    const lines = source.split('\n')
+    const offset = ({ line, character }) => lines.slice(0, line).reduce((n, s) => n + s.length + 1, 0) + character
+    let result = ''
+    let current = 0
+    for (const { range, newText } of edits) {
+        const start = offset(range.start)
+        const end = offset(range.end)
+        assert.ok(current <= start && start <= end && end <= source.length)
+        result += source.slice(current, start) + newText
+        current = end
+    }
+    return result + source.slice(current)
+}
+
 async function session(encoding, mode, scenario) {
     const temp = mkdtempSync(join(tmpdir(), 'luals-session-'))
     const root = join(temp, 'workspace')
@@ -732,10 +748,11 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     const edit = await waitFor('workspace/applyEdit', p => p.label === '更新模块路径')
     assert.deepEqual(edit.edit.documentChanges[0].edits, [{ newText: 'renamed', range: { start: pos(0, 17), end: pos(0, 24) } }])
     const options = { tabSize: 4, insertSpaces: true }
-    change('local  中文=1\r\nlocal   a=2\r\n', 7)
-    assert.equal((await doc('formatting', { options }))[0].newText, 'local 中文 = 1\r\nlocal a = 2\r\n')
+    const unformatted = 'local  中文=1\r\nlocal   a=2\r\n'
+    change(unformatted, 7)
+    assert.equal(applyFormatting(unformatted, await doc('formatting', { options })), 'local 中文 = 1\r\nlocal a = 2\r\n')
     const range = { start: pos(1, 0), end: pos(2, 0) }
-    assert.deepEqual(await doc('rangeFormatting', { range, options }), [{ range, newText: 'local a = 2\r\n' }])
+    assert.equal(applyFormatting(unformatted, await doc('rangeFormatting', { range, options })), 'local  中文=1\r\nlocal a = 2\r\n')
     change('if true then\n', 8)
     assert.equal((await doc('onTypeFormatting', { options, ch: '\n', ...at(1, 0) }))[0].newText, '    ')
     change('local function add(a,b) end\nadd(add(1,2), ', 9)
@@ -1439,19 +1456,44 @@ await session('utf-16', 'callback', async ({ request, notify, change, textDocume
     }
 })
 
+for (const encoding of ['utf-8', 'utf-16']) {
+    await session(encoding, 'format-edits', async ({ request, change, textDocument }) => {
+        const options = { insertSpaces: true, tabSize: 4 }
+        const format = range => request(range ? 'textDocument/rangeFormatting' : 'textDocument/formatting', {
+            textDocument, options, range
+        })
+        const chinese = "local s = '🐈中文'"
+        const start = encoding === 'utf-8' ? Buffer.byteLength(chinese) : chinese.length
+        const text = chinese + "..'a'\r\n-- keep this range\r\nprint(s)\r\nlocal b=2\r\n"
+        change(text, 2)
+        const edits = await format()
+        assert.deepEqual(edits, [
+            { range: { start: pos(0, start), end: pos(0, start + 2) }, newText: ' .. ' },
+            { range: { start: pos(3, 7), end: pos(3, 8) }, newText: ' = ' }
+        ])
+        change('local h=1\nlocal n=2\n-- keep\nlocal x=3\nlocal t=4\n', 3)
+        const range = { start: pos(1, 0), end: pos(4, 0) }
+        assert.deepEqual(await format(range), [
+            { range: { start: pos(1, 7), end: pos(1, 8) }, newText: ' = ' },
+            { range: { start: pos(3, 7), end: pos(3, 8) }, newText: ' = ' }
+        ])
+    })
+}
+
 await session('utf-16', 'index-indent', async ({ change, request, textDocument }) => {
     let version = 1
     const format = async (text, insertSpaces = true, tabSize = 4) => {
         change(text, ++version)
-        return request('textDocument/formatting', { textDocument, options: { insertSpaces, tabSize } })
+        const edits = await request('textDocument/formatting', { textDocument, options: { insertSpaces, tabSize } })
+        return applyFormatting(text, edits)
     }
     const source = 'local v = t[\nkey(1)\n]\n'
     const expected = 'local v = t[\n    key(1)\n]\n'
-    assert.equal((await format(source))[0].newText, expected)
+    assert.equal(await format(source), expected)
     assert.equal(await format(expected), null)
-    assert.equal((await format(source, false, 2))[0].newText, 'local v = t[\n\tkey(1)\n]\n')
+    assert.equal(await format(source, false, 2), 'local v = t[\n\tkey(1)\n]\n')
     const nested = 'local v = t[\n  keys[\n    id\n  ]\n]\n'
-    assert.equal((await format(nested.replaceAll('  ', ''), true, 2))[0].newText, nested)
+    assert.equal(await format(nested.replaceAll('  ', ''), true, 2), nested)
     assert.equal(await format(nested, true, 2), null)
     assert.equal(await format('local v = t[key(1)].other\n'), null)
 })
@@ -1492,7 +1534,12 @@ await session('utf-16', 'on-type-indent', async ({ request, notify, change, text
     assert.equal(await format(true, 2), '  print(1)\n')
 })
 
-await session('utf-16', 'luajit-extensions', async ({ request, notify, change, textDocument }) => {
+await session('utf-16', 'luajit-extensions', async ({ request, notify, change: update, textDocument }) => {
+    let source
+    const change = (text, version) => {
+        source = text
+        update(text, version)
+    }
     const configure = async runtime => {
         notify('workspace/didChangeConfiguration', { settings: { Lua: { runtime } } })
         await request('workspace/symbol', { query: 'test' })
@@ -1539,37 +1586,39 @@ await session('utf-16', 'luajit-extensions', async ({ request, notify, change, t
     }
 
     const options = { tabSize: 2, insertSpaces: true }
-    const format = (method = 'formatting', params = {}) =>
-        request('textDocument/' + method, { textDocument, options, ...params })
+    const format = async (method = 'formatting', params = {}) => {
+        const edits = await request('textDocument/' + method, { textDocument, options, ...params })
+        return method === 'onTypeFormatting' ? edits : applyFormatting(source, edits)
+    }
     change('local  s=obj?.name\r\nlocal  x=obj?[1]?:get()\r\n', 6)
     assert.equal(await format(), null)
     await configure({ nonstandardSymbol: ['?.', '?[', '?:'] })
     const first = 'local s = obj?.name\r\n'
     const second = 'local x = obj?[1]?:get()\r\n'
-    assert.equal((await format())?.[0].newText, first + second)
+    assert.equal(await format(), first + second)
     const range = { start: pos(1, 0), end: pos(2, 0) }
-    assert.deepEqual(await format('rangeFormatting', { range }), [{ range, newText: second }])
+    assert.equal(await format('rangeFormatting', { range }), 'local  s=obj?.name\r\n' + second)
     change('local  s=obj?.name\n', 7)
     const line = await format('onTypeFormatting', { position: pos(1, 0), ch: '\n' })
     assert.equal(line?.[0].newText.trimEnd(), first.trimEnd())
     await configure({ nonstandardSymbol: [] })
     assert.equal(await format(), null)
     await configure({ version: 'LuaJIT', enableLuaJITExtensions: true })
-    assert.equal((await format())?.[0].newText.trimEnd(), first.trimEnd())
+    assert.equal((await format()).trimEnd(), first.trimEnd())
 
     await configure({ nonstandardSymbol: ['//'] })
     change('local  n=1// keep these words\n', 8)
     assert.equal(await format(), null)
     assert.equal(await format('onTypeFormatting', { position: pos(1, 0), ch: '\n' }), null)
     change('local  url="https://example.org"\n', 9)
-    assert.equal((await format())?.[0].newText.trimEnd(), 'local url = "https://example.org"')
+    assert.equal((await format()).trimEnd(), 'local url = "https://example.org"')
     await configure({ nonstandardSymbol: ['+='] })
     change('local  n=7//2\nn+=1\n', 10)
-    assert.equal((await format())?.[0].newText.replaceAll('\r', ''), 'local n = 7 // 2\nn += 1\n')
+    assert.equal((await format()).replaceAll('\r', ''), 'local n = 7 // 2\nn += 1\n')
 
     await configure({ version: 'Lua 5.5' })
     change('global n=1\nfunction f(...args) return  args end\n', 11)
-    assert.equal((await format())?.[0].newText.replaceAll('\r', ''), 'global n = 1\nfunction f(...args) return args end\n')
+    assert.equal((await format()).replaceAll('\r', ''), 'global n = 1\nfunction f(...args) return args end\n')
 
     change('local  count=1\n# 123 "generated.file"\nreturn count', 12)
     assert.ok((await diagnostics()).length)
@@ -1585,7 +1634,7 @@ await session('utf-16', 'luajit-extensions', async ({ request, notify, change, t
     change('# 100 "unrelated.file"\nlocal x = )', 13)
     assert.equal((await diagnostics())[0].range.start.line, 1)
     change('local  n=#"ok"\n', 14)
-    assert.equal((await format())?.[0].newText.trimEnd(), 'local n = #"ok"')
+    assert.equal((await format()).trimEnd(), 'local n = #"ok"')
 })
 
 await session('utf-16', 'function-docs', async ({ request, change, textDocument }) => {

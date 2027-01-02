@@ -4,6 +4,7 @@ if not available then
 end
 
 local guide = require 'parser.guide'
+local formatEdits = require 'language-server.format-edits'
 
 formatter.set_nonstandard_symbol()
 
@@ -131,8 +132,9 @@ local function format(server, params, task)
         if text:find('\r\n', 1, true) then
             result = result:gsub('\r?\n', '\r\n')
         end
-        if result ~= text:sub(start + 1, finish) then
-            task:resolve { { range = converter:range(start, finish), newText = result } }
+        local edits = formatEdits(converter, start, text:sub(start + 1, finish), result)
+        if edits then
+            task:resolve(edits)
         end
     end
 end

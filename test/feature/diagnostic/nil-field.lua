@@ -31,6 +31,26 @@ local function check(text, expected, hideDead)
 end
 
 check([[
+---@param clear boolean
+local function read(clear)
+    ---@type Item?
+    local current = { id = 1 }
+    local first = current.id
+    if clear then current = nil end
+    local last = current.id
+    return first, last
+end
+]], { 'current' })
+
+check([[
+---@type Item?
+local current = { id = 1 }
+---@type (fun(): integer)?
+local read = function() return 1 end
+return current.id, read()
+]], {})
+
+check([[
 ---@class ActivePage
 local Active = {}
 function Active:open() end

@@ -261,6 +261,34 @@ end
 ---@async
 ---@param context VM.Evaluation
 ---@param uri Uri
+---@param node integer
+---@param declared? VM.Value
+---@return VM.Value?
+local function nonNilInitializer(context, uri, node, declared)
+    local ast = assert(context.vm.files[uri])
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    local kind = ast.kind[node]
+    local length = kind == 'unary' and ast.data[node] == '#'
+    if not length and kind ~= 'table' and kind ~= 'function' and kind ~= 'string'
+    and kind ~= 'boolean' and kind ~= 'integer' and kind ~= 'float' then
+        return nil
+    end
+    local nonNil, exists, nullable, complete = ls.vm.splitNil(declared)
+    if not complete or not exists or not nullable then return nil end
+    local value, ready = ls.vm.evaluateNode(context, uri, node)
+    if not ready or value == nil then return nil end
+    if length and ls.vm.asType(value)?.type ~= 'integer' then return nil end
+    if kind == 'table' then
+        if ls.vm.canAssign(context.vm, uri, node, value, nonNil) then return nonNil end
+    elseif ls.vm.isSubtype(value, nonNil) then
+        return nonNil
+    end
+    return nil
+end
+
+---@async
+---@param context VM.Evaluation
+---@param uri Uri
 ---@param graph VM.Graph
 ---@param read integer
 ---@param declaration integer
@@ -272,13 +300,9 @@ local function narrowDeclaredLocalAtRead(context, uri, graph, read, declaration,
     if ls.vm.asUnion(declared) and not graph.capturedWrites[declaration] and not graph.castTargets[declaration]
     and (not graph.reassignedLocals[declaration] or sources and #sources == 1 and sources[1] == declaration) then
         local initial = graph.declaredInitializers[declaration]
-        local ast = assert(context.vm.files[uri])
-        if initial and ast.kind[initial] == 'unary' and ast.data[initial] == '#' then
-            local value, ready = ls.vm.evaluateNode(context, uri, initial)
-            if ready and ls.vm.asType(value)?.type == 'integer' then
-                local nonNil, exists, nullable = ls.vm.splitNil(declared)
-                if exists and nullable and ls.vm.isSubtype(value, nonNil) then return nonNil end
-            end
+        if initial then
+            local value = nonNilInitializer(context, uri, initial, declared)
+            if value ~= nil then return value end
         end
     end
     if not sources or #sources == 0 then

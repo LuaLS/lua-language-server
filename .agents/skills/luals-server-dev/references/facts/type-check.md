@@ -1231,3 +1231,10 @@
 - 证据：#3173 在 `377ae2cff` 只有通用文案。`test/feature/diagnostic/discard-returns.lua` 对照字符串和整数两个声明、无参读取和带参写入，并按调用位置核对完整消息。
 - 反例：实参为 `any` 且匹配的两个签名原因不一致时保留通用文案。未标记的写入签名和使用结果的调用不新增诊断。
 - 代码：`script/feature/diagnostic/providers/discard-returns.lua`、`script/vm/signature-declaration.lua`、`script/vm/signature-overload.lua`、`script/vm/signature-instance.lua`。
+
+### 可空局部变量的确定非空初值
+
+- 证据：#1457 在 `00bef67c9` 中，直接用表构造式初始化可空类变量后读字段会报告 `type-need-check-nil`，拆成声明和赋值则不报告。
+- 断言：`test/vm/narrowing.lua` 中，仍只来自初值的读取排除空值，保留其他联合成员。布尔假值与括号内构造式也能证明非空。`test/feature/diagnostic/nil-field.lua` 中，条件写空前不报告，写空后仍报告一次。
+- 反例：可能经闭包改写、显式转换、初值不兼容或另一条赋值可达时不借用初始化的非空证明。重新赋空后读取仍为 `nil`。
+- 代码：`script/vm/semantic-local.lua`。

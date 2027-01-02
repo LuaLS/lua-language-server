@@ -18,6 +18,66 @@ end
 
 do
     local prefix = [[
+---@class InitialRow
+---@field name string
+---@type InitialRow?
+local row = { name = 'Ada' }
+]]
+    expectFieldReturnType(prefix .. 'return row', 'InitialRow')
+    expectFieldReturnType(prefix .. 'local first = row; row = nil; return first', 'InitialRow')
+    expectFieldReturnType(prefix .. 'row = nil; return row', 'nil')
+    expectFieldReturnType(prefix .. 'if clear then row = nil end; return row', 'InitialRow | nil')
+    expectFieldReturnType(prefix .. 'local function reset() row = nil end; reset(); return row', 'InitialRow | nil')
+    expectFieldReturnType(prefix .. '---@cast row InitialRow?\nreturn row', 'InitialRow | nil')
+    expectFieldReturnType([[
+---@type { name: string }?
+local item = ({ name = 'Ada' })
+return item.name
+]], 'string')
+    expectFieldReturnType([[
+---@type integer?
+local count = 1
+return count
+]], 'integer')
+    expectFieldReturnType([[
+---@type string?
+local name = 'Ada'
+return name
+]], 'string')
+    expectFieldReturnType([[
+---@type boolean?
+local flag = false
+return flag
+]], 'boolean')
+    expectFieldReturnType([[
+---@type integer?
+local count = 'invalid'
+return count
+]], 'integer | nil')
+    expectFieldReturnType([=[
+---@type integer?
+local count = 1 --[[@as integer?]]
+return count
+]=], 'integer | nil')
+    expectFieldReturnType([[
+---@type false?
+local flag = false
+return flag
+]], 'false')
+    expectFieldReturnType([[
+---@type string | integer | nil
+local value = 1
+return value
+]], 'string | integer')
+    expectFieldReturnType([[
+---@type { name: string }?
+local item = { name = 1 }
+return item.name
+]], 'string~')
+end
+
+do
+    local prefix = [[
 ---@class Pending
 ---@field value number?
 local item = {}

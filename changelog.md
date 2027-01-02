@@ -108,6 +108,7 @@
 * `FIX` Declare inferred generics when generating function annotations with `---`.
 * `FIX` Show declared class fields when completing aliases and table arguments inferred from another argument. Go to Definition follows those fields. [#911](https://github.com/LuaLS/lua-language-server/issues/911)
 * `FIX` Use the correct read or write type for class index signatures and avoid reporting read-only properties as undeclared fields. [#1930](https://github.com/LuaLS/lua-language-server/issues/1930)
+* `FIX` Avoid spurious nil warnings when an optional local still holds its non-nil literal initializer. [#1457](https://github.com/LuaLS/lua-language-server/issues/1457)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

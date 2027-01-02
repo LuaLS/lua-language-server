@@ -190,7 +190,7 @@ function M.module(match)
         label = '[' .. label .. '](' .. match.uri .. ')'
     end
     local plain = path .. ' （搜索路径：' .. searcher .. '）'
-    local formatted = assert(M.render(fragment('code', searcher)))
+    local formatted = renderPart { kind = 'code', value = searcher, extra = '' }
     return assert(fragment('module', plain, '* ' .. label .. ' （搜索路径：' .. formatted .. '）'))
 end
 

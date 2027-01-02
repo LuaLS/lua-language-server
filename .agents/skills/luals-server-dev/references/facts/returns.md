@@ -752,3 +752,11 @@
 - 反例：参数值无法确定时返回整数类型。可空或未解析的约束、无约束、可选参数及可用的无参重载均不增加必填数量。
 - 证据：`test/feature/stdlib.lua`、`test/feature/diagnostic-vm.lua`。回放 #1520 的局部变量得到 17 和 5，最高位与 1 按位或得到 -2147483647。
 - 代码：`meta/template/bit.lua`、`script/feature/diagnostic/signature-info.lua`、`script/feature/diagnostic/providers/missing-parameter.lua`。
+
+## 签名里直接声明的非空内置类型
+
+- 断言：直接声明 `unknown` 和经别名引用它的形参均要求实参，接受假值但拒绝空值。`truly` 还拒绝假值。函数类型、具名函数和返回值检查均遵循相同的空值规则。
+- 证据：#2637 的非空需求在 `49a99d61a` 用 `unknown` 直接声明时未诊断缺参或传空值，改为别名则两项都有诊断。修复后见 `test/feature/diagnostic/nil-signature.lua`。
+- 反例：`any`、`falsy`、可选和未标注的形参允许省略。返回 `never` 表示不会正常返回，不据此要求一个返回值。允许显式传空值但不许省略是另一种契约。
+- 代码：`script/feature/diagnostic/signature-info.lua`。
+- 自举：模块搜索路径是字符串，直接交给代码片段渲染器，避免把可空令牌传给非空形参。`test/tools/meta-markup.lua` 对照空串、反引号和换行的纯文本与 Markdown 输出。

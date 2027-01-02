@@ -148,6 +148,7 @@ end
         "type-param-mismatch 42",
         "type-param-mismatch false",
         "type-param-mismatch mixed",
+        "type-param-mismatch nil",
         "type-param-mismatch num",
         "type-param-mismatch true",
         "type-return-mismatch 'bad'",
@@ -316,5 +317,88 @@ print(read, maybe, numeric)
         { 10, 'type-need-check-nil' },
         { 16, 'type-not-indexable' },
         { 19, 'type-param-mismatch' },
+    })
+end)
+
+TEST_FRAME([[
+---@alias Present unknown
+---@param value unknown
+local function plain(value) end
+---@type fun(value: Present)
+local aliased
+---@type fun(value: truly)
+local truthy
+---@param value unknown?
+local function maybe(value) end
+---@param value? unknown
+local function optional(value) end
+local function loose(value) end
+
+plain()
+plain(nil)
+plain(false)
+aliased()
+aliased(nil)
+aliased(false)
+truthy()
+truthy(nil)
+truthy(false)
+truthy(0)
+maybe()
+maybe(nil)
+optional()
+optional(nil)
+loose()
+loose(nil)
+
+---@return unknown
+local function bad() return nil end
+---@return unknown
+local function good() return false end
+---@param value string?
+local function forward(value)
+    plain(value)
+    if value ~= nil then plain(value) end
+end
+
+---@param value falsy
+local function negative(value) end
+negative()
+negative(nil)
+negative(false)
+---@return unknown
+local function missing() end
+---@return never
+local function stop() end
+---@param value lightuserdata
+local function pointer(value) end
+pointer()
+---@param value imaginary
+local function imag(value) end
+imag()
+]], function (_, uri, scope)
+    local text = assert(scope:getDocument(uri)).text
+    local warnings = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'missing-parameter' or diag.code == 'type-param-mismatch'
+        or diag.code == 'type-return-mismatch' or diag.code == 'missing-return' then
+            local _, line = text:sub(1, diag.start):gsub('\n', '')
+            warnings[#warnings+1] = { line + 1, diag.code }
+        end
+    end
+    table.sort(warnings, function (a, b) return a[1] < b[1] end)
+    lt.assertEquals(warnings, {
+        { 14, 'missing-parameter' },
+        { 15, 'type-param-mismatch' },
+        { 17, 'missing-parameter' },
+        { 18, 'type-param-mismatch' },
+        { 20, 'missing-parameter' },
+        { 21, 'type-param-mismatch' },
+        { 22, 'type-param-mismatch' },
+        { 32, 'type-return-mismatch' },
+        { 37, 'type-param-mismatch' },
+        { 47, 'missing-return' },
+        { 52, 'missing-parameter' },
+        { 55, 'missing-parameter' },
     })
 end)

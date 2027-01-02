@@ -49,6 +49,12 @@ VM SHALL 直接提供基础类型及其类型关系。没有加载标准库 meta
 
 VM 的共享类型解析 SHALL 识别 `any`、`unknown`、`truly`、`falsy` 和 `never`。`any` 表示任意值类型，`unknown` 排除 `nil`，`truly` 排除 `nil` 和 `false`；这三者 SHALL 保持独立的开放类型，不展开成具体类型列表。`falsy` SHALL 表示 `false | nil`；`never` SHALL 表示空类型，而非 `nil` 或未完成。
 
+#### Scenario: 签名中的开放类型与空值
+- **GIVEN** 函数参数或返回值直接使用内置类型，或引用该类型的别名
+- **WHEN** 检查必需数量和已提供的值
+- **THEN** `unknown` 与 `truly` SHALL 均要求提供非空值。前者允许 `false`，后者不允许
+- **AND** `any`、`falsy`、显式可选或包含 `nil` 的参数 SHALL 允许省略。未注解参数沿用原有规则，声明不返回的函数 SHALL NOT 因 `never` 要求提供返回值
+
 #### Scenario: 联合别名参与类型差集
 
 - **WHEN** 差集左侧包含可以展开的联合别名

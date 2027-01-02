@@ -61,3 +61,10 @@ assert(render(md.code('```a`')) == '```` ```a` ````')
 assert(render(md.concat(md.code('a'), '', md.code('b'))) == '`a`&#8203;`b`')
 assert(not md.block('x', 'lua\n```'))
 assert(render(md.concat('    ', md.code('x'))) == '&#32;   `x`')
+
+for _, searcher in ipairs { '', '?.lua', '`?/init.lua`', 'line1\r\nline2' } do
+    local item = markup.module { uri = 'file:///pack.lua', path = 'pack.lua', searcher = '/' .. searcher }
+    local expected = assert(render(md.code(searcher)))
+    assert(render(item) == '* [pack.lua](file:///pack.lua) （搜索路径：' .. expected .. '）')
+    assert(render(item, true) == 'pack.lua （搜索路径：' .. searcher .. '）')
+end

@@ -72,19 +72,6 @@ function M.each(value, callback)
     return false
 end
 
-local nonNilableTypes = {
-    ['boolean']  = true,
-    ['string']   = true,
-    ['integer']  = true,
-    ['float']    = true,
-    ['number']   = true,
-    ['table']    = true,
-    ['function'] = true,
-    ['thread']   = true,
-    ['userdata'] = true,
-    ['cdata']    = true,
-}
-
 --- 判断形参类型是否可能为 `nil`；未注解时按 `any` 处理。
 ---@async
 ---@param entry VM.SignatureEntry
@@ -109,7 +96,8 @@ function M.nilable(entry, vm, signature)
         end
         return hasNil
     end
-    return not nonNilableTypes[entry.type]
+    local name = entry.type
+    return name == 'any' or name == 'nil' or name == 'falsy' or not ls.vm.isBasicType(name)
 end
 
 --- 返回签名要求的最少实参数量。
@@ -188,7 +176,7 @@ end
 ---@param signature VM.Signature
 ---@return integer?
 function M.requiredReturns(signature)
-    if signature.canInferReturns
+    if signature.noReturn or signature.canInferReturns
     or signature.variadicReturns and signature.variadicReturnPrefix == nil then
         return nil
     end
@@ -447,7 +435,7 @@ function M.expectedOf(entry)
         return entry.value, ls.vm.viewValue(entry.value)
     end
     local name = entry.type
-    if name == 'any' or name == 'unknown' then
+    if name == 'any' then
         return nil
     end
     return ls.vm.typeValue(name), name

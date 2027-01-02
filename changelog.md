@@ -99,6 +99,7 @@
 * `FIX` Use the existing loop indentation when completing `goto continue` and inserting its label. [#2041](https://github.com/LuaLS/lua-language-server/issues/2041)
 * `FIX` Infer the signed 32-bit result of LuaJIT `bit.bor` for known integer arguments and report missing required arguments with non-nullable generic constraints. [#1520](https://github.com/LuaLS/lua-language-server/issues/1520)
 * `FIX` Check required named fields even when a record also declares an index signature. [#2283](https://github.com/LuaLS/lua-language-server/issues/2283)
+* `FIX` Check missing arguments and nil values consistently for `unknown` and other non-nullable built-in types, including their aliases. [#2637](https://github.com/LuaLS/lua-language-server/issues/2637)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

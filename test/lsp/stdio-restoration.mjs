@@ -510,6 +510,61 @@ await session('utf-8', 'single', async ({ change, waitFor, uri }) => {
     change('local bad = )', 5)
     await waitFor('textDocument/publishDiagnostics', p => p.uri === uri && p.version === 5 && p.diagnostics.length)
 })
+await session('utf-16', 'color-formats', async ({ request, change, textDocument }) => {
+    const valid = [
+        '8034EB80', '#34EB8080', 'rgba(52, 235, 128, .5)', 'rgb(52, 235, 128)',
+        '#34EB80', '34eb80', 'RGBA(52,235,128,0)', '#ff002244',
+    ]
+    const invalid = ['#01234', 'rgb(0,1,256)', 'rgba(0,0,0,2)', 'rgb(1,2,3,4)', 'rgba(1,2,3)',
+        'rgba(0,0,0,.)', 'rgb(1,2,3)extra', 'color #ffffff', '#1234567', '0x234567',
+        'rgb(0,0,0' + ' '.repeat(32000)]
+    const scan = async (values, version) => {
+        const source = values.map(value => `print("猫🙂", '${value}')`)
+        change(source.join('\n'), version)
+        const colors = await request('textDocument/documentColor', { textDocument })
+        for (const { range } of colors) {
+            const { line, character } = range.start
+            assert.equal(source[line].slice(character, range.end.character), values[line])
+        }
+        return colors
+    }
+    const present = async ({ range, color }) => {
+        const forms = await request('textDocument/colorPresentation', { textDocument, range, color })
+        for (const { label, textEdit } of forms) {
+            assert.deepEqual(textEdit, { newText: label, range })
+        }
+        const labels = forms.map(form => form.label)
+        assert.equal(labels.length, new Set(labels).size)
+        return labels
+    }
+    const colors = await scan([...valid, ...invalid], 2)
+    assert.equal(colors.length, valid.length)
+    assert.deepEqual(colors[0].color, colors[1].color)
+    assert.deepEqual(colors[7].color, { red: 1, green: 0, blue: 34 / 255, alpha: 68 / 255 })
+    assert.equal(colors[6].color.alpha, 0)
+    const original = ['8034EB80', '#34EB8080', 'rgba(52, 235, 128, 0.5)', 'rgb(52, 235, 128)',
+        '#34EB80', '34EB80', 'rgba(52, 235, 128, 0)', '#FF002244']
+    for (const [i, color] of colors.entries()) assert.equal((await present(color))[0], original[i])
+    const opaque = await present(colors[4])
+    assert.deepEqual(opaque.sort(), [
+        '#34EB80', '#34EB80FF', '34EB80', 'FF34EB80', 'rgb(52, 235, 128)', 'rgba(52, 235, 128, 1)',
+    ].sort())
+    const translucent = await present(colors[2])
+    assert.deepEqual(translucent.sort(), ['8034EB80', '#34EB8080', 'rgba(52, 235, 128, 0.5)'].sort())
+    for (const [index, label] of [[3, original[2]], [4, original[1]], [5, original[0]]]) {
+        const changed = { ...colors[index], color: colors[2].color }
+        assert.equal((await present(changed))[0], label)
+    }
+    const again = await scan([...opaque, ...translucent], 3)
+    assert.equal(again.length, opaque.length + translucent.length)
+    for (const [i, { color }] of again.entries()) {
+        const expected = i < opaque.length ? colors[4].color : colors[2].color
+        for (const channel of ['red', 'green', 'blue', 'alpha']) {
+            assert.ok(Math.abs(color[channel] - expected[channel]) <= 0.5 / 255)
+        }
+    }
+})
+
 await session('utf-16', 'pull', async ({ request, change, textDocument, folder }) => {
     const protectedFile = { uri: folder + '/protected.lua' }
     const report = await request('textDocument/diagnostic', { textDocument: protectedFile })

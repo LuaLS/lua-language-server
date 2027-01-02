@@ -150,16 +150,13 @@ ls.capability.register('textDocument/colorPresentation', function (server, param
     local converter = document:makeLSPConverter(server.positionEncoding)
     local range = params.range
     local old = document.text:sub(converter:at(range.start) + 1, converter:at(range['end']))
-    if not outline.color(old) then
-        return
+    local labels = outline.colorPresentations(old, params.color)
+    if not labels then return end
+    local result = {}
+    for i, label in ipairs(labels) do
+        result[i] = { label = label, textEdit = { range = range, newText = label } }
     end
-    local function hex(value)
-        return '{%02X}' % { math.floor(math.min(1, math.max(0, value)) * 255 + 0.5) }
-    end
-    local color = params.color
-    local prefix = #old == 8 and hex(color.alpha) or old:sub(1, 1) == '#' and '#' or ''
-    local label = prefix .. hex(color.red) .. hex(color.green) .. hex(color.blue)
-    task:resolve { { label = label, textEdit = { range = range, newText = label } } }
+    task:resolve(result)
 end)
 
 ---@async

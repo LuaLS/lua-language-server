@@ -346,20 +346,9 @@ function M.folds(ast, text)
     return result
 end
 
---- 识别字符串字面量的 RGB 与 ARGB 颜色，保留引号。
----@param text string
----@return table?
-function M.color(text)
-    local hex = text:match('^#?(%x%x%x%x%x%x)$') or text:match('^(%x%x%x%x%x%x%x%x)$')
-    if not hex then
-        return nil
-    end
-    local argb = #hex == 6 and 'FF' .. hex or hex
-    local function channel(i)
-        return tonumber(argb:sub(i, i + 1), 16) / 255
-    end
-    return { alpha = channel(1), red = channel(3), green = channel(5), blue = channel(7) }
-end
+local colors = require 'feature.color'
+M.color = colors.color
+M.colorPresentations = colors.presentations
 
 local semantic = require 'feature.semantic'
 M.legend = semantic.legend

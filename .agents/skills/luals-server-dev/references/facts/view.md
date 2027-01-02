@@ -566,3 +566,9 @@
 - 证据：#2517 在 `2fe68d850` 的函数头没有代码操作，补全生成的透传泛型没有对应声明。见 `test/lsp/stdio-restoration.mjs` 和 `test/feature/completion-vm.lua`。
 - 反例：已经标注参数、返回值、函数类型或重载时不重复写入。隐式接收者、直接传入的匿名函数和跨越函数头的选区不添加注解。
 - 代码：`script/feature/function-annotations.lua`、`script/feature/completion/luadoc.lua`、`script/language-server/capability/language-features/actions.lua`。
+
+## 条件赋值的双向重构（2027-01-02）
+
+- 证据：#1498。4.0.11-preview 和改动前的主分支在条件、分支赋值与短路表达式上均不提供操作。修复后，指向同一个局部变量的两种写法可双向转换，保留换行、外层缩进和条件中逻辑或的优先级。零、空字符串和 true 可以作为真分支。
+- 反例：真分支可能为 false 或 nil 时，改写可能错误地取到假分支。目标不一致、多重赋值、注释、缺少 end 以及后接括号调用时均不转换。
+- 测试：`test/lsp/stdio-restoration.mjs` 校验文档编辑、字节范围和操作类型。实现见 `script/feature/conditional-assignment.lua`、`script/language-server/capability/language-features/actions.lua`。

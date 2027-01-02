@@ -4,6 +4,8 @@ return {
     ["<eof> expected after `return`."] = "<eof> esperado após `return`.",
     ["<exp> expected."] = "<exp> esperada.",
     ["Add function annotations"] = "Adicionar anotações à função",
+    ["Expand to if/else"] = "Expandir para if/else",
+    ["Combine into and/or assignment"] = "Combinar em uma atribuição com and/or",
     ["A Lua keyword cannot be used as a field name here."] = "Uma palavra-chave Lua não pode ser usada como nome de campo aqui.", -- AI:en-us:73895d40f5df6aae:cd353624689b3020
     ["A label with this name is already visible."] = "Um rótulo com este nome já está visível.", -- AI:en-us:85be884fd61ed8de:e7819f8e62997cf0
     ["A numeric `for` loop needs a start, a limit and an optional step."] = "Um loop numérico `for` precisa de um início, um limite e um passo opcional.", -- AI:en-us:b4e9cd081c23f2c6:49906c80f5943b41

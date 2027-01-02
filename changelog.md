@@ -13,6 +13,7 @@
 * `NEW` Add a reason after `@nodiscard` to explain why callers should use the result. [#3173](https://github.com/LuaLS/lua-language-server/issues/3173)
 * `NEW` Export function `@tag` names and text in `doc.json` for documentation tools. [#3314](https://github.com/LuaLS/lua-language-server/issues/3314)
 * `NEW` Limit long inlay type hints with `hint.maxTypeLength` and hover to see the full type. [#2785](https://github.com/LuaLS/lua-language-server/issues/2785)
+* `NEW` Switch between `if/else` and `and/or` assignments to the same local when the first value is a truthy literal. [#1498](https://github.com/LuaLS/lua-language-server/issues/1498)
 * `FIX` Keep files in their workspace when the client sends repeated path separators or a trailing slash on the workspace URI.
 * `FIX` Restore glibc 2.17 compatibility for the Linux x64 and ARM64 servers bundled with the VS Code extension.
 * `FIX` Warn when the result of a call can be nil and is immediately indexed or called without a guard.

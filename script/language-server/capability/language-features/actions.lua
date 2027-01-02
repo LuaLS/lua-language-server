@@ -224,6 +224,11 @@ ls.capability.register('textDocument/codeAction', function (server, params, task
         if offset and text then
             add(~'Add function annotations', 'refactor.rewrite', converter:range(offset, offset), text)
         end
+        local range, replacement, toBlock = edits.conditionalAssignment.edit(owner.vm, uri, ast, document, first, last)
+        if range and replacement then
+            local title = toBlock and ~'Expand to if/else' or ~'Combine into and/or assignment'
+            add(title, 'refactor.rewrite', converter:range(range), replacement)
+        end
     end
     if last > first then
         local selected = document.text:sub(first + 1, last)

@@ -577,6 +577,63 @@ await session('utf-16', 'pull', async ({ request, change, textDocument }) => {
         '---@generic T, T2\n---@param a T\n---@param b T2\n---@return T\n---@return T2\n')
     const [assigned] = await actions('local f = function(p) end', 0, 6)
     assert.equal(assigned.edit.documentChanges[0].edits[0].newText, '---@param p any\n')
+
+    const block = 'if y then\n    x = 3\nelse\n    x = 4\nend'
+    const short = 'x = y and 3 or 4'
+    const header = 'local x, y\n'
+    const [collapse] = await actions(header + block, 2, 5, ['refactor'])
+    assert.equal(collapse.kind, 'refactor.rewrite')
+    const [replacement] = collapse.edit.documentChanges[0].edits
+    assert.deepEqual(replacement.range, { start: pos(1, 0), end: pos(5, 3) })
+    assert.equal(replacement.newText, short)
+    const [expand] = await actions(header + short, 1, 9, ['refactor.rewrite'])
+    const [expanded] = expand.edit.documentChanges[0].edits
+    assert.deepEqual(expanded.range, { start: pos(1, 0), end: pos(1, short.length) })
+    assert.equal(expanded.newText, block)
+    assert.deepEqual(await actions(header + block, 3, 2, ['quickfix']), [])
+    assert.deepEqual(await actions(header + block, 0, 3), [])
+    const [tabs] = await actions('do\r\n\tlocal x, y\r\n\tx = y and 0 or nil\r\nend', 2, 1)
+    assert.equal(tabs.edit.documentChanges[0].edits[0].newText,
+        'if y then\r\n\t\tx = 0\r\n\telse\r\n\t\tx = nil\r\n\tend')
+    const [priority] = await actions(header + "if y or x then x = '' else x = false end", 1, 2)
+    assert.equal(priority.edit.documentChanges[0].edits[0].newText, "x = (y or x) and '' or false")
+    const nested = 'local function set(y)\n    local x\n    if y then\n        if x then x = 0 else x = y or 3 end\n    end\nend'
+    const [inside] = await actions(nested, 3, 24)
+    assert.equal(inside.edit.documentChanges[0].edits[0].newText, 'x = x and 0 or (y or 3)')
+    const [zero] = await actions(header + 'if y then x = 0 else x = nil end', 1, 24)
+    assert.equal(zero.edit.documentChanges[0].edits[0].newText, 'x = y and 0 or nil')
+    const [literal] = await actions(header + 'x = y and true or false', 1, 0, undefined, pos(1, 23))
+    assert.equal(literal.edit.documentChanges[0].edits[0].newText, 'if y then\n    x = true\nelse\n    x = false\nend')
+    assert.deepEqual(await actions(header + block + '\nprint(x)', 1, 0, undefined, pos(6, 4)), [])
+    for (const statement of [
+        'if y then x = false else x = true end',
+        'if y then x = 1 else x = f end\n(print)(x)',
+        'if y then x = 1 else x = f end\n-- next\n(print)(x)',
+        'if y then x = 1 else x = f end -- keep me',
+        'if y then z = 1 else z = 2 end',
+        'if y then x = 1 else x = 2 end; print(x)',
+        'x = y and 0 or',
+        'x = y and 0 or 2 -- injected',
+        'if y then x = nil else x = true end',
+        'if y then x = f() else x = 0 end',
+        'x = y and false or 4',
+        'x = y and nil or 4',
+        'x = y and x or 4',
+        'if y then x, y = 1, 2 else x = 3 end',
+        'if y then x = 1 else y = 3 end',
+        'if y then x = 1 else x = 3, 4 end',
+        'if y then x = 1 else x = 3',
+        'if y then x = 1 elseif x then x = 3 else x = 2 end',
+        'if y then x = 1 else local x = 3 end',
+        'if y then x = 1\n    print(x)\nelse x = 3 end',
+        'if y then x = 1 -- keep me\nelse x = 3 end',
+        'x = y and -- keep me\n    1 or 2',
+        'local z = y and 1 or 2',
+        'z = y and 1 or 2',
+        'x.z = y and 1 or 2',
+    ]) {
+        assert.deepEqual(await actions(header + statement, 1, 1), [], statement)
+    }
 })
 
 await session('utf-16', 'color-formats', async ({ request, change, textDocument }) => {

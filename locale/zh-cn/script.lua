@@ -2,6 +2,8 @@ return {
     ["hover.choice.preferred"] = "（默认候选）",
     ["hover.choice.combinable"] = "（可组合）",
     ["Add function annotations"] = "添加函数注解",
+    ["Expand to if/else"] = "展开为 if/else",
+    ["Combine into and/or assignment"] = "合并为 and/or 赋值",
     ["A Lua keyword cannot be used as a field name here."] = "此处不能使用 Lua 关键字作为字段名。",
     ["A numeric `for` loop needs a start, a limit and an optional step."] = "数值 `for` 循环需要初值和限值，还可以指定步长。",
     ["A numeric `for` loop needs exactly one variable."] = "数值 `for` 循环只能有一个循环变量。",

@@ -6,6 +6,7 @@ local syntax = require 'feature.diagnostic.providers.syntax'
 local M = {}
 ls.feature.edits = M
 M.functionAnnotations = require 'feature.function-annotations'
+M.conditionalAssignment = require 'feature.conditional-assignment'
 
 ---@param value any
 ---@param depth integer

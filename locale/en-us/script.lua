@@ -2,6 +2,8 @@ return {
     ["hover.choice.preferred"] = " (preferred)",
     ["hover.choice.combinable"] = " (combinable)",
     ["Add function annotations"] = "Add function annotations",
+    ["Expand to if/else"] = "Expand to if/else",
+    ["Combine into and/or assignment"] = "Combine into and/or assignment",
     ["A Lua keyword cannot be used as a field name here."] = "A Lua keyword cannot be used as a field name here.",
     ["A numeric `for` loop needs a start, a limit and an optional step."] = "A numeric `for` loop needs a start, a limit and an optional step.",
     ["A numeric `for` loop needs exactly one variable."] = "A numeric `for` loop needs exactly one variable.",

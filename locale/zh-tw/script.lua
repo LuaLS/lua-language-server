@@ -4,6 +4,8 @@ return {
     ["<eof> expected after `return`."] = "`return`之後不能再執行程式碼。",
     ["<exp> expected."] = "缺少表達式。",
     ["Add function annotations"] = "新增函式註解",
+    ["Expand to if/else"] = "展開為 if/else",
+    ["Combine into and/or assignment"] = "合併為 and/or 賦值",
     ["A Lua keyword cannot be used as a field name here."] = "此處不能將 Lua 關鍵字用作字段名。", -- AI:en-us:73895d40f5df6aae:96e9ef08c379348c
     ["A label with this name is already visible."] = "具有此名稱的標籤已可見。", -- AI:en-us:85be884fd61ed8de:4f3a2c9ffb13952e
     ["A numeric `for` loop needs a start, a limit and an optional step."] = "數字 `for` 迴圈需要起始值、上限和可選步長。",

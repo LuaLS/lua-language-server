@@ -10119,6 +10119,43 @@ table.insert(lines, line)
 ]], {}, nil, 'missing-parameter')
 
 expectDiagnostics([[
+---@generic X: integer, ...Rest: integer
+---@param first X
+---@param ...Rest
+local function required(first, ...) end
+
+---@generic T: string?
+---@param value T
+local function nullable(value) end
+
+---@generic T: integer
+---@param value? T
+local function optional(value) end
+
+---@generic T
+---@param value T
+local function unconstrained(value) end
+
+---@overload fun()
+---@generic T: integer
+---@param value T
+local function overloaded(value) end
+
+required()
+required(1)
+required(1, 2)
+nullable()
+optional()
+unconstrained()
+overloaded()
+
+---@generic T: string|Missing
+---@param x T
+local function unresolved(x) end
+unresolved()
+]], { 'missing-parameter' }, nil, 'missing-parameter', true)
+
+expectDiagnostics([[
 ---@param errs integer[]?
 local function f(a, b, errs) end
 f(1, 2)

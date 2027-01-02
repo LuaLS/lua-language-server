@@ -745,3 +745,10 @@
 - 反例：仅有 `[1]` 和 `[3]`、可选或可空项、重复索引、未知值和动态索引都不能确定长度。给定起止范围仍可按实际下标读取缺项。显式元组保留空位。
 - 证据：`test/vm/custom-node.lua`、`test/feature/stdlib.lua`。
 - 代码：`script/vm/custom-node.lua`、`meta/template/tools-lua.lua`。
+
+## 按位或的字面量与泛型形参的数量
+
+- 断言：LuaJIT 的 `bit.bor` 在整数输入都可确定时按有符号 32 位返回，首参数和后续变参包分别参与计算。固定形参引用非空约束的裸泛型时，缺参检查仍计入该形参。
+- 反例：参数值无法确定时返回整数类型。可空或未解析的约束、无约束、可选参数及可用的无参重载均不增加必填数量。
+- 证据：`test/feature/stdlib.lua`、`test/feature/diagnostic-vm.lua`。回放 #1520 的局部变量得到 17 和 5，最高位与 1 按位或得到 -2147483647。
+- 代码：`meta/template/bit.lua`、`script/feature/diagnostic/signature-info.lua`、`script/feature/diagnostic/providers/missing-parameter.lua`。

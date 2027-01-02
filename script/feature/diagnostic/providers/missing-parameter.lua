@@ -17,7 +17,7 @@ local function missingParameterProvider(param, callback)
         ---@async
         ---@param signature VM.Signature
         local function collectMinimum(signature)
-            local min = info.minParameters(signature)
+            local min = info.minParameters(signature, vm)
             if min > 0 then
                 min = min - info.parameterOffset(vm, signature, method)
             end

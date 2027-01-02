@@ -878,6 +878,12 @@ for k, v in pairs(t) do end
         check('type(1i)', '"cdata"')
         check('bit.tohex(15)', 'string')
         check('bit.band(1)', 'integer')
+        check('bit.bor(1, 4)', '5')
+        check('bit.bor(1, 2, 4, 8)', '15')
+        check('bit.bor(-2, 1)', '-1')
+        check('bit.bor(0x80000000, 1)', '-2147483647')
+        check('bit.bor(0xffffffff)', '-1')
+        check('bit.bor(1, os.time())', 'integer')
     elseif index == 2 then
         check('bit32.replace(1, 0, 0)', 'integer')
     end

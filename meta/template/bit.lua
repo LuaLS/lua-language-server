@@ -21,9 +21,30 @@ function bit.tohex(x, n) end
 ---@nodiscard
 function bit.bnot(x) end
 
----@param x   integer
----@param ... integer
----@return integer y
+--[[@@@ alias(local, transparent) Lua.BitOr<X: integer, Rest: table>
+    local function operand(node)
+        local value = node and node:literal()
+        if math.type(value) == 'integer' and value >= -0x80000000 and value <= 0xffffffff then
+            return value
+        end
+    end
+    local result = operand(X)
+    local length = Rest:len()
+    if not result or not length then return lua.type 'integer' end
+    for index = 1, length do
+        local value = operand(Rest:get(index))
+        if not value then return lua.type 'integer' end
+        result = result | value
+    end
+    result = result & 0xffffffff
+    if result >= 0x80000000 then result = result - 0x100000000 end
+    return lua.value(result)
+]]
+
+---@generic X: integer, ...Rest: integer
+---@param x X
+---@param ...Rest
+---@return Lua.BitOr<X, Rest> y
 ---@nodiscard
 function bit.bor(x, ...) end
 

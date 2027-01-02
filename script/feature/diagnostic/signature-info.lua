@@ -88,12 +88,23 @@ local nonNilableTypes = {
 --- 判断形参类型是否可能为 `nil`；未注解时按 `any` 处理。
 ---@async
 ---@param entry VM.SignatureEntry
+---@param vm? VM
+---@param signature? VM.Signature
 ---@return boolean
-function M.nilable(entry)
+function M.nilable(entry, vm, signature)
     local value = entry.value
+    if value == nil and entry.generic and not entry.genericPack and vm and signature then
+        local constraint = signature.generics[entry.type]
+        if type(constraint) ~= 'number' then return true end
+        local bound, complete = ls.vm.evaluateGenericConstraint(
+            vm, signature, entry.type, constraint, signature.outerBindings
+        )
+        if not complete or bound == nil then return true end
+        value = bound
+    end
     if value ~= nil then
-        local _, _, hasNil, complete = ls.vm.splitNil(value)
-        if not complete then
+        local nonNil, _, hasNil, complete = ls.vm.splitNil(value)
+        if not complete or entry.generic and ls.vm.hasUnboundType(nonNil) then
             return true
         end
         return hasNil
@@ -104,13 +115,14 @@ end
 --- 返回签名要求的最少实参数量。
 ---@async
 ---@param signature VM.Signature
+---@param vm? VM
 ---@return integer
-function M.minParameters(signature)
+function M.minParameters(signature, vm)
     local parameters = signature.parameters
     for index = #parameters, 1, -1 do
         local entry = parameters[index]
         if not entry.variadic and not entry.spread
-        and not entry.optional and not M.nilable(entry) then
+        and not entry.optional and not M.nilable(entry, vm, signature) then
             return index
         end
     end
@@ -327,7 +339,7 @@ local function selectByCount(param, callee, overloads)
         checkpoint()
         local lastSlot = count + M.parameterOffset(vm, signature, method)
         if lastSlot <= 0 or ls.vm.signatureParameterAt(signature, lastSlot) then
-            if open or M.minParameters(signature) <= lastSlot and not M.omitsArrayValue(signature, lastSlot) then
+            if open or M.minParameters(signature, vm) <= lastSlot and not M.omitsArrayValue(signature, lastSlot) then
                 matches[#matches+1] = signature
                 if not open and ls.vm.omitsGenericArgument(signature, lastSlot) then omittedGeneric = true end
             else

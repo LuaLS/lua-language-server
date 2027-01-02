@@ -97,6 +97,7 @@
 * `FIX` Report functions that exceed the upvalue limit for the selected Lua version. [#2578](https://github.com/LuaLS/lua-language-server/issues/2578)
 * `FIX` Restore key completions for typed dictionaries nested in global table constructors. [#1577](https://github.com/LuaLS/lua-language-server/issues/1577)
 * `FIX` Use the existing loop indentation when completing `goto continue` and inserting its label. [#2041](https://github.com/LuaLS/lua-language-server/issues/2041)
+* `FIX` Infer the signed 32-bit result of LuaJIT `bit.bor` for known integer arguments and report missing required arguments with non-nullable generic constraints. [#1520](https://github.com/LuaLS/lua-language-server/issues/1520)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

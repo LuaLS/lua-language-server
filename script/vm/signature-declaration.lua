@@ -1,3 +1,4 @@
+local guide = require 'parser.guide'
 local classCall = require 'vm.generic-class-call'
 local hasTypeArgumentCountError = require 'vm.signature-arity'
 ---@type table<LuaParser.Ast, table<integer, integer[]>>
@@ -837,7 +838,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         end
         canInferReturns = not variadicReturns or nil
     end
-    local async, asyncParameters, nodiscard, classFactory, reader
+    local async, asyncParameters, nodiscard, nodiscardReason, classFactory, reader
     for _, node in ipairs(groupNodes(ast, group) or {}) do
         local kind = ast.kind[node]
         if kind == 'cat-async' then
@@ -845,6 +846,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
             async = not asyncParameters or nil
         elseif kind == 'cat-nodiscard' then
             nodiscard = true
+            nodiscardReason = guide.annotationReason(ast, node)
         elseif kind == 'cat-reads' and not ast.trailingAnnotations[node] then
             reader = node
         elseif kind == 'cat-declareclass' and not ast.trailingAnnotations[node] then
@@ -899,6 +901,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         async = async,
         asyncParameters = asyncParameters,
         nodiscard = nodiscard,
+        nodiscardReason = nodiscardReason,
         noReturn = noReturn,
     }
     if reader then

@@ -1,3 +1,4 @@
+local guide = require 'parser.guide'
 local blockScope = require 'feature.diagnostic.block-scope'
 local fieldKey = require 'vm.field-key'
 local M = {}
@@ -10,17 +11,6 @@ local function isAnnotation(kind)
 end
 
 ---@alias Feature.Deprecation true|string
-
----@param ast LuaParser.Ast
----@param node integer
----@return Feature.Deprecation
-local function deprecation(ast, node)
-    local payload = ast.first[node]
-    if ast.kind[payload] ~= 'cat-payload' then return true end
-    local text = ast.data[payload]:gsub('^#[ \t]+', ''):gsub('[ \t]+$', '')
-    if text == '' or text == '#' then return true end
-    return text
-end
 
 --- 收集标记了 `deprecated` 的声明名。
 ---@async
@@ -108,7 +98,7 @@ local function collectDeprecated(ast, blocks)
                     deprecated, deprecatedClass = nil, nil
                 end
                 if kind == 'cat-deprecated' then
-                    deprecated = deprecation(ast, statement)
+                    deprecated = guide.annotationReason(ast, statement) or true
                 elseif kind == 'class' then
                     deprecatedClass, deprecated = deprecated, nil
                 elseif kind == 'cat-field' and deprecated and group then

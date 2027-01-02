@@ -1,44 +1,47 @@
 local guide = require 'parser.guide'
 local blockScope = require 'feature.diagnostic.block-scope'
 
----@async
----@param param Feature.Diagnostic.Param
----@param callee integer
 ---@param signatures VM.Signature[]
----@return boolean
-local function matchedNoDiscard(param, callee, signatures)
-    local vm, uri, ast = param.scope.vm, param.uri, param.ast
-    return vm:withEvaluation(function (context) ---@async
-        local call = ls.vm.evaluateCallArguments(context, uri, ast, callee)
-        if not call then return false end
-        call.requireMatch = true
-        local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
-        if not selected or not selected[1] then return false end
-        for _, signature in ipairs(selected) do
-            if not signature.nodiscard then return false end
-        end
-        return true
-    end)
+---@return boolean required
+---@return string? reason
+---@return boolean? varies
+local function commonRequirement(signatures)
+    local first = signatures[1]
+    if not first then return false end
+    local required = first.nodiscard == true
+    local reason, varies = first.nodiscardReason, false
+    for i = 2, #signatures do
+        local signature = signatures[i]
+        if (signature.nodiscard == true) ~= required then return false, nil, true end
+        if signature.nodiscardReason ~= reason then reason, varies = nil, true end
+    end
+    return required, reason, varies
 end
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callee integer
 ---@return boolean
-local function isNoDiscard(param, callee)
+---@return string?
+local function requirement(param, callee)
     local value = param.getCallable(callee)
     if ls.vm.isSignature(value) then
-        return value.nodiscard == true
+        return value.nodiscard == true, value.nodiscardReason
     end
     if not ls.vm.isOverloadSet(value) then return false end
     local signatures = value.signatures
-    local required = signatures[1]?.nodiscard == true
-    for i = 2, #signatures do
-        if (signatures[i].nodiscard == true) ~= required then
-            return matchedNoDiscard(param, callee, signatures)
-        end
-    end
-    return required
+    local required, reason, varies = commonRequirement(signatures)
+    if not varies then return required, reason end
+    local vm, uri, ast = param.scope.vm, param.uri, param.ast
+    return vm:withEvaluation(function (context) ---@async
+        local call = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+        if not call then return required end
+        call.requireMatch = true
+        local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
+        if not selected or not selected[1] then return required end
+        local marked, detail = commonRequirement(selected)
+        return marked, detail
+    end)
 end
 
 ---@async
@@ -56,14 +59,18 @@ local function discardReturnsProvider(param, callback)
             local kind = ast.kind[statement]
             if kind == 'call' or kind == 'safe-call' then
                 local callee = ast.first[statement]
-                if callee and isNoDiscard(param, callee) then
+                local required, reason
+                if callee then required, reason = requirement(param, callee) end
+                if required then
+                    local message = ~'The return values of this function are discarded, did you forget to use them?'
+                    if reason then message = message .. ' ' .. reason end
                     local start, finish = guide.getRange(ast, statement)
                     callback {
                         code    = 'discard-returns',
                         level   = 0,
                         start   = start,
                         finish  = finish,
-                        message = ~'The return values of this function are discarded, did you forget to use them?',
+                        message = message,
                     }
                 end
             end

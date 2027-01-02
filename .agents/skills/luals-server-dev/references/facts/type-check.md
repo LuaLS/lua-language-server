@@ -1224,3 +1224,10 @@
 - 证据：#1930 在 `5f1b94583` 对相同字符串索引的读取返回类和整数的联合，点号读取退为 `any`。`test/feature/class-index.lua` 检查两种键、继承、固定键读写跳转及只读诊断的数量。
 - 反例：普通字典仍允许写空值删除元素。宽泛只读索引不阻止删除更具体的普通索引。真正缺失的固定键仍有新增字段诊断。
 - 代码：`script/vm/class-field.lua`、`script/vm/field-type.lua`、`script/vm/field.lua`。
+
+### 禁止丢弃返回值的原因
+
+- 断言：`@nodiscard` 的单行原因跟随声明签名。显式重载和见证函数可携带原因，泛型代入后仍可见。
+- 证据：#3173 在 `377ae2cff` 只有通用文案。`test/feature/diagnostic/discard-returns.lua` 对照字符串和整数两个声明、无参读取和带参写入，并按调用位置核对完整消息。
+- 反例：实参为 `any` 且匹配的两个签名原因不一致时保留通用文案。未标记的写入签名和使用结果的调用不新增诊断。
+- 代码：`script/feature/diagnostic/providers/discard-returns.lua`、`script/vm/signature-declaration.lua`、`script/vm/signature-overload.lua`、`script/vm/signature-instance.lua`。

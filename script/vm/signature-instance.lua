@@ -251,6 +251,7 @@ local function instantiateSignature(inference, bindings, packs, typeBindings, ca
         asyncParameters = signature.asyncParameters,
         asyncSlots = signature.asyncSlots,
         nodiscard = signature.nodiscard,
+        nodiscardReason = signature.nodiscardReason,
         narrowArguments = signature.narrowArguments,
         reader = signature.reader,
         effects = signature.effects,

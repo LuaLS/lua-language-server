@@ -251,3 +251,71 @@ end, { ['Lua.diagnostics.neededFileStatus'] = {
     ['redundant-parameter'] = 'Any',
     ['type-param-mismatch'] = 'Any',
 } })
+
+TEST_FRAME([[
+<?create()?>
+local result = create()
+<?plain()?>
+<?parse('text')?>
+<?parse(3)?>
+<?setting()?>
+setting('new')
+<?loadItem()?>
+<?loadItem(1)?>
+---@type any
+local unknown
+<?parse(unknown)?>
+<?generic(42)?>
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local api = scope.roots[1].uri / 'reason.lua'
+    local library <close> = ls.file.setServerText(api, [[
+---@meta
+---@nodiscard Keep the new instance.
+function create() end
+---@nodiscard
+function plain() end
+---@nodiscard # Inspect the parsed string.
+---@param value string
+function parse(value) end
+---@nodiscard Inspect the parsed number.
+---@param value integer
+function parse(value) end
+
+---@nodiscard Keep the old value.
+local function getter() end
+---@overload $getter
+---@param value string
+function setting(value) end
+
+---@nodiscard Use the loaded item.
+---@overload fun(): string
+---@param id integer
+function loadItem(id) end
+---@generic T
+---@param x T
+---@return T
+---@nodiscard Keep the value.
+function generic(x) end
+]])
+    assert(scope:awaitSnapshot(api))
+    local messages = {}
+    for _, issue in ipairs(ls.feature.diagnostic(uri)) do
+        if issue.code == 'discard-returns' then
+            messages[issue.start] = issue.message
+        end
+    end
+    local base = ~'The return values of this function are discarded, did you forget to use them?'
+    local expected = {}
+    for i, reason in ipairs {
+        ' Keep the new instance.', '', ' Inspect the parsed string.', ' Inspect the parsed number.',
+        ' Keep the old value.', ' Use the loaded item.', ' Use the loaded item.',
+        '', ' Keep the value.',
+    } do
+        expected[marks['?'][i][1]] = base .. reason
+    end
+    lt.assertEquals(messages, expected)
+    scope.vm:publish(api, nil)
+    scope.vm:flushPublications()
+    scope.roots = {}
+end)

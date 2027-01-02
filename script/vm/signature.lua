@@ -42,6 +42,7 @@
 ---@field asyncParameters? table<string, true>
 ---@field asyncSlots? table<integer, boolean> # 转发后的形参是否向本层传播异步调用
 ---@field nodiscard? true
+---@field nodiscardReason? string
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
 ---@field constructorView? true # 工厂类上返回自身实例的类重载
 ---@field classFactory? { index: integer, node: integer, generic?: string, typed?: true, prototype?: true, arguments?: table<integer, string> }

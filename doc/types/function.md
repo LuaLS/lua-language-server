@@ -254,8 +254,10 @@ local ok = setting('compact') -- boolean
 
 给函数加上 `@nodiscard`，如果调用者丢弃了返回值，LuaLS 就会给出提示。这个标记也适用于写在同一份声明上的所有重载。
 
+在标记后面写明原因，诊断会附上这段说明。如果匹配的重载给出不同原因，诊断只显示通用提示。
+
 ```lua
----@nodiscard
+---@nodiscard 请保存计算出的字节数。
 ---@param text string
 ---@return integer
 local function byteCount(text)

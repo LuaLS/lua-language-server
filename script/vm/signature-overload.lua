@@ -1,3 +1,4 @@
+local guide = require 'parser.guide'
 ---@class VM.OverloadSet
 ---@field groupedParameters? true
 ---@field [table] boolean?
@@ -436,7 +437,7 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
     local generics, genericPacks, defaults = ls.vm.collectSignatureGenerics(ast, annotation)
     local signatures = {}
     local hasBaseSignature = false
-    local nodiscard, elementWrites, recordWrites
+    local nodiscard, nodiscardReason, elementWrites, recordWrites
     local current = annotation
     while current and ast.annotationGroups[current] == group do
         local kind = ast.kind[current]
@@ -446,6 +447,7 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
             end
         elseif kind == 'cat-nodiscard' then
             nodiscard = true
+            nodiscardReason = guide.annotationReason(ast, current)
         elseif kind == 'cat-writes' then
             local expression = ast.kind[ast.next[ast.first[current]]]
             if expression == 'cat-write-element' then
@@ -519,7 +521,10 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
         table.insert(signatures, 1, signature)
     end
     for _, signature in ipairs(signatures) do
-        if nodiscard then signature.nodiscard = true end
+        if nodiscard then
+            signature.nodiscard = true
+            signature.nodiscardReason = signature.nodiscardReason or nodiscardReason
+        end
         signature.name = graph.functionNames?[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]
         if not signature.effects then

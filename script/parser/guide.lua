@@ -72,4 +72,16 @@ function guide.unpackFieldAt(ast, offset)
     return nil
 end
 
+--- 读取注解的可选原因，支持说明前的井号分隔符。
+---@param ast LuaParser.Ast
+---@param node integer
+---@return string?
+function guide.annotationReason(ast, node)
+    local payload = ast.first[node]
+    if ast.kind[payload] ~= 'cat-payload' then return nil end
+    local text = ast.data[payload]:gsub('^#[ \t]+', ''):gsub('[ \t]+$', '')
+    if text == '' or text == '#' then return nil end
+    return text
+end
+
 return guide

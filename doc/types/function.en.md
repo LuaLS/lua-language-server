@@ -254,8 +254,10 @@ When the result tells you the type of an argument, you can [write a type guard w
 
 Mark a function `@nodiscard` to warn callers when they discard its results. The marker also applies to every overload on the same declaration.
 
+Write a reason after the marker to include it in the diagnostic. If matching overloads give different reasons, only the general warning appears.
+
 ```lua
----@nodiscard
+---@nodiscard Save the computed byte count.
 ---@param text string
 ---@return integer
 local function byteCount(text)

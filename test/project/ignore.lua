@@ -79,6 +79,88 @@ do
     lt.assertEquals(assert(ls.file.get(uri)):getText(), '-- 中�')
 end
 
+-- Linux 的监控按项目复用，只包含扫描实际访问的目录，作用域关闭时同步释放。
+do
+    local native = require 'bee.filewatch'
+    local create = native.create
+    local restore <close> = ls.gc.node(function () native.create = create end)
+    local created, closed = 0, 0
+    local watched = {}
+    local recursive
+    local eventPath
+    function native.create()
+        created = created + 1
+        local watcher = setmetatable({}, { __close = function () closed = closed + 1 end })
+        function watcher:set_recursive(value)
+            recursive = value
+            return true
+        end
+        function watcher:set_follow_symlinks()
+            return true
+        end
+        function watcher:add(path)
+            watched[ls.uri.encode(path)] = true
+        end
+        function watcher:select()
+            local path = eventPath
+            eventPath = nil
+            if path then return 'modify', path end
+            return nil, nil
+        end
+        return watcher
+    end
+
+    local folder = test.rootUri / 'watch-dirs'
+    local source = folder / 'src'
+    local library = test.rootUri / 'external-directory'
+    ---@type FileSystem
+    local fs = {}
+    function fs.getType()
+        return 'directory'
+    end
+    function fs.getChilds(dir)
+        if dir == folder then return { source, folder / '.git', folder / 'cache', folder / 'skip' } end
+        return {}
+    end
+    function fs.read(uri)
+        if uri == folder / '.gitignore' then return 'skip/' end
+        return nil
+    end
+    local scope <close> = ls.scope.create('watch-dirs', folder, fs)
+    scope.config:set(folder, 'Lua.workspace.ignoreDir', { 'cache/' })
+    local root = createRoot(scope, folder, fs)
+    local extra = New 'Scope.Root' (scope, 'library', library, fs, scope.config)
+    scope.roots[#scope.roots+1] = extra
+    scope:load({ watch = false }, function () end)
+    lt.assertEquals(created, 0)
+    scope:load({}, function () end)
+    if require 'bee.platform'.os == 'linux' then
+        lt.assertEquals(created, 1)
+        lt.assertEquals(recursive, false)
+        lt.assertEquals(watched, { [folder] = true, [source] = true, [library] = true })
+        root:_expandDirCreate(source / 'new')
+        root:_expandDirCreate(folder / 'cache' / 'new')
+        lt.assertEquals(watched[source / 'new'], true)
+        lt.assertEquals(watched[folder / 'cache/new'], nil)
+        local changed
+        function extra:refreshFile(uri)
+            changed = uri
+        end
+        local uri = library / 'file.lua'
+        extra.uriSet[uri] = true
+        eventPath = ls.uri.decode(uri)
+        root:pollWatch()
+        lt.assertEquals(changed, uri)
+    else
+        lt.assertEquals(created, 2)
+        lt.assertEquals(recursive, true)
+    end
+    scope:stopWatchers()
+    lt.assertEquals(closed, created)
+    scope:stopWatchers()
+    lt.assertEquals(closed, created)
+end
+
 -- 关闭工作区后，轮询列表不应继续持有根目录。
 do
     ---@type Scope.Root[]

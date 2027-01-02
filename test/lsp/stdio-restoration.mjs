@@ -40,7 +40,11 @@ async function session(encoding, mode, scenario) {
             'function OpenGame() end',
         ].join('\n'))
     }
-    if (mode === 'meta-types') writeFileSync(join(root, 'skill.type'), 'integer')
+    if (mode === 'meta-types') {
+        writeFileSync(join(root, '.luarc.json'), JSON.stringify({ 'workspace.ignoreDir': ['generated/'] }))
+        mkdirSync(join(root, 'generated', 'skills'), { recursive: true })
+        writeFileSync(join(root, 'generated', 'skills', 'skill.type'), 'integer')
+    }
     writeFileSync(join(root, 'example.lua'), 'function SharedGlobal() end\nreturn {}\n')
     mkdirSync(join(root, 'modules'))
     writeFileSync(join(root, 'modules', 'util.lua'), 'return {}\n')
@@ -1623,7 +1627,7 @@ await session('utf-16', 'meta-methods', async ({ request, change, textDocument, 
 })
 
 await session('utf-16', 'meta-types', async ({ request, change, textDocument, root }) => {
-    const path = join(root, 'skill.type')
+    const path = join(root, 'generated', 'skills', 'skill.type')
     change(`-- preview
 ---@type Skill
 local skill
@@ -1632,7 +1636,7 @@ return skill
 if offset == 0 then return loadSkill() end
 ]]
 --[[@@@function loadSkill()
-return workspace:readDiskBytes('skill.type')
+return workspace:readDiskBytes('generated/skills/skill.type')
 ]]
 --[[@@@alias(transparent) Skill
 return lua.type(loadSkill())
@@ -1739,6 +1743,16 @@ await session('utf-16', 'watch', async ({ request, notify, root, folder, uri, te
     await run('CreatedSymbol', 1, folder + '/moved.lua')
     unlinkSync(join(root, 'moved.lua'))
     await run('CreatedSymbol', 0)
+
+    mkdirSync(join(root, 'parent', 'child'), { recursive: true })
+    writeFileSync(join(root, 'parent', 'child', 'deep.lua'), 'function BeforeMove() end')
+    await run('BeforeMove', 1)
+    renameSync(join(root, 'parent'), join(root, 'relocated'))
+    const relocated = folder + '/relocated/child/deep.lua'
+    await run('BeforeMove', 1, relocated)
+    writeFileSync(join(root, 'relocated', 'child', 'deep.lua'), 'function AfterMove() end')
+    await run('AfterMove', 1, relocated)
+    await run('BeforeMove', 0)
 
     const added = { uri: folder + '/created.lua' }
     const moved = { uri: folder + '/renamed.lua' }

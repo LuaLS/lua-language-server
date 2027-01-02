@@ -1,5 +1,6 @@
 local clientOptions = require 'language-server.initialization-options'
 local beefw       = require 'bee.filewatch'
+local inotify     = require 'bee.platform'.os == 'linux'
 local bfs         = require 'bee.filesystem'
 local metaBuilder = require 'scope.meta-builder'
 local class       = require 'class'
@@ -32,6 +33,7 @@ end
 
 ---@class Scope
 ---@field openMatcher? Scope.Root
+---@field directoryWatcher? Scope.DirectoryWatch
 ---@field addonStore? Addon.Store
 ---@field addonRevisions? table<string, integer|false>
 ---@field addonIgnores? string[]
@@ -44,7 +46,8 @@ local Scope = Class 'Scope'
 ---@field openGlob? Glob
 ---@field typeSources? table<Uri, true>
 ---@field uriSet table<Uri, true>
----@field private _watcher bee.filewatch.watch?
+---@field private _watcher? bee.filewatch.watch | Scope.DirectoryWatch
+---@field watchDirectories? Uri[]
 local Root = Class 'Scope.Root'
 
 ---@param scope Scope
@@ -112,6 +115,15 @@ function Root:initGlob(options)
     ---@param uri Uri
     ---@return Uri[]?
     local function list(uri)
+        if inotify and uri ~= self.uri then
+            local pending = self.watchDirectories
+            local watcher = self.scope.directoryWatcher
+            if pending then
+                pending[#pending+1] = uri
+            elseif watcher and self.scope:findRoot(uri) == self then
+                watcher:add(ls.uri.decode(uri))
+            end
+        end
         if self.kind == 'builtin' and metaBuilder.generated[uri] then
             return metaBuilder.generated[uri]
         end
@@ -303,13 +315,25 @@ function Root:startWatch()
     if self._watcher then
         return
     end
-    local nativePath = ls.uri.decode(self.uri)
-    local watcher = beefw.create()
-    watcher:set_recursive(true)
-    watcher:set_follow_symlinks(false)
-    watcher:add(nativePath)
-    self._watcher = watcher
-    watchRoots[#watchRoots+1] = self
+    ---@type bee.filewatch.watch | Scope.DirectoryWatch | nil
+    local watcher = self.scope.directoryWatcher
+    if not watcher then
+        if inotify then
+            watcher = require 'scope.inotify'.create()
+            self.scope.directoryWatcher = watcher
+        else
+            watcher = beefw.create()
+            watcher:set_recursive(true)
+            watcher:set_follow_symlinks(false)
+        end
+        self._watcher = watcher
+        watchRoots[#watchRoots+1] = self
+    end
+    watcher:add(ls.uri.decode(self.uri))
+    for _, uri in ipairs(self.watchDirectories or {}) do
+        watcher:add(ls.uri.decode(uri))
+    end
+    self.watchDirectories = nil
 end
 
 ---停止文件监控
@@ -324,6 +348,8 @@ function Root:stopWatch()
             break
         end
     end
+    local closing <close> = self._watcher
+    self.scope.directoryWatcher = nil
     self._watcher = nil
 end
 
@@ -346,7 +372,8 @@ function Root:pollWatch()
                 ---@cast self.pendingWatchEvents integer?~
                 self.pendingWatchEvents = self.pendingWatchEvents - 1
             end)
-            self:_onWatchEvent(event, path)
+            local root = self.scope.directoryWatcher and self.scope:findRoot(ls.uri.encode(path)) or self
+            root:_onWatchEvent(event, path)
         end)
     end
 end
@@ -786,7 +813,7 @@ function Scope:buildRoots(options)
             end
         end
     end
-    if self.watchClientRoot and self.clientRoot ~= self.uri then
+    if options.watch ~= false and self.watchClientRoot and self.clientRoot ~= self.uri then
         local client = New 'Scope.Root' (self, 'client', self.clientRoot, self.fs, self.config)
         client:startWatch()
     end
@@ -874,6 +901,7 @@ function Scope:load(options, callback)
     self:beginPreload()
     local roots = self.roots
     for _, root in ipairs(roots) do
+        if inotify and options.watch ~= false then root.watchDirectories = {} end
         root:load(root.uri, options, onRootProgress)
         -- 加载期间可能已关闭工作区或被下一轮扫描替换。
         if self.loadCancelled or not class.isValid(self) or self.roots ~= roots then

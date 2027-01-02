@@ -98,6 +98,20 @@ local function resolve(scope, declaration, path)
     return nil
 end
 
+---@param scope Scope
+---@param uri Uri
+---@param root Uri
+local function watchParents(scope, uri, root)
+    local watcher = scope.directoryWatcher
+    if not watcher then return end
+    local parent = ls.fs.parent(uri)
+    while parent == root or ls.uri.relativePath(parent, root) do
+        watcher:add(ls.uri.decode(parent))
+        if parent == root then break end
+        parent = ls.fs.parent(parent)
+    end
+end
+
 ---@async
 local function disk(scope, uri, root, record)
     local function load()
@@ -107,7 +121,10 @@ local function disk(scope, uri, root, record)
         if scope.vm.resources[uri] ~= record then return end
         record.ready = true
         record.allowed = ok and result and result.allowed
-        if record.allowed then record.bytes = result.bytes end
+        if record.allowed then
+            record.bytes = result.bytes
+            watchParents(scope, uri, root)
+        end
         notify(record)
     end
     if not record.waiters then
@@ -147,6 +164,7 @@ local function read(vm, declaration, request, path, raw)
         if managed then
             if not record.ready and not record.authorized and scope.fs.checkResource then
                 record.authorized = scope.fs.checkResource(uri, root)
+                if record.authorized then watchParents(scope, uri, root) end
             end
             if record.allowed == false or record.authorized == false then return nil end
             return managed

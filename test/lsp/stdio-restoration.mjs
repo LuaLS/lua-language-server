@@ -1403,6 +1403,23 @@ await session('utf-16', 'callback', async ({ request, notify, change, textDocume
     }
 })
 
+await session('utf-16', 'index-indent', async ({ change, request, textDocument }) => {
+    let version = 1
+    const format = async (text, insertSpaces = true, tabSize = 4) => {
+        change(text, ++version)
+        return request('textDocument/formatting', { textDocument, options: { insertSpaces, tabSize } })
+    }
+    const source = 'local v = t[\nkey(1)\n]\n'
+    const expected = 'local v = t[\n    key(1)\n]\n'
+    assert.equal((await format(source))[0].newText, expected)
+    assert.equal(await format(expected), null)
+    assert.equal((await format(source, false, 2))[0].newText, 'local v = t[\n\tkey(1)\n]\n')
+    const nested = 'local v = t[\n  keys[\n    id\n  ]\n]\n'
+    assert.equal((await format(nested.replaceAll('  ', ''), true, 2))[0].newText, nested)
+    assert.equal(await format(nested, true, 2), null)
+    assert.equal(await format('local v = t[key(1)].other\n'), null)
+})
+
 await session('utf-16', 'on-type-indent', async ({ request, notify, change, textDocument, root }) => {
     let version = 1
     const format = async (insertSpaces, tabSize, code = 'if true then\n\tprint(1)\n\nend') => {

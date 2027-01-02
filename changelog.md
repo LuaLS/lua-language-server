@@ -64,6 +64,7 @@
 * `FIX` Editing a file on Linux could leave stale results when both a directory and a symlink to it were in the workspace. [#2003](https://github.com/LuaLS/lua-language-server/issues/2003)
 * `FIX` Files under Windows directory junctions and directory symlinks could stay out of date after edits on disk. [#3181](https://github.com/LuaLS/lua-language-server/issues/3181)
 * `FIX` Pressing Enter could replace tabs or two-space indents with four spaces despite the editor’s settings. [#2689](https://github.com/LuaLS/lua-language-server/issues/2689)
+* `FIX` Formatting could remove the indentation of a table index on a new line. [#3460](https://github.com/LuaLS/lua-language-server/issues/3460)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

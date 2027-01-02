@@ -1,0 +1,18 @@
+--- a/IndentationAnalyzer.cpp
++++ b/IndentationAnalyzer.cpp
+@@ -34,6 +34,15 @@
+                         auto exprList = syntaxNode.GetChildSyntaxNode(NodeKind::ExpressionList, t);
+                         if (exprList.IsNode(t)) {
+                             AnalyzeCallExprList(f, exprList, t);
++                        }
++                    }
++                    break;
++                }
++                case LuaSyntaxNodeKind::IndexExpression: {
++                    if (syntaxNode.GetChildToken('[', t).IsToken(t)) {
++                        auto key = syntaxNode.GetChildSyntaxNode(MultiKind::Expression, t);
++                        if (key.IsNode(t)) {
++                            AddIndenter(key, t, IndentData(IndentType::WhenNewLine));
+                         }
+                     }
+                     break;

@@ -3,19 +3,31 @@ local lm = require 'luamake'
 lm.c = lm.compiler == 'msvc' and 'c89' or 'c11'
 lm.cxx = 'c++17'
 
-local source = '3rd/EmmyLuaCodeStyle/CodeFormatLib/src'
-local patched = '$builddir/patched/code_format'
-lm:runlua 'apply_code_format_patch' {
-    rootdir = '..',
-    script = '3rd/bee.lua/compile/apply_patch.lua',
-    args = { '@' .. source, patched, '@make/code-format.patch' },
-    inputs = { source .. '/CodeFormatLib.cpp', source .. '/LuaCodeFormat.h', source .. '/Types.h', 'make/code-format.patch' },
-    outputs = { patched .. '/CodeFormatLib.cpp', patched .. '/LuaCodeFormat.h', patched .. '/Types.h' },
-    restat = true,
-}
+local function patchedSource(name, directory, source, ...)
+    local base = '3rd/EmmyLuaCodeStyle/' .. directory
+    local target = '$builddir/patched/' .. name
+    local patch = 'make/' .. name .. '.patch'
+    local inputs = { patch }
+    local outputs = {}
+    for _, file in ipairs { source, ... } do
+        inputs[#inputs+1] = base .. '/' .. file
+        outputs[#outputs+1] = target .. '/' .. file
+    end
+    lm:runlua('apply-' .. name) {
+        rootdir = '..',
+        script = '3rd/bee.lua/compile/apply_patch.lua',
+        args = { '@' .. base, target, '@' .. patch },
+        inputs = inputs,
+        outputs = outputs,
+        restat = true,
+    }
+    return target .. '/' .. source
+end
+
+local binding = patchedSource('code-format', 'CodeFormatLib/src', 'CodeFormatLib.cpp', 'LuaCodeFormat.h', 'Types.h')
+local indentation = patchedSource('code-indent', 'CodeFormatCore/src/Format/Analyzer', 'IndentationAnalyzer.cpp')
 
 lm:lua_src 'code_format' {
-    objdeps = 'apply_code_format_patch',
     luaversion = 'lua' .. lm.lua,
     rootdir = '../3rd/EmmyLuaCodeStyle',
     includes = {
@@ -26,7 +38,7 @@ lm:lua_src 'code_format' {
     },
     sources = {
         -- codeFormatLib
-        patched .. "/CodeFormatLib.cpp",
+        binding,
         "CodeFormatLib/src/LuaCodeFormat.cpp",
         -- LuaParser
         "LuaParser/src/**/*.cpp",
@@ -37,6 +49,8 @@ lm:lua_src 'code_format' {
         "Util/src/InfoTree/*.cpp",
         --CodeService
         "CodeFormatCore/src/**/*.cpp",
+        "!CodeFormatCore/src/Format/Analyzer/IndentationAnalyzer.cpp",
+        indentation,
     },
     windows = {
         flags = "/utf-8",

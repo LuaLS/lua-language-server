@@ -52,7 +52,7 @@ lm:lua_src 'code_format' {
         "!CodeFormatCore/src/Format/Analyzer/IndentationAnalyzer.cpp",
         indentation,
     },
-    windows = {
+    msvc = {
         flags = "/utf-8",
     },
     macos = {

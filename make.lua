@@ -146,7 +146,7 @@ lm:phony "all" {
         "copy_luals",
         "copy_bootstrap",
     },
-    windows = {
+    msvc = {
         deps = {
             "copy_vcrt"
         }

@@ -4981,6 +4981,21 @@ expectDiagnostics([[
 ]], {})
 
 expectDiagnostics([[
+---@class Base
+---@field id integer
+---@class Extra
+---@class Wrapped<T: Base>: Extra, T
+---@field own boolean
+---@class (exact) Direct<U>: (U)
+---@class Adjacent: <?T?>, <?U?>
+---@type Wrapped<Base>
+local x
+---@type string
+local wrong = <?x.id?>
+Consume(wrong, x.own)
+]], { 'cats-undefined-class', 'cats-undefined-class', 'type-assign-mismatch' }, nil, nil, true)
+
+expectDiagnostics([[
 ---@class Container<T>
 ---@class A : Container<<?T?>>
 ]], { 'cats-undefined-name' }, nil, nil, true)

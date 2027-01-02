@@ -78,6 +78,7 @@
 * `FIX` Keep the variadic element type for every named parameter that receives it in a function implementation. [#2556](https://github.com/LuaLS/lua-language-server/issues/2556)
 * `FIX` Show `@see` references in hover documentation and keep unresolved names readable without strikethrough. [#2889](https://github.com/LuaLS/lua-language-server/issues/2889)
 * `FIX` Highlight function-valued keys in table constructors as methods at their declaration. [#3318](https://github.com/LuaLS/lua-language-server/issues/3318)
+* `FIX` Do not report an undefined base class when a class inherits from its own type parameter. [#2645](https://github.com/LuaLS/lua-language-server/issues/2645)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

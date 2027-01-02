@@ -3882,3 +3882,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 函数类型末尾的变参
 
 [#2556](https://github.com/LuaLS/lua-language-server/issues/2556) 的类字段实现能取到所有变参，直接为实现指定函数类型时却只读到首个变参。统一按签名查询位置，保留固定项和可空元素的边界，见[求值台账](../skills/luals-server-dev/references/facts/eval-context.md#具名形参接收变长输入)。
+
+## 2027-01-02 · 类直接继承类型参数
+
+[#2645](https://github.com/LuaLS/lua-language-server/issues/2645) 的字段求值已使用类型实参，父类名称检查却只查全局声明。补查当前类自己的参数，保留相邻类和继承字段类型错误，见[注解台账](../skills/luals-server-dev/references/facts/annotations.md#类的类型参数作为父类2027-01-02)。

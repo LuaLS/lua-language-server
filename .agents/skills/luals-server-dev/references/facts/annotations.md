@@ -330,3 +330,12 @@
 - 证据：`test/feature/diagnostic-vm.lua` 中 `local function pool(arg)` 及相邻的参数和签名测试。#3001 的单行示例在修复前报参数 `arg` 未定义，将内层函数换行即可消失。
 - 代码：`script/feature/diagnostic/annotation-scope.lua`、`script/feature/diagnostic/providers/undefined-doc-param.lua`、`script/feature/diagnostic/signature-doc.lua`。
 - 状态：定向测试通过。
+
+## 类的类型参数作为父类（2027-01-02）
+
+- 断言：`Wrapped<T: Base>: Extra, T` 的第二个父类和 `Direct<U>: (U)` 的父类都由当前类声明。实例化后，继承字段仍按实参检查赋值。
+- 反例：相邻类引用同名的 T 或 U 时仍报告 `cats-undefined-class`，未知父类的未知实参另报 `cats-undefined-name`。
+- 实测：#2645 在 4.0.11-preview 可读取和跳转到父类的整数字段，但报告 T 未定义。修复后该项消失，整数赋给字符串的诊断保留。
+- 证据：`test/feature/diagnostic-vm.lua` 中 `Wrapped<T: Base>` 及相邻用例。
+- 代码：`script/feature/diagnostic/providers/undefined-doc-class.lua`。
+- 状态：已验证。

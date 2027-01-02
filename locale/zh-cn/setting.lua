@@ -61,6 +61,7 @@ return {
     ["config.hint.await"] = "标出异步函数调用。",
     ["config.hint.awaitPropagate"] = "向调用者传播异步调用提示。",
     ["config.hint.enable"] = "启用行内提示。",
+    ["config.hint.maxTypeLength"] = "局部变量和形参的类型提示最多显示的 Unicode 字符数，包含前缀。设为 -1 不限长度，设为 0 隐藏类型提示。",
     ["config.hint.paramName"] = "在调用处提示参数名。",
     ["config.hint.paramName.All"] = "为所有实参显示参数名。",
     ["config.hint.paramName.Disable"] = "隐藏参数名。",

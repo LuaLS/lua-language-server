@@ -521,6 +521,7 @@ Use `hint.enable` for all inlay hints or adjust individual hints.
 
 | Hint | Default | Other options |
 | --- | --- | --- |
+| `hint.maxTypeLength` | `-1` shows the full type | For example, `32` limits the whole type hint to 32 Unicode characters, ending with an ellipsis if truncated. Hover for the full type. Values from 0 to 2 hide type hints. |
 | `hint.paramName` | `Literal` shows parameter names before literals | `All` includes variables and expressions, skipping variables named after the parameter |
 | `hint.arrayIndex` | `Auto` shows indices for at least four implicit elements or a mix of implicit and explicit keys | `Enable` also shows indices for short arrays |
 | `hint.semicolon` | `SameLine` suggests semicolons between statements on one line | `All` also suggests them at line and block ends |
@@ -631,6 +632,7 @@ For both snippet settings, `Disable` offers plain text, `Both` offers plain text
 | `hint.await` | boolean | `true` | Mark calls to asynchronous functions. |
 | `hint.awaitPropagate` | boolean | `false` | Propagate asynchronous call hints to callers. |
 | `hint.enable` | boolean | `true` | Show inlay hints. |
+| `hint.maxTypeLength` | integer | `-1` | Limit the length of local variable and parameter type hints, including the colon and space. |
 | `hint.paramName` | `All` / `Literal` / `Disable` | `Literal` | Show parameter names at call sites. `Literal` labels only literal arguments. |
 | `hint.paramType` | boolean | `true` | Show inferred parameter types. |
 | `hint.semicolon` | `All` / `SameLine` / `Disable` | `SameLine` | Show virtual semicolons between statements. |

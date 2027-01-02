@@ -780,11 +780,12 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     assert.equal(continuation('-- comment'), undefined)
     assert.equal(await run('getConfig', { key: 'Lua.codeLens.enable' }), true)
     assert.equal(await run('getConfig', { key: 'Lua.hint.enable' }), true)
+    assert.equal(await run('getConfig', { key: 'Lua.hint.maxTypeLength' }), -1)
     assert.equal(await run('getConfig', { key: 'Lua.hint.paramName' }), 'Literal')
     assert.equal(await run('getConfig', { key: 'Lua.runtime.unicodeName' }), false)
     assert.equal(await run('getConfig', { key: 'Lua.window.progressBar' }), false)
     notify('workspace/didChangeConfiguration', { settings: { Lua: {
-        hint: { setType: true }, language: { completeAnnotation: false }, diagnostics: { workspaceDelay: 10 },
+        hint: { setType: true, maxTypeLength: 9 }, language: { completeAnnotation: false }, diagnostics: { workspaceDelay: 10 },
     } } })
     await waitFor('$/languageConfiguration', withoutContinuation)
     await request('workspace/symbol', { query: 'answer' })
@@ -820,6 +821,7 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     assert.equal(parameter.label[0].location.uri, uri)
     assert.deepEqual(await request('inlayHint/resolve', parameter), parameter)
     assert.ok(hints.some(h => h.kind === 1 && h.label === ': integer'))
+    assert.ok(hints.some(h => h.kind === 1 && h.label === ': functi…' && h.tooltip === 'function'))
     const awaiting = hints.find(h => h.label === 'await')
     assert.deepEqual(awaiting.position, pos(11, 10))
     assert.equal(awaiting.paddingRight, true)
@@ -827,6 +829,7 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     const legacy = await request('$/requestHint', { textDocument, range: all })
     assert.ok(!legacy.some(h => h.text === 'value:'))
     assert.ok(legacy.some(h => h.text === 'arg:'))
+    assert.ok(legacy.some(h => h.kind === 1 && h.text === ': functi…'))
     assert.deepEqual(legacy.find(h => h.kind === 0), { text: 'await ', kind: 0, pos: awaiting.position })
     assert.equal((await request('$/psi/view', { uri })).data.name, 'chunk')
     assert.equal((await request('$/psi/select', { uri, position: pos(1, 0) })).data, 16)

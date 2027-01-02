@@ -521,6 +521,7 @@ local c = 3
 
 | 提示 | 默认效果 | 其他选项 |
 | --- | --- | --- |
+| `hint.maxTypeLength` | `-1` 不限长度 | 例如 `32` 将整条类型提示限制在 32 个 Unicode 字符内，超长时以省略号结尾。鼠标悬浮可查看完整类型。设为 0 到 2 时隐藏类型提示 |
 | `hint.paramName` | `Literal` 在字面量前显示参数名 | `All` 也提示变量和表达式，省略与形参同名的变量 |
 | `hint.arrayIndex` | `Auto` 在有至少 4 个隐式元素或混有显式键时显示下标 | `Enable` 也显示短数组的下标 |
 | `hint.semicolon` | `SameLine` 提示同一行中相邻语句间的分号 | `All` 也提示行末和块末的分号 |
@@ -631,6 +632,7 @@ luals --build-config
 | `hint.await` | 布尔值 | `true` | 标出异步函数调用。 |
 | `hint.awaitPropagate` | 布尔值 | `false` | 向调用者传播异步调用提示。 |
 | `hint.enable` | 布尔值 | `true` | 启用行内提示。 |
+| `hint.maxTypeLength` | 整数 | `-1` | 限制局部变量和形参的行内类型提示长度，包含冒号和空格。 |
 | `hint.paramName` | `All`、`Literal`、`Disable` | `Literal` | 显示实参对应的形参名。`Literal` 仅提示字面量。 |
 | `hint.paramType` | 布尔值 | `true` | 显示推断出的参数类型。 |
 | `hint.semicolon` | `All`、`SameLine`、`Disable` | `SameLine` | 在语句间显示虚拟分号。 |

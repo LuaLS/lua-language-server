@@ -103,6 +103,7 @@ for _, field in ipairs { 'inferParamType', 'maxUnionVariants', 'inferTableSize' 
 end
 for _, settings in ipairs { props, rc.definitions, cn.definitions } do
     lt.assertEquals(settings['Lua.hint.paramName'].default, 'Literal')
+    lt.assertEquals(settings['Lua.hint.maxTypeLength'].default, -1)
 end
 assert(json.isObject(props['Lua.format.defaultConfig'].default))
 assert(not json.isObject(props['Lua.workspace.shared'].default))

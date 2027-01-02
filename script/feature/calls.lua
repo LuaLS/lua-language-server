@@ -356,6 +356,18 @@ local function isLiteralArgument(ast, node)
         or kind == 'integer' or kind == 'float' or kind == 'table'
 end
 
+---@param value string
+---@param limit integer
+---@return string
+local function typeHintLabel(value, limit)
+    local label = ': ' .. value
+    if limit < 0 or #label <= limit then return label end
+    local overflow = utf8.offset(label, limit + 1)
+    if not overflow or overflow > #label then return label end
+    local cut = assert(utf8.offset(label, -1, overflow))
+    return label:sub(1, cut - 1) .. '…'
+end
+
 --- 仅对可见范围内的声明和调用求值。
 ---@async
 ---@param scope Scope
@@ -369,8 +381,10 @@ function M.hints(scope, uri, ast, first, last, task)
     if first >= last then return {} end
     local config = scope.config
     local mode = config:get(uri, 'Lua.hint.paramName')
-    local showLocal = config:get(uri, 'Lua.hint.setType')
-    local showParam = config:get(uri, 'Lua.hint.paramType')
+    local limit = config:get(uri, 'Lua.hint.maxTypeLength')
+    local showTypes = limit < 0 or limit >= 3
+    local showLocal = showTypes and config:get(uri, 'Lua.hint.setType')
+    local showParam = showTypes and config:get(uri, 'Lua.hint.paramType')
     local arrayMode = config:get(uri, 'Lua.hint.arrayIndex')
     local semicolonMode = config:get(uri, 'Lua.hint.semicolon')
     local text = semicolonMode ~= 'Disable' and scope:getDocument(uri)?.text
@@ -433,7 +447,9 @@ function M.hints(scope, uri, ast, first, last, task)
             if value ~= nil then
                 local label = ls.vm.viewValue(ls.vm.displayValue(value), true)
                 if label ~= 'any' and label ~= 'unknown' then
-                    hints[#hints+1] = { offset = finish, text = ': ' .. label, kind = 1, tooltip = label }
+                    hints[#hints+1] = {
+                        offset = finish, text = typeHintLabel(label, limit), kind = 1, tooltip = label,
+                    }
                 end
             end
         end

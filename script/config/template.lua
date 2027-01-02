@@ -392,6 +392,7 @@ local template = {
     ['Lua.hint.enable']                     = Type.Boolean >> true,
     ['Lua.hint.paramType']                  = Type.Boolean >> true,
     ['Lua.hint.setType']                    = Type.Boolean >> false,
+    ['Lua.hint.maxTypeLength']              = Type.Integer >> -1,
     ['Lua.hint.paramName']                  = Type.String  >> 'Literal' << {
                                                 'All',
                                                 'Literal',

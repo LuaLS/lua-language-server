@@ -61,6 +61,7 @@ return {
     ["config.hint.await"] = "Mark calls to asynchronous functions.",
     ["config.hint.awaitPropagate"] = "Propagate asynchronous call hints to callers.",
     ["config.hint.enable"] = "Show inlay hints.",
+    ["config.hint.maxTypeLength"] = "Maximum number of Unicode characters in a variable or parameter type hint, including the prefix. Use -1 for no limit or 0 to hide type hints.",
     ["config.hint.paramName"] = "Show parameter names at call sites.",
     ["config.hint.paramName.All"] = "Show names for all arguments.",
     ["config.hint.paramName.Disable"] = "Hide parameter names.",

@@ -34,7 +34,7 @@ async function session(encoding, mode, scenario) {
     if (mode === 'linked') {
         mkdirSync(join(root, 'lua', 'stream'), { recursive: true })
         writeFileSync(join(root, 'lua', 'stream', 'init.lua'), 'return 161')
-        symlinkSync('lua/stream', join(root, 'stream'), 'dir')
+        symlinkSync(join(root, 'lua', 'stream'), join(root, 'stream'), process.platform === 'win32' ? 'junction' : 'dir')
     }
     if (mode === 'links') {
         writeFileSync(join(root, 'player.lua'), [
@@ -1720,7 +1720,7 @@ return markdown.concat(cache.label, ' ', markdown.link('manual', markdown.links.
     })
 }
 
-if (process.platform === 'linux') {
+if (process.platform === 'linux' || process.platform === 'win32') {
     await session('utf-16', 'linked', async ({ change, request, notify, root, folder, textDocument }) => {
         change("local a = require 'stream'\nlocal b = require 'lua.stream'\nreturn a, b", 2)
         const hover = async column => {
@@ -1754,8 +1754,13 @@ if (process.platform === 'linux') {
         const other = join(root, '..', 'other')
         mkdirSync(other)
         writeFileSync(join(other, 'init.lua'), 'return 809')
-        symlinkSync(other, join(root, 'next'), 'dir')
-        renameSync(join(root, 'next'), join(root, 'stream'))
+        if (process.platform === 'win32') {
+            unlinkSync(join(root, 'stream'))
+            symlinkSync(other, join(root, 'stream'), 'junction')
+        } else {
+            symlinkSync(other, join(root, 'next'), 'dir')
+            renameSync(join(root, 'next'), join(root, 'stream'))
+        }
         await check('809', '506')
         writeFileSync(join(other, 'init.lua'), 'return 464')
         await check('464', '506')

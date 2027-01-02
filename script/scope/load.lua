@@ -1,6 +1,8 @@
 local clientOptions = require 'language-server.initialization-options'
 local beefw       = require 'bee.filewatch'
-local inotify     = require 'bee.platform'.os == 'linux'
+local platform    = require 'bee.platform'.os
+local inotify     = platform == 'linux'
+local windows     = platform == 'windows'
 local bfs         = require 'bee.filesystem'
 local metaBuilder = require 'scope.meta-builder'
 local class       = require 'class'
@@ -48,6 +50,7 @@ local Scope = Class 'Scope'
 ---@field uriSet table<Uri, true>
 ---@field private _watcher? bee.filewatch.watch | Scope.DirectoryWatch
 ---@field watchDirectories? Uri[]
+---@field watchedLinks? table<Uri, true>
 local Root = Class 'Scope.Root'
 
 ---@param scope Scope
@@ -115,14 +118,8 @@ function Root:initGlob(options)
     ---@param uri Uri
     ---@return Uri[]?
     local function list(uri)
-        if inotify and uri ~= self.uri then
-            local pending = self.watchDirectories
-            local watcher = self.scope.directoryWatcher
-            if pending then
-                pending[#pending+1] = uri
-            elseif watcher and self.scope:findRoot(uri) == self then
-                watcher:add(ls.uri.decode(uri))
-            end
+        if (inotify or windows) and uri ~= self.uri then
+            self:_watchDirectory(uri)
         end
         if self.kind == 'builtin' and metaBuilder.generated[uri] then
             return metaBuilder.generated[uri]
@@ -309,6 +306,28 @@ end
 ---@type Scope.Root[]
 local watchRoots = {}
 
+--- 登记递归监听无法覆盖的已扫描目录。
+---@private
+---@param uri Uri
+function Root:_watchDirectory(uri)
+    local pending = self.watchDirectories
+    local watcher = self._watcher or self.scope.directoryWatcher
+    if not pending and not watcher then return end
+    if windows then
+        if self.watchedLinks?[uri] then return end
+        local kind = bfs.symlink_status(bfs.path(ls.uri.decode(uri))):type()
+        if kind ~= 'junction' and kind ~= 'symlink' then return end
+        if self.scope:findRoot(uri) ~= self then return end
+        self.watchedLinks = self.watchedLinks or ls.fs.newMap()
+        self.watchedLinks[uri] = true
+    end
+    if pending then
+        pending[#pending+1] = uri
+    elseif watcher and self.scope:findRoot(uri) == self then
+        watcher:add(ls.uri.decode(uri))
+    end
+end
+
 ---启动文件监控，在 load 完成后调用
 ---@package
 function Root:startWatch()
@@ -350,6 +369,7 @@ function Root:stopWatch()
     end
     local closing <close> = self._watcher
     self.scope.directoryWatcher = nil
+    self.watchedLinks = nil
     self._watcher = nil
 end
 
@@ -404,6 +424,14 @@ function Root:_onWatchEvent(eventType, nativePath)
         return
     end
 
+    if eventType == 'rename' and self.watchedLinks then
+        for link in pairs(self.watchedLinks) do
+            if link == uri or ls.uri.relativePath(link, uri) then
+                self.scope:reload({})
+                return
+            end
+        end
+    end
     if uri == self.scope.overrideUri then
         self.scope:reload({})
         return
@@ -906,7 +934,7 @@ function Scope:load(options, callback)
     self:beginPreload()
     local roots = self.roots
     for _, root in ipairs(roots) do
-        if inotify and options.watch ~= false then root.watchDirectories = {} end
+        if (inotify or windows) and options.watch ~= false then root.watchDirectories = {} end
         root:load(root.uri, options, onRootProgress)
         -- 加载期间可能已关闭工作区或被下一轮扫描替换。
         if self.loadCancelled or not class.isValid(self) or self.roots ~= roots then

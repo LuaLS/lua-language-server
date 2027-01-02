@@ -637,3 +637,9 @@
 - 反例：将第二个脚本改成普通表或不同类时不返回共同声明，恢复后可再次跳到注解。无注解的构造键与普通写入仍不属于声明。
 - 证据：`test/feature/definition/types.lua` 的 NewShipType 和行内记录用例，`script/vm/field-navigation.lua` 与 `script/feature/definition.lua`。
 - 状态：已验证。
+
+## 多个类实例的交集
+
+- 断言：工厂返回的类交集可传给任一成员的形参。交换顺序、增加成员后仍可满足原有要求，同时继承两个类的实例也满足它们的交集。每个泛型类保留自己的类型实参，字段读取、诊断和悬浮使用这些实参。
+- 反例：单个成员不能代替整个交集，无关类不能按同名字段通过。显式冲突的泛型实参和缺失的附加必填记录字段仍不相容。
+- 证据：`test/vm/class-intersection.lua`、`test/feature/diagnostic/intersection-input.lua`、`test/feature/hover/types.lua`。

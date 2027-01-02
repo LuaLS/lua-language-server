@@ -641,6 +641,7 @@ local function classBindings(vm, declaration, arguments)
     if declaration.classBindings then
         return declaration.classBindings
     end
+    arguments = declaration.instanceArguments or arguments
     if not arguments then
         return nil
     end

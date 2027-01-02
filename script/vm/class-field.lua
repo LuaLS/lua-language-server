@@ -440,6 +440,7 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
     local function enqueue(declarations, args, inherited)
         local hidePrivate = hideInheritedPrivate and inherited
         for _, declaration in ipairs(withFactoryFields(vm, declarations)) do
+            local args = declaration.instanceArguments or args
             local visitKey = '{}:{}' % { declaration.uri, declaration.node }
             if recordsOnly and active[visitKey] then
                 return false
@@ -811,6 +812,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
     local function enqueue(declarations, args, parent, baseType)
         local group = #queue + 1
         for _, declaration in ipairs(withFactoryFields(vm, declarations, key)) do
+            local args = declaration.instanceArguments or args
             local ancestor = parent
             while ancestor do
                 if ancestor.declaration.uri == declaration.uri

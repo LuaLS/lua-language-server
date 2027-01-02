@@ -14,6 +14,7 @@ function ls.vm.instanceView(class)
     instance.owner, instance.generation = class.owner, class.generation
     instance.arguments = class.arguments
     instance.refinement = class.refinement
+    instance.classIntersection = class.classIntersection
     return instance
 end
 
@@ -88,6 +89,17 @@ local function findBase(source, target, active)
             return source
         end
         return nil
+    end
+    if target and source.classIntersection and not target.classIntersection then
+        local candidate
+        for _, member in ipairs(source.classIntersection) do
+            local base = findBase(member, target, active)
+            if base then
+                if not target.arguments or ls.vm.sameTypeMember(base, target) then return base end
+                candidate = candidate or base
+            end
+        end
+        return candidate
     end
     if target and source.type == target.type then
         for _, a in ipairs(classes) do

@@ -267,3 +267,15 @@ local function <?show?>() end
     assert(not text:find('ignored', 1, true))
     assert(not text:find('](', 1, true))
 end)
+
+TEST_HOVER([[
+---@class Payload<T>
+---@field value T
+---@class Tagged
+---@field tag string
+---@type Payload<integer> & Tagged
+local <?item?>
+]], {
+    'local item: Payload<integer> & Tagged',
+    '(class) Payload<integer> & Tagged {\n    tag: string,\n    value: integer,\n}',
+})

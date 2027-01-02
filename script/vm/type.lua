@@ -1,7 +1,7 @@
 local constructor = require 'vm.constructor-check'
 local fieldOverload = require 'vm.class-overload'
 
----@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, originalName?: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, factoryArguments?: table<string, string>, classBindings?: table<string, VM.ValuePack> }
+---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, originalName?: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, factoryArguments?: table<string, string>, classBindings?: table<string, VM.ValuePack>, instanceArguments?: VM.ValuePack }
 ---@alias VM.RecordField { name: string|number, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, sourceUri?: Uri, sourceNode?: integer, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
 ---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, sourceUri?: Uri, sourceNode?: integer }
 
@@ -27,7 +27,7 @@ local fieldOverload = require 'vm.class-overload'
 ---@field typeSources? VM.Declarations
 ---@field completionCode? string
 ---@field classes? VM.TypeDeclaration[]
----@field classIntersection? true # 多个不同类的交集，区别于同一类的多处声明
+---@field classIntersection? VM.Type[] # 各个交集成员的类实例，区别于同一类的多处声明
 ---@field arguments? VM.ValuePack
 ---@field aliases? VM.TypeDeclaration[]
 ---@field callSignatures? VM.OverloadSet # 类与函数签名的交集，仅附着于该实例类型
@@ -672,6 +672,13 @@ local function sameAbstractType(leftType, rightType, seen)
             end
         end
         return true
+    end
+    local a, b = leftType.classIntersection, rightType.classIntersection
+    if a or b then
+        if not a or not b or #a ~= #b then return false end
+        for i, member in ipairs(a) do
+            if not ls.vm.sameTypeMember(member, b[i], seen) then return false end
+        end
     end
     local leftClasses, rightClasses = leftType.classes or leftType.aliases, rightType.classes or rightType.aliases
     local leftArguments, rightArguments = leftType.arguments, rightType.arguments
@@ -1414,6 +1421,21 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         if targetType.refinement and sourceType?.classes then
             local fits, mismatch = compareTypes(source, targetType.refinement, strict, seen, depth + 1)
             if fits ~= true then return fits, mismatch end
+        end
+        if sourceType?.classIntersection and not targetType.classIntersection then
+            for _, member in ipairs(sourceType.classIntersection) do
+                if ls.vm.sameTypeMember(member, targetType) then return true end
+            end
+        end
+        if targetType.classIntersection and sourceType?.classes then
+            local complete = true
+            for _, member in ipairs(targetType.classIntersection) do
+                local fits, mismatch = compareTypes(source, member, strict, seen, depth + 1)
+                if fits == false then return false, mismatch end
+                if fits == nil then complete = false end
+            end
+            if complete then return true end
+            return nil
         end
         if from and from ~= 'table' then
             return from == 'userdata' and not strict and ls.vm.primitiveBase(targetType) == 'userdata'

@@ -234,19 +234,28 @@ local function intersectTypeMember(left, right, never, seen, active, leftSource,
             return callableClass(class, member), true
         end
         if ls.vm.sameTypeMember(left, right) then return left, true end
+        local left, right = assert(leftType), assert(rightType)
         local classes = {}
-        for _, declaration in ipairs(leftClasses) do
-            classes[#classes+1] = declaration
+        local members = {}
+        for _, side in ipairs { left, right } do
+            if side.classIntersection then
+                for _, member in ipairs(side.classIntersection) do
+                    members[#members+1] = member
+                end
+            else
+                members[#members+1] = side
+            end
+            for _, declaration in ipairs(assert(side.classes)) do
+                if side.arguments then
+                    declaration = ls.util.tableMerge({}, declaration)
+                    declaration.instanceArguments = side.arguments
+                end
+                classes[#classes+1] = declaration
+            end
         end
-        for _, declaration in ipairs(rightClasses) do
-            classes[#classes+1] = declaration
-        end
-        local left = assert(leftType)
-        local right = assert(rightType)
-        local leftName = left.type
-        local rightName = right.type
-        local result = ls.vm.createType(leftName .. ' & ' .. rightName, classes)
-        result.classIntersection = true
+        local result = ls.vm.createType(left.type .. ' & ' .. right.type)
+        result.classes = classes
+        result.classIntersection = members
         local owner = left.owner
         if owner and owner == right.owner
         and left.generation == right.generation

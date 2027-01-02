@@ -379,7 +379,7 @@ function M:pushClassView(items, vm, uri, value, instance, title)
         return
     end
     local classes = abstract.classes
-    local name = title or abstract.type or '?'
+    local name = title or abstract.classIntersection and ls.vm.viewValue(abstract) or abstract.type
     if self.fields == 0 then
         if not instance then items[#items+1] = { label = '(class) ' .. name } end
         return

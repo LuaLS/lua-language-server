@@ -94,3 +94,26 @@ local bad = { count = false, pick = function(k) return k end }
 wrap(ok)
 wrap(bad)
 ]], { 'bad' })
+
+check([[
+---@class Rotation
+---@field enabled boolean
+---@class MyRotation
+---@field name string
+---@class Unrelated
+---@generic T
+---@param name `T`
+---@return T & Rotation
+local function make(name) end
+---@param value MyRotation
+local function accept(value) end
+---@param value Rotation & MyRotation
+local function acceptBoth(value) end
+local result = make('MyRotation')
+accept(result)
+acceptBoth(result)
+---@type MyRotation, Unrelated & Rotation
+local own, other
+acceptBoth(own)
+accept(other)
+]], { 'own', 'other' })

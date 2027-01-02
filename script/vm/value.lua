@@ -100,6 +100,23 @@ local function viewRecordKey(name, singleQuoted)
     return ls.vm.viewFieldName(name, singleQuoted)
 end
 
+---@async expand
+---@param class VM.Type
+---@param seen table<table|string, true>
+---@param expand? fun(value: VM.Value): VM.Value?
+---@param singleQuoted? boolean
+---@param multiline? boolean
+---@return string
+local function viewNamedType(class, seen, expand, singleQuoted, multiline)
+    local arguments = class.arguments
+    if not arguments or arguments.n == 0 then return class.type end
+    local entries = {}
+    for index = 1, arguments.n do
+        entries[index] = viewValue(arguments[index], seen, expand, singleQuoted, multiline)
+    end
+    return '{}<{}>' % { class.type, table.concat(entries, ', ') }
+end
+
 --- 展示联合或结构化表值，递归时传递当前路径上的已展示表。
 ---@async expand
 ---@param value table
@@ -124,7 +141,7 @@ local function viewTableValue(value, seen, expand, singleQuoted, multiline)
             local abstract = ls.vm.asType(member)
             local structured = ls.vm.isSpeculative(member) or abstract?.array or abstract?.tuple or abstract?.indexer
                             or abstract?.indexers or abstract?.fields or abstract?.arguments or abstract?.aliases
-                            or abstract?.refinement or abstract?.type == 'imaginary'
+                            or abstract?.refinement or abstract?.classIntersection or abstract?.type == 'imaginary'
             local name = structured and viewValue(member, seen, expand, singleQuoted, multiline)
                       or type(member) == 'table' and ls.vm.valueType(member)
                       or viewValue(member, seen, expand, singleQuoted, multiline)
@@ -151,17 +168,16 @@ local function viewTableValue(value, seen, expand, singleQuoted, multiline)
         end
         return '0' .. text .. 'i'
     end
-    local arguments = abstract?.arguments
     local suffix = abstract?.refinement and ' & ' .. viewValue(abstract.refinement, seen, expand, singleQuoted, multiline) or ''
-    if arguments and arguments.n > 0 then
-        local entries = {}
-        for index = 1, arguments.n do
-            entries[index] = viewValue(arguments[index], seen, expand, singleQuoted, multiline)
+    if abstract?.classIntersection then
+        local names = {}
+        for index, member in ipairs(abstract.classIntersection) do
+            names[index] = viewNamedType(member, seen, expand, singleQuoted, multiline)
         end
-        return '{}<{}>' % { assert(abstract).type, table.concat(entries, ', ') } .. suffix
+        return table.concat(names, ' & ') .. suffix
     end
-    if abstract?.refinement then
-        return abstract.type .. suffix
+    if abstract and (abstract.arguments and abstract.arguments.n > 0 or abstract.refinement) then
+        return viewNamedType(abstract, seen, expand, singleQuoted, multiline) .. suffix
     end
     if abstract?.fallback and abstract.classes then
         return abstract.type

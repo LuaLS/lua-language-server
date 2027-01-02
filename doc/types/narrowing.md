@@ -142,6 +142,29 @@ end
 
 💡 判断一个值是否属于某个类时，也可以用工具类型 [`Is`](generic.md#判断一个值是否属于指定的类)。
 
+## 收窄同一个重载中的其他参数
+
+假设 `sum` 接受一个坐标表，或者两个数字。第一个参数是表时，第二个参数就没有传入。这个分支返回后，LuaLS 知道两个参数都是数字。
+
+```lua
+---@class Position
+---@field x number
+---@field y number
+
+---@overload fun(pos: Position): number
+---@param x number
+---@param y number
+---@return number
+local function sum(x, y)
+    if type(x) == 'table' then
+        return x.x + x.y  -- y: nil
+    end
+    return x + y          -- y: number
+end
+```
+
+有多个重载仍然匹配时，LuaLS 会保留它们在对应位置上的所有可能类型。给两个参数分别标注联合类型不会建立这种联系。改写其中一个参数后，原来的联系也会失效。
+
 ## 收窄同一次调用的其他返回值
 
 用 `@return` 把一起返回的值写在同一个元组里，再用 `|` 分隔[不同的返回情况](function.md#多组返回值)。
@@ -159,6 +182,8 @@ else
     -- result: string
 end
 ```
+
+判断一个返回值的类型也可以收窄另一个返回值。例如，函数可能返回两个数字或一张表，判断第一个值是数字后，第二个值也是数字。
 
 ## 收窄字段类型
 

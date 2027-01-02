@@ -37,7 +37,7 @@ local all = masks.all
 ---@alias VM.FlowCallAssertion { call: integer, index: integer, wrapper?: true, nonNilOnly?: true }
 ---@alias VM.FlowTerminalFact { call: integer, fact: integer }
 ---@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean, directRead?: boolean }
----@alias VM.PackCondition { fact?: integer, restriction?: VM.FlowComparisonRestriction, terminalFacts?: VM.FlowTerminalFact[] }
+---@alias VM.PackCondition { fact?: integer, restriction?: VM.FlowComparisonRestriction, terminalFacts?: VM.FlowTerminalFact[], callComparisons?: VM.FlowCallComparison[] }
 ---@alias VM.FlowRead { reader?: VM.ReadProof, root?: integer, nonEmpty?: true|integer, firstElement?: true|integer, arrayBound?: VM.ArrayBound, nonEmptyArguments?: table<integer, integer>, mutations?: VM.TableArgument[], receiverMutations?: VM.TableArgument[], arrayMutations?: VM.TableArgument[], fieldSource?: integer, nonNilDefaults?: integer[], nonNilEffects?: VM.FieldWrite[], guardedTruthy?: true, callback?: VM.FlowCallback, fieldTest?: true, fact?: integer, implies?: integer[], impliedBy?: integer, tagTest?: VM.FlowCallComparison, sourceFacts?: table<integer, integer>, initialCallComparisons?: VM.FlowCallComparison[], comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], callComparisons?: VM.FlowCallComparison[], callAssertions?: VM.FlowCallAssertion[], terminalFacts?: VM.FlowTerminalFact[], fieldFacts?: VM.FlowFieldFact[], returnFacts?: table<integer, VM.PackCondition> }
 ---@alias VM.FlowSourceGuards { all: integer, edges: table<VM.FlowEdge, integer> }
 ---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean, comparisonEqual?: boolean }

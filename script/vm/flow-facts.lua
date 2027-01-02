@@ -395,6 +395,22 @@ local function guardedPath(graph, from, target, subject)
     return guarded, alwaysTruthy
 end
 
+---@param read VM.FlowRead|VM.PackCondition
+---@param comparison VM.FlowCallComparison
+local function addCallComparison(read, comparison)
+    local calls = read.callComparisons or {}
+    calls[#calls+1] = comparison
+    read.callComparisons = calls
+end
+
+---@param left VM.FlowCallComparison
+---@param right VM.FlowCallComparison
+---@return boolean
+local function compareCalls(left, right)
+    if left.call ~= right.call then return left.call < right.call end
+    return (left.tag or 0) < (right.tag or 0)
+end
+
 ---@param read VM.FlowRead
 ---@param subject VM.FlowKeyedSubject
 ---@param mask integer
@@ -408,9 +424,7 @@ local function addCallAssertion(read, subject, mask)
                 booleanTest = comparison.booleanTest, nonNilOnly = true,
             }
         end
-        local comparisons = read.callComparisons or {}
-        comparisons[#comparisons+1] = comparison
-        read.callComparisons = comparisons
+        addCallComparison(read, comparison)
         return
     end
     local calls = read.callAssertions or {}
@@ -428,8 +442,9 @@ end
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param a integer
 ---@param b integer
+---@param parameterEntry? VM.FlowPoint
 ---@return boolean
-local function originalPair(point, order, predecessors, a, b)
+local function originalPair(point, order, predecessors, a, b, parameterEntry)
     if mutatesBefore(point, a, order) or mutatesBefore(point, b, order) then return false end
     local seen, pending = {}, { point }
     local found = false
@@ -454,6 +469,10 @@ local function originalPair(point, order, predecessors, a, b)
             end
         end
         local incoming = predecessors[current]
+        if current == parameterEntry then
+            found = true
+            if not incoming then goto continue end
+        end
         if not incoming then return false end
         for _, previous in ipairs(incoming) do
             if not seen[previous] then pending[#pending+1] = previous end
@@ -461,6 +480,27 @@ local function originalPair(point, order, predecessors, a, b)
         ::continue::
     end
     return found
+end
+
+---@param read VM.FlowRead|VM.PackCondition
+---@param subject VM.FlowKeyedSubject
+---@param comparisons VM.FlowComparison[]
+---@param restriction? VM.FlowComparisonRestriction
+local function addCallComparisons(read, subject, comparisons, restriction)
+    local call = subject.call or subject.fieldCall
+    if not call or not restriction then return end
+    for _, comparison in ipairs(comparisons) do
+        local included = restriction.included?[comparison.value]
+        if included or restriction.excluded[comparison.value] then
+            addCallComparison(read, {
+                call = call,
+                booleanTest = subject.booleanTest,
+                shortCircuit = subject.shortCircuit and 'receiver' or nil,
+                value = comparison.value,
+                equal = included == true,
+            })
+        end
+    end
 end
 
 --- 按流点中的事件顺序记录每次读取仍有效的条件。
@@ -524,7 +564,7 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                         graph.typeReads[read] = nodes
                     end
                 end
-                local origin = ls.vm.packPosition(graph, subject)
+                local origin, _, parameter = ls.vm.packPosition(graph, subject)
                 if origin and not graph.capturedWrites[subject] and not graph.castReads[read] then
                     local binding = subject
                     ---@param related VM.FlowValueSubject
@@ -539,8 +579,14 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                         if source ~= origin then return nil end
                         if graph.reassignedLocals[subject] or graph.reassignedLocals[related]
                         or castOverridden[subject] or castOverridden[related] then
-                            if not graph.declaredReturnSlots[subject] or not graph.declaredReturnSlots[related]
-                            or not originalPair(point, order, predecessors, binding, related) then return nil end
+                            local entry
+                            if parameter then
+                                if graph.readOwners[read] ~= origin then return nil end
+                                entry = reached[1]
+                            elseif not graph.declaredReturnSlots[subject] or not graph.declaredReturnSlots[related] then
+                                return nil
+                            end
+                            if not originalPair(point, order, predecessors, binding, related, entry) then return nil end
                         end
                         local facts = flowRead.returnFacts or {}
                         flowRead.returnFacts = facts
@@ -559,6 +605,11 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                                     item.fact = relatedFact
                                 end
                             end
+                        elseif type(related) == 'table' and related.guardedComparison and not related.assertedField then
+                            local item = condition(related.root)
+                            if item and not mutatesBefore(point, related, order) then
+                                addCallComparison(item, related.guardedComparison)
+                            end
                         elseif type(related) == 'table' and related.noReturn and related.call then
                             local item = condition(related.root)
                             if item and not mutatesBefore(point, related, order) then
@@ -568,10 +619,22 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                             end
                         end
                     end
-                    for related, restriction in pairs(comparisonInputs[point] or {}) do
-                        local item = condition(related)
-                        if item then
-                            item.restriction = restriction
+                    local state = comparisonInputs[point]
+                    if build.tags and state then
+                        for related, tags in pairs(build.tags) do
+                            local item = condition(related)
+                            if item then linkedFlow.applyTags(tags, state, item) end
+                        end
+                    end
+                    for related, restriction in pairs(state or {}) do
+                        if type(related) == 'number' then
+                            local item = condition(related)
+                            if item then item.restriction = restriction end
+                        elseif related.call and ordered and not restriction.nonNilOnly then
+                            local item = condition(related.root)
+                            if item then
+                                addCallComparisons(item, related, comparisons[related], restriction)
+                            end
                         end
                     end
                 end
@@ -631,9 +694,7 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                     then
                         local call, argument = keyedSubject.call, keyedSubject.argument
                         if keyedSubject.guardedComparison and not mutatesBefore(point, keyedSubject, order) then
-                            local calls = flowRead.callComparisons or {}
-                            calls[#calls+1] = keyedSubject.guardedComparison
-                            flowRead.callComparisons = calls
+                            addCallComparison(flowRead, keyedSubject.guardedComparison)
                         elseif call and argument and not mutatesBefore(point, keyedSubject, order) then
                             addCallAssertion(flowRead, keyedSubject, keyedFact)
                         elseif call and keyedSubject.noReturn and not mutatesBefore(point, keyedSubject, order) then
@@ -663,23 +724,16 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                 for keyedSubject, list in pairs(comparisons) do
                     if type(keyedSubject) == 'table' and keyedSubject.root == subject then
                         local keyedRestriction = comparisonInputs[point]?[keyedSubject]
+                        if keyedSubject.call or keyedSubject.fieldCall then
+                            if ordered and (keyedSubject.call or keyedSubject.shortCircuit and not mutatesBefore(point, keyedSubject, order)) then
+                                addCallComparisons(flowRead, keyedSubject, list, keyedRestriction)
+                            end
+                            goto continue
+                        end
                         for _, comparison in ipairs(list) do
                             local included = keyedRestriction?.included?[comparison.value]
                             local excluded = keyedRestriction?.excluded[comparison.value]
-                            if keyedSubject.call or keyedSubject.fieldCall then
-                                if ordered and (included or excluded)
-                                and (keyedSubject.call or keyedSubject.shortCircuit and not mutatesBefore(point, keyedSubject, order)) then
-                                    local callFacts = flowRead.callComparisons or {}
-                                    callFacts[#callFacts+1] = {
-                                        call = keyedSubject.call or keyedSubject.fieldCall,
-                                        booleanTest = keyedSubject.booleanTest,
-                                        shortCircuit = keyedSubject.shortCircuit and 'receiver' or nil,
-                                        value = comparison.value,
-                                        equal = included == true,
-                                    }
-                                    flowRead.callComparisons = callFacts
-                                end
-                            elseif included or excluded then
+                            if included or excluded then
                                 local fieldFacts = flowRead.fieldComparisons or {}
                                 fieldFacts[#fieldFacts+1] = {
                                     key = keyedSubject.key,
@@ -690,16 +744,21 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                             end
                         end
                     end
+                    ::continue::
                 end
                 local tags = build.tags?[subject]
                 if tags and comparisonInputs[point] then
                     linkedFlow.applyTags(tags, comparisonInputs[point], flowRead)
                 end
                 if flowRead.callComparisons then
-                    table.sort(flowRead.callComparisons, function (left, right)
-                        if left.call ~= right.call then return left.call < right.call end
-                        return (left.tag or 0) < (right.tag or 0)
-                    end)
+                    table.sort(flowRead.callComparisons, compareCalls)
+                end
+                if flowRead.returnFacts then
+                    for _, item in pairs(flowRead.returnFacts) do
+                        if item.callComparisons and #item.callComparisons > 1 then
+                            table.sort(item.callComparisons, compareCalls)
+                        end
+                    end
                 end
                 if flowRead.terminalFacts then
                     table.sort(flowRead.terminalFacts, function (left, right)

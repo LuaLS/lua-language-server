@@ -1428,7 +1428,7 @@ VM SHALL 使用能独立确定的显式签名补足内联回调和重写方法�
 #### Scenario: 两个位置的联合不放宽调用约束
 - **GIVEN** 函数声明两个重载，分别接收字符串与数字、数字与字符串
 - **WHEN** 查询实现中未标注的两个形参
-- **THEN** 两者 SHALL 分别显示为 `string | number`，无需保留两者间的联动收窄
+- **THEN** 入口处两者 SHALL 分别显示为 `string | number`。若类型守卫确定第一项为字符串，第二项 SHALL 按[形参组合](../snapshot-local-nil-narrowing/spec.md#requirement-函数体内按形参组合关联收窄)收窄为数字
 - **AND** 调用方传入两个字符串时 SHALL 仍不匹配这两个重载
 
 ### Requirement: 未注解形参从一致的直接调用或入口转发获得类型

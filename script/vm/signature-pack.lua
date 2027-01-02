@@ -1,4 +1,6 @@
 local valueCache = require 'vm.value-cache'
+local filterPackGuards = require 'vm.semantic-narrow'.filterPackGuards
+
 --- 限制独立序列相乘的规模，始终完整保留单个序列的候选。
 ---@param left? table[]
 ---@param right? table[]
@@ -301,7 +303,14 @@ local function alternativesOf(vm, uri, graph, origin, parameter)
         if type(pack) ~= 'table' then return nil end
         return pack.alternatives
     end
-    local signature = ls.vm.evaluateFunction(vm, uri, vm.files[uri], graph, origin)
+    local ast = vm.files[uri]
+    local annotation = graph.signatures[origin]
+    if annotation and ls.vm.hasOverloads(ast, annotation) then
+        local overloads, complete = vm:evaluate(uri, origin)
+        if not complete or not ls.vm.isOverloadSet(overloads) then return nil end
+        return ls.vm.overloadParameterPacks(vm, uri, graph, origin, overloads)
+    end
+    local signature = ls.vm.evaluateFunction(vm, uri, ast, graph, origin)
     local variants = signature?.parameterAlternatives
     if not variants then return nil end
     local alternatives = {}
@@ -355,7 +364,7 @@ function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
     if not alternatives then return value end
     local members = ls.vm.createUnion()
     local count = 0
-    for _, pack in ipairs(alternatives) do
+    for _, pack in ipairs(filterPackGuards(vm, uri, graph, alternatives, facts)) do
         if allowed(vm, uri, pack, facts) then
             count = count + 1
             members:add(ls.vm.selectPackValue(pack, index))
@@ -377,6 +386,9 @@ end
 local function projectVariants(vm, uri, graph, origin, parameter, positions, values)
     local variants = alternativesOf(vm, uri, graph, origin, parameter)
     if not variants then return nil end
+    for _, position in ipairs(positions) do
+        variants = filterPackGuards(vm, uri, graph, variants, graph.flowReads[position.read]?.returnFacts)
+    end
     local packs = {}
     for _, pack in ipairs(variants) do
         local projected

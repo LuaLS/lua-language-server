@@ -339,7 +339,7 @@ end
 --- 按标签在当前读点的有效限制反推原实参，合流的多个候选不能同时成立。
 ---@param tags VM.FlowTags
 ---@param state VM.FlowComparisonState
----@param read VM.FlowRead
+---@param read VM.FlowRead|VM.PackCondition
 function M.applyTags(tags, state, read)
     local calls = read.callComparisons
     for tag, tests in pairs(tags) do

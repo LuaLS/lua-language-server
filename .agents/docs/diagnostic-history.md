@@ -1,5 +1,9 @@
 # 诊断实践纪要
 
+## 重载输入与多返回值的类型守卫
+
+#2342 让显式重载的形参复用多返回值组合，在整组输入上验证类型守卫，保留后续写入前的关联。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#重载输入与多返回值的类型守卫2342)。
+
 ## 双斜杠整除与行注释
 
 #3504 为支持整除的旧版运行时单独放行双斜杠运算符的版本检查，保留已有行注释优先级。见[绑定诊断台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md#双斜杠整除与行注释3504)。

@@ -590,6 +590,61 @@ function ls.vm.overloadReceiver(vm, signature, overload)
     }
 end
 
+---@async
+---@param vm VM
+---@param signature VM.Signature
+---@param entry? VM.SignatureEntry
+---@return VM.Value? value
+---@return boolean complete
+local function overloadSlot(vm, signature, entry)
+    if not entry then return nil, true end
+    if entry.spread or entry.generic and type(signature.generics[entry.type]) ~= 'number' then
+        return ls.vm.typeValue('any'), true
+    end
+    local value, resolved = parameterInput(vm, signature, entry)
+    if not resolved then return nil, false end
+    if entry.optional then value = signatureDeclaration.optionalInput(value) end
+    return value, true
+end
+
+--- 将各重载的输入按实现中的固定形参位置对齐，缺少的位置取空值。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param fn integer
+---@param overloads VM.OverloadSet
+---@return VM.ValuePack[]?
+function ls.vm.overloadParameterPacks(vm, uri, graph, fn, overloads)
+    local ast = vm.files[uri]
+    if not ast then return nil end
+    local count = ls.vm.fixedParameterCount(ast, fn)
+    local colon = graph.methodSignatures[fn] ~= nil
+    local packs = {}
+    for _, signature in ipairs(overloads.signatures) do
+        local view = ls.vm.signatureForCall(vm, signature, colon)
+        local pack = { n = count }
+        local implicit = 0
+        for index = 1, count do
+            local entry = ls.vm.signatureParameterAt(view, index)
+            if entry and signature.uri == uri and signature.node == fn and not entry.sourceType then
+                implicit = implicit + 1
+            else
+                local value, resolved = overloadSlot(vm, signature, entry)
+                if not resolved then return nil end
+                pack[index] = value
+            end
+        end
+        if implicit == 0 then
+            packs[#packs+1] = pack
+        elseif implicit < count then
+            return nil
+        end
+    end
+    if #packs > 1 then return packs end
+    return nil
+end
+
 --- 以实现的形参顺序合并对外签名的输入，保留各签名独立的调用约束。
 ---@async
 ---@param vm VM
@@ -607,21 +662,13 @@ function ls.vm.overloadInput(vm, uri, graph, fn, index)
     for _, signature in ipairs(overloads.signatures) do
         local view = ls.vm.signatureForCall(vm, signature, colon)
         local entry = ls.vm.signatureParameterAt(view, index)
-        if entry then
-            if signature.uri == uri and signature.node == fn and not entry.sourceType then
-                goto continue
-            end
-            if entry.spread or entry.generic and type(signature.generics[entry.type]) ~= 'number' then
-                return ls.vm.typeValue('any'), true
-            end
-            local value, resolved = parameterInput(vm, signature, entry)
-            if not resolved then return nil, false end
-            if ls.vm.asType(value)?.type == 'any' then return value, true end
-            members:add(value)
+        if entry and signature.uri == uri and signature.node == fn and not entry.sourceType then
+            goto continue
         end
-        if not entry or entry.optional then
-            members:add(nil)
-        end
+        local value, resolved = overloadSlot(vm, signature, entry)
+        if not resolved then return nil, false end
+        if ls.vm.asType(value)?.type == 'any' then return value, true end
+        members:add(value)
         ::continue::
     end
     if members.n == 0 then return ls.vm.typeValue('any'), true end

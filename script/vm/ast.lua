@@ -458,11 +458,14 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
     local receiverName
     local varargType
     local signature = graph.signatures[nodeId]
+    local grouped = ast.kind[signature] == 'cat-function' or nil
     local signatureGroup = signature and ast.annotationGroups[signature]
     local annotation = signature
     while signatureGroup and annotation
     and ast.annotationGroups[annotation] == signatureGroup do
-        if ast.kind[annotation] == 'cat-param' then
+        if ast.kind[annotation] == 'cat-overload' then
+            grouped = true
+        elseif ast.kind[annotation] == 'cat-param' then
             local entry = ast.first[annotation]
             while entry do
                 local nameNode = ast.first[entry]
@@ -517,7 +520,7 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
                 parameterIndex = parameterIndex + 1
                 bindings.parameters[name] = {
                     functionNode = nodeId,
-                    grouped = ast.kind[signature] == 'cat-function' or nil,
+                    grouped = grouped,
                     index = parameterIndex,
                     typeNode = parameterTypes[ast.data[name]],
                 }

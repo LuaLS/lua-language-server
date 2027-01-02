@@ -142,6 +142,29 @@ end
 
 💡 You can also use [`Is`](generic.en.md#checking-class-membership) to check class membership.
 
+## Narrowing other parameters of an overload
+
+Suppose `sum` accepts a position or two numbers. When the first argument is a table, the caller omitted the second argument. Once that branch returns, LuaLS knows both parameters are numbers.
+
+```lua
+---@class Position
+---@field x number
+---@field y number
+
+---@overload fun(pos: Position): number
+---@param x number
+---@param y number
+---@return number
+local function sum(x, y)
+    if type(x) == 'table' then
+        return x.x + x.y  -- y: nil
+    end
+    return x + y          -- y: number
+end
+```
+
+If several overloads still match, LuaLS keeps all their possible types at the corresponding position. Separate union annotations on two parameters do not establish this relationship. Reassigning either parameter breaks the link.
+
 ## Narrowing other results of a call
 
 In `@return`, group values returned together in one tuple. Use `|` to separate [alternative results](function.en.md#alternative-results).
@@ -159,6 +182,8 @@ else
     -- result: string
 end
 ```
+
+A type check also narrows related results. For example, if a function returns two numbers or a single table, checking that the first result is a number tells LuaLS that the second is a number too.
 
 ## Narrowing fields
 

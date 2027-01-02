@@ -268,6 +268,41 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
     return value
 end
 
+--- 在完整输入上验证调用守卫，只排除与守卫结果不相交的组合。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param packs VM.ValuePack[]
+---@param facts? table<integer, VM.PackCondition>
+---@return VM.ValuePack[]
+local function filterPackGuards(vm, uri, graph, packs, facts)
+    local ast = vm.files[uri]
+    if not facts or not ast then return packs end
+    local remaining = packs
+    for index, condition in pairs(facts) do
+        local calls = condition.callComparisons
+        if not calls then goto continue end
+        local argument = indexGuard.arguments(ast, calls[1].call)
+        if not argument then goto continue end
+        local input = ls.vm.selectPackValue({ n = 0, alternatives = packs }, index)
+        if ls.vm.isSpeculative(input) then goto continue end
+        local narrowed = narrowCallComparisons(vm, uri, graph, argument, input, calls)
+        if rawequal(narrowed, input) then goto continue end
+        local matches = {}
+        for _, pack in ipairs(remaining) do
+            local value = ls.vm.selectPackValue(pack, index)
+            local expanded, resolved = ls.vm.expandAliases(value)
+            if not resolved or ls.vm.isSpeculative(value) or intersectAssertion(expanded, narrowed).n > 0 then
+                matches[#matches+1] = pack
+            end
+        end
+        remaining = matches
+        ::continue::
+    end
+    return remaining
+end
+
 --- 按保存标签的比较条件预览实参的类型变化。
 ---@async
 ---@param vm VM
@@ -624,5 +659,6 @@ end
 
 return {
     narrowCallComparisons = narrowCallComparisons,
+    filterPackGuards = filterPackGuards,
     narrowRead = narrowRead,
 }

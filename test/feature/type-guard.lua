@@ -242,3 +242,69 @@ end
         assert(diagnostic.code ~= 'type-param-mismatch', diagnostic.message)
     end
 end)
+
+TEST_FRAME([[
+--!include type
+--!include assert
+---@class Position
+---@field x number
+---@field y number
+local Position = {}
+---@param x number
+---@param y number
+---@return number
+---@overload fun(self: Position, pos: Position): number
+function Position:distance(x, y)
+    if type(x) == 'table' then
+        return self:distance(x.x, x.y)
+    end
+    return <?y?> - self.y
+end
+---@type fun(): ...[number, number] | Position
+local f
+local x, y = f()
+if type(x) == 'table' then return end
+local delta = <?y?> - x
+local a, b = f()
+assert(type(a) == 'number')
+local dz = <?b?> - 2
+---@param opt? number
+local function subtract(opt)
+    return opt <?-?> 1
+end
+]], function (marks, uri)
+    local found = {}
+    for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
+        if diagnostic.code == 'type-invalid-operator' then
+            found[#found+1] = diagnostic.start
+        end
+    end
+    lt.assertEquals(found, { marks['?'][4][1] })
+    for i, expected in ipairs { '(parameter) y: number', 'local y: number', 'local b: number' } do
+        local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
+        lt.assertEquals(hover.items[1].label, expected)
+    end
+end)
+
+TEST_FRAME([[
+---@overload fun(event: 'say', data: string)
+---@overload fun(event: 'hit', data: integer)
+local function receive(event, data)
+    if event == 'say' then
+        local text = data:upper()
+    else
+        local amount = data + 1
+    end
+end
+receive('hit', 1)
+receive('say', 'hi')
+receive('say', <?1?>)
+]], function (marks, uri)
+    local found = {}
+    for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
+        if diagnostic.code == 'type-param-mismatch' then
+            found[#found+1] = diagnostic.start
+        end
+    end
+    lt.assertEquals(found, { marks['?'][1][1] })
+end)

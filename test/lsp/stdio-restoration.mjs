@@ -17,7 +17,7 @@ async function session(encoding, mode, scenario) {
     const temp = mkdtempSync(join(tmpdir(), 'luals-session-'))
     const root = join(temp, 'workspace')
     mkdirSync(root)
-    const folder = uriOf(root)
+    const folder = mode === 'virtual' ? uriOf(root).replace('file://', 'craftos-pc://129') : uriOf(root)
     const uri = folder + '/disk.lua'
     const textDocument = { uri }
     // Open the consumer before the workspace index has published the other file.
@@ -263,7 +263,7 @@ async function session(encoding, mode, scenario) {
         const capabilities = {
             general: { positionEncodings: [encoding] },
             workspace: {
-                workspaceEdit: { documentChanges: true }, applyEdit: true, configuration: ['watch', 'failure', 'startup', 'multi'].includes(mode),
+                workspaceEdit: { documentChanges: true }, applyEdit: true, configuration: ['watch', 'failure', 'startup', 'multi', 'virtual'].includes(mode),
                 didChangeConfiguration: { dynamicRegistration: extended },
                 ...(mode === 'fault-pull' ? { diagnostics: { refreshSupport: true } } : {}),
             },
@@ -305,6 +305,10 @@ async function session(encoding, mode, scenario) {
         await assert.rejects(request('missing/method', {}), { code: -32601 })
         notify('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'lua', text: disk } })
         const at = { textDocument, position: pos(1, 10) }
+        if (mode === 'virtual') {
+            const config = await waitFor('workspace/configuration', () => true)
+            assert.equal(config.items[0].scopeUri, uri)
+        }
         if (mode === 'multi') {
             for (const _ of workspaceFolders) {
                 const config = await waitFor('workspace/configuration', () => true)
@@ -460,6 +464,8 @@ await session('utf-16', 'startup', async ({ request, textDocument, folder }) => 
     const [definition] = await request('textDocument/definition', { textDocument, position: pos(0, 18) })
     assert.equal(definition.targetUri, folder + '/globals.lua')
 })
+
+await session('utf-16', 'virtual', async () => {})
 
 await session('utf-8', 'single', async ({ change, waitFor, uri }) => {
     change('local bad = )', 2)

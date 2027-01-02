@@ -1,4 +1,5 @@
 local class = require 'class'
+local registerFolders = require 'language-server.workspace-folders'
 
 ls.capability.registerCapability.workspace = {
     workspaceFolders = { supported = true, changeNotifications = true },
@@ -32,9 +33,9 @@ ls.capability.register('workspace/didChangeWorkspaceFolders', function (server, 
             end
         end
     end
-    for _, folder in ipairs(params.event.added) do
+    local added = registerFolders(names, params.event.added)
+    for _, folder in ipairs(added) do
         if folder.name then changed[folder.name] = true end
-        names[folder.uri] = folder.name
     end
     for _, scope in ipairs(server.scopes) do
         local references = scope.config.libraryFolderReferences
@@ -48,7 +49,7 @@ ls.capability.register('workspace/didChangeWorkspaceFolders', function (server, 
             end
         end
     end
-    for _, folder in ipairs(params.event.added) do
+    for _, folder in ipairs(added) do
         server:addFolder(folder.uri, folder.name)
     end
     server:reconcileFolders()

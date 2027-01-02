@@ -358,3 +358,58 @@ do
     lt.assertEquals(changes, 3)
     scope:remove()
 end
+
+do
+    local server = languageServer.create()
+    local project = test.rootUri / 'safe-project'
+    local other = test.rootUri / 'second-project'
+    local virtual = { uri = 'craftos-pc://129/', name = 'CraftOS' }
+    local disk = { uri = 'file:///c%3A/', name = 'Disk' }
+    local rootFolder = { uri = 'file:///', name = 'Root' }
+    local added = {}
+    server.client.capabilities = {}
+    function server:addFolder(folderUri)
+        added[#added+1] = folderUri
+    end
+    function server:reconcileFolders() end
+    server.client.params = {
+        workspaceFolders = {
+            virtual,
+            { uri = project, name = 'Project' },
+            disk,
+            rootFolder,
+            { uri = 'file:///tmp/..', name = 'Parent' },
+        },
+    }
+    server:initialized()
+    lt.assertEquals(added, { project })
+    lt.assertEquals(server.workspaceFolderNames, { [project] = 'Project' })
+    harness.invoke('workspace/didChangeWorkspaceFolders', {
+        event = {
+            removed = {},
+            added = {
+                virtual,
+                { uri = 'fmtk:/game', name = 'Game' },
+                { uri = 'file:///C:', name = 'Drive' },
+                rootFolder,
+                { uri = other, name = 'Other' },
+            },
+        },
+    }, 'utf-16', server)
+    lt.assertEquals(added, { project, other })
+    lt.assertEquals(server.workspaceFolderNames, { [project] = 'Project', [other] = 'Other' })
+    local mixed = languageServer.create()
+    mixed.client.capabilities = {}
+    mixed.client.params = { workspaceFolders = { virtual }, rootUri = other }
+    mixed.addFolder = server.addFolder
+    mixed:initialized()
+    lt.assertEquals(added, { project, other })
+    for _, folderUri in ipairs { virtual.uri, disk.uri, rootFolder.uri, project } do
+        local legacy = languageServer.create()
+        legacy.client.capabilities = {}
+        legacy.client.params = { rootUri = folderUri }
+        legacy.addFolder = server.addFolder
+        legacy:initialized()
+    end
+    lt.assertEquals(added, { project, other, project })
+end

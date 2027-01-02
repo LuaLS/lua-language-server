@@ -1,5 +1,6 @@
 local class = require 'class'
 local completion = require 'language-server.capability.language-features.completion-options'
+local registerFolders = require 'language-server.workspace-folders'
 local transport = require 'transport'
 local client    = require 'language-server.language-client'
 
@@ -329,17 +330,9 @@ function M:initialized()
             registrations = { { id = 'lua.configuration', method = 'workspace/didChangeConfiguration' } },
         }, function () end)
     end
-    local folders = params.workspaceFolders
-    local root = rawget(params, 'rootUri')
-    if folders and #folders > 0 then
-        for _, folder in ipairs(folders) do
-            self.workspaceFolderNames[folder.uri] = folder.name
-        end
-        for _, folder in ipairs(folders) do
-            self:addFolder(folder.uri, folder.name)
-        end
-    elseif type(root) == 'string' and root ~= '' then
-        self:addFolder(root, root)
+    local folders = registerFolders(self.workspaceFolderNames, params.workspaceFolders, rawget(params, 'rootUri'))
+    for _, folder in ipairs(folders) do
+        self:addFolder(folder.uri, folder.name)
     end
     if #self.scopes == 0 then
         completion.refresh(self)

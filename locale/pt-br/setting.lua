@@ -130,4 +130,5 @@ return {
     ["config.workspace.shared"] = "Diretórios de origem compartilhados por vários projetos. Cada projeto os analisa em seu próprio contexto.", -- AI:en-us:dc9fe2ac589fba6d:827e0650064dfa66
     ["config.workspace.useGitIgnore"] = "Respeitar `.gitignore` ao varrer o workspace.", -- AI:en-us:82eb4c524bfd3228:27b3d9703afe900d
     ["config.workspace.userThirdParty"] = "(Obsoleto) O V4 não varre mais diretórios de configuração de terceiros. Adicione caminhos de bibliotecas a `workspace.library`.", -- AI:en-us:6fec5fae5ecaed10:ec8321d75f52ee55
+    ["config.hint.maxTypeLength"] = "Número máximo de caracteres Unicode em uma dica de tipo de variável ou parâmetro, incluindo o prefixo. Use -1 para sem limite ou 0 para ocultar dicas de tipo.", -- AI:en-us:bc3834c6d1ad08ba:68b06548ca3bd40b
 }

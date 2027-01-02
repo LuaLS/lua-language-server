@@ -612,6 +612,48 @@ connect("in<??>")
     lt.assertEquals(docs['"inet6"'], 'IPv6')
 end)
 
+TEST_FRAME([[
+---@alias DeviceSide
+---| 'left' # The left side of the device
+---| 'right' # The right edge of the device
+---| 'up' # value or fallback
+---@param side DeviceSide
+local function checkSide(side) end
+checkSide('LEFT SIDE<??>')
+checkSide('edge<??>')
+checkSide(dev<??>)
+checkSide('unknown<??>')
+checkSide(value or fallback<??>)
+checkSide(left side<??>)
+]], function (marks, uri)
+    local function matches(index)
+        ---@type table<string, CompletionItem>
+        local list = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][index][1])) do
+            if item.kind == ls.spec.CompletionItemKind.EnumMember then
+                local edit = assert(item.textEdit)
+                list[edit.newText] = item
+            end
+        end
+        return list
+    end
+    local left = assert(matches(1).left)
+    local quoted = assert(left.textEdit)
+    assert(assert(left.filterText):find('left side', 1, true))
+    lt.assertEquals(quoted.start, marks['?'][1][1] - 9)
+    lt.assertEquals(quoted.finish, marks['?'][1][1])
+    local right = assert(matches(2).right)
+    lt.assertEquals(right.documentation, 'The right edge of the device')
+    local bare = assert(matches(3)['"left"'])
+    lt.assertEquals(assert(bare.textEdit).start, marks['?'][3][1] - 3)
+    assert(assert(bare.filterText):find('device', 1, true))
+    assert(not next(matches(4)))
+    assert(not next(matches(5)))
+    local phrase = assert(matches(6)['"left"'].textEdit)
+    lt.assertEquals(phrase.start, marks['?'][6][1] - 9)
+    lt.assertEquals(phrase.finish, marks['?'][6][1])
+end)
+
 for _, marker in ipairs { '|', '|>' } do
     TEST_FRAME([[
 ---@alias Mode

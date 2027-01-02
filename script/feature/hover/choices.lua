@@ -1,4 +1,5 @@
 local docs = require 'feature.documentation'
+local argumentChoices = require 'feature.argument-choices'
 local generic = require 'vm.generic'
 local enumKeys = require 'vm.enum-keys'
 local code = require 'metaprogram.markup'.inlineCode
@@ -353,6 +354,37 @@ function M.value(item, param, name, uri, node, value, generics)
         uri, node = aliases[1].uri, aliases[1].node
     end
     append(item, param, name, uri, node, {}, generics, nil, true)
+end
+
+--- 查找直接字符串实参在匹配签名中对应的候选说明。
+---@async
+---@param param Feature.Hover.Param
+---@param node integer
+---@param value string
+---@return string?
+function M.argument(param, node, value)
+    local ast = param.snapshot
+    for _, call in ipairs(param.sources) do
+        if ls.vm.isCall(ast.kind[call]) then
+            local callee = ast.first[call]
+            if not callee then return nil end
+            local kind = ast.kind[callee]
+            local index = (kind == 'method' or kind == 'safe-method') and 2 or 1
+            local argument = ast.next[callee]
+            while argument do
+                local expression = argument
+                while ast.kind[expression] == 'paren' do expression = ast.first[expression] end
+                if expression == node then
+                    local _, choices = argumentChoices.atCall(param, call, index, false)
+                    return argumentChoices.notes(choices?.literals[value])
+                end
+                index = index + 1
+                argument = ast.next[argument]
+            end
+            return nil
+        end
+    end
+    return nil
 end
 
 return M

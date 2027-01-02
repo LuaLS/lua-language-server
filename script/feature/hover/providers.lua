@@ -510,6 +510,7 @@ local function previewString(param, node, value, item)
     item.plaintext = text
 end
 
+---@async
 ---@param param Feature.Hover.Param
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]
@@ -527,7 +528,13 @@ local function literalItems(param, nodeId)
                 label = bytes == characters and '{} 个字节' % { bytes }
                     or '{} 个字节，{} 个字符' % { bytes, characters },
             }
-            previewString(param, nodeId, value, items[1])
+            local item = items[1]
+            previewString(param, nodeId, value, item)
+            local note = choices.argument(param, nodeId, value)
+            if note then
+                item.description = item.description and item.description .. '\n\n' .. note or note
+                if item.plaintext then item.plaintext = item.plaintext .. '\n\n' .. note end
+            end
         end
         return items
     end

@@ -556,3 +556,49 @@ local id = obj.<?id?>
     local text = assert(ls.feature.hover(uri, marks['?'][1][1])).value
     assert(not text:find('identifier', 1, true), text)
 end)
+
+TEST_HOVER([[
+---@alias DeviceSide
+---| 'left' # The left side of the device
+---| 'right' # The right side of the device
+---@param side DeviceSide
+local function checkSide(side) end
+checkSide("<?left?>")
+]], function (result)
+    local text = assert(result).value
+    assert(text:find('The left side of the device', 1, true), text)
+    assert(not text:find('The right side', 1, true), text)
+    assert(text:find('4 个字节', 1, true), text)
+end)
+
+TEST_HOVER([[
+---@alias First
+---| 'red' # First meaning
+---| 'blue'
+---@alias Second
+---| 'red' # Second meaning
+---| 'green'
+local obj = {}
+---@overload fun(self: table, group: 'first', color: First)
+---@param group 'second'
+---@param color Second
+function obj:paint(group, color) end
+obj:paint('second', ("<?r?>\101d"))
+]], function (result)
+    local text = assert(result).value
+    assert(text:find('Second meaning', 1, true), text)
+    assert(not text:find('First meaning', 1, true), text)
+    assert(text:find('red', 1, true), text)
+end)
+
+TEST_HOVER([[
+---@alias Size
+---| 'small' # Small size
+---| 'large'
+---@param size Size
+local function use(size) end
+use('prefix' .. '<?small?>')
+]], function (result)
+    local text = assert(result).value
+    assert(not text:find('Small size', 1, true), text)
+end)

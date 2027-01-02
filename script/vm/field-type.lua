@@ -533,6 +533,30 @@ local function fieldWriteTarget(vm, uri, nodeId, declarationOnly)
     end)
 end
 
+--- 区分精确类构造式中的未知键和匹配宽泛索引的键。
+---@async
+---@param vm VM
+---@param target VM.Type
+---@param key VM.Value
+---@return VM.Value? expected
+---@return VM.FieldStatus status
+function ls.vm.constructorClassIndex(vm, target, key)
+    local classes = target.classes
+    if not classes then return nil, 'unknown' end
+    local indexed = false
+    local value, complete, status = evaluateClassField(vm, classes, key, false, target.arguments, {
+        source = 'declarations',
+        writing = true,
+        onBroadIndex = function () indexed = true end,
+        onDirection = function (direction)
+            if direction == 'element' then indexed = true end
+        end,
+    })
+    if status == 'unknown' then return nil, vm:getDeclaredClassFieldStatus(target, key) end
+    if complete and indexed then return value, status end
+    return nil, status
+end
+
 --- 查询字段写入目标的声明类型。
 ---@async
 ---@param vm VM

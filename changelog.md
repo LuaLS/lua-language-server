@@ -70,6 +70,7 @@
 * `FIX` Apply member visibility patterns to class fields defined by assignment, including fixed string keys. [#2754](https://github.com/LuaLS/lua-language-server/issues/2754)
 * `FIX` Restore last-element and append completions after `[#`, including the closing bracket in the suggestion. [#2404](https://github.com/LuaLS/lua-language-server/issues/2404)
 * `FIX` Use the callback's declared receiver and parameters for methods defined on factory results, keeping inherited methods' more specific receivers. [#3120](https://github.com/LuaLS/lua-language-server/issues/3120)
+* `FIX` Report incompatible values at valid keys in tables with a `[any]: never` fallback and in exact class constructors. [#3295](https://github.com/LuaLS/lua-language-server/issues/3295)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

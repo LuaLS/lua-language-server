@@ -337,13 +337,15 @@ function M.field(compare, source, key, value, expected, strict, seen, depth)
     return result
 end
 
---- 精确类的直接构造式只接受声明中的键，类绑定本身交由字段注入检查。
+--- 检查精确类构造式的未声明键和索引值，类表自身交由字段注入检查。
 ---@async
----@param source VM.Value
+---@param compare async fun(source: VM.Value?, target: VM.Value?, strict: boolean, seen?: table, depth?: integer): boolean?, VM.FieldMismatch?
+---@param source table
 ---@param target VM.Type
 ---@param seen table
+---@param depth integer
 ---@return VM.FieldMismatch?
-function M.extraClassField(source, target, seen)
+function M.classEntries(compare, source, target, seen, depth)
     if not seen.constructing?[source] or not ls.vm.classAttribute(target, 'exact') then return nil end
     local literal = seen.sources[source]
     if not literal or literal.uri ~= seen.uri or seen.vm:getBindings(seen.uri)?.tableClassBindings[literal.node] then
@@ -351,13 +353,73 @@ function M.extraClassField(source, target, seen)
     end
     local first
     for key, node in pairs(literal.fields) do
-        if (type(key) == 'string' or type(key) == 'number' or type(key) == 'boolean')
-        and (not first or node < first.node)
-        and seen.vm:getDeclaredClassFieldStatus(target, key) == 'missing' then
+        if type(key) ~= 'string' and type(key) ~= 'number' and type(key) ~= 'boolean' then goto continue end
+        if first and node >= first.node then goto continue end
+        local expected, status = ls.vm.constructorClassIndex(seen.vm, target, key)
+        if status == 'missing' then
             first = { node = node, key = key, undeclaredKey = true }
+        elseif expected ~= nil then
+            local actual = rawget(source, key)
+            if actual ~= nil then
+                local fits, mismatch = M.field(compare, source, key, actual, expected, false, seen, depth)
+                if fits == false and mismatch then first = mismatch end
+            end
         end
+        ::continue::
     end
     return first
+end
+
+--- 检查带 never 兜底的表中非具名键的限制和具体索引值。
+---@async
+---@param compare async fun(source: VM.Value?, target: VM.Value?, strict: boolean, seen?: table, depth?: integer): boolean?, VM.FieldMismatch?
+---@param source? VM.Value
+---@param sourceFields? VM.RecordField[]
+---@param target VM.Type
+---@param strict boolean
+---@param seen table
+---@param depth integer
+---@return boolean
+---@return VM.FieldMismatch?
+function M.closedEntries(compare, source, sourceFields, target, strict, seen, depth)
+    local named = target.fields or {}
+    ---@async
+    ---@param key any
+    ---@param value? VM.Value
+    ---@return boolean?
+    ---@return VM.FieldMismatch?
+    local function check(key, value)
+        if value == nil or ls.vm.asType(value)?.type == 'nil' then return true end
+        for _, field in ipairs(named) do
+            if field.name == key then return true end
+        end
+        local expected, known, found = ls.vm.findIndexField(target, key)
+        if not known or not found then return true end
+        if ls.vm.asType(ls.vm.expandAliases(expected))?.type == 'never' then
+            local node = seen.constructing?[source] and seen.sources[source]?.fields[key]
+            if not node then return false end
+            return false, { node = node, key = key, forbiddenKey = true }
+        end
+        return M.field(compare, source, key, value, expected, strict, seen, depth)
+    end
+    if type(source) == 'table' and getmetatable(source) == nil then
+        local first
+        for key, value in pairs(source) do
+            if type(key) ~= 'string' and type(key) ~= 'number' and type(key) ~= 'boolean' then goto continue end
+            local fits, mismatch = check(key, value)
+            if fits == false then
+                if not mismatch then return false end
+                if not first or mismatch.node < first.node then first = mismatch end
+            end
+            ::continue::
+        end
+        if first then return false, first end
+    elseif sourceFields then
+        for _, field in ipairs(sourceFields) do
+            if not field.optional and check(field.name, field.value) == false then return false end
+        end
+    end
+    return true
 end
 
 --- 检查构造表的数组元素或索引字段，按源码顺序选择失败位置。

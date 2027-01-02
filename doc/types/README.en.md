@@ -254,6 +254,16 @@ Set the default type to `never` to limit the table to the fields you list.
 local options = { timeout = 3 } -- Only timeout is allowed
 ```
 
+Combine an index signature with the fallback to restrict both keys and values. The dictionary can omit any of the allowed keys.
+
+```lua
+---@alias State 'ready' | 'running'
+---@type { [State]: number, [any]: never }
+local scores = { ready = 1 }
+scores = { running = false } -- Expected a number
+scores = { other = 2 }       -- Key not allowed
+```
+
 ### Arrays
 
 Append `[]` to the element type to describe an array.

@@ -254,6 +254,16 @@ local options = { timeout = 3, debug = true, retry = false }
 local options = { timeout = 3 } -- 只接受 timeout
 ```
 
+也可以用索引限制字典的键和值。允许的键不必全部出现。
+
+```lua
+---@alias State 'ready' | 'running'
+---@type { [State]: number, [any]: never }
+local scores = { ready = 1 }
+scores = { running = false } -- 值应为数字
+scores = { other = 2 }       -- 不允许这个键
+```
+
 ### 数组
 
 在元素类型后面加上 `[]` 就是数组类型。

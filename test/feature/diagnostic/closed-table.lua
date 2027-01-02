@@ -645,3 +645,89 @@ SharedEnv.SharedOptions = {}
     root.uriSet[source] = nil
     scope.vm:publish(source, nil)
 end, { ['Lua.diagnostics.neededFileStatus'] = { ['type-assign-mismatch'] = 'Any' } })
+
+for _, declaration in ipairs {
+    '---@alias Scores { label?: string, [integer]: number, [any]: never }',
+    '---@class (exact) Scores\n---@field label? string\n---@field [integer] number',
+} do
+    check(declaration .. [[
+
+---@param scores Scores
+local function use(scores) end
+---@type Scores
+local scores = { label = 'ok', [1] = 42 }
+scores = { [2] = 'oops' }
+use { [3] = false }
+use { label = 'ok', [4] = 100 }
+---@return Scores
+local function invalid() return { [5] = 'wrong' } end
+---@return Scores
+local function valid() return { [6] = 1 } end
+]], { "type-assign-mismatch/'oops'", 'type-param-mismatch/false', "type-return-mismatch/'wrong'" })
+end
+
+check([[
+---@enum State
+local State = { READY = 1, RUNNING = 2 }
+---@class BaseState
+local BaseState = {}
+---@alias States { [State]: BaseState, [any]: never }
+---@param states States
+local function use(states) end
+use { [State.READY] = {} }
+use { [State.RUNNING] = 69 }
+use { ['kek'] = {} }
+local saved = { [State.READY] = true }
+use(saved)
+]], { 'type-param-mismatch/69', "type-param-mismatch/{ ['kek'] = {} }", 'type-param-mismatch/saved' })
+
+check([[
+---@class (exact) Counts
+---@field [string] integer
+---@field label string
+---@param counts Counts
+local function use(counts) end
+use { label = 'good', total = 4 }
+use { label = 'good', total = 'bad' }
+]], { "type-param-mismatch/'bad'" })
+
+check([[
+---@class (exact) Words: string[]
+---@type Words
+local data = { 'x' }
+data = { [0] = 'zero' }
+data = { [-1] = 'other' }
+data = { [2] = false }
+]], { 'type-assign-mismatch/0', 'type-assign-mismatch/-1', 'type-assign-mismatch/false' })
+
+check([[
+---@class (exact) Box<T>
+---@field [string] T
+---@param data Box<integer>|Box<string>
+local function use(data) end
+use { x = 1 }
+use { x = 'a' }
+use { x = true }
+]], { 'type-param-mismatch/{ x = true }' })
+
+check([[
+---@class IndexBase<T>
+---@field [string] T
+---@class (exact) Inventory: IndexBase<{ size: integer }>
+---@param items Inventory
+local function use(items) end
+use { title = { size = 'bad' } }
+use { title = { size = 1 } }
+use { title = 42 }
+]], { "type-param-mismatch/'bad'", 'type-param-mismatch/42' })
+
+check([[
+---@alias State 'ready' | 'running'
+---@alias Scores { [State]: number, [any]: never }
+---@type Scores
+local scores = { ready = 1 }
+scores = {}
+scores = { running = false }
+scores = { other = 2 }
+scores.ready = nil
+]], { 'type-assign-mismatch/false', 'type-assign-mismatch/other' })

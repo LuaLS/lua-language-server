@@ -3866,3 +3866,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 工厂实例的回调接收者
 
 [#3120](https://github.com/LuaLS/lua-language-server/issues/3120) 在匿名函数赋值时能从字段取到签名，换成具名方法则丢失。修正后原例的 `self` 为 `Zone`，另一个参数为 `Creature`。原例没有为 `Position` 声明构造签名，仍保留不可调用诊断。另测得父类签名可能遮挡子类成员，见[求值台账](../skills/luals-server-dev/references/facts/eval-context.md#工厂实例上的方法回调)。
+
+## 2027-01-02 · 字典构造时的索引值
+
+[#3295](https://github.com/LuaLS/lua-language-server/issues/3295) 的普通字典允许额外键。显式限制键后，已能检查多余键，却对符合索引的键漏查了值。让这部分值复用构造式检查，具体示例与边界见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#封闭表与精确类的索引值)。

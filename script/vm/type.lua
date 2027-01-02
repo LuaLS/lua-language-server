@@ -1307,33 +1307,10 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
     if (targetIndexer or targetType?.indexers) and targetType and ls.vm.hasNeverFallback(targetType) then
         local named = targetType.fields or {}
         local sourceFields = sourceType?.fields or comparisonFields(source, sourceType, seen, true)
-        ---@async
-        local function forbidden(key, value)
-            if value == nil or ls.vm.asType(value)?.type == 'nil' then return false end
-            for _, field in ipairs(named) do
-                if field.name == key then return false end
-            end
-            local expected, known, found = ls.vm.findIndexField(targetType, key)
-            return known and found and ls.vm.asType(ls.vm.expandAliases(expected))?.type == 'never'
-        end
-        if type(source) == 'table' and getmetatable(source) == nil then
-            local first
-            for key, value in pairs(source) do
-                if (type(key) == 'string' or type(key) == 'number' or type(key) == 'boolean')
-                and forbidden(key, value) then
-                    local node = seen.constructing?[source] and seen.sources[source]?.fields[key]
-                    if not node then return false end
-                    if not first or node < first.node then
-                        first = { node = node, key = key, forbiddenKey = true }
-                    end
-                end
-            end
-            if first then return false, first end
-        elseif sourceFields then
-            for _, field in ipairs(sourceFields) do
-                if not field.optional and forbidden(field.name, field.value) then return false end
-            end
-        end
+        local fits, mismatch = constructor.closedEntries(
+            compareTypes, source, sourceFields, targetType, strict, seen, depth + 1
+        )
+        if not fits then return false, mismatch end
         if sourceFields then
             return compareRecordFields(source, sourceFields, target, named, strict, false, false, seen, depth)
         end
@@ -1486,7 +1463,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         end
         local extra
         if constructing and not strict and type(source) == 'table' then
-            extra = constructor.extraClassField(source, targetType, seen)
+            extra = constructor.classEntries(compareTypes, source, targetType, seen, depth + 1)
         end
         local targetFields = comparisonFields(target, targetType, seen)
         if not targetFields then

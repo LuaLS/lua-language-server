@@ -207,7 +207,7 @@ function completionPreview() {
     console.log('Completion preview with nested modules and filtered signatures passed')
 }
 
-function moduleReports() {
+async function moduleReports() {
     const dir = join(cwd, 'modules')
     mkdirSync(join(dir, 'sample'), { recursive: true })
     writeFileSync(join(dir, 'sample', 'init.lua'), 'return {}\n')
@@ -228,10 +228,17 @@ function moduleReports() {
     assert.ok(!events.some(e => e.diagnostic?.moduleTarget))
     // Keep the parser busy after the file watcher has finished reading the new text.
     const padding = ';'.repeat(32768) + '\n'
-    writeFileSync(b, padding + "return require 'sample'\n")
-    assert.deepEqual(moduleConflicts(json('diagnostic', ...byId(id))), [])
-    writeFileSync(b, padding + "return require 'sample.init'\n")
-    assert.deepEqual(moduleConflicts(json('diagnostic', ...byId(id))), expected)
+    async function afterWrite(name, marker) {
+        writeFileSync(b, padding + marker + "()\nreturn require '" + name + "'\n")
+        // The OS can batch successive file notifications. Check both files in the first report for this edit.
+        const current = await waitFor(() => {
+            const report = json('diagnostic', ...byId(id))
+            return report.diagnostics[expected[1]]?.some(d => d.message.includes(marker)) && report
+        })
+        return moduleConflicts(current)
+    }
+    assert.deepEqual(await afterWrite('sample', 'DiskShortName'), [])
+    assert.deepEqual(await afterWrite('sample.init', 'DiskFullName'), expected)
     assert.deepEqual(json('close', '#' + id).stopped, [id])
 }
 
@@ -345,7 +352,7 @@ try {
     assert.equal(run([]), '')
     interactive()
     await cli()
-    moduleReports()
+    await moduleReports()
     completionPreview()
     await windows()
 } finally {

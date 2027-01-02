@@ -5,7 +5,7 @@ return {
     ["config.addonRepositoryPath"] = "Caminho do repositório de addons.", -- AI:en-us:63200dc635c22780:f5bc702b27bde0cb
     ["config.codeLens.enable"] = "Ativar CodeLens.", -- AI:en-us:327ab49f347746ed:3d7861c82cf2bf7b
     ["config.codeLens.metaprogram"] = "Mostrar contagens de execução de metaprogramas, tempo de CPU e tempo real no CodeLens.", -- AI:en-us:d7bdd9e981b5c477:8f964551136265cb
-    ["config.completion.autoRequire"] = "(Ainda não restaurado) Importações automáticas indisponíveis. Digite `require` para completar caminhos de módulos.", -- AI:en-us:031bce5e145a9e1a:d04e903e3460ebdf
+    ["config.completion.autoRequire"] = "Oferece importações de módulos no preenchimento automático. Aceitar uma sugestão marcada insere uma importação local.",
     ["config.completion.callSnippet"] = "Oferecer trechos de chamadas de função nas conclusões.", -- AI:en-us:1f6e69ffcd8f25e3:4aaa80272ad30686
     ["config.completion.callSnippet.Both"] = "Oferecer texto simples e trecho.", -- AI:en-us:31fe6a3ac0900c2a:70413e20d17b68f4
     ["config.completion.callSnippet.Disable"] = "Oferecer apenas texto simples.", -- AI:en-us:ef77afa76ae35694:d6825f7f9d65755d
@@ -17,6 +17,7 @@ return {
     ["config.completion.keywordSnippet.Disable"] = "Oferecer apenas texto simples.", -- AI:en-us:ef77afa76ae35694:d6825f7f9d65755d
     ["config.completion.keywordSnippet.Replace"] = "Oferecer apenas o trecho.", -- AI:en-us:ed6db94788ca8d15:81b3fae47f57b183
     ["config.completion.postfix"] = "Caractere de gatilho para conclusão pós-fixa.", -- AI:en-us:6e6bf8d64ca8444c:04b9f0c97d4592bd
+    ["config.completion.requireFunction"] = "Função para importar módulos nas correções rápidas e no preenchimento automático.",
     ["config.completion.requireSeparator"] = "Separador entre segmentos de caminho em nomes de módulos.", -- AI:en-us:7ab0f6ebeda9bef1:29e42c17a6855f2f
     ["config.completion.showParams"] = "Mostrar nomes de parâmetros nas conclusões de funções.", -- AI:en-us:d81e7df447c21389:8db76c3db80748dc
     ["config.completion.showWord"] = "Quando sugerir palavras do texto ao redor.", -- AI:en-us:9a1fc5972753bfa1:10b72c23e9e657e6

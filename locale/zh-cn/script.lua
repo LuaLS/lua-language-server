@@ -33,6 +33,7 @@ return {
     ["Expected a field source such as `t[K]` or `t[\"name\"]`."] = "请用 `t[K]` 或 `t[\"name\"]` 指定字段来源。",
     ["Expected an integer in the annotation."] = "注解中此处需要整数。",
     ["Expected arguments after the method name."] = "方法名后缺少调用参数。",
+    ["Import {} from {}"] = "导入 {}，来源为 {}",
     ["Invalid section in a custom type alias."] = "自定义类型别名中的代码段无效。",
     ["Nested `[[` in a long string. Use `[=[` and `]=]` for the outer string."] = "长字符串中嵌套了 `[[`，外层可使用 `[=[` 和 `]=]`。",
     ["Non-ASCII identifiers require `runtime.unicodeName`."] = "使用非 ASCII 标识符需要启用 `runtime.unicodeName`。",

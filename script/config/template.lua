@@ -373,7 +373,8 @@ local template = {
                                                 'Fallback',
                                                 'Disable',
                                             },
-    ['Lua.completion.autoRequire']          = Type.Boolean >> true,
+    ['Lua.completion.autoRequire']          = Type.Boolean >> false,
+    ['Lua.completion.requireFunction']      = Type.String  >> 'require',
     ['Lua.completion.showParams']           = Type.Boolean >> true,
     ['Lua.completion.requireSeparator']     = Type.String  >> '.',
     ['Lua.completion.postfix']              = Type.String  >> '@',
@@ -477,7 +478,6 @@ template['Lua.type.inferTableSize'].deprecated = true
 template['Lua.diagnostics.groupSeverity'].deprecated = true
 template['Lua.diagnostics.groupFileStatus'].deprecated = true
 
-template['Lua.completion.autoRequire'].inactive = true
 template['Lua.spell.dict'].inactive = true
 template['Lua.nameStyle.config'].inactive = true
 

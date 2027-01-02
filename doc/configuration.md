@@ -531,6 +531,27 @@ local c = 3
 
 💡 LuaLS 默认在没有合适的补全项时提供单词补全。想关闭单词补全，可以把 `completion.showWord` 设为 `Disable`。
 
+### 导入模块
+
+在未定义的全局变量上使用快捷修复，可以按文件名或模块返回的类名导入模块。同名模块会分别列出路径，供你选择。
+
+如果想直接从补全列表导入模块，打开 `completion.autoRequire`。只有选中标有模块来源的候选才会插入导入语句。比如，使用 `import` 加载模块的项目可以这样配置。
+
+```json
+{
+  "completion.autoRequire": true,
+  "completion.requireFunction": "import"
+}
+```
+
+如果 `src/myclass.lua` 返回一个标为 `MyClass` 的局部类表，选中来自 `src.myclass` 的 `MyClass` 候选后，LuaLS 会插入以下语句。
+
+```lua
+local MyClass = import("src.myclass")
+```
+
+LuaLS 会沿用已有导入语句的引号和括号风格。加载函数设置只控制插入的代码。如果还需要推断自定义加载函数的返回类型，请[给加载函数添加注解](types/module.md#补全模块名)。
+
 ### 行内提示
 
 用 `hint.enable` 控制所有行内提示，也可以单独调整某一种提示。
@@ -629,11 +650,13 @@ luals --build-config
 
 | 键名 | 类型或可选值 | 默认值 | 用途 |
 | --- | --- | --- | --- |
+| `completion.autoRequire` | 布尔值 | `false` | 在补全列表中提供模块导入候选。选中标有模块来源的候选时插入局部导入语句。 |
 | `completion.callSnippet` | `Disable`、`Both`、`Replace` | `Disable` | 插入函数调用时提供的候选形式。 |
 | `completion.displayContext` | 整数 | `0` | 补全详情中预览的函数源码行数。`0` 关闭预览。 |
 | `completion.enable` | 布尔值 | `true` | 启用代码补全。 |
 | `completion.keywordSnippet` | `Disable`、`Both`、`Replace` | `Replace` | 插入关键字时提供的候选形式。 |
 | `completion.postfix` | 字符串 | `@` | 后缀补全的触发字符。 |
+| `completion.requireFunction` | 字符串 | `require` | 快捷修复和补全导入模块时使用的函数名。 |
 | `completion.requireSeparator` | 字符串 | `.` | 模块名各段之间的分隔符。 |
 | `completion.showParams` | 布尔值 | `true` | 补全函数时显示参数名。 |
 | `completion.showWord` | `Enable`、`Fallback`、`Disable` | `Fallback` | 没有语义候选时补全单词。当前 `Enable` 与 `Fallback` 相同。 |
@@ -701,7 +724,6 @@ V4 仍读取下表中的诊断分组设置和 `hover.enumsLimit`。其他键用�
 
 | 键名 | 类型或可选值 | 默认值 | 用途 |
 | --- | --- | --- | --- |
-| `completion.autoRequire` | 布尔值 | `true` | （尚未恢复）暂不自动导入。输入 `require` 后仍可补全模块路径。 |
 | `diagnostics.groupFileStatus` | 对象 | `{}` | 仍支持按组设置检查范围。新项目用 `diagnostics.neededFileStatus`。 |
 | `diagnostics.groupSeverity` | 对象 | `{}` | 仍支持按组设置等级。新项目用 `diagnostics.severity`。 |
 | `docScriptPath` | 字符串 | `""` | （废弃）V4 不再执行文档脚本。可用 `--doc` 导出 `doc.json` 后自行处理。 |

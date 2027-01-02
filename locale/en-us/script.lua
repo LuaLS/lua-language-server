@@ -33,6 +33,7 @@ return {
     ["Expected a field source such as `t[K]` or `t[\"name\"]`."] = "Expected a field source such as `t[K]` or `t[\"name\"]`.",
     ["Expected an integer in the annotation."] = "Expected an integer in the annotation.",
     ["Expected arguments after the method name."] = "Expected arguments after the method name.",
+    ["Import {} from {}"] = "Import {} from {}",
     ["Invalid section in a custom type alias."] = "Invalid section in a custom type alias.",
     ["Nested `[[` in a long string. Use `[=[` and `]=]` for the outer string."] = "Nested `[[` in a long string. Use `[=[` and `]=]` for the outer string.",
     ["Non-ASCII identifiers require `runtime.unicodeName`."] = "Non-ASCII identifiers require `runtime.unicodeName`.",

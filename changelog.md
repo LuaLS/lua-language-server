@@ -3,6 +3,7 @@
 ## Unreleased
 
 * `NEW` Enable `//` floor division on LuaJIT and older Lua runtimes with `"floor_division"` in `runtime.nonstandardSymbol`. The `"//"` entry still enables line comments and takes precedence. [#3504](https://github.com/LuaLS/lua-language-server/issues/3504)
+* `NEW` Import modules by file or exported class name from the undefined-global quick fix. Enable `completion.autoRequire` for import suggestions and set `completion.requireFunction` to use a custom loader. [#861](https://github.com/LuaLS/lua-language-server/issues/861) [#3202](https://github.com/LuaLS/lua-language-server/issues/3202)
 * `FIX` Checking one parameter of an overloaded function now narrows the others. Type guards such as `type` also narrow related return values and parameters from tuple unions. [#2342](https://github.com/LuaLS/lua-language-server/issues/2342)
 * `FIX` Initializing a subclass declared with `@class` by calling a factory that returns its parent no longer triggers a false assignment warning. [#2468](https://github.com/LuaLS/lua-language-server/issues/2468) [#2978](https://github.com/LuaLS/lua-language-server/issues/2978)
 * `FIX` LuaCats annotations in long comments now work on the same line or on consecutive lines. Place `@type` after each name to annotate multiple locals in one declaration. [#3350](https://github.com/LuaLS/lua-language-server/issues/3350)

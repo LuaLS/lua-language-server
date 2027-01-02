@@ -341,11 +341,23 @@ local function collect(ast, matchName)
             end
         end
     end
-    local aliases
+    local aliases, classes
     local statement = ast.first[ast.root]
     while statement do
         local kind = ast.kind[statement]
-        if kind == 'cat-meta' then
+        if kind == 'class' then
+            classes = classes or {}
+            classes[#classes+1] = statement
+        elseif kind == 'return' then
+            local result = ast.first[statement]
+            local resultKind = ast.kind[result]
+            if resultKind == 'read' or resultKind == 'table' or resultKind == 'function' or resultKind == 'call' then
+                add('module-exports', result)
+                if classes and resultKind == 'read' and not ast.next[result] then
+                    for _, class in ipairs(classes) do add('module-exports', class) end
+                end
+            end
+        elseif kind == 'cat-meta' then
             add('meta:file', statement)
             if ast.first[statement] then
                 add('meta:module', ast.first[statement])

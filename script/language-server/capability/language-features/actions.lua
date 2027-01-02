@@ -193,6 +193,12 @@ ls.capability.register('textDocument/codeAction', function (server, params, task
         if type(diag.code) ~= 'string' or diag.source and diag.source ~= 'Lua' then goto continue end
         local start, finish = converter:at(diag.range.start), converter:at(diag.range['end'])
         if start > last or finish < first then goto continue end
+        if owner and diag.code == 'undefined-global' then
+            for _, item in ipairs(edits.moduleImport.fixes(owner, document, ast, start, finish)) do
+                local title = ~'Import {} from {}' % { item.name, item.path }
+                add(title, 'quickfix', converter:range(item.offset, item.offset), item.text, diag)
+            end
+        end
         if owner and diag.code == 'metaprogram' then
             local at = start
             require 'metaprogram.faults'.diagnostics(owner.vm, uri, function (item)

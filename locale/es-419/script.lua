@@ -84,6 +84,7 @@ return {
     ["Initialization"] = "Inicialización", -- AI:en-us:8be62fc3ae5ed455:110432a38b9d97b9
     ["Invalid escape sequence."] = "Secuencia inválida de escape.",
     ["Invalid global (`_ENV` is `nil`)."] = "Global inválido (`_ENV` es `nil`).", -- AI:en-us:608eeba001e693fb:d7d7db87e2caca56
+    ["Import {} from {}"] = "Importar {} desde {}",
     ["Invalid section in a custom type alias."] = "Sección no válida en un alias de tipo personalizado.", -- AI:en-us:1868b6455d15bf94:c681a11e5f57479d
     ["Line contains only whitespace."] = "La línea contiene solo espacios en blanco.", -- AI:en-us:e02db11afcaaeeee:4924dd38eaeefb7f
     ["Lua groups `{}` before `or`. Use parentheses to make the intended grouping explicit."] = "Lua agrupa `{}` antes que `or`. Usa paréntesis para hacer explícito el agrupamiento previsto.", -- AI:en-us:d919fd23303239f4:9212b926a6116647

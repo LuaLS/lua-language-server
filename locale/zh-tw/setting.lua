@@ -5,7 +5,7 @@ return {
     ["config.addonRepositoryPath"] = "附加元件儲存庫的路徑。", -- AI:en-us:63200dc635c22780:1304f4c8878bd4f6
     ["config.codeLens.enable"] = "啟用 CodeLens。", -- AI:en-us:327ab49f347746ed:bb77f7ad056e6aad
     ["config.codeLens.metaprogram"] = "在 CodeLens 中顯示中繼程式的執行次數、CPU 時間與實際耗時。", -- AI:en-us:d7bdd9e981b5c477:76142fc65e5aba0b
-    ["config.completion.autoRequire"] = "（尚未恢復）無法使用自動匯入。輸入 `require` 以完成模組路徑。", -- AI:en-us:031bce5e145a9e1a:419fe9cbd1914046
+    ["config.completion.autoRequire"] = "在補全清單中提供模組匯入選項。選取標示模組來源的項目時插入區域匯入陳述式。",
     ["config.completion.callSnippet"] = "在補全中提供函式呼叫片段。", -- AI:en-us:1f6e69ffcd8f25e3:17153cd300bbbaeb
     ["config.completion.callSnippet.Both"] = "同時提供純文字與片段。", -- AI:en-us:31fe6a3ac0900c2a:98f59643a28ed95c
     ["config.completion.callSnippet.Disable"] = "僅提供純文字。", -- AI:en-us:ef77afa76ae35694:258461b961be6057
@@ -17,6 +17,7 @@ return {
     ["config.completion.keywordSnippet.Disable"] = "僅提供純文字。", -- AI:en-us:ef77afa76ae35694:258461b961be6057
     ["config.completion.keywordSnippet.Replace"] = "僅提供片段。", -- AI:en-us:ed6db94788ca8d15:74d75d702fddff76
     ["config.completion.postfix"] = "後綴補全的觸發字元。", -- AI:en-us:6e6bf8d64ca8444c:84c54d5df03bd78d
+    ["config.completion.requireFunction"] = "快速修正和補全匯入模組時使用的函式名稱。",
     ["config.completion.requireSeparator"] = "模組名稱中路徑區段之間的分隔符號。", -- AI:en-us:7ab0f6ebeda9bef1:482df9dcba9d7dbe
     ["config.completion.showParams"] = "在函式補全中顯示參數名稱。", -- AI:en-us:d81e7df447c21389:081e980fecca6434
     ["config.completion.showWord"] = "何時建議周圍文字中的詞彙。", -- AI:en-us:9a1fc5972753bfa1:59b1d8a57966a574

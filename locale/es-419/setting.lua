@@ -5,7 +5,7 @@ return {
     ["config.addonRepositoryPath"] = "Ruta al repositorio de complementos.", -- AI:en-us:63200dc635c22780:ec7ce5bccaf01e8f
     ["config.codeLens.enable"] = "Habilitar CodeLens.", -- AI:en-us:327ab49f347746ed:55b5f4495d81936b
     ["config.codeLens.metaprogram"] = "Mostrar recuentos de ejecución de metaprogramas, tiempo de CPU y tiempo real en CodeLens.", -- AI:en-us:d7bdd9e981b5c477:7c76fda961cf8f0c
-    ["config.completion.autoRequire"] = "(Aún no restaurado) Las importaciones automáticas no están disponibles. Escriba `require` para completar rutas de módulos.", -- AI:en-us:031bce5e145a9e1a:3c33a490689a23fc
+    ["config.completion.autoRequire"] = "Ofrece importaciones de módulos en el autocompletado. Al aceptar una sugerencia marcada, se inserta una importación local.",
     ["config.completion.callSnippet"] = "Ofrecer fragmentos de llamadas a funciones en las finalizaciones.", -- AI:en-us:1f6e69ffcd8f25e3:7250a0d1bbfbffac
     ["config.completion.callSnippet.Both"] = "Ofrecer texto sin formato y fragmento.", -- AI:en-us:31fe6a3ac0900c2a:2451c6ec1d400701
     ["config.completion.callSnippet.Disable"] = "Ofrecer solo texto sin formato.", -- AI:en-us:ef77afa76ae35694:e66a73ed88c9177f
@@ -17,6 +17,7 @@ return {
     ["config.completion.keywordSnippet.Disable"] = "Ofrecer solo texto sin formato.", -- AI:en-us:ef77afa76ae35694:e66a73ed88c9177f
     ["config.completion.keywordSnippet.Replace"] = "Ofrecer solo el fragmento.", -- AI:en-us:ed6db94788ca8d15:27de4494298081d5
     ["config.completion.postfix"] = "Carácter de activación para la finalización de posfijo.", -- AI:en-us:6e6bf8d64ca8444c:ddb2d7474abd41e0
+    ["config.completion.requireFunction"] = "Función para importar módulos en las correcciones rápidas y el autocompletado.",
     ["config.completion.requireSeparator"] = "Separador entre segmentos de ruta en nombres de módulos.", -- AI:en-us:7ab0f6ebeda9bef1:f313d589c82582bd
     ["config.completion.showParams"] = "Mostrar nombres de parámetros en las finalizaciones de funciones.", -- AI:en-us:d81e7df447c21389:a6750a24efd1c13e
     ["config.completion.showWord"] = "Cuándo sugerir palabras del texto circundante.", -- AI:en-us:9a1fc5972753bfa1:59a7e35d5cb8b194

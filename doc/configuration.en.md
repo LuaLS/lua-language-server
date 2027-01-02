@@ -531,6 +531,27 @@ The defaults are 20 fields and 10 union members. `nil` always appears and does n
 
 💡 LuaLS offers word completions by default when it has no suitable suggestions. To turn them off, set `completion.showWord` to `Disable`.
 
+### Import modules
+
+Use the quick fix on an undefined global to import a module by its file name or the name of the class it returns. If several modules match, choose the path you want.
+
+To import directly from completion, enable `completion.autoRequire`. Only suggestions marked with a module path add an import. For example, a project using `import` can set
+
+```json
+{
+  "completion.autoRequire": true,
+  "completion.requireFunction": "import"
+}
+```
+
+If `src/myclass.lua` returns a local table annotated as `MyClass`, accepting the `MyClass` suggestion for `src.myclass` inserts
+
+```lua
+local MyClass = import("src.myclass")
+```
+
+LuaLS follows the quotes and parentheses of existing imports. The loader setting controls the inserted code. To infer the return type of a custom loader, [annotate its signature](types/module.en.md#completing-module-names).
+
 ### Inlay hints
 
 Use `hint.enable` for all inlay hints or adjust individual hints.
@@ -629,11 +650,13 @@ For both snippet settings, `Disable` offers plain text, `Both` offers plain text
 
 | Key | Type or choices | Default | Purpose |
 | --- | --- | --- | --- |
+| `completion.autoRequire` | boolean | `false` | Offer module imports in completion. Accepting a marked item inserts a local import. |
 | `completion.callSnippet` | `Disable` / `Both` / `Replace` | `Disable` | Completion forms for function calls. |
 | `completion.displayContext` | integer | `0` | Lines of function source in completion details. Set to `0` to hide the preview. |
 | `completion.enable` | boolean | `true` | Enable code completion. |
 | `completion.keywordSnippet` | `Disable` / `Both` / `Replace` | `Replace` | Completion forms for Lua keywords. |
 | `completion.postfix` | string | `@` | Trigger character for postfix completion. |
+| `completion.requireFunction` | string | `require` | Function used to import modules in quick fixes and completion. |
 | `completion.requireSeparator` | string | `.` | Separator between path segments in module names. |
 | `completion.showParams` | boolean | `true` | Show parameter names in function completions. |
 | `completion.showWord` | `Enable` / `Fallback` / `Disable` | `Fallback` | Suggest words when there are no semantic candidates. `Enable` currently works like `Fallback`. |
@@ -701,7 +724,6 @@ V4 still reads the diagnostic group settings and `hover.enumsLimit`. The other k
 
 | Key | Type or choices | Default | Purpose |
 | --- | --- | --- | --- |
-| `completion.autoRequire` | boolean | `true` | (Not yet restored) Automatic imports are unavailable. Type `require` to complete module paths. |
 | `diagnostics.groupFileStatus` | object | `{}` | Group scopes still work. Prefer `diagnostics.neededFileStatus` for new projects. |
 | `diagnostics.groupSeverity` | object | `{}` | Group severities still work. Prefer `diagnostics.severity` for new projects. |
 | `docScriptPath` | string | `""` | (Deprecated) V4 no longer runs documentation scripts. Use `--doc` to export `doc.json` for post-processing. |

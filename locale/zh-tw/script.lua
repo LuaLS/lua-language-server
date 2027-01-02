@@ -84,6 +84,7 @@ return {
     ["Initialization"] = "初始化", -- AI:en-us:8be62fc3ae5ed455:65622e8ee9fb116b
     ["Invalid escape sequence."] = "錯誤的跳脫字元。",
     ["Invalid global (`_ENV` is `nil`)."] = "不能使用全域變數（ `_ENV` 被設為了 `nil` ）。",
+    ["Import {} from {}"] = "匯入 {}，來源為 {}",
     ["Invalid section in a custom type alias."] = "自訂型別別名中的節無效。",
     ["Line contains only whitespace."] = "此行僅包含空白字元。", -- AI:en-us:e02db11afcaaeeee:220ee9007674c0da
     ["Lua groups `{}` before `or`. Use parentheses to make the intended grouping explicit."] = "Lua 會先將 `{}` 分組，再處理 `or`。請使用括號明確表達預期的分組。", -- AI:en-us:d919fd23303239f4:50fc68b14996d7b8

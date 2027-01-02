@@ -48,6 +48,16 @@ async function session(encoding, mode, scenario) {
     if (mode === 'pull') {
         writeFileSync(join(root, 'protected.lua'), Buffer.from('FXAP\x01\x00\xff\nBinaryPayloadWord = 42', 'latin1'))
     }
+    if (mode === 'auto-import') {
+        mkdirSync(join(root, 'src'))
+        for (let i = 1; i <= 130; i++) {
+            writeFileSync(join(root, 'src', 'Packet' + String(i).padStart(3, '0') + '.lua'), 'return {}')
+        }
+        writeFileSync(join(root, 'src', 'myclass.lua'), '---@class MyClass\nlocal M = {}\nreturn M\n')
+        writeFileSync(join(root, '.luarc.json'), JSON.stringify({
+            'completion.autoRequire': true, 'completion.requireFunction': 'import',
+        }))
+    }
     writeFileSync(join(root, 'disk.lua'), disk)
     if (mode === 'linked') {
         mkdirSync(join(root, 'lua', 'stream'), { recursive: true })
@@ -298,6 +308,9 @@ async function session(encoding, mode, scenario) {
             textDocument: {
                 hover: { contentFormat: [contentFormat] }, definition: { linkSupport: true },
                 documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+                ...(mode === 'auto-import' ? { completion: { completionItem: {
+                    labelDetailsSupport: true, resolveSupport: { properties: ['documentation'] },
+                } } } : {}),
                 ...(mode === 'callback-keyword' || mode === 'array-index' ? { completion: { completionItem: { snippetSupport: true } } } : {}),
                 ...(['function-docs', 'meta-methods'].includes(mode) ? { signatureHelp: {
                     signatureInformation: { parameterInformation: { labelOffsetSupport: true } },
@@ -532,6 +545,52 @@ await session('utf-8', 'single', async ({ change, waitFor, uri }) => {
     change('local bad = )', 5)
     await waitFor('textDocument/publishDiagnostics', p => p.uri === uri && p.version === 5 && p.diagnostics.length)
 })
+await session('utf-16', 'auto-import', async ({ request, notify, change, textDocument }) => {
+    const header = 'local a = import("src.a")\r\nlocal b = import("src.b")\r\n'
+    const added = 'local MyClass = import("src.myclass")\r\n'
+    const body = 'MyClass.run()'
+    change(header + body, 2)
+    const range = { start: pos(2, 0), end: pos(2, 7) }
+    const actions = await request('textDocument/codeAction', {
+        textDocument, range, context: { only: ['quickfix'], diagnostics: [{ code: 'undefined-global', range }] },
+    })
+    const fix = actions.find(item => item.title.includes('src.myclass'))
+    const inserted = { range: { start: pos(2, 0), end: pos(2, 0) }, newText: added }
+    assert.deepEqual(fix.edit.documentChanges[0].edits, [inserted])
+    const line = 'local value = My'
+    change(header + line, 3)
+    async function candidate(character) {
+        const result = await request('textDocument/completion', { textDocument, position: pos(2, character) })
+        return (result.items ?? result).find(item => item.filterText === 'MyClass')
+    }
+    assert.ok(await candidate(line.length))
+    const cursor = pos(2, line.length)
+    notify('textDocument/didChange', {
+        textDocument: { ...textDocument, version: 4 },
+        contentChanges: [{ range: { start: cursor, end: cursor }, text: 'Cl' }],
+    })
+    const item = await candidate(line.length + 2)
+    assert.ok(item.label.includes('src.myclass'))
+    assert.deepEqual(item.additionalTextEdits, [inserted])
+    assert.deepEqual(item.textEdit, { range: { start: pos(2, line.length - 2), end: pos(2, line.length + 2) }, newText: 'MyClass' })
+    assert.equal(item.command, undefined)
+    change(header + added + body, 5)
+    const definition = await request('textDocument/definition', { textDocument, position: pos(3, 3) })
+    assert.deepEqual(definition[0].targetSelectionRange.start, pos(2, 6))
+    const suggest = async (prefix, version, triggerKind) => {
+        const source = 'local x = ' + prefix
+        change(source, version)
+        return request('textDocument/completion', {
+            textDocument, position: pos(0, source.length), context: { triggerKind },
+        })
+    }
+    const wide = await suggest('Packet', 6, 1)
+    assert.equal(wide.isIncomplete, true)
+    assert.equal(wide.items.filter(i => i.filterText?.startsWith('Packet')).length, 128)
+    const narrow = await suggest('Packet130', 7, 3)
+    assert.ok(narrow.items.some(i => i.filterText === 'Packet130'))
+})
+
 await session('utf-16', 'pull', async ({ request, change, textDocument }) => {
     let version = 1
     const actions = async (source, line, character, only, end = pos(line, character)) => {

@@ -720,8 +720,8 @@ Addon SHALL 能在包清单中声明具名的可选功能。功能选项 SHALL �
 - **AND** `hover.enumsLimit` 的旧名说明 SHALL 指向 `hover.maxTypes`，新名称的说明 SHALL 不带废弃标记，两个名称的取值规则 SHALL 相同
 
 #### Scenario: 暂未启用的设置
-- **WHEN** 当前版本不支持自动导入、拼写和命名检查
-- **THEN** 设置页 SHALL 隐藏 `completion.autoRequire`、`spell.dict`、`nameStyle.config`，目录配置 Schema SHALL 接受旧写法且不推荐这些键或空分类
+- **WHEN** 当前版本不支持拼写和命名检查
+- **THEN** 设置页 SHALL 隐藏 `spell.dict`、`nameStyle.config`，目录配置 Schema SHALL 接受旧写法且不推荐这些键或空分类
 - **AND** 暂缓功能的设置 SHALL NOT 标记为永久废弃
 
 ### Requirement: 配置项改名后长期兼容旧名
@@ -733,6 +733,26 @@ Addon SHALL 能在包清单中声明具名的可选功能。功能选项 SHALL �
 - **WHEN** 加载或刷新配置
 - **THEN** 有效值、作用范围和继承行为 SHALL 与在同一位置使用当前名称一致
 - **AND** 用户 SHALL 无需修改原有配置文件
+
+### Requirement: 显式导入模块和可选的补全导入
+
+语言服务 SHALL 按目标文档的模块路径设置匹配文件名及模块返回的具名类。未定义全局名的快捷修复 SHALL 独立于默认关闭的 `completion.autoRequire`。设置页和目录配置 SHALL 提供该开关和默认值为 `require` 的 `completion.requireFunction`。
+
+#### Scenario: 未定义名称的快捷修复
+- **GIVEN** 目标模块返回带 `@class` 的稳定局部绑定
+- **WHEN** 读取与类名或文件名匹配的未定义全局名
+- **THEN** 即使未开启补全导入，也 SHALL 提供以该名称绑定模块的快捷修复
+- **AND** 不同来源 SHALL 分别显示能唯一解析到目标的模块路径，排除当前文件、未返回的内部类和重复导入
+
+#### Scenario: 选择标有来源的候选
+- **WHEN** 开启补全导入后输入裸名称并选择标有模块来源的候选
+- **THEN** SHALL 一次补全名称并插入对应的局部导入，不再要求确认，编辑范围不得重叠
+- **AND** 普通候选、字段访问、注释、字符串、已绑定的名称和私有环境 SHALL NOT 触发导入
+
+#### Scenario: 使用自定义加载函数
+- **WHEN** 通过快捷修复、补全或显式导入命令插入模块
+- **THEN** SHALL 使用目标文档配置的加载函数名，跟随已有顶层导入区的括号和引号风格，保留首行解释器指令及换行符
+- **AND** 无效函数名 SHALL NOT 写入文件，配置函数名本身 SHALL NOT 改变函数的运行时语义或类型推断
 
 ### Requirement: 补全和行内提示读取目标文档的配置
 

@@ -169,38 +169,8 @@ function M.solve(ast, start, finish)
     end
 end
 
---- 构造模块导入，避免覆盖现有局部名。
----@param scope Scope
----@param document Document
----@param data table
----@return integer?
----@return string?
-function M.import(scope, document, data)
-    local uri = document.file.uri
-    if type(data.name) ~= 'string' or type(data.target) ~= 'string'
-    or not identifier.valid(data.name, scope.config:get(uri, 'Lua.runtime.version'))
-    or scope.vm:getVisibleLocals(uri, #document.text)[data.name] then
-        return nil, nil
-    end
-    local path
-    for _, candidate in ipairs(scope:getVisiblePath(data.target, uri)) do
-        if not data.requireName or candidate.name == data.requireName then
-            if not path or #candidate.name < #path then
-                path = candidate.name
-            end
-        end
-    end
-    if not path then
-        return nil, nil
-    end
-    local suffix = data.fullKeyPath or ''
-    if type(suffix) ~= 'string' or suffix:gsub('%.[%a_][%w_]*', '') ~= '' then
-        return nil, nil
-    end
-    local line = document.text:find('\r\n', 1, true) and '\r\n' or '\n'
-    local offset = document.text:match('^#![^\n]*\n()')
-    return offset and offset - 1 or 0, 'local {} = require({%q}){}{}' % { data.name, path, suffix, line }
-end
+M.moduleImport = require 'feature.module-import'
+M.import = M.moduleImport.edit
 
 --- 合并移动前后的文件清单，兼容磁盘监听先于协议通知的顺序。
 ---@param scope Scope

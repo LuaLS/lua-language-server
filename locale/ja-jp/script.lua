@@ -84,6 +84,7 @@ return {
     ["Initialization"] = "初期化", -- AI:en-us:8be62fc3ae5ed455:5ed962917eba09e6
     ["Invalid escape sequence."] = "無効なエスケープシーケンス。",
     ["Invalid global (`_ENV` is `nil`)."] = "グローバル変数は使用できません（`_ENV` が `nil` に設定されています）。",
+    ["Import {} from {}"] = "{} を {} からインポート",
     ["Invalid section in a custom type alias."] = "カスタム型エイリアスのセクションが無効です。", -- AI:en-us:1868b6455d15bf94:2533950c2ae1daa3
     ["Line contains only whitespace."] = "行に空白文字のみが含まれています。", -- AI:en-us:e02db11afcaaeeee:521667a32f3ef47a
     ["Lua groups `{}` before `or`. Use parentheses to make the intended grouping explicit."] = "Lua は `or` より先に `{}` をグループ化します。意図したグループ化を明確にするには括弧を使用してください。", -- AI:en-us:d919fd23303239f4:27b033ff18af504a

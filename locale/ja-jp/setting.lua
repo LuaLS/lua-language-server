@@ -5,7 +5,7 @@ return {
     ["config.addonRepositoryPath"] = "アドオンリポジトリへのパス。", -- AI:en-us:63200dc635c22780:57136eb44173561d
     ["config.codeLens.enable"] = "CodeLens を有効にします。", -- AI:en-us:327ab49f347746ed:fd488d2af0042915
     ["config.codeLens.metaprogram"] = "CodeLens にメタプログラムの実行回数、CPU 時間、経過時間を表示します。", -- AI:en-us:d7bdd9e981b5c477:38508ff5096e847d
-    ["config.completion.autoRequire"] = "(まだ復元されていません) 自動インポートは利用できません。モジュールパスを補完するには `require` と入力します。", -- AI:en-us:031bce5e145a9e1a:49c5ff91f9b888ee
+    ["config.completion.autoRequire"] = "補完候補にモジュールのインポートを表示します。モジュール名付きの候補を選択すると、ローカル変数へのインポート文を挿入します。",
     ["config.completion.callSnippet"] = "補完候補に関数呼び出しスニペットを表示します。", -- AI:en-us:1f6e69ffcd8f25e3:afa33b38ad0a900a
     ["config.completion.callSnippet.Both"] = "プレーンテキストとスニペットの両方を表示します。", -- AI:en-us:31fe6a3ac0900c2a:367ed654a59c32f6
     ["config.completion.callSnippet.Disable"] = "プレーンテキストのみ表示します。", -- AI:en-us:ef77afa76ae35694:08fe8e65b6800171
@@ -17,6 +17,7 @@ return {
     ["config.completion.keywordSnippet.Disable"] = "プレーンテキストのみ表示します。", -- AI:en-us:ef77afa76ae35694:08fe8e65b6800171
     ["config.completion.keywordSnippet.Replace"] = "スニペットのみ表示します。", -- AI:en-us:ed6db94788ca8d15:0b6a3733e2b19ade
     ["config.completion.postfix"] = "ポストフィックス補完のトリガー文字。", -- AI:en-us:6e6bf8d64ca8444c:fde21e109089deef
+    ["config.completion.requireFunction"] = "クイックフィックスと補完でモジュールをインポートする関数名。",
     ["config.completion.requireSeparator"] = "モジュール名のパスセグメント間の区切り文字。", -- AI:en-us:7ab0f6ebeda9bef1:f8cf26d882416c97
     ["config.completion.showParams"] = "関数補完にパラメータ名を表示します。", -- AI:en-us:d81e7df447c21389:ac3f72cba4c1a0b9
     ["config.completion.showWord"] = "周囲のテキストから単語を提案するタイミング。", -- AI:en-us:9a1fc5972753bfa1:8ffc4eba72bfb30b

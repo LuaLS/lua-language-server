@@ -95,7 +95,6 @@ Subdirectories inherit parent settings by default. Arrays append entries and rem
 | V3 setting | How to migrate |
 | --- | --- |
 | `runtime.special` | Annotate custom functions. See [Migrating special functions](#migrating-special-functions) |
-| `completion.requireFunction` | Write the loader name directly and add [module name completion](types/module.en.md#completing-module-names) to its parameter |
 | `completion.maxSuggestCount` | Remove this setting. V4 manages the number of suggestions automatically |
 
 ### Legacy settings still recognized
@@ -402,7 +401,7 @@ V4 replaces V3's `LLS_*` variables with startup arguments. Remove `LLS_FORCE_ACC
 | Feature | Migration advice |
 | --- | --- |
 | Hover | `hover.expandAlias` is inactive. Expand aliases on demand and adjust [preview limits](configuration.en.md#hover-completion-and-hints) |
-| Automatic imports | `completion.autoRequire` is inactive. Write `require` and use [module name completion](types/module.en.md#completing-module-names) |
+| Automatic imports | Use the quick fix on an undefined global. To import from completion, [enable `completion.autoRequire`](configuration.en.md#import-modules). The default is now `false`. Set `completion.requireFunction` to use a custom loader. |
 | File exclusions | Set [scan exclusions](configuration.en.md#workspace) with `workspace.ignoreDir`. Copy relevant paths from `files.exclude` |
 | Spelling, naming and style | Keep existing CI steps for `spell-check`, `name-style-check` and `codestyle-check`. V4 currently skips them |
 | Reloading FFI declarations | The server does not yet support `lua.reloadFFIMeta` |

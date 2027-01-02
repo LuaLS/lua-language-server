@@ -4,6 +4,7 @@ local word = require 'feature.completion.word'
 local metadata = require 'feature.completion.metadata'
 local keyword = require 'feature.completion.keyword'
 local emptyCall = require 'feature.completion.empty-call'
+local moduleImport = require 'feature.module-import'
 require 'feature.text-scanner'
 
 ---@class Feature.Completion.Options
@@ -960,4 +961,5 @@ stableProvider(function (param, action) ---@async
         end
         ::NEXT_GLOBAL::
     end
+    moduleImport.complete(param, action, locals, start - 1, finish, word)
 end)

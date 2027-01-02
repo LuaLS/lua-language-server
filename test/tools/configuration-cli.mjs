@@ -66,7 +66,9 @@ try {
         'Lua.runtime.plugin', 'Lua.runtime.pluginArgs', 'Lua.docScriptPath',
         'Lua.workspace.checkThirdParty', 'Lua.workspace.userThirdParty',
     ]
-    const inactive = ['Lua.completion.autoRequire', 'Lua.spell.dict', 'Lua.nameStyle.config']
+    assert.equal(properties['Lua.completion.autoRequire'].default, false)
+    assert.equal(properties['Lua.completion.requireFunction'].default, 'require')
+    const inactive = ['Lua.spell.dict', 'Lua.nameStyle.config']
     const legacy = ['Lua.hover.enumsLimit', ...deprecated, ...inactive]
     for (const key of legacy) assert.equal(properties[key], undefined)
     for (const suffix of ['', '.zh-cn']) {

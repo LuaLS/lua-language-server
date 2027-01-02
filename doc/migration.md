@@ -95,7 +95,6 @@ VS Code 的 `Lua.*` 设置对整个窗口生效。不同项目的设置可以分
 | V3 配置 | 迁移方式 |
 | --- | --- |
 | `runtime.special` | 给自定义函数加注解，见[迁移特殊函数](#迁移特殊函数) |
-| `completion.requireFunction` | 使用自己的加载函数时，直接写函数名，给参数加上[模块名补全](types/module.md#补全模块名) |
 | `completion.maxSuggestCount` | 可以删掉，V4 由补全引擎控制候选数量 |
 
 ### 仍可读取的旧配置
@@ -402,7 +401,7 @@ V4 用启动参数代替 V3 的 `LLS_*` 环境变量。`LLS_FORCE_ACCEPT_WORKSPA
 | 功能 | 迁移建议 |
 | --- | --- |
 | 悬浮提示 | `hover.expandAlias` 已停用。别名可以按需展开，预览数量见[悬浮设置](configuration.md#悬浮补全和提示) |
-| 自动导入 | `completion.autoRequire` 暂未生效，可以手动写 `require`，再用[模块名补全](types/module.md#补全模块名)选择模块 |
+| 自动导入 | 在未定义的全局变量上使用快捷修复。`completion.autoRequire` 默认改为 `false`，需要从补全导入时[手动开启](configuration.md#导入模块)。用 `completion.requireFunction` 指定加载函数。 |
 | 排除文件 | 用 `workspace.ignoreDir` 指定[扫描时忽略的文件和目录](configuration.md#工作区)，把需要排除的路径从 `files.exclude` 复制过来 |
 | 拼写、命名和代码风格检查 | V4 暂未运行 `spell-check`、`name-style-check` 和 `codestyle-check`。如果 CI 依赖这些检查，保留原来的检查步骤 |
 | 重载 FFI 声明 | 服务端暂不支持 `lua.reloadFFIMeta` |

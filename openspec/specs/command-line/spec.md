@@ -451,6 +451,13 @@ LSP 代理 SHALL 在客户端会话期间复用与后台服务的长连接，SHA
 
 `--doc` SHALL 导出项目的全局声明和公开类型，生成 `doc.json`、`doc.md`，支持 `--doc-out-path` 指定目录。文档 SHALL 保存原项目路径以供更新。导出格式以 V4 的声明和类型信息为准，不要求兼容 V3 的 `doc.json` 字段结构或自定义导出脚本。
 
+#### Scenario: 按命名空间筛选文档
+
+- **WHEN** 用 `--doc-filter App.Tools` 生成文档
+- **THEN** JSON 和 Markdown SHALL 仅导出名称等于 `App.Tools` 或以 `App.Tools.` 开头的全局变量和公开类型章节及其成员，按字面区分大小写。没有匹配章节时 SHALL 保留更新配置
+- **AND** `luals.config` SHALL 保存项目路径和选用的命名空间。`--doc-update` 未指定过滤条件时沿用保存值，显式指定时使用并保存新值。首次导出不筛选时输出保持不变
+- **AND** 缺少参数值、空白和空的名称段 SHALL 使命令返回参数错误，不覆盖已有文档
+
 #### Scenario: 导出枚举的说明、来源与成员
 
 - **WHEN** 项目用 `@enum` 或 `@enum (key)` 为构造表声明公开枚举

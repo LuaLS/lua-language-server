@@ -36,6 +36,7 @@ For setup or migration from V3, ask your AI assistant to start with this guide.
     --num-threads=<number>       Number of parser workers (default: 2)
   --doc=<directory>              Export project declarations to doc.json and doc.md
     --doc-out-path=<directory>   Documentation directory (default: current directory)
+    --doc-filter=<namespace>     Export this name and its dotted descendants
   --doc-update[=<directory>]     Regenerate docs using the project path in doc.json
   --visualize=<file>             Write the Lua syntax tree as Graphviz DOT
     --lua-ver=<version>          Lua 5.1 through Lua 5.5 or LuaJIT (default: Lua 5.5)

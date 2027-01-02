@@ -14,6 +14,7 @@ local platform  = require 'bee.platform'
 ---@field VISUALIZE? string
 ---@field LUA_VER? string
 ---@field DOC_OUT_PATH? string
+---@field DOC_FILTER? string
 ---@field DOC_UPDATE? boolean|string
 ls.args = {
     -- 指定日志输出目录，默认为 `./log`

@@ -27,7 +27,7 @@ try {
     for (const name of ['README.md', 'README.en.md']) {
         assert.ok(help.includes('https://github.com/LuaLS/lua-language-server/blob/main/doc/' + name))
     }
-    for (const flag of ['--build-config', '--check-level', '--check-format', '--check-out-path', '--visualize', '--lua-ver']) {
+    for (const flag of ['--build-config', '--check-level', '--check-format', '--check-out-path', '--visualize', '--lua-ver', '--doc-filter']) {
         assert.ok(help.includes(flag), flag)
     }
     assert.match(help, /--socket=.*TCP.*127\.0\.0\.1/)
@@ -211,6 +211,41 @@ try {
     run(['--doc', 'api', '--doc_out_path=legacy'])
     assert.equal(load('api docs/doc.json'), load('legacy/doc.json'))
     run(['--doc-update=missing'], 2)
+    const namespaced = [
+        'App = {}',
+        'function App.start() end',
+        '---@class App.Tools',
+        '---@field run fun()',
+        '---@alias App.Tools.Mode string',
+        '---@alias App.ToolsExtra integer',
+        '---@alias AppXTools.Mode number',
+        '---@class Apple',
+        'HiddenApp = {}',
+    ].join('\n')
+    save('api/example.lua', namespaced)
+    const filtered = () => JSON.parse(load('filtered/doc.json'))
+    const names = () => filtered().filter(section => section.type !== 'luals.config').map(section => section.name).sort()
+    run(['--doc', 'api', '--doc-filter=App', '--doc-out-path', 'filtered'])
+    assert.deepEqual(names(), ['App', 'App.Tools', 'App.Tools.Mode', 'App.ToolsExtra'])
+    assert.ok(filtered().find(s => s.name === 'App').fields.some(f => f.name === 'start'))
+    assert.match(load('filtered/doc.md'), /^# App\.Tools\.Mode$/m)
+    assert.doesNotMatch(load('filtered/doc.md'), /Apple|AppXTools|HiddenApp/)
+    run(['--doc-update=filtered', '--doc-filter', 'App.Tools'])
+    assert.deepEqual(names(), ['App.Tools', 'App.Tools.Mode'])
+    save('api/example.lua', namespaced + '\n---@alias App.Tools.Extra boolean\n')
+    run(['--doc-update=filtered'])
+    assert.deepEqual(names(), ['App.Tools', 'App.Tools.Extra', 'App.Tools.Mode'])
+    assert.match(load('filtered/doc.md'), /^# App\.Tools\.Extra$/m)
+    assert.doesNotMatch(load('filtered/doc.md'), /^# App$|App\.ToolsExtra|Apple|AppXTools/m)
+    const previous = load('filtered/doc.json')
+    for (const arg of ['--doc-filter', '--doc-filter=', '--doc-filter=App..Tools', '--doc-filter=.App', '--doc-filter=App.']) {
+        run(['--doc-update=filtered', arg], 2)
+        assert.equal(load('filtered/doc.json'), previous)
+    }
+    run(['--doc=api', '--doc-filter=Missing', '--doc-out-path=filtered'])
+    assert.deepEqual(names(), [])
+    assert.equal(load('filtered/doc.md').trim(), '')
+    assert.equal(filtered()[0].type, 'luals.config')
     console.log('CLI help, version, diagnostics, DOT and documentation passed')
 } finally {
     rmSync(cwd, { recursive: true, force: true })

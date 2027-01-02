@@ -12,8 +12,9 @@ local M = {}
 ---@field fields table[]
 ---@field operators? table[]
 ---@field DOC? string
+---@field DOC_FILTER? string
 
-local function sourcePath(dir)
+local function sourceOptions(dir)
     local text = ls.util.loadFile((fs.path(dir) / 'doc.json'):string())
     if not text then
         return nil
@@ -22,7 +23,7 @@ local function sourcePath(dir)
     if ok and type(data) == 'table' then
         for _, entry in ipairs(data) do
             if type(entry) == 'table' and entry.type == 'luals.config' and type(entry.DOC) == 'string' then
-                return entry.DOC
+                return entry.DOC, entry.DOC_FILTER
             end
         end
     end
@@ -212,13 +213,21 @@ local function addOperators(section, vm, uri, ast, document, file, class)
     end
 end
 
+---@param name string
+---@param filter? string
+---@return boolean
+local function matches(name, filter)
+    return not filter or name == filter or name:sub(1, #filter + 1) == filter .. '.'
+end
+
 ---@async
 ---@param sections table<string, CLI.Doc.Section>
 ---@param root Uri
 ---@param scope Scope
 ---@param uri Uri
 ---@param document Document
-local function collect(sections, root, scope, uri, document)
+---@param filter? string
+local function collect(sections, root, scope, uri, document, filter)
     local vm = scope.vm
     local ast = vm.files[uri]
     local graph = vm:getBindings(uri)
@@ -234,6 +243,9 @@ local function collect(sections, root, scope, uri, document)
     for key, nodes in pairs(vm.fileDeclarations[uri] or {}) do
         local kind, name = key:match('^([^:]+):(.+)$')
         if kind ~= 'global' and kind ~= 'alias' and kind ~= 'class' and kind ~= 'field-write' then
+            goto CONTINUE
+        end
+        if kind ~= 'field-write' and not matches(name, filter) then
             goto CONTINUE
         end
         for _, node in ipairs(nodes) do
@@ -261,7 +273,8 @@ local function collect(sections, root, scope, uri, document)
                 addFields(section, ls.vm.getNamedRecordFields(vm, value))
             else
                 local base, path = ls.vm.fieldPathRoot(ast, node)
-                if not base or not path or #path ~= 1 or graph.environments[base] ~= true then
+                if not base or not path or #path ~= 1 or graph.environments[base] ~= true
+                or not matches(ast.data[base], filter) then
                     goto NEXT_NODE
                 end
                 category = ast.kind[node] == 'method' and 'setmethod' or 'setfield'
@@ -302,9 +315,10 @@ end
 
 ---@param sections table<string, CLI.Doc.Section>
 ---@param path string
+---@param filter? string
 ---@return string
 ---@return string
-local function render(sections, path)
+local function render(sections, path, filter)
     local docs, lines = {}, {}
     for _, key in ipairs(ls.util.getTableKeys(sections, true)) do
         local section = sections[key]
@@ -348,7 +362,7 @@ local function render(sections, path)
             end
         end
     end
-    docs[#docs+1] = { type = 'luals.config', name = 'LuaLS', DOC = path, defines = {}, fields = {} }
+    docs[#docs+1] = { type = 'luals.config', name = 'LuaLS', DOC = path, DOC_FILTER = filter, defines = {}, fields = {} }
     local markdown = table.concat(lines, '\n\n'):gsub('\r?\n', '\r\n')
     return ls.json.beautify(docs, { newline = '\r\n' }) .. '\r\n', markdown .. '\r\n'
 end
@@ -358,13 +372,15 @@ end
 ---@return string?
 function M.run()
     local path, output = ls.args.DOC, ls.args.DOC_OUT_PATH or '.'
-    local update = ls.args.DOC_UPDATE
+    local update, filter = ls.args.DOC_UPDATE, ls.args.DOC_FILTER
     if update ~= nil then
         output = update == true and '.' or update
         if type(output) ~= 'string' then
             return 2, 'Expected a directory for --doc-update'
         end
-        path = sourcePath(output)
+        local saved
+        path, saved = sourceOptions(output)
+        if filter == nil then filter = saved end
         if not path then
             return 2, 'Missing or invalid doc.json in ' .. output
         end
@@ -372,18 +388,22 @@ function M.run()
     if type(output) ~= 'string' or output == '' or type(path) ~= 'string' or path == '' or not fs.is_directory(fs.path(path)) then
         return 2, 'Expected a project directory and a document output directory'
     end
+    if filter ~= nil and (type(filter) ~= 'string' or filter == '' or filter:find('%s')
+    or filter:sub(1, 1) == '.' or filter:sub(-1) == '.' or filter:find('..', 1, true)) then
+        return 2, 'Expected a namespace such as App.Tools for --doc-filter'
+    end
     path = fs.canonical(fs.path(path)):string()
     local root = ls.uri.encode(path)
     local sections = {}
     local ok, err = project.each(path, function (scope, uri, document) ---@async
-        collect(sections, root, scope, uri, document)
+        collect(sections, root, scope, uri, document, filter)
     end)
     if not ok then return 2, err end
     local dir = fs.path(output)
     if not pcall(fs.create_directories, dir) or not fs.is_directory(dir) then
         return 2, 'Cannot create ' .. output
     end
-    local json, markdown = render(sections, path)
+    local json, markdown = render(sections, path, filter)
     for name, text in pairs { ['doc.json'] = json, ['doc.md'] = markdown } do
         local file = (dir / name):string()
         local saved, reason = ls.util.saveFile(file, text)

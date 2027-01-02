@@ -442,6 +442,7 @@ luals check . --check-level Error --check-out-path report.json --json
 | --- | --- | --- |
 | `--doc <directory>` | 从已有项目目录导出声明和字段，生成 `doc.json` 和 `doc.md`。 | 项目目录必填 |
 | `--doc-out-path <dir>` | 为 `--doc` 指定输出目录，缺失时创建。 | 当前目录 |
+| `--doc-filter <命名空间>` | 只导出与指定名称相同或以它加点号开头的章节。例如 `App` 包含 `App.Tools`，不包含 `Apple`。 | `--doc` 导出全部章节，`--doc-update` 沿用上次筛选。 |
 | `--doc-update[=<dir>]` | 从输出目录的 `doc.json` 读取原项目路径，在该目录重新生成两份文档。 | 在当前目录查找 `doc.json` |
 | `--visualize <file>` | 读取 Lua 源文件，将语法树以 Graphviz DOT 写到标准输出。 | 文件必填 |
 | `--lua-ver <version>` | 为 `--visualize` 选择语法，可用 `Lua 5.1` 至 `Lua 5.5` 或 `LuaJIT`。 | `Lua 5.5` |
@@ -451,6 +452,8 @@ luals check . --check-level Error --check-out-path report.json --json
 ```sh
 luals --doc . --doc-out-path out/api
 luals --doc-update=out/api
+luals --doc . --doc-filter App.Tools --doc-out-path out/tools
+luals --doc-update=out/tools
 luals --visualize src/main.lua --lua-ver "Lua 5.4" > tree.dot
 luals --build-config=out/settings
 luals --test=lsp.progress

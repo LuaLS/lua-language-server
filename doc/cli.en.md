@@ -442,6 +442,7 @@ Run each example separately. Run the last example from the root of the LuaLS sou
 | --- | --- | --- |
 | `--doc <directory>` | Export declarations and fields from an existing project directory to `doc.json` and `doc.md`. | Project directory required |
 | `--doc-out-path <dir>` | Choose an output directory for `--doc`. LuaLS creates it if needed. | Current directory |
+| `--doc-filter <namespace>` | Include only sections with that exact name or a dotted descendant. For example, `App` includes `App.Tools` and excludes `Apple`. | All sections for `--doc`. The saved filter for `--doc-update`. |
 | `--doc-update[=<dir>]` | Read the original project path from `doc.json` in this output directory and regenerate both files there. | Look for `doc.json` in the current directory |
 | `--visualize <file>` | Read a Lua source file and write its syntax tree to stdout as Graphviz DOT. | File required |
 | `--lua-ver <version>` | Parser version for `--visualize`. Choose `Lua 5.1` through `Lua 5.5` or `LuaJIT`. | `Lua 5.5` |
@@ -451,6 +452,8 @@ Run each example separately. Run the last example from the root of the LuaLS sou
 ```sh
 luals --doc . --doc-out-path out/api
 luals --doc-update=out/api
+luals --doc . --doc-filter App.Tools --doc-out-path out/tools
+luals --doc-update=out/tools
 luals --visualize src/main.lua --lua-ver "Lua 5.4" > tree.dot
 luals --build-config=out/settings
 luals --test=lsp.progress

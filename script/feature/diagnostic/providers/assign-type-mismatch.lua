@@ -130,8 +130,9 @@ local function assignTypeMismatchProvider(param, callback)
                     checkAssignment(param, callback, value, declared, comparisons)
                 end
                 local write = graph.fieldWritesByNode[current]
-                if not declared and value and ast.first[current] and write
-                and not namespaceField(param.scope.vm, param.uri, current) then
+                if not declared and value and write
+                and (graph.environmentBindings[current] or type(graph.environments[current]) == 'number'
+                 or ast.first[current] and not namespaceField(param.scope.vm, param.uri, current)) then
                     beforeQuery()
                     local vm = param.scope.vm
                     local expected, known, direction, named = fieldWriteTarget(vm, param.uri, current)
@@ -153,7 +154,10 @@ local function assignTypeMismatchProvider(param, callback)
                                 or assignmentMessage(vm, param.uri, value, actual, expected)
                             local forbidden = direction == 'element'
                                           and ls.vm.asType(ls.vm.expandAliases(expected))?.type == 'never'
-                            local location = (blocked or forbidden) and ast.next[ast.first[current]] or value
+                            local location = value
+                            if blocked or forbidden then
+                                location = ast.first[current] and ast.next[ast.first[current]] or current
+                            end
                             callback(assignment.mismatch(ast, 'assign-type-mismatch', location, message, mismatch))
                         end
                     end

@@ -252,3 +252,122 @@ return hidden, other
     end
     lt.assertEquals(count, 2)
 end)
+
+---@async
+---@param marks table
+---@param uri Uri
+local function checkWrites(marks, uri)
+    local reports = {}
+    for _, d in ipairs(ls.feature.diagnostic(uri)) do
+        if d.code == 'type-assign-mismatch' then
+            reports[#reports+1] = d.start
+        end
+    end
+    table.sort(reports)
+    local expected = {}
+    for _, token in ipairs(marks['?']) do
+        expected[#expected+1] = token[1]
+    end
+    lt.assertEquals(reports, expected)
+end
+
+TEST_FRAME([[
+---@class Sandbox
+---@field Version string
+---@field Enabled boolean
+---@field Note? string
+---@field (readonly) Id integer
+Version = <?42?>
+_ENV.Version = <?42?>
+Version, Enabled = 'ok', <?1?>
+Note = nil
+Version = <?nil?>
+<?Id?> = 1
+local function nested()
+    Enabled = 'yes'
+    _ENV.Enabled = 'yes'
+end
+nested()
+do
+    local Version
+    Version = 42
+end
+do
+    local _ENV = {}
+    Enabled = 1
+end
+_ENV = {}
+Version = 42
+]], checkWrites, config)
+
+TEST_FRAME([[
+---@alias Sandbox { Version: string }
+Version = <?false?>
+_ENV.Version = <?false?>
+local function nested()
+    Version = <?false?>
+    _ENV.Version = <?false?>
+end
+nested()
+]], checkWrites, config)
+
+TEST_FRAME([[
+---@class CustomEnv
+---@field Enabled boolean
+---@type CustomEnv
+local _ENV = ...
+Enabled = <?123?>
+_ENV.Enabled = <?123?>
+]], checkWrites)
+
+TEST_FRAME([[
+---@class Sandbox: { [string]: any }
+---@field version string
+---@field enabled? boolean
+---@field (readonly) id integer
+version = '1'
+enabled = nil
+id = 1
+<?other?> = 11
+do
+    local _ENV = {}
+    <?version?> = 42
+end
+_ENV = {}
+<?version?> = 42
+]], function (marks, uri)
+    local seen = { ['global-element'] = {}, ['lowercase-global'] = {} }
+    for _, d in ipairs(ls.feature.diagnostic(uri)) do
+        local reports = seen[d.code]
+        if reports then reports[#reports+1] = d.start end
+    end
+    local names = marks['?']
+    for _, reports in pairs(seen) do
+        table.sort(reports)
+        lt.assertEquals(reports, { names[1][1], names[2][1], names[3][1] })
+    end
+end, {
+    ['Lua.runtime.environment'] = 'Sandbox',
+    ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' },
+})
+
+TEST_FRAME([[
+---@class ArgumentEnv
+---@field Enabled boolean
+---@param _ENV ArgumentEnv
+local function run(_ENV)
+    Enabled = <?1?>
+    _ENV.Enabled = <?1?>
+end
+run(...)
+]], checkWrites)
+
+TEST_FRAME([[
+---@class ReboundEnv
+---@field Enabled boolean
+---@type ReboundEnv
+local env
+_ENV = env
+Enabled = <?1?>
+_ENV.Enabled = <?1?>
+]], checkWrites)

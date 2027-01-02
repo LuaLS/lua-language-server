@@ -460,34 +460,46 @@ end
 ---@param uri Uri
 ---@param nodeId integer
 ---@param declarationOnly? boolean
+---@param onBroadIndex? fun()
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return 'readonly'|'field'|'set'|'element'|nil direction
 ---@return boolean? named
-local function fieldWriteTarget(vm, uri, nodeId, declarationOnly)
+local function fieldWriteTarget(vm, uri, nodeId, declarationOnly, onBroadIndex)
     return vm:withEvaluation(function (context) ---@async
         local ast = assert(vm.files[uri])
-        local receiver = assert(ast.first[nodeId])
-        local field = fieldKey.sharedReceiverKey(vm, uri, ast, receiver)
-        local base, complete = ls.vm.evaluateFieldReceiver(context, uri, receiver, field)
-        if not complete or ls.vm.isSpeculative(base) then
-            return nil, false
+        local receiver = ast.first[nodeId]
+        local base, complete
+        if receiver then
+            local field = fieldKey.sharedReceiverKey(vm, uri, ast, receiver)
+            base, complete = ls.vm.evaluateFieldReceiver(context, uri, receiver, field)
+        else
+            local graph = assert(vm:getNodeGraph(uri, nodeId))
+            local binding = graph.environmentBindings[nodeId]
+            if binding and binding ~= ast.environment
+            and (graph.declaredTypes[binding] or graph.parameters[binding]) then
+                base, complete = ls.vm.evaluateDeclaration(context, uri, binding)
+            else
+                base, complete = ls.vm.evaluateReadEnvironment(context, uri, nodeId)
+            end
         end
-        local key
-        key, complete = evaluateFieldKey(context, uri, ast, receiver)
-        if not complete then
-            return nil, false
-        end
+        if not complete or ls.vm.isSpeculative(base) then return nil, false end
+        local key = ast.data[nodeId]
         local abstract = ls.vm.asType(ls.vm.expandAliases(base))
-        local source, class = writeClass(vm, uri, ast, receiver)
-        if source and class then
-            abstract = ls.vm.asType(ls.vm.evaluateType(vm, source, class))
+        if receiver then
+            key, complete = evaluateFieldKey(context, uri, ast, receiver)
+            if not complete then return nil, false end
+            local source, class = writeClass(vm, uri, ast, receiver)
+            if source and class then
+                abstract = ls.vm.asType(ls.vm.evaluateType(vm, source, class))
+            end
         end
         if abstract?.classes then
             local blocked, directional, element, named
             local value, known, status = evaluateClassField(vm, abstract.classes, key, false, abstract.arguments, {
                 source = 'declarations',
                 writing = true,
+                onBroadIndex = onBroadIndex,
                 onRequired = function ()
                     named = type(key) == 'string'
                 end,

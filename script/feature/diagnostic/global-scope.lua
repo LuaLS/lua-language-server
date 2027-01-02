@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local blockScope = require 'feature.diagnostic.block-scope'
+local fieldWriteTarget = require 'vm.field-type'.fieldWriteTarget
 
 local M = {}
 
@@ -124,6 +125,30 @@ function M.isNewGlobal(ast, scope, definitions, node, name)
     end
     local start, finish = guide.getRange(ast, node)
     return not M.isDeclared(scope, blockScope.ownerOf(scope.blocks, start, finish), name, start)
+end
+
+--- 判断裸名赋值是否新建全局，排除独立环境中已有的字段声明。
+---@async
+---@param param Feature.Diagnostic.Param
+---@param graph? VM.Graph
+---@param node integer
+---@return boolean
+function M.isNewGlobalWrite(param, graph, node)
+    local ast = param.ast
+    if not M.isNewGlobal(ast, M.get(param), graph?.definitions, node, ast.data[node]) then
+        return false
+    end
+    if graph and graph.fieldWritesByNode[node]
+    and (graph.environmentBindings[node] or type(graph.environments[node]) == 'number') then
+        local broad
+        local _, _, direction = fieldWriteTarget(param.scope.vm, param.uri, node, true, function ()
+            broad = true
+        end)
+        if direction and direction ~= 'element' and not broad then
+            return false
+        end
+    end
+    return true
 end
 
 --- 查找转换目标中没有绑定或环境声明的根变量。

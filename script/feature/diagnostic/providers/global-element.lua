@@ -17,7 +17,6 @@ local function globalElementProvider(param, callback)
     local globalsRegex = scope.config:get(uri, 'Lua.diagnostics.globalsRegex') or {}
 
     local graph = vm:getGraph(uri)
-    local globals = globalScope.get(param)
     local checkpoint = ls.await.step(500)
     for _, node in ipairs(param.nodes['assign'] or {}) do
         checkpoint()
@@ -29,7 +28,7 @@ local function globalElementProvider(param, callback)
             end
             if ast.kind[target] == 'read' then
                 local name = ast.data[target]
-                if  globalScope.isNewGlobal(ast, globals, graph?.definitions, target, name)
+                if  globalScope.isNewGlobalWrite(param, graph, target)
                 and not globalsSet[name]
                 and not meta.declaresGlobal(scope, name) then
                     local matched = false

@@ -168,6 +168,8 @@ return {
     ["Unused local `{}`."] = "使用されていないローカル変数 `{}`",
     ["Unused vararg."] = "使用されていない可変引数です。",
     ["When `{}` differs from `{}`, `{}` narrows to `{}`."] = "`{}` が `{}` と異なるとき、`{}` は `{}` に絞り込まれます。", -- AI:en-us:87785c60add50e65:712e74ce989ea6b5
+    ["Only in {}"] = "{} のみ",
+    ["Only in some branches"] = "一部の分岐のみ",
     ["When `{}` equals `{}`, `{}` narrows to `{}`."] = "`{}` が `{}` に等しいとき、`{}` は `{}` に絞り込まれます。", -- AI:en-us:a1d44afd98abef47:3dd1ca5d9d43c9da
     ["When `{}` is truthy, `{}` narrows to `{}`."] = "`{}` が truthy のとき、`{}` は `{}` に絞り込まれます。", -- AI:en-us:0ac3f7996e625c8c:e88061d315bb0d45
     ["Will be interpreted as `{}{}`. It may be necessary to add a `,` or `;`."] = "これは `{}{}` と解釈されます。`,` か `;` を追加する必要があるかもしれません。",

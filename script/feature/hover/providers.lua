@@ -6,6 +6,7 @@ local navigation = require 'feature.navigation'
 local generic = require 'vm.generic'
 local classCall = require 'vm.generic-class-call'
 local linkedDescription = require 'feature.hover.linked'
+local related = require 'feature.related-slots'
 
 ---@type table<string, true>
 local fieldKinds = {
@@ -531,6 +532,13 @@ local function literalItems(param, nodeId)
             local item = items[1]
             previewString(param, nodeId, value, item)
             local note = choices.argument(param, nodeId, value)
+            for _, field in ipairs(param.sources) do
+                if fieldKinds[ast.kind[field]]
+                and ast.next[ast.first[field]] == nodeId then
+                    note = related.fieldNote(param, field, value) or note
+                    break
+                end
+            end
             if note then
                 item.description = item.description and item.description .. '\n\n' .. note or note
                 if item.plaintext then item.plaintext = item.plaintext .. '\n\n' .. note end
@@ -790,6 +798,11 @@ local function fieldItems(param, nodeId)
             label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, typeText },
         }
         items[1].description = fieldDescription(param, fieldNode, ast.kind[nodeId] ~= 'field-name')
+        if complete and ls.vm.asUnion(value) and ast.kind[nodeId] == 'field-name' then
+            local note = related.fieldNote(param, fieldNode, ast.data[nodeId])
+            local old = items[1].description
+            if note then items[1].description = old and note .. '\n\n' .. old or note end
+        end
         if complete then
             pushSignatures(items, value, param, fieldNode, candidate)
             choices.value(items[1], param, name, uri, nil, value)
@@ -946,6 +959,11 @@ local function nameItems(param, nodeId)
         local source = declaredType or graph.parameters[binding]?.typeNode or graph.varargTypeSources[rest]
         local generics = annotation and ls.vm.collectSignatureGenerics(ast, annotation)
         choices.value(items[1], param, name, uri, source, value, generics)
+        if not localWrite and ls.vm.asUnion(value) then
+            local relation = related.describe(vm, uri, nodeId)
+            local old = items[1].description
+            if relation then items[1].description = old and old .. '\n\n' .. relation or relation end
+        end
     end
     if classNode then
         local binding = prefix == 'local' and 'local'

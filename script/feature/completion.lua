@@ -2,6 +2,7 @@ local guide = require 'parser.guide'
 local fieldKey = require 'feature.completion.field-key'
 local word = require 'feature.completion.word'
 local metadata = require 'feature.completion.metadata'
+local related = require 'feature.related-slots'
 local keyword = require 'feature.completion.keyword'
 local emptyCall = require 'feature.completion.empty-call'
 local moduleImport = require 'feature.module-import'
@@ -219,6 +220,19 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
             if item.metadata then item.metadata.contextLines = lines end
         end
     end
+    local customOrder = customOrders[param] or param.argumentDefaults
+    table.sort(items, function (left, right)
+        if customOrder then
+            local leftOrder = customOrder[left]
+            local rightOrder = customOrder[right]
+            if leftOrder or rightOrder then
+                return (leftOrder or math.huge) < (rightOrder or math.huge)
+            end
+        end
+        local leftBranch, rightBranch = left.metadata?.branch, right.metadata?.branch
+        if (leftBranch == nil) ~= (rightBranch == nil) then return leftBranch == nil end
+        return left.label < right.label
+    end)
     if not options?.deferMetadata then
         for _, item in ipairs(items) do
             local info = item.metadata
@@ -230,17 +244,6 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
             end
         end
     end
-    local customOrder = customOrders[param] or param.argumentDefaults
-    table.sort(items, function (left, right)
-        if customOrder then
-            local leftOrder = customOrder[left]
-            local rightOrder = customOrder[right]
-            if leftOrder or rightOrder then
-                return (leftOrder or math.huge) < (rightOrder or math.huge)
-            end
-        end
-        return left.label < right.label
-    end)
     if items[1] and param.argumentDefaults?[items[1]] then
         items[1].preselect = true
     end
@@ -545,6 +548,7 @@ stableProvider(require 'feature.completion.postfix', 25)
 ---@field names table<string, true>
 ---@field records table<string, VM.RecordField[]>
 ---@field numeric? table<number, true>
+---@field branches? table<string, string>
 
 --- 延长原前缀时复用成员，退格或改写超出已有范围时重新枚举。
 ---@async
@@ -552,16 +556,17 @@ stableProvider(require 'feature.completion.postfix', 25)
 ---@param receiver integer
 ---@param trigger string
 ---@param prefix string
----@return table<string, true>, table<string, VM.RecordField[]>, table<number, true>?
+---@return table<string, true>, table<string, VM.RecordField[]>, table<number, true>?, table<string, string>?
 local function members(param, receiver, trigger, prefix)
     local view = param.view
     local previous = view and view.members
     if previous and previous.receiver == receiver and previous.trigger == trigger
     and previous.epoch == param.vm.metaEpoch and prefix:sub(1, #previous.prefix) == previous.prefix then
-        return previous.names, previous.records, previous.numeric
+        return previous.names, previous.records, previous.numeric, previous.branches
     end
     local numeric = trigger == '.' and {} or nil
-    local names, records = param.vm:getFieldCompletionList(param.uri, receiver, numeric, nil, prefix)
+    local names, records, owners = param.vm:getFieldCompletionList(param.uri, receiver, numeric, nil, prefix)
+    local branches = related.fields(param.vm, param.uri, receiver, owners)
     if view then
         view.members = {
             receiver = receiver,
@@ -571,9 +576,10 @@ local function members(param, receiver, trigger, prefix)
             names = names,
             records = records,
             numeric = numeric,
+            branches = branches,
         }
     end
-    return names, records, numeric
+    return names, records, numeric, branches
 end
 
 ls.feature.provider.completion(function (param, action) ---@async
@@ -600,11 +606,12 @@ ls.feature.provider.completion(function (param, action) ---@async
             local prefix = param.document.text:sub(left + 1, start - 1)
             if word ~= '' or not (prefix:find(',%s*$') or prefix:find('^local%s+$')) then return end
         end
-        local names, records = members(param, unpacking.source, 'in', word)
+        local names, records, _, branches = members(param, unpacking.source, 'in', word)
         local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
         for name in pairs(names) do
             if not used[name] and name:sub(1, #word) == word and isBareFieldName(name, ast.version, unicodeName) then
                 local info = metadata.getFieldCompletionMetadata(records[name], param.vm)
+                info.branch = branches?[name]
                 info.memberName = name
                 action.push {
                     label = name,
@@ -641,7 +648,7 @@ stableProvider(function (param, action) ---@async
             end
         end
         if receiverId then
-            local names, records, numericKeys = members(param, receiverId, trigger, word)
+            local names, records, numericKeys, branches = members(param, receiverId, trigger, word)
             local finish = param.offset
             while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
                 finish = finish + 1
@@ -682,6 +689,7 @@ stableProvider(function (param, action) ---@async
                     local info, signatures = metadata.getFieldCompletionMetadata(fields, param.vm)
                     info.memberName = name
                     info.symbol = path .. name
+                    info.branch = branches?[name]
                     local isFunction = not quotedField
                                    and (#signatures > 0
                                      or isFunctionWrite(name))

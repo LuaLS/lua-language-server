@@ -1,6 +1,7 @@
 local docs = require 'feature.documentation'
 local guide = require 'parser.guide'
 local word = require 'feature.completion.word'
+local related = require 'feature.related-slots'
 local context = require 'feature.completion.context'
 
 ---@param sources VM.Declarations
@@ -24,6 +25,7 @@ end
 ---@field globalName? string
 ---@field localName? string
 ---@field memberName? string
+---@field branch? string
 ---@field classDeclaration? VM.CompletionClass
 ---@field preview? VM.Value
 ---@field contextLines? integer
@@ -50,9 +52,10 @@ end
 ---@param info Feature.Completion.Metadata
 ---@return VM.Value?
 local function previewValue(info)
-    if #info.values <= 1 then return info.values[1] end
+    if #info.values <= 1 and not info.branch then return info.values[1] end
     local union = ls.vm.createUnion()
     for _, value in ipairs(info.values) do union:add(value) end
+    if info.branch then union:add(nil) end
     return union:result()
 end
 
@@ -60,6 +63,11 @@ end
 ---@param info Feature.Completion.Metadata
 ---@return string?
 local function labelDescription(info)
+    if info.branch then
+        local value = previewValue(info)
+        local label = value ~= nil and shortType(value)
+        return label and label .. ' · ' .. info.branch or info.branch
+    end
     local first = info.values[1]
     if first == nil then return nil end
     local description = shortType(first)
@@ -76,11 +84,12 @@ end
 ---@async
 ---@param scope Scope
 ---@param values VM.Value[]
+---@param branch? string
 ---@return string?
-local function formatDetail(scope, values)
+local function formatDetail(scope, values, branch)
     local detailSet = {}
     for _, value in ipairs(values) do
-        local union = #values > 1 and ls.vm.asUnion(value)
+        local union = (branch or #values > 1) and ls.vm.asUnion(value)
         if union then
             for _, member in union:each() do
                 detailSet[ls.vm.viewValue(member)] = true
@@ -95,12 +104,16 @@ local function formatDetail(scope, values)
             detailSet[ls.vm.viewValue(value)] = true
         end
     end
+    if branch then detailSet['nil'] = nil end
     local details = {}
     for detail in pairs(detailSet) do
         details[#details+1] = detail
     end
     table.sort(details)
-
+    if branch then
+        details[#details+1] = 'nil'
+        return table.concat(details, ' | ') .. ' · ' .. branch
+    end
     return #details > 0 and table.concat(details, ' | ') or nil
 end
 
@@ -178,11 +191,14 @@ local function resolve(scope, info, detail, documentation, markdown, uri)
         if not info.definition then info.contextLines = nil end
     end
     if detail and #info.values > 0 then
-        info.detail = formatDetail(scope, info.values)
+        info.detail = formatDetail(scope, info.values, info.branch)
         info.values = {}
     end
     if documentation and (info.preview ~= nil or next(info.sources)) then
         info.documentation = formatDocumentation(scope, info.sources, markdown)
+        if info.branch then
+            info.documentation = info.documentation and info.branch .. '\n\n' .. info.documentation or info.branch
+        end
         if uri and info.symbol and info.preview ~= nil then
             info.documentation = ls.feature.helper.completionHover(scope, uri, info, info.documentation)
         end
@@ -551,6 +567,7 @@ end
 ---@field generation integer
 ---@field epoch integer
 ---@field records? table<string, VM.RecordField[]>
+---@field branches? table<string, string>
 ---@field items table<Feature.Completion.Metadata, Feature.Completion.Metadata>
 
 ---@async
@@ -563,7 +580,7 @@ end
 ---@return Feature.Completion.Metadata?
 local function refreshMember(cache, document, snapshot, offset, name, single)
     local vm = assert(document.scope).vm
-    local records = cache.records
+    local records, branches = cache.records, cache.branches
     if not records then
         local scanner = New 'Feature.TextScanner' (document.text, offset)
         local trigger, objEnd = scanner:getFieldTriggerBack()
@@ -571,14 +588,17 @@ local function refreshMember(cache, document, snapshot, offset, name, single)
         local id = receiver(document, snapshot, objEnd)
         if not id then return nil end
         local uri = document.file.uri
-        local _, fields = vm:getFieldCompletionList(uri, id, nil, single and name or nil)
+        local _, fields, owners = vm:getFieldCompletionList(uri, id, nil, single and name or nil)
+        branches = related.fields(vm, uri, id, owners)
         local written, value = fieldWrite(vm, uri, snapshot, ls.feature.helper.collectSources(snapshot, offset), id)
         if written then fields[written] = value end
-        if not single then cache.records = fields end
+        if not single then cache.records, cache.branches = fields, branches end
         records = fields
     end
     if not records[name] then return nil end
-    return (getFieldCompletionMetadata(records[name], vm))
+    local info = getFieldCompletionMetadata(records[name], vm)
+    info.branch = branches?[name]
+    return info
 end
 
 --- 快照更新后按原候选的名称重查当前值。同一批次共享字段来源和已生成的详情。

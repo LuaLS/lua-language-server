@@ -2,6 +2,7 @@ local guide = require 'parser.guide'
 ---@type VM.AnnotationHelpers
 local annotation = require 'vm.annotation'
 local fieldKey = require 'vm.field-key'
+local branches = require 'vm.field-branches'
 local fieldReceiver = require 'vm.field-receiver'
 local rawField = require 'vm.raw-field'
 local classField = require 'vm.class-field'
@@ -446,6 +447,7 @@ end
 ---@param preview? { name?: string, prefix?: string }
 ---@return table<string, true> names
 ---@return table<string, VM.RecordField[]> records
+---@return table<string, string[]>? owners
 local function getFieldCompletionNames(context, uri, receiverId, numericKeys, preview)
     local zone <close> = ls.tracy and ls.tracy.zone('completion.fields')
     local vm = context.vm
@@ -470,6 +472,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys, pr
     local isDeclaration = ast.kind[receiverId] == 'name'
     local value, complete = fieldReceiver.resolve(context, uri, ast, receiverId, 'completion')
     local classNames, classFields
+    local unionReceiver = false
     local returnedReceiver = complete and type(value) == 'table'
                          and fieldReceiver.returnedTablePoints(context, uri, ast, receiverId, value) ~= nil
     if not returnedReceiver then collectSyntaxFields(vm, uri, ast, graph, receiverId, names) end
@@ -498,6 +501,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys, pr
             end
             local union = ls.vm.asUnion(member)
             if union then
+                unionReceiver = true
                 for _, item in union:each() do
                     stack[#stack+1] = item
                 end
@@ -706,6 +710,9 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys, pr
         end
     end
     ls.vm.completeEnvironmentDeclarations(vm, uri, names, receiverId, records)
+    if preview and unionReceiver then
+        return names, records, branches.owners(vm, uri, value, names)
+    end
     return names, records
 end
 
@@ -729,6 +736,7 @@ end
 ---@param prefix? string # 枚举阶段跳过无关的类成员，其他来源仍由补全层过滤
 ---@return table<string, true> names
 ---@return table<string, VM.RecordField[]> records
+---@return table<string, string[]>? owners
 function M:getFieldCompletionList(uri, receiverId, numericKeys, name, prefix)
     return self:withEvaluation(getFieldCompletionNames, uri, receiverId, numericKeys, {
         name = name,

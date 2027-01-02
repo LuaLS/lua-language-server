@@ -572,3 +572,9 @@
 - 证据：#1498。4.0.11-preview 和改动前的主分支在条件、分支赋值与短路表达式上均不提供操作。修复后，指向同一个局部变量的两种写法可双向转换，保留换行、外层缩进和条件中逻辑或的优先级。零、空字符串和 true 可以作为真分支。
 - 反例：真分支可能为 false 或 nil 时，改写可能错误地取到假分支。目标不一致、多重赋值、注释、缺少 end 以及后接括号调用时均不转换。
 - 测试：`test/lsp/stdio-restoration.mjs` 校验文档编辑、字节范围和操作类型。实现见 `script/feature/conditional-assignment.lua`、`script/language-server/capability/language-features/actions.lua`。
+
+## 联合字段和同组变量的提示（2027-01-02）
+
+- 证据：#704。实测 Chat 与 Notify 组成的联合在判断前按 msg、type、colour、target 给出候选。target 的补全详情与悬浮均显示可空字符串并注明 Chat。若另一个返回位置是布尔标签，提示同时标明 ok 为真。重载实现中的字面量形参也能标识相应的记录形参。
+- 反例：选定 Chat 后 target 是字符串，分支标记消失。重写或遮蔽 ok 后，target 仍标注 Chat，不再引用 ok。两个位置能任意组合时不展示关联。
+- 测试：`test/feature/union-fields.lua` 覆盖别名、继承、匿名记录、静态字符串键及关联失效，`test/lsp/stdio-restoration.mjs` 覆盖候选顺序和延迟解析。

@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local metadata = require 'feature.completion.metadata'
+local related = require 'feature.related-slots'
 local constructorFields = require 'vm.constructor-fields'
 
 ---@param name string
@@ -103,9 +104,11 @@ local function complete(param, action)
     if delimiter ~= '"' and delimiter ~= "'" then return end
     local start, finish, prefix, quote = ls.feature.helper.moduleNamePrefix(ast, key, text, param.offset)
     if not start or not finish or not prefix or not quote then return end
-    local names, records
+    local names, records, branches
     if receiver then
-        names, records = param.vm:getFieldCompletionList(param.uri, receiver)
+        local owners
+        names, records, owners = param.vm:getFieldCompletionList(param.uri, receiver)
+        branches = related.fields(param.vm, param.uri, receiver, owners)
     elseif tableNode then
         names = constructorChoices(param, param.sourcesAtCursor, tableNode)
     else
@@ -129,6 +132,7 @@ local function complete(param, action)
         if records and path then
             info = metadata.getFieldCompletionMetadata(records[name], param.vm)
             info.memberName = name
+            info.branch = branches?[name]
             info.symbol = '(field) ' .. path .. '[' .. quote .. escaped .. quote .. ']'
         end
         action.push {

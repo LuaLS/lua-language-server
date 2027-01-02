@@ -41,6 +41,8 @@ return {
     ["This syntax is unavailable in the selected Lua version."] = "This syntax is unavailable in the selected Lua version.",
     ["Unfinished string in the annotation."] = "Unfinished string in the annotation.",
     ["Unknown variable attribute."] = "Unknown variable attribute.",
+    ["Only in {}"] = "Only in {}",
+    ["Only in some branches"] = "Only in some branches",
     ["When `{}` equals `{}`, `{}` narrows to `{}`."] = "When `{}` equals `{}`, `{}` narrows to `{}`.",
     ["When `{}` differs from `{}`, `{}` narrows to `{}`."] = "When `{}` differs from `{}`, `{}` narrows to `{}`.",
     ["When `{}` is truthy, `{}` narrows to `{}`."] = "When `{}` is truthy, `{}` narrows to `{}`.",

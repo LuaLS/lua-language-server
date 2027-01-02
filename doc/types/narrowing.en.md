@@ -185,6 +185,10 @@ end
 
 A type check also narrows related results. For example, if a function returns two numbers or a single table, checking that the first result is a number tells LuaLS that the second is a number too.
 
+Before the check, hover over `ok` or `result` to see which types go together. Hover also shows related parameters inside an overloaded function.
+
+For a union of records, completion lists shared fields first. You can still discover fields specific to one branch. Completion details and hover show which branch has the field. Once a check selects a branch, only its fields appear.
+
 ## Narrowing fields
 
 Mark a field `narrow` so LuaLS can use the values assigned to it to infer its type in other functions and files.

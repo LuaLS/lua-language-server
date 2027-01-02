@@ -168,6 +168,8 @@ return {
     ["Unused local `{}`."] = "Variable sin usar `{}`.",
     ["Unused vararg."] = "vararg sin uso.",
     ["When `{}` differs from `{}`, `{}` narrows to `{}`."] = "Cuando `{}` es distinto de `{}`, `{}` se restringe a `{}`.", -- AI:en-us:87785c60add50e65:4651a73d2360bec4
+    ["Only in {}"] = "Solo en {}",
+    ["Only in some branches"] = "Solo en algunas ramas",
     ["When `{}` equals `{}`, `{}` narrows to `{}`."] = "Cuando `{}` es igual a `{}`, `{}` se restringe a `{}`.", -- AI:en-us:a1d44afd98abef47:21cc51c3ed4039f7
     ["When `{}` is truthy, `{}` narrows to `{}`."] = "Cuando `{}` es verdadero, `{}` se restringe a `{}`.", -- AI:en-us:0ac3f7996e625c8c:ba61793a0a3d2cee
     ["Will be interpreted as `{}{}`. It may be necessary to add a `,` or `;`."] = "Se interpretará como `{}{}`. Puede ser necesario agregar `,` o `;`.", -- AI:en-us:73aed3f09ae3f206:988d602e26e5572a

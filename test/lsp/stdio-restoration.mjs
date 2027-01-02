@@ -1994,6 +1994,22 @@ empty()`
         const active = help.signatures[help.activeSignature]
         assert.equal(active.label.slice(...active.parameters[1].label), 'callback: function')
     }
+    change([
+        '---@alias Left {common: string, extra: integer}',
+        '---@alias Right {common: string, alt: boolean}',
+        '---@type Left | Right',
+        'local obj',
+        'print(obj.extra)',
+    ].join('\n'), 8)
+    const fields = await query('completion', 4, 'print(obj.'.length)
+    const candidates = fields.items ?? fields
+    assert.deepEqual(candidates.map(item => item.label), ['common', 'alt', 'extra'])
+    assert.ok(candidates[0].sortText < candidates[1].sortText)
+    assert.equal(candidates[2].detail, undefined)
+    const extra = await request('completionItem/resolve', candidates[2])
+    assert.match(extra.detail, /integer \| nil .*Left/)
+    assert.match(extra.documentation.value, /Left/)
+    assert.match(await hover(4, 12), /Left/)
 })
 
 await session('utf-16', 'meta-methods', async ({ request, change, textDocument, folder, library }) => {

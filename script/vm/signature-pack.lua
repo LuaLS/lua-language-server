@@ -1,3 +1,4 @@
+local guide = require 'parser.guide'
 local valueCache = require 'vm.value-cache'
 local filterPackGuards = require 'vm.semantic-narrow'.filterPackGuards
 
@@ -343,6 +344,60 @@ local function allowed(vm, uri, pack, facts)
         end
     end
     return true
+end
+
+--- 查询当前读点可见且仍稳定的同组返回值或重载形参。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return VM.ValuePack[]? variants
+---@return table<integer, string>? names
+---@return integer? position
+function ls.vm.previewRelatedSlots(vm, uri, node)
+    local ast = vm.files[uri]
+    local graph = vm:getNodeGraph(uri, node)
+    if not ast or not graph or graph.castReads[node] then return nil end
+    local decl = graph.definitions[node] or node
+    local origin, index, parameter = ls.vm.packPosition(graph, decl)
+    if not origin or not index then return nil end
+    local function stable(binding)
+        return not graph.reassignedLocals[binding] and not graph.capturedWrites[binding]
+           and not graph.castTargets[binding]
+    end
+    if not stable(decl) then return nil end
+    local variants = alternativesOf(vm, uri, graph, origin, parameter)
+    if not variants or #variants < 2 or #variants > 16 then return nil end
+    local facts = graph.flowReads[node]?.returnFacts
+    if facts then
+        local reachable = {}
+        for _, pack in ipairs(filterPackGuards(vm, uri, graph, variants, facts)) do
+            if allowed(vm, uri, pack, facts) then reachable[#reachable+1] = pack end
+        end
+        if #reachable < 2 then return nil end
+        variants = reachable
+    end
+    local visible
+    if ast.kind[node] == 'read' then
+        local offset = guide.getRange(ast, node)
+        visible = vm:getVisibleLocals(uri, offset)
+    end
+    local names = {}
+    local function include(binding)
+        local name = ast.data[binding]
+        if not name or name == '_' or visible and visible[name] ~= binding or not stable(binding) then return end
+        local source, slot, param = ls.vm.packPosition(graph, binding)
+        if source == origin and slot and param == parameter then names[slot] = name end
+    end
+    if visible then
+        for _, binding in pairs(visible) do include(binding) end
+    elseif parameter then
+        for binding in pairs(graph.parameters) do include(binding) end
+    else
+        for binding in pairs(graph.declaredReturnSlots) do include(binding) end
+    end
+    if not names[index] then return nil end
+    return variants, names, index
 end
 
 --- 根据同组位置的条件选择可达路径，随后由当前读点继续收窄。

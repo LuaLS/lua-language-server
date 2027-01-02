@@ -41,6 +41,8 @@ return {
     ["This syntax is unavailable in the selected Lua version."] = "当前 Lua 版本不支持此语法。",
     ["Unfinished string in the annotation."] = "注解中的字符串未闭合。",
     ["Unknown variable attribute."] = "未知的变量属性。",
+    ["Only in {}"] = "仅 {} 分支",
+    ["Only in some branches"] = "仅部分分支",
     ["When `{}` equals `{}`, `{}` narrows to `{}`."] = "当 `{}` 等于 `{}` 时，`{}` 收窄为 `{}`。",
     ["When `{}` differs from `{}`, `{}` narrows to `{}`."] = "当 `{}` 不等于 `{}` 时，`{}` 收窄为 `{}`。",
     ["When `{}` is truthy, `{}` narrows to `{}`."] = "当 `{}` 为真时，`{}` 收窄为 `{}`。",

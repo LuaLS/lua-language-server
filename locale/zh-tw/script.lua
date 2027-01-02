@@ -168,6 +168,8 @@ return {
     ["Unused local `{}`."] = "未使用的區域變數 `{}`。",
     ["Unused vararg."] = "未使用的不定引數。",
     ["When `{}` differs from `{}`, `{}` narrows to `{}`."] = "當 `{}` 不同於 `{}` 時，`{}` 收窄為 `{}`。", -- AI:en-us:87785c60add50e65:e2578904c2e03af9
+    ["Only in {}"] = "僅 {} 分支",
+    ["Only in some branches"] = "僅部分分支",
     ["When `{}` equals `{}`, `{}` narrows to `{}`."] = "當 `{}` 等於 `{}` 時，`{}` 收窄為 `{}`。", -- AI:en-us:a1d44afd98abef47:616b41f885028796
     ["When `{}` is truthy, `{}` narrows to `{}`."] = "當 `{}` 為真時，`{}` 收窄為 `{}`。", -- AI:en-us:0ac3f7996e625c8c:3be6ee0393fb13c7
     ["Will be interpreted as `{}{}`. It may be necessary to add a `,` or `;`."] = "會被直譯為 `{}{}` 。你可能需要加一個 `,` 或 `;` 。",

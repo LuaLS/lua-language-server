@@ -102,6 +102,7 @@ return {
     ["Missing required fields at module export: "] = "Faltan campos requeridos en la exportación del módulo: ", -- AI:en-us:645ccb6847578d5a:1538056d715bd7d8
     ["Module `{}` is also loaded under a different name."] = "El módulo `{}` también se carga con un nombre diferente.", -- AI:en-us:e8e0d557e171db79:3d32f6521a871eb2
     ["More than 200 local variables are active in this function."] = "Hay más de 200 variables locales activas en esta función.", -- AI:en-us:5af860170ed735f5:80cd2fcc534c44f5
+    ["This function has more than {} upvalues."] = "Esta función tiene más de {} upvalues.",
     ["Narrowed by the check of `{}` on line {}."] = "Restringido por la comprobación de `{}` en la línea {}.", -- AI:en-us:78de9b7951dbdead:6b9fea30cb94dbb0
     ["Narrowed by the check of `{}`."] = "Restringido por la comprobación de `{}`.", -- AI:en-us:2713bd7cdbe85f80:05b4d0e704e59bfd
     ["Need check nil."] = "Un chequeo de nil es necesario.",

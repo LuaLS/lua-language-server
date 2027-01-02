@@ -122,6 +122,75 @@ local function declareLocal(ast, graph, bindings, constants, node)
     bindings[name] = node
 end
 
+---@class VM.CaptureScope
+---@field owner integer
+---@field parent? VM.CaptureScope
+---@field limit integer
+---@field count integer
+---@field [integer] true?
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node? integer
+---@param depth integer
+---@return boolean
+local function mayFold(ast, graph, node, depth)
+    if not node or depth > 32 then return true end
+    local kind = ast.kind[node]
+    if kind == 'read' then return graph.constantLocals[graph.definitions[node]] == true end
+    if kind == 'unary' or kind == 'paren' then return mayFold(ast, graph, ast.first[node], depth + 1) end
+    if kind == 'binary' then
+        local left = ast.first[node]
+        local op = ast.data[node]
+        if op == 'and' or op == 'or' then return true end
+        return mayFold(ast, graph, left, depth + 1) and mayFold(ast, graph, ast.next[left], depth + 1)
+    end
+    return kind == 'integer' or kind == 'float' or kind == 'string' or kind == 'nil' or kind == 'boolean'
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param binding integer
+---@return boolean
+local function mayInlineConstant(ast, graph, binding)
+    local value = graph.declaredInitializers[binding]
+    if not value or ast.next[value] or ast.kind[ast.next[binding]] == 'name' then return false end
+    return mayFold(ast, graph, value, 0)
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param scope VM.CaptureScope
+---@param node integer
+---@param binding? integer
+local function capture(ast, graph, scope, node, binding)
+    local receiver = graph.implicitMethodReads[node]
+    if receiver then
+        binding = receiver
+    elseif not binding then
+        if ast.jit or ast.version == 'Lua 5.1' then return end
+        binding = graph.environmentBindings[node] or 0
+    end
+    local owner = receiver or graph.localOwners[binding]
+    if not owner or owner == scope.owner or scope[binding] then return end
+    if graph.constantLocals[binding] and mayInlineConstant(ast, graph, binding) then
+        scope[binding] = true
+        return
+    end
+    while scope.parent and scope.owner ~= owner and not scope[binding] do
+        scope[binding] = true
+        scope.count = scope.count + 1
+        if scope.count == scope.limit + 1 then
+            graph.bindingDiagnostics[#graph.bindingDiagnostics+1] = {
+                code = 'UPVALUE_LIMIT',
+                node = node,
+                limit = scope.limit,
+            }
+        end
+        scope = scope.parent
+    end
+end
+
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param functionNode? integer
@@ -129,7 +198,8 @@ end
 ---@param globals VM.GlobalDeclarations
 ---@param parentBindings table<string, integer|false>
 ---@param localReferences table<integer, integer[]>
-local function walkFunction(ast, graph, functionNode, parentConstants, globals, parentBindings, localReferences)
+---@param parentCaptures? VM.CaptureScope
+local function walkFunction(ast, graph, functionNode, parentConstants, globals, parentBindings, localReferences, parentCaptures)
     if not functionNode then
         return
     end
@@ -141,6 +211,13 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
         return
     end
 
+    ---@type VM.CaptureScope
+    local captures = {
+        owner = functionNode,
+        parent = parentCaptures,
+        limit = (versionMinor == 1 or ast.jit) and 60 or 255,
+        count = 0,
+    }
     local constants = copyLocalSet(parentConstants)
     local bindings = extendBindings(parentBindings)
     local activeLocals = {}
@@ -234,6 +311,9 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
                     walkExpression(child, localConstants, localGlobals, localBindings, localReferences)
                     child = ast.next[child]
                 end
+                if not isChunk and not wildcard and declarations[1] and ast.next[declarations[#declarations]] then
+                    capture(ast, graph, captures, declarations[1])
+                end
                 localGlobals.hasAny = true
                 if wildcard then
                     localGlobals.wildcard = prefixConst and 'const' or 'all'
@@ -262,7 +342,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
                         localConstants[child] = 'const'
                     end
                 end
-                walkFunction(ast, graph, functionNode, localConstants, copyGlobals(localGlobals), localBindings, localReferences)
+                walkFunction(ast, graph, functionNode, localConstants, copyGlobals(localGlobals), localBindings, localReferences, captures)
             elseif kind == 'function-declaration' then
                 local functionNode = child and ast.next[child]
                 if child then
@@ -275,10 +355,11 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
                         end
                     end
                 end
-                walkFunction(ast, graph, functionNode, localConstants, copyGlobals(localGlobals), localBindings, localReferences)
+                walkFunction(ast, graph, functionNode, localConstants, copyGlobals(localGlobals), localBindings, localReferences, captures)
             elseif kind == 'global-function' then
                 local functionNode = child and ast.next[child]
                 if versionMinor >= 5 and child and ast.kind[child] == 'read' then
+                    if not isChunk then capture(ast, graph, captures, child) end
                     local name = ast.data[child]
                     localGlobals.hasAny = true
                     if localGlobals.implicit then
@@ -289,7 +370,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
                     localGlobals.constants[name] = nil
                     localBindings[name] = false
                 end
-                walkFunction(ast, graph, functionNode, localConstants, copyGlobals(localGlobals), localBindings, localReferences)
+                walkFunction(ast, graph, functionNode, localConstants, copyGlobals(localGlobals), localBindings, localReferences, captures)
             elseif kind == 'assign' or kind == 'compound-assign' then
                 if kind == 'compound-assign' then child = ast.next[child] end
                 local count = ast.data[statement]
@@ -383,7 +464,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
             return
         end
         if ast.kind[node] == 'function' then
-            walkFunction(ast, graph, node, localConstants, copyGlobals(localGlobals), localBindings, references)
+            walkFunction(ast, graph, node, localConstants, copyGlobals(localGlobals), localBindings, references, captures)
             return
         end
         if ast.kind[node] == 'read' then
@@ -403,6 +484,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
         end
         local name = ast.data[node]
         local declaration = localBindings[name]
+        if not isChunk then capture(ast, graph, captures, node, declaration or nil) end
         if declaration then
             local refs = references[declaration] or {}
             refs[#refs+1] = node

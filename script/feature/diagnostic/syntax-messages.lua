@@ -1,5 +1,6 @@
 return {
     ['local-limit'] = 'More than 200 local variables are active in this function.',
+    ['upvalue-limit'] = 'This function has more than {} upvalues.',
     ['redefined-label'] = 'A label with this name is already visible.',
     ['no-visible-label'] = 'No label with this name is visible here.',
     ['jump-local-scope'] = 'This jump enters the scope of a local variable.',

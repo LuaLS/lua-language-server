@@ -103,6 +103,7 @@ return {
     ["Missing required fields at module export: "] = "Missing required fields at module export: ",
     ["Module `{}` is also loaded under a different name."] = "Module `{}` is also loaded under a different name.",
     ["More than 200 local variables are active in this function."] = "More than 200 local variables are active in this function.",
+    ["This function has more than {} upvalues."] = "This function has more than {} upvalues.",
     ["Field `{}` expects `{}`, but got `{}`."] = "Field `{}` expects `{}`, but got `{}`.",
     ["LuaLS assumes `{}` is initialized when the closure runs."] = "LuaLS assumes `{}` is initialized when the closure runs.",
     ["LuaLS assumes `{}` is non-nil in other methods. Declare the field as optional to check those reads."] = "LuaLS assumes `{}` is non-nil in other methods. Declare the field as optional to check those reads.",

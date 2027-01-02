@@ -113,7 +113,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field globalFieldWrites VM.GlobalFieldWrite[]
 ---@field globalFieldWritesByNode table<integer, VM.GlobalFieldWrite>
 ---@field flowCheckpoint? fun()
----@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
+---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer, limit?: integer }[]
 ---@field labelTargets? table<integer, integer>
 ---@field collectBindingDiagnostics fun(self: VM.Graph, ast: LuaParser.Ast)
 local Graph = Class 'VM.Graph'

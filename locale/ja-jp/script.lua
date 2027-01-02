@@ -102,6 +102,7 @@ return {
     ["Missing required fields at module export: "] = "モジュールのエクスポートに必須フィールドがありません: ", -- AI:en-us:645ccb6847578d5a:dc3e16be23f86b26
     ["Module `{}` is also loaded under a different name."] = "モジュール `{}` は別名でも読み込まれています。", -- AI:en-us:e8e0d557e171db79:1d7dc89842b514e8
     ["More than 200 local variables are active in this function."] = "この関数では 200 個を超えるローカル変数が有効です。", -- AI:en-us:5af860170ed735f5:bd1db6194474844b
+    ["This function has more than {} upvalues."] = "この関数のアップバリューの数が上限の {} 個を超えています。",
     ["Narrowed by the check of `{}` on line {}."] = "{} 行目の `{}` のチェックにより絞り込まれました。", -- AI:en-us:78de9b7951dbdead:656c1792f18a7319
     ["Narrowed by the check of `{}`."] = "`{}` のチェックにより絞り込まれました。", -- AI:en-us:2713bd7cdbe85f80:028ea0607e360232
     ["Need check nil."] = "nil チェックが必要です。",

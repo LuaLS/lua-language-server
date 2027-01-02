@@ -671,6 +671,20 @@ do
     expectDiagnostics(limit .. '\nlocal <?extra?>', { 'syntax-local-limit' }, nil, 'syntax-local-limit', true)
 end
 
+do
+    local names = {}
+    for i = 1, 60 do names[i] = 'v' .. i end
+    local used = table.concat(names, ', ')
+    local source = 'local ' .. used .. ', over\nreturn function() print(' .. used .. ', <?over?>) end'
+    local code = 'syntax-upvalue-limit'
+    for _, version in ipairs { 'Lua 5.1', 'LuaJIT' } do
+        local report = assert(expectDiagnostics(source, { code }, { ['Lua.runtime.version'] = version }, code, true))
+        lt.assertEquals(report[1].level, ls.spec.DiagnosticSeverity.Error)
+        lt.assertEquals(report[1].message, ~'This function has more than {} upvalues.' % { 60 })
+    end
+    expectDiagnostics(source:gsub('<%?over%?>', 'over'), {}, { ['Lua.runtime.version'] = 'Lua 5.2' }, code)
+end
+
 expectDiagnostics([[
 ---@diagnostic disable
 ::again::

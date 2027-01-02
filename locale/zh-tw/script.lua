@@ -102,6 +102,7 @@ return {
     ["Missing required fields at module export: "] = "模組匯出時缺少必要欄位： ", -- AI:en-us:645ccb6847578d5a:6bc01d6bb11ab460
     ["Module `{}` is also loaded under a different name."] = "模組 `{}` 也以另一個名稱載入。", -- AI:en-us:e8e0d557e171db79:80d68fec74cf93d5
     ["More than 200 local variables are active in this function."] = "此函式中有超過 200 個作用中的區域變數。", -- AI:en-us:5af860170ed735f5:92a358169a6dd78e
+    ["This function has more than {} upvalues."] = "此函式的上值超過 {} 個。",
     ["Narrowed by the check of `{}` on line {}."] = "因第 {} 行對 `{}` 的檢查而收窄。", -- AI:en-us:78de9b7951dbdead:5a7eddc1d5a4dc03
     ["Narrowed by the check of `{}`."] = "因對 `{}` 的檢查而收窄。", -- AI:en-us:2713bd7cdbe85f80:90396f44f9d69548
     ["Need check nil."] = "需要判空",

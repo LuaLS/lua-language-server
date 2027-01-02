@@ -113,6 +113,7 @@ return {
     ["Missing required fields at module export: "] = "模块导出时缺少必填字段：",
     ["Module `{}` is also loaded under a different name."] = "模块 `{}` 还以其他名称加载。",
     ["More than 200 local variables are active in this function."] = "此函数中同时生效的局部变量超过 200 个。",
+    ["This function has more than {} upvalues."] = "此函数的上值超过 {} 个。",
     ["Field `{}` expects `{}`, but got `{}`."] = "字段 `{}` 需要 `{}`，实际为 `{}`。",
     ["LuaLS assumes `{}` is initialized when the closure runs."] = "假定闭包执行时，`{}` 已完成初始化。",
     ["LuaLS assumes `{}` is non-nil in other methods. Declare the field as optional to check those reads."] = "LuaLS 假定其他方法读取 `{}` 时该字段非空。将字段声明为可选即可检查这些读取。",

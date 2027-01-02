@@ -1209,3 +1209,11 @@
 - 证据：#3295 在 `b2f107623` 上改用封闭表后可以发现非法键，却漏报枚举成员对应的数字值。修复后，两种严格声明均能报告构造式中错误的数字。继承泛型索引中的内层错误定位到该值，见 `test/feature/diagnostic/closed-table.lua`。
 - 反例：普通表仍可有额外键。声明键的范围不要求所有键都存在。具名字段优先于宽泛索引。精确类继承数组时，零和负数仍不属于数组下标。
 - 代码：`script/vm/constructor-check.lua`、`script/vm/field-type.lua`、`script/vm/type.lua`。
+
+## 记录同时声明索引和具名字段
+
+- 断言：普通表传给含索引的行内记录时，缺少必填具名字段或传入错误类型都能触发类型诊断。显式字段优先于宽泛索引。
+- 证据：#2283 在 `1f54a543f` 只检查已提供的索引值。修复后，赋值、实参和返回值都保留具名字段检查，先写入再传参使用读点处的内容，见 `test/feature/diagnostic/closed-table.lua`。
+- 反例：可选字段可以省略。只有字面量索引而没有具名字段时，现有规则仍只检查提供的键。
+- 代码：`script/vm/constructor-check.lua`、`script/vm/type.lua`。
+- 自举：`script/vm/signature-function.lua` 的显示占位表没有返回包必需的 `n`，只在求值成功时追加尾包，失败时直接把占位表记为单个结果。

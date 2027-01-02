@@ -731,3 +731,48 @@ scores = { running = false }
 scores = { other = 2 }
 scores.ready = nil
 ]], { 'type-assign-mismatch/false', 'type-assign-mismatch/other' })
+
+check([[
+---@alias Audience { [0]: 'SELECT', peer_ids: string | string[] }
+---@param audience Audience
+local function send(audience) end
+send({})
+send({ [0] = 'SELECT' })
+send({ [0] = 'SELECT', peer_ids = 4 })
+send({ [0] = 'OTHER', peer_ids = 'me' })
+send({ [0] = 'SELECT', peer_ids = 'me' })
+send({ [0] = 'SELECT', peer_ids = { 'me' } })
+local missing = { [0] = 'SELECT' }
+---@type Audience
+local a = missing
+missing.peer_ids = 'ok'
+send(missing)
+missing.peer_ids = 1
+send(missing)
+---@return Audience
+local function make() return { [0] = 'SELECT' } end
+]], {
+    'type-param-mismatch/{}',
+    "type-param-mismatch/{ [0] = 'SELECT' }",
+    'type-param-mismatch/4',
+    "type-param-mismatch/'OTHER'",
+    'type-assign-mismatch/missing',
+    'type-param-mismatch/missing',
+    "type-return-mismatch/{ [0] = 'SELECT' }",
+})
+
+check([[
+---@param opts { id: integer, label?: string, [string]: boolean }
+local function use(opts) end
+use({ id = 1, debug = false })
+use({ id = 1, label = 'ok', debug = true })
+use({ debug = true })
+use({ id = false })
+use({ id = 1, label = false })
+use({ id = 1, debug = 'wrong' })
+]], {
+    'type-param-mismatch/{ debug = true }',
+    'type-param-mismatch/false',
+    'type-param-mismatch/false',
+    "type-param-mismatch/'wrong'",
+})

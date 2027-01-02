@@ -393,12 +393,10 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
                     complete = false
                     break
                 end
-                value = unresolved
                 if multiple then
                     values.unknownFrom = values.n + 1
                 end
-            end
-            if childComplete and not multiple
+            elseif not multiple
             and (ast.kind[child] == 'read' or ast.kind[child] == 'paren' or ls.vm.asType(value)?.fieldInitializer) then
                 value = ls.vm.exportDeclaredTable(context, uri, ast, child, value, true) or value
             end
@@ -411,7 +409,7 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
                     returnedTable.record(context.vm, uri, ast, graph, nodeId, statement, value, returnedTables)
                 end
             end
-            if multiple and type(value) == 'table' and value.n then
+            if childComplete and multiple and type(value) == 'table' and value.n then
                 if value.variadic and not displayOnly then
                     complete = false
                     break
@@ -423,7 +421,11 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
                 end
             else
                 values.n = values.n + 1
-                values[values.n] = value
+                if childComplete then
+                    values[values.n] = value
+                else
+                    values[values.n] = unresolved
+                end
             end
             child = following
         end

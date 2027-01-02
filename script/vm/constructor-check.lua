@@ -370,6 +370,16 @@ function M.classEntries(compare, source, target, seen, depth)
     return first
 end
 
+---@param fields VM.RecordField[]
+---@param key any
+---@return boolean
+local function hasNamedField(fields, key)
+    for _, field in ipairs(fields) do
+        if field.name == key then return true end
+    end
+    return false
+end
+
 --- 检查带 never 兜底的表中非具名键的限制和具体索引值。
 ---@async
 ---@param compare async fun(source: VM.Value?, target: VM.Value?, strict: boolean, seen?: table, depth?: integer): boolean?, VM.FieldMismatch?
@@ -382,7 +392,6 @@ end
 ---@return boolean
 ---@return VM.FieldMismatch?
 function M.closedEntries(compare, source, sourceFields, target, strict, seen, depth)
-    local named = target.fields or {}
     ---@async
     ---@param key any
     ---@param value? VM.Value
@@ -390,9 +399,7 @@ function M.closedEntries(compare, source, sourceFields, target, strict, seen, de
     ---@return VM.FieldMismatch?
     local function check(key, value)
         if value == nil or ls.vm.asType(value)?.type == 'nil' then return true end
-        for _, field in ipairs(named) do
-            if field.name == key then return true end
-        end
+        if target.fields and hasNamedField(target.fields, key) then return true end
         local expected, known, found = ls.vm.findIndexField(target, key)
         if not known or not found then return true end
         if ls.vm.asType(ls.vm.expandAliases(expected))?.type == 'never' then
@@ -438,6 +445,7 @@ function M.entries(compare, source, target, strict, seen, depth)
     for key, value in pairs(source) do
         local expected
         if target.indexer or target.indexers then
+            if target.fields and hasNamedField(target.fields, key) then goto continue end
             local resolved, found
             expected, resolved, found = ls.vm.findIndexField(target, key)
             if not resolved then complete = false end

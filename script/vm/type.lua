@@ -1332,7 +1332,16 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         if not targetType then
             return nil
         end
-        return constructor.entries(compareTypes, source, targetType, strict, seen, depth + 1)
+        local fits, mismatch = constructor.entries(compareTypes, source, targetType, strict, seen, depth + 1)
+        local required = targetType.fields
+        if fits == false or not required then return fits, mismatch end
+        local fields = comparisonFields(source, nil, seen, true)
+        if not fields then return nil end
+        local named, fieldMismatch = compareRecordFields(
+            source, fields, target, required, strict, false, false, seen, depth
+        )
+        if named == false or fits == true then return named, fieldMismatch end
+        return nil
     end
     if sourceArray and targetArray then
         local items = sourceType?.appended

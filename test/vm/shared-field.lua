@@ -786,3 +786,94 @@ do
     local tools = assert(vm.values[uri]?[same.first[read]])
     lt.assertEquals((ls.vm.evaluateTypeField(vm, tools, 'other')), 7)
 end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'method.lua', [[
+GlobalTbl = {}
+function GlobalTbl:foo()
+    if not self.bar then self.bar = 'baz' end
+    return self.bar
+end
+local x = GlobalTbl:foo()
+return x, GlobalTbl.bar, GlobalTbl.other
+]])
+    local result = returnRead(ast)
+    local outside = assert(ast.next[result])
+    local after
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'return' and ast.first[node] ~= result then after = ast.first[node] end
+    end
+    ---@async
+    local function check(expected)
+        assert(vm:getFieldStatus('method.lua', assert(after)) ~= 'missing')
+        local value, complete = vm:evaluate('method.lua', result)
+        lt.assertEquals(complete, true)
+        lt.assertEquals(value, 'baz')
+        lt.assertEquals((vm:evaluate('method.lua', outside)), nil)
+        lt.assertEquals((vm:evaluate('method.lua', assert(ast.next[outside]))), expected)
+    end
+    check(nil)
+    publishCode(vm, 'extra.lua', 'GlobalTbl.other = 1')
+    check(1)
+    publishCode(vm, 'extra.lua', '---@meta\nGlobalTbl.other = 2')
+    check(2)
+    publishCode(vm, 'extra.lua', 'Unrelated.other = 3')
+    check(nil)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'extra.lua', 'GlobalTbl.other = 1')
+    local ast = publishCode(vm, 'method.lua', [[
+GlobalTbl = {}
+function GlobalTbl:read()
+    local before = self.bar
+    self['bar'] = 'first'
+    do
+        local self = {}
+        self.bar = 'shadowed'
+    end
+    self.bar = 'last'
+    return before, self.bar
+end
+function GlobalTbl:replace()
+    self.bar = 'original'
+    self = { bar = 'new' }
+    return self.bar
+end
+function GlobalTbl:unrelated()
+    self.otherKey = 1
+    return self.bar
+end
+local before, after = GlobalTbl:read()
+local replaced = GlobalTbl:replace()
+local missing = GlobalTbl:unrelated()
+return after, replaced, before, missing
+]])
+    local after = returnRead(ast)
+    local replaced = assert(ast.next[after])
+    local before = assert(ast.next[replaced])
+    local missing = assert(ast.next[before])
+    lt.assertEquals((vm:evaluate('method.lua', after)), 'last')
+    lt.assertEquals((vm:evaluate('method.lua', replaced)), 'new')
+    lt.assertEquals((vm:evaluate('method.lua', before)), nil)
+    lt.assertEquals((vm:evaluate('method.lua', missing)), nil)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'extra.lua', 'GlobalTbl.other = 1')
+    local ast = publishCode(vm, 'method.lua', [[
+GlobalTbl = {}
+---@param self { bar: string }
+function GlobalTbl:read()
+    self.bar = 'changed'
+    return self.bar
+end
+local text = GlobalTbl:read()
+return text
+]])
+    local value, complete = vm:evaluate('method.lua', returnRead(ast))
+    assert(complete and ls.vm.viewValue(value) == 'string')
+end

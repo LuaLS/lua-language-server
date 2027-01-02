@@ -284,6 +284,12 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, readKey, cur
             local direct = binding and graph.definitions[receiver] == binding and not graph.reassignedLocals[binding]
             if not direct and not rawequal(writtenBase, base) then return true end
             matches, unknownBase = true, false
+        elseif matches and baseComplete and abstract?.inferredFields == true and graph.implicitMethodReads[receiver]
+        and graph.implicitMethodReads[receiver] == graph.implicitMethodReads[ast.first[nodeId]] then
+            local binding = graph.definitions[receiver]
+            if binding and not graph.reassignedLocals[binding] and not graph.capturedWrites[binding] then
+                unknownBase = false
+            end
         elseif not matches and unknownBase and graph.environmentBindings[nodeId] then
             local binding = environmentWrite and graph.environmentBindings[write.target] or graph.definitions[receiver]
             matches = binding == graph.environmentBindings[nodeId]

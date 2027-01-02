@@ -196,6 +196,12 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
             if covered or value ~= nil or status == 'found' then return value, complete, status end
         end
         local value, complete, status = evaluateAbstractField(context.vm, abstract, key, queryStatus, uri, nodeId)
+        if status == 'missing' and abstract.inferredFields == true and type(key) == 'string' then
+            local graph = context.vm:getNodeGraph(uri, nodeId)
+            if graph?.implicitMethodReads[ast.first[nodeId]] and graph?.fieldReadWrites[nodeId] then
+                return evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus, { captured = true })
+            end
+        end
         if  status == 'missing' and abstract.fields and #abstract.fields == 0
         and not abstract.classes and not abstract.indexer and not abstract.indexers and not abstract.tuple
         and isDynamicFieldKey(key) then

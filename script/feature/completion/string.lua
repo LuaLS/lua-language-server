@@ -135,15 +135,19 @@ return function (param, action, callAnchor) ---@async
         action.push(item)
     end
     local appendRequested = false
+    local bitOperand = false
     ---@param expanded? VM.Value
     ---@param fromFieldOverload? boolean
     ---@param choices? Feature.ArgumentChoices
     local function collectExpanded(expanded, fromFieldOverload, choices)
         local union = ls.vm.asUnion(expanded)
-        if view and not union and not ls.vm.isSignature(expanded) then
+        local code = ls.vm.asType(expanded)?.completionCode
+        if view and not union and not code and not ls.vm.isSignature(expanded) then
             return
         end
-        local code = ls.vm.asType(expanded)?.completionCode
+        if bitOperand and not union and not code and math.type(expanded) ~= 'integer' then
+            return
+        end
         local choice = code and choices?.codes[code]
         if not stringNode and choices
         and (type(expanded) == 'number' and (choices.numeric or choices.hasDefault)
@@ -153,6 +157,7 @@ return function (param, action, callAnchor) ---@async
         end
         if code and not stringNode and not seen[code] and code:sub(1, #codePrefix) == codePrefix then
             seen[code] = true
+            param.argumentCodes = seen
             pushChoice({
                 label = code,
                 kind = ls.spec.CompletionItemKind.EnumMember,
@@ -425,6 +430,32 @@ return function (param, action, callAnchor) ---@async
             end
         end
     end
+    ---@param node? integer
+    ---@return boolean
+    local function editingBits(node)
+        if stringNode then return false end
+        while node and ast.kind[node] == 'binary' do
+            local op = ast.data[node]
+            if op ~= '|' and op ~= '&' and op ~= '~' then return false end
+            local left = ast.first[node]
+            local right = left and ast.next[left]
+            if not right then
+                local _, last = guide.getRange(ast, node)
+                local cursor = view and view.start or param.offset
+                return last <= cursor and param.document.text:sub(last + 1, cursor):match('^%s*$') ~= nil
+            end
+            if guide.getRange(ast, right) > param.offset then
+                node = left
+            else
+                while right and ast.kind[right] == 'paren' do right = ast.first[right] end
+                if right and (ast.kind[right] == 'read' or ast.kind[right] == 'field') and editingCode(right) then
+                    return true
+                end
+                node = right
+            end
+        end
+        return false
+    end
     local calls = callAnchor and ls.feature.helper.collectSources(ast, callAnchor) or sources
     for _, call in ipairs(calls) do
         if ls.vm.isCall(ast.kind[call]) then
@@ -439,6 +470,11 @@ return function (param, action, callAnchor) ---@async
                 end
                 if expression == tableNode and tableNode or stringNode and expression == stringNode
                 or editingCode(expression) then
+                    matched = true
+                    break
+                end
+                if editingBits(expression) then
+                    bitOperand = true
                     matched = true
                     break
                 end

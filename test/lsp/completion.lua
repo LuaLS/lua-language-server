@@ -221,6 +221,32 @@ do
         return ast
     end
     do
+        local head = [[local FLAG_A, FLAG_B = 1, 2
+---@alias Flags
+---| `FLAG_A`
+---| `FLAG_B` # second
+---@param flags Flags|integer
+local function set(flags) end
+]]
+        for _, prefix in ipairs { 'set(', 'set(FLAG_A | ', 'set(FLAG_A & ', 'set(FLAG_A ~ ' } do
+            local snapshot = base(head .. prefix .. ')')
+            local col = #prefix
+            edit(6, col, col, 'F')
+            local item = assert(query(6, col + 1).FLAG_B)
+            lt.assertEquals(item.kind, ls.spec.CompletionItemKind.EnumMember)
+            edit(6, col + 1, col + 1, 'LAG_')
+            item = assert(query(6, col + 5).FLAG_B)
+            assert(scope.vm.files[uri] == snapshot)
+            lt.assertEquals(item.kind, ls.spec.CompletionItemKind.EnumMember)
+            lt.assertEquals(item.textEdit?.range, {
+                start = { line = 6, character = col },
+                ['end'] = { line = 6, character = col + 5 },
+            })
+            assert(scope:awaitSnapshot(uri))
+            lt.assertEquals(query(6, col + 5).FLAG_B.textEdit, item.textEdit)
+        end
+    end
+    do
         local snapshot = base('for _, period in iter() do\n    local legacy = period\n    \nend')
         edit(2, 4, 4, 'l')
         assert(query(2, 5).legacy)

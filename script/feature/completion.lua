@@ -19,6 +19,7 @@ require 'feature.text-scanner'
 ---@field interrupted? boolean
 ---@field onIncomplete? fun()
 ---@field argumentLiteral? boolean
+---@field argumentCodes? table<string, true>
 ---@field argumentDefaults? table<CompletionItem, integer>
 ---@field view? Completion.View
 ---@field context? LSP.CompletionContext
@@ -414,20 +415,16 @@ end)
 ls.feature.provider.completion(fieldKey.complete)
 local completeArgument = require 'feature.completion.string'
 ls.feature.provider.completion(completeArgument)
--- 连续输入只在实参起点复用旧调用，其他上下文由完整快照处理。
+-- 连续输入时在实参或位运算右操作数起点复用旧调用。
 stableProviders.queue:insert(function (param, action) ---@async
     local view = param.view
     if not view or view.trigger then
         return
     end
     local text = param.document.text
-    local prefix = text:sub(view.start + 1, view.finish)
-    if ('function'):sub(1, #prefix) ~= prefix then
-        return
-    end
     local anchor = snapToSymbol(text, view.start)
     local delimiter = text:sub(anchor, anchor)
-    if delimiter == '(' or delimiter == ',' then
+    if delimiter == '(' or delimiter == ',' or delimiter == '|' or delimiter == '&' or delimiter == '~' then
         completeArgument(param, action, anchor)
     end
 end)
@@ -819,7 +816,7 @@ stableProvider(function (param, action) ---@async
                 local edit = { start = start, finish = finish, newText = name }
                 local kind = mode == 'Disable' and ls.spec.CompletionItemKind.Variable or nil
                 pushCallSnippets(action, name, signatures, mode, info, param, edit, kind)
-            else
+            elseif not param.argumentCodes?[name] then
                 action.push {
                     label = name,
                     kind = 6,

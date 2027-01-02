@@ -211,6 +211,67 @@ try {
     run(['--doc', 'api', '--doc_out_path=legacy'])
     assert.equal(load('api docs/doc.json'), load('legacy/doc.json'))
     run(['--doc-update=missing'], 2)
+    const parent = [
+        '---@class Parent',
+        '---@field id integer',
+        '---@deprecated',
+        '---@field obsolete string',
+        '---@field current string',
+        '---@deprecated',
+        '---@field parse fun(s: string)',
+        '---@field parse fun(n: number)',
+        'local Parent = {}',
+        '--- Prefer read.',
+        '---@deprecated',
+        'function Parent:old() end',
+        '---@deprecated',
+        'function Parent:save() end',
+        '---@deprecated',
+        'function Parent:mixed() end',
+        'function Parent:mixed() end',
+        '---@deprecated',
+        'function OldGlobal() end',
+        'API = {}',
+        '---@deprecated',
+        'function API.old() end',
+        '---@deprecated',
+        'API.oldAlias = function() end',
+        '--- This comment mentions @deprecated.',
+        'function API.current() end',
+    ].join('\n')
+    const child = [
+        '---@class Child: Parent',
+        'local Child = {}',
+        'function Child:save() end',
+    ].join('\n')
+    save('api/example.lua', parent)
+    save('api/child.lua', child)
+    run(['--doc', 'api', '--doc-out-path', 'origins'])
+    const origins = JSON.parse(load('origins/doc.json'))
+    const origin = name => origins.find(section => section.name === name)
+    const member = (owner, name) => origin(owner).fields.find(field => field.name === name)
+    assert.equal(origin('OldGlobal').defines[0].deprecated, true)
+    assert.equal(member('API', 'old').deprecated, true)
+    assert.equal(member('API', 'oldAlias').deprecated, true)
+    assert.equal(member('API', 'current').deprecated, false)
+    for (const name of ['Parent', 'Child']) {
+        assert.equal(member(name, 'id').className, 'Parent')
+        assert.equal(member(name, 'mixed').className, 'Parent')
+        assert.equal(member(name, 'mixed').deprecated, undefined)
+        assert.equal(member(name, 'parse').className, 'Parent')
+        assert.equal(member(name, 'parse').deprecated, undefined)
+        assert.equal(member(name, 'obsolete').deprecated, true)
+        assert.equal(member(name, 'current').deprecated, false)
+        assert.equal(member(name, 'old').deprecated, true)
+        assert.equal(member(name, 'old').className, 'Parent')
+        assert.equal(member(name, 'old').desc, 'Prefer read.')
+        assert.equal(member(name, 'save').className, name)
+        assert.equal(member(name, 'save').deprecated, name === 'Parent')
+    }
+    run(['--doc-update=origins', '--doc-filter=Child'])
+    const childOnly = JSON.parse(load('origins/doc.json')).find(s => s.name === 'Child')
+    assert.deepEqual(childOnly, origin('Child'))
+    save('api/child.lua', '')
     const namespaced = [
         'App = {}',
         'function App.start() end',

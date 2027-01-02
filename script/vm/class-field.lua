@@ -721,7 +721,16 @@ local function cacheWriteTargets(vm, plan, targets, key)
 end
 
 ---@alias VM.ClassFieldSource 'declarations'|'writes'|'annotations'|'initialization'
+---@alias VM.ClassFieldView {
+---    name: string,
+---    value?: VM.Value,
+---    view?: string,
+---    owner?: VM.TypeDeclaration,
+---    source?: Uri,
+---    node?: integer,
+---}
 ---@alias VM.ClassFieldOptions {
+---    documentation?: VM.ClassFieldView,
 ---    requireCoverage?: boolean,
 ---    onBroadIndex?: fun(),
 ---    completion?: VM.ClassCompletionPlan,
@@ -960,6 +969,13 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                 else
                     value, complete = ls.vm.evaluateType(vm, source, field, aliasVisits, target.bindings)
                 end
+                local doc = options?.documentation
+                if doc and nameNode and not methods then
+                    doc.owner = target.injectedOwner or declaration
+                    if not overloads or #overloads == 1 then
+                        doc.source, doc.node = source, nameNode
+                    end
+                end
                 if not options?.writing and not accessor and (methods or base or #queue > 1) then
                     if complete and not methods and target.parent and not onOptional and type(key) == 'string'
                     and (optional or ls.vm.asUnion(value)) then
@@ -970,6 +986,9 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                     end
                     local collected = complete and fieldOverload.collect(methods, target, value, optional, aliasVisits)
                     if collected then
+                        if doc and methods then
+                            doc.owner, doc.source, doc.node = nil, nil, nil
+                        end
                         if methods and locations then onDefinitions?(locations) end
                         methods = collected
                         goto bases
@@ -1198,6 +1217,14 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         end
         if selected and selectedWrites then
             if declaredOnly then return nil, false, 'missing' end
+            local doc = options?.documentation
+            if doc then
+                doc.owner = selected.injectedOwner or selected.declaration
+                local source, nodes = next(selectedWrites)
+                if source and #nodes == 1 and not next(selectedWrites, source) then
+                    doc.source, doc.node = source, fieldKey.writeName(vm.files[source], nodes[1])
+                end
+            end
             if onDefinitions then
                 local locations = {}
                 for source, nodes in pairs(selectedWrites) do
@@ -1553,8 +1580,9 @@ end
 ---@param instance? VM.Type
 ---@param viewer? { uri: Uri, hidden: table<string, true> }
 ---@param preview? { limit: integer, summary?: boolean }
----@return { name: string, value?: VM.Value, view?: string }[]?
-local function getClassFieldValues(context, classes, arguments, includeWrites, classBinding, hideNonPublic, instance, viewer, preview)
+---@param document? boolean
+---@return VM.ClassFieldView[]?
+local function getClassFieldValues(context, classes, arguments, includeWrites, classBinding, hideNonPublic, instance, viewer, preview, document)
     local vm = context.vm
     local inheritedView = classBinding == 'global'
     if classBinding == 'local' then
@@ -1605,6 +1633,7 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
             goto NEXT_CLASS_FIELD_VIEW
         end
         local statusOnly = limit ~= nil and #views >= limit
+        if document then options.documentation = { name = name } end
         local value, complete, status, hidden = evaluateClassField(vm, classes, name, statusOnly, arguments, options)
         if hidden or includeWrites and status == 'missing' then
             if hidden and viewer then viewer.hidden[name] = true end
@@ -1618,7 +1647,9 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
         and not (includeWrites == 'all' and status == 'found') then
             return nil
         end
-        views[#views+1] = { name = name, value = value, view = not complete and 'any' or nil }
+        local view = options.documentation or { name = name }
+        view.value, view.view = value, not complete and 'any' or nil
+        views[#views+1] = view
         ::NEXT_CLASS_FIELD_VIEW::
     end
     if own then
@@ -1627,6 +1658,15 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
         end
     end
     return views
+end
+
+--- 导出公开字段的值及本次查找选中的声明来源。
+---@async
+---@param vm VM
+---@param classes VM.TypeDeclaration[]
+---@return VM.ClassFieldView[]?
+local function documentFields(vm, classes)
+    return vm:withEvaluation(getClassFieldValues, classes, nil, 'global-and-methods', nil, true, nil, nil, nil, true)
 end
 
 --- 按悬浮上限读取实例字段，截断后的成员只查询可见性以保留计数。
@@ -1816,5 +1856,6 @@ return {
     classFieldNames    = classFieldNames,
     evaluateClassField = evaluateClassField,
     getClassFieldValues = getClassFieldValues,
+    documentFields = documentFields,
     previewInstance = previewInstance,
 }

@@ -449,6 +449,8 @@ Run each example separately. Run the last example from the root of the LuaLS sou
 | `--build-config[=<dir>]` | Generate extension settings, UI translations and folder schemas in six languages. Add `--help` for usage. | `tmp/config/` under the current directory |
 | `--test[=<suite>]` | Run tests in a source checkout. Pass a suite or subsuite such as `lsp.progress`. Use `--mem-limit` to set the Lua heap limit. | Run all enabled suites |
 
+In `doc.json`, a class member’s `className` identifies its declaring class when known. If `Child` inherits `Parent.save`, this field is `Parent`. It becomes `Child` when the child overrides the method. Global variable definitions, global field writes and class members with a single source have a boolean `deprecated` flag for `@deprecated`. Unresolved metadata is omitted.
+
 ```sh
 luals --doc . --doc-out-path out/api
 luals --doc-update=out/api

@@ -449,6 +449,8 @@ luals check . --check-level Error --check-out-path report.json --json
 | `--build-config[=<dir>]` | 生成扩展配置、六种语言的界面译文和目录配置 Schema。可加 `--help` 查看用法。 | 当前目录下的 `tmp/config/` |
 | `--test[=<suite>]` | 在源码仓库运行测试。可传套件名或子套件名，如 `lsp.progress`。用 `--mem-limit` 指定 Lua 堆上限。 | 运行所有已启用套件 |
 
+`doc.json` 的类成员在来源明确时用 `className` 表示声明它的类。比如 `Child` 继承了 `Parent.save`，成员的 `className` 就是 `Parent`。子类重写后变为 `Child`。全局变量定义、全局字段写入和有唯一声明来源的类成员用布尔值 `deprecated` 表示是否带有 `@deprecated` 标记。无法确定的信息会省略。
+
 ```sh
 luals --doc . --doc-out-path out/api
 luals --doc-update=out/api

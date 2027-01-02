@@ -77,22 +77,26 @@ local function description(scope, uri, node)
 end
 
 ---@async
----@param scope Scope
+---@param vm VM
 ---@param uri Uri
----@param className string
----@param fieldName string
----@return string? desc
----@return string? raw
-local function methodDescription(scope, uri, className, fieldName)
-    local sources = scope.vm:getClassFieldDefinitions(uri, className, fieldName)
-    if not sources then return nil end
-    local source, nodes = next(sources)
-    if not source or #nodes ~= 1 or next(sources, source) then return nil end
-    return description(scope, source, nodes[1])
+---@param node integer
+---@return boolean
+local function deprecated(vm, uri, node)
+    local marks = vm.declarations.deprecated?[uri]
+    if not marks then return false end
+    local fieldKey = require 'vm.field-key'
+    local deprecation = require 'feature.deprecation'
+    local ast = vm.files[uri]
+    if not ast then return false end
+    if ast.kind[node] == 'field' or ast.kind[node] == 'method' or ast.kind[node] == 'index' then
+        node = fieldKey.writeName(ast, node) or node
+    end
+    local index = deprecation.cached(ast) or deprecation.declarations(ast, marks, ls.await.step(500))
+    return index.globals[node] ~= nil or index.fields[node] ~= nil or index.assignments[node] ~= nil
 end
 
 ---@async
-local function addFields(section, views, scope, uri)
+local function addFields(section, views, scope)
     local names = {}
     for _, field in ipairs(section.fields) do
         names[field.name] = true
@@ -102,8 +106,16 @@ local function addFields(section, views, scope, uri)
             local entry = { type = 'doc.field', name = field.name }
             if scope then
                 entry.extends = describe(nil, field.view or ls.vm.viewValue(field.value))
-                if type(field.name) == 'string' and ls.vm.isFunctionSignature(field.value) then
-                    entry.desc, entry.rawdesc = methodDescription(scope, uri, section.name, field.name)
+                local owner = field.owner
+                if owner then
+                    local name = scope.vm.files[owner.uri]?.data[owner.node]
+                    if type(name) == 'string' then entry.className = name end
+                end
+                if field.source and field.node then
+                    entry.deprecated = deprecated(scope.vm, field.source, field.node)
+                    if ls.vm.isFunctionSignature(field.value) then
+                        entry.desc, entry.rawdesc = description(scope, field.source, field.node)
+                    end
                 end
             else
                 entry.extends = describe(field.value, field.view)
@@ -228,6 +240,7 @@ end
 ---@param document Document
 ---@param filter? string
 local function collect(sections, root, scope, uri, document, filter)
+    local classField = require 'vm.class-field'
     local vm = scope.vm
     local ast = vm.files[uri]
     local graph = vm:getBindings(uri)
@@ -257,7 +270,7 @@ local function collect(sections, root, scope, uri, document, filter)
                     view = name
                     addOperators(section, vm, uri, ast, document, file, node)
                     local classes = vm:getBoundClasses(uri, uri, node)
-                    addFields(section, vm:getClassFieldValues(classes, nil, 'global-and-methods', nil, true), scope, uri)
+                    addFields(section, classField.documentFields(vm, classes), scope)
                 else
                     value = ls.vm.evaluateNamedType(vm, uri, name)
                     local expanded, complete = ls.vm.expandAliases(value)
@@ -301,6 +314,9 @@ local function collect(sections, root, scope, uri, document, filter)
                 start = position(document, first), finish = position(document, last),
                 desc = desc, rawdesc = raw, extends = describe(value, view),
             }
+            if kind == 'field-write' or kind == 'global' then
+                entry.deprecated = deprecated(vm, uri, node)
+            end
             if kind == 'field-write' then
                 section.fields[#section.fields+1] = entry
             else

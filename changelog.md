@@ -8,6 +8,7 @@
 * `NEW` Switch color formats in the editor and preview `#RRGGBBAA`, `rgb()` and `rgba()` strings. [#3493](https://github.com/LuaLS/lua-language-server/issues/3493)
 * `NEW` Use **Add function annotations** on a function header to insert parameter and return types. [#2517](https://github.com/LuaLS/lua-language-server/issues/2517)
 * `NEW` Export a single namespace to JSON and Markdown with `--doc-filter`. `--doc-update` reuses the filter. [#2630](https://github.com/LuaLS/lua-language-server/issues/2630)
+* `NEW` Identify the declaring class of inherited members and deprecated functions in `doc.json`. [#2416](https://github.com/LuaLS/lua-language-server/issues/2416)
 * `FIX` Keep files in their workspace when the client sends repeated path separators or a trailing slash on the workspace URI.
 * `FIX` Restore glibc 2.17 compatibility for the Linux x64 and ARM64 servers bundled with the VS Code extension.
 * `FIX` Warn when the result of a call can be nil and is immediately indexed or called without a guard.

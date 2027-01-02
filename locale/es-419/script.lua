@@ -3,6 +3,7 @@ return {
     ["<continue> not inside a loop."] = "<continue> no está dentro de un ciclo.", -- AI:en-us:95eb48d51ebc5c84:57d3537839fafb8c
     ["<eof> expected after `return`."] = "Se esperaba <eof> después de `return`.",
     ["<exp> expected."] = "Se esperaba <exp>.",
+    ["Add function annotations"] = "Añadir anotaciones a la función",
     ["A Lua keyword cannot be used as a field name here."] = "Una palabra clave de Lua no se puede usar como nombre de campo aquí.", -- AI:en-us:73895d40f5df6aae:e4eb85aad429c5a1
     ["A label with this name is already visible."] = "Ya hay una etiqueta con este nombre visible.", -- AI:en-us:85be884fd61ed8de:fdc7086828dea71d
     ["A numeric `for` loop needs a start, a limit and an optional step."] = "Un bucle numérico `for` necesita un inicio, un límite y un paso opcional.", -- AI:en-us:b4e9cd081c23f2c6:1ee543fa79204cf9

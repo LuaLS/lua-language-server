@@ -5,6 +5,7 @@ local syntax = require 'feature.diagnostic.providers.syntax'
 ---@class Feature.Edits
 local M = {}
 ls.feature.edits = M
+M.functionAnnotations = require 'feature.function-annotations'
 
 ---@param value any
 ---@param depth integer

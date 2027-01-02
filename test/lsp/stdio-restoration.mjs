@@ -532,6 +532,53 @@ await session('utf-8', 'single', async ({ change, waitFor, uri }) => {
     change('local bad = )', 5)
     await waitFor('textDocument/publishDiagnostics', p => p.uri === uri && p.version === 5 && p.diagnostics.length)
 })
+await session('utf-16', 'pull', async ({ request, change, textDocument }) => {
+    let version = 1
+    const actions = async (source, line, character, only, end = pos(line, character)) => {
+        change(source, ++version)
+        return await request('textDocument/codeAction', {
+            textDocument, range: { start: pos(line, character), end }, context: { diagnostics: [], only },
+        })
+    }
+    const source = 'do\r\n\tlocal function echo(x)\r\n\t\treturn x\r\n\tend\r\nend'
+    const [action] = await actions(source, 1, 17, ['refactor'])
+    assert.equal(action.kind, 'refactor.rewrite')
+    const [changes] = action.edit.documentChanges
+    assert.equal(changes.textDocument.version, version)
+    const [edit] = changes.edits
+    assert.deepEqual(edit.range, { start: pos(1, 1), end: pos(1, 1) })
+    assert.equal(edit.newText, '---@generic T\r\n\t---@param x T\r\n\t---@return T\r\n\t')
+    const annotated = source.replace('local function', edit.newText + 'local function')
+    assert.deepEqual(await actions(annotated, 4, 17), [])
+    const diagnostics = await request('textDocument/diagnostic', { textDocument })
+    assert.deepEqual(diagnostics.items.filter(d => d.code.startsWith('cats-')), [])
+    assert.deepEqual(await actions(source, 1, 17, ['quickfix']), [])
+    assert.deepEqual(await actions(source, 2, 6), [])
+    assert.deepEqual(await actions(source, 1, 17, undefined, pos(2, 4)), [])
+    for (const text of [
+        'local function empty() end',
+        'local x, y = function(x) end, 2',
+        'consume(function(x) end)',
+        'local n = 1; local function test(x) end',
+        'local function incomplete(x',
+    ]) {
+        assert.deepEqual(await actions(text, 0, text.indexOf('function') + 2), [])
+    }
+    for (const doc of ['---@param x string', '---@return string', '---@type fun(x: string)', '---@overload fun(x: string)']) {
+        assert.deepEqual(await actions(doc + '\nlocal function f(x) end', 1, 15), [])
+    }
+    const [method] = await actions('local t = {}\nfunction t:show(x, ...) end', 1, 10, ['refactor.rewrite'])
+    assert.equal(method.edit.documentChanges[0].edits[0].newText, '---@param x any\n---@param ... any\n')
+    const [projected] = await actions('local function read(t) return t.name end', 0, 15)
+    assert.equal(projected.edit.documentChanges[0].edits[0].newText,
+        "---@generic T\n---@param t T\n---@return T['name']\n")
+    const [multi] = await actions('local function pair(a,b) return a,b end', 0, 16)
+    assert.equal(multi.edit.documentChanges[0].edits[0].newText,
+        '---@generic T, T2\n---@param a T\n---@param b T2\n---@return T\n---@return T2\n')
+    const [assigned] = await actions('local f = function(p) end', 0, 6)
+    assert.equal(assigned.edit.documentChanges[0].edits[0].newText, '---@param p any\n')
+})
+
 await session('utf-16', 'color-formats', async ({ request, change, textDocument }) => {
     const valid = [
         '8034EB80', '#34EB8080', 'rgba(52, 235, 128, .5)', 'rgb(52, 235, 128)',

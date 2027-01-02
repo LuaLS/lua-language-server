@@ -559,3 +559,10 @@
 - 边界：仅补显式元数据的静态表名，不合成值或声明。局部遮蔽、动态改写、重绑和普通文件不额外补入。类名参数直接出现在 Lua 赋值名称中的语法问题仍须生成器处理。
 - 测试：`test/vm/meta-member.lua` 覆盖缺少中间表、泛型子表、冲突两种顺序、重新发布、撤回、同名局部绑定和重绑。实现见 `script/vm/namespace-field.lua`、`script/vm/field-completion.lua`。
 - 状态：成立。
+
+## 函数注解代码操作
+
+- 断言：函数头的重构和三横线补全共用签名。重构写入普通文本，补全保留占位符，推断生成的泛型随签名声明。对直接读取参数字段的函数，索引返回类型保留已知实参的字段值。
+- 证据：#2517 在 `2fe68d850` 的函数头没有代码操作，补全生成的透传泛型没有对应声明。见 `test/lsp/stdio-restoration.mjs` 和 `test/feature/completion-vm.lua`。
+- 反例：已经标注参数、返回值、函数类型或重载时不重复写入。隐式接收者、直接传入的匿名函数和跨越函数头的选区不添加注解。
+- 代码：`script/feature/function-annotations.lua`、`script/feature/completion/luadoc.lua`、`script/language-server/capability/language-features/actions.lua`。

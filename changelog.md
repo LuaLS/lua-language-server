@@ -6,6 +6,7 @@
 * `NEW` Recognize LuaJIT line directives in generated files with `runtime.enableLuaJITExtensions` or the `line_directive` nonstandard symbol. [#3508](https://github.com/LuaLS/lua-language-server/issues/3508)
 * `NEW` Add optional native Windows ARM64 standalone builds, including the full offline package. [#2902](https://github.com/LuaLS/lua-language-server/issues/2902) [#3337](https://github.com/LuaLS/lua-language-server/issues/3337) [#3417](https://github.com/LuaLS/lua-language-server/issues/3417)
 * `NEW` Switch color formats in the editor and preview `#RRGGBBAA`, `rgb()` and `rgba()` strings. [#3493](https://github.com/LuaLS/lua-language-server/issues/3493)
+* `NEW` Use **Add function annotations** on a function header to insert parameter and return types. [#2517](https://github.com/LuaLS/lua-language-server/issues/2517)
 * `FIX` Keep files in their workspace when the client sends repeated path separators or a trailing slash on the workspace URI.
 * `FIX` Restore glibc 2.17 compatibility for the Linux x64 and ARM64 servers bundled with the VS Code extension.
 * `FIX` Warn when the result of a call can be nil and is immediately indexed or called without a guard.
@@ -100,6 +101,7 @@
 * `FIX` Infer the signed 32-bit result of LuaJIT `bit.bor` for known integer arguments and report missing required arguments with non-nullable generic constraints. [#1520](https://github.com/LuaLS/lua-language-server/issues/1520)
 * `FIX` Check required named fields even when a record also declares an index signature. [#2283](https://github.com/LuaLS/lua-language-server/issues/2283)
 * `FIX` Check missing arguments and nil values consistently for `unknown` and other non-nullable built-in types, including their aliases. [#2637](https://github.com/LuaLS/lua-language-server/issues/2637)
+* `FIX` Declare inferred generics when generating function annotations with `---`.
 
 ## 4.0.11 (Preview)
 `2027-01-01`

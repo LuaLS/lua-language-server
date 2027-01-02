@@ -3,6 +3,7 @@ return {
     ["<continue> not inside a loop."] = "<continue> はループ内にありません。", -- AI:en-us:95eb48d51ebc5c84:d68342b87bd82702
     ["<eof> expected after `return`."] = "`return` の後にコードを実行することはできません。",
     ["<exp> expected."] = "式が不足しています。",
+    ["Add function annotations"] = "関数にアノテーションを追加",
     ["A Lua keyword cannot be used as a field name here."] = "Lua のキーワードはここではフィールド名として使用できません。", -- AI:en-us:73895d40f5df6aae:5d05a59a691d6d05
     ["A label with this name is already visible."] = "同じ名前のラベルがすでに参照可能です。", -- AI:en-us:85be884fd61ed8de:d9490508418161e1
     ["A numeric `for` loop needs a start, a limit and an optional step."] = "数値 `for` ループには開始値、上限、および省略可能なステップが必要です。", -- AI:en-us:b4e9cd081c23f2c6:44fbc9065e9a3824

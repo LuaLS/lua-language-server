@@ -29,6 +29,8 @@
 
 ## Parameters and results
 
+Place the cursor on a function header without a signature and choose **Add function annotations** from the refactoring menu. LuaLS inserts the parameters and inferred return types above the function. To edit each type as you go, type `---` on the preceding line and select the `@param;@return` completion.
+
 Use `@param` for parameter types and `@return` for return types.
 
 ```lua

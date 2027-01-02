@@ -219,6 +219,12 @@ ls.capability.register('textDocument/codeAction', function (server, params, task
         end)
         ::continue::
     end
+    if owner and (not only or ls.util.arrayHas(only, 'refactor') or ls.util.arrayHas(only, 'refactor.rewrite')) then
+        local offset, text = edits.functionAnnotations.edit(owner.vm, uri, ast, document, first, last)
+        if offset and text then
+            add(~'Add function annotations', 'refactor.rewrite', converter:range(offset, offset), text)
+        end
+    end
     if last > first then
         local selected = document.text:sub(first + 1, last)
         if selected:match('^%s*[%[{]') then

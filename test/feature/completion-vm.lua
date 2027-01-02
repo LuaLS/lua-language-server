@@ -5641,6 +5641,17 @@ for _, case in ipairs {
 end
 
 TEST_FRAME([[
+---<??>
+local function echo(x)
+    return x
+end
+]], function (marks, uri)
+    local items = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1].textEdit.newText, '${1:comment}\n---@generic T\n---@param x ${2:T}\n---@return ${3:T}')
+end)
+
+TEST_FRAME([[
 local object = {}
 do
     ---<??>

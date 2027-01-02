@@ -84,7 +84,7 @@
 * `FIX` Infer callback parameters in arrays and table fields that also accept non-function values. [#2250](https://github.com/LuaLS/lua-language-server/issues/2250)
 * `FIX` Respect nil and truthiness checks on fields of local class tables in their defining function. [#1664](https://github.com/LuaLS/lua-language-server/issues/1664)
 * `FIX` Avoid a spurious “Document changed during diagnosis” error when a CLI session checks a module immediately after a disk edit.
-* `FIX` Reduce completion delays while typing global names in large files. [#2803](https://github.com/LuaLS/lua-language-server/issues/2803)
+* `FIX` Reduce completion delays and peak memory use while typing in large files. [#2803](https://github.com/LuaLS/lua-language-server/issues/2803)
 * `FIX` Keep the MSVC runtime and UTF-8 options out of MinGW builds. [#3240](https://github.com/LuaLS/lua-language-server/issues/3240)
 
 ## 4.0.11 (Preview)

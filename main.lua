@@ -39,7 +39,7 @@ ls.scope.watchFiles()
 
 collectgarbage('incremental')
 collectgarbage('param', 'pause', 125)
-collectgarbage('param', 'stepmul', 118)
+collectgarbage('param', 'stepmul', 180)
 collectgarbage('param', 'stepsize', 12 * 1024)
 
 local languageServer = require 'language-server'

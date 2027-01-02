@@ -290,7 +290,8 @@ function select(index, ...) end
 
 ---@version 5.1, JIT
 ---#DES 'setfenv'
----@param f     async fun(...):...|integer
+---@overload fun(f: 0, (readonly) table: table)
+---@param f integer|async fun(...):...
 ---@param (readonly) table table
 ---@return function
 function setfenv(f, table) end

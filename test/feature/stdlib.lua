@@ -309,6 +309,9 @@ return value
 ]], { 'unknown' })
     if version == 'Lua 5.1' or version == 'LuaJIT' then
         check("return assert(loadstring('return 1'))", { 'function' })
+        check("return setfenv(1, {})", { 'function' })
+        check("return setfenv(function() end, {})", { 'function' })
+        check("return setfenv(0, {})", {})
     else
         check("return assert(load('return 1'))", { 'function' })
     end
@@ -1001,6 +1004,10 @@ local function acceptStrings(values) end
 local function inspect(ids, single, labels, opaque)
     local stamp = os.time(os.date('!*t'))
     local localTime = os.time(os.date('*t', stamp))
+    setfenv(1, {})
+    setfenv(function() end, {})
+    local wrongLevel = 'not a stack level'
+    setfenv(wrongLevel, {})
     local wrongDate = 'not a date'
     local invalid = os.time(wrongDate)
     local numericStrings = os.time({ year = '2000', month = '1', day = '1' })
@@ -1073,6 +1080,7 @@ end
         table.sort(mismatches)
         local expected = { 'labels', 'opaque', 'rawIds', 'single', 'wrongDate', 'wrongValue' }
         if index < 3 or index == 6 then table.insert(expected, 1, 'ids') end
+        if index == 1 or index == 6 then table.insert(expected, #expected, 'wrongLevel') end
         lt.assertEquals(mismatches, expected, version)
         if index == 4 or index == 5 then
             table.sort(issues)

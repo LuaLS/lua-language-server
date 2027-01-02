@@ -544,3 +544,10 @@
 - 边界：支持刷新时，配置响应尚未返回也能取得首轮结果，加载完成后由服务端请求刷新。不能刷新时等待项目就绪，等待期间修改文件则放弃旧版本。其他补全仍可在加载期间返回。
 - 测试：`test/lsp/stdio-restoration.mjs` 的 startup 和 startup-refresh 场景。实现见 `script/language-server/capability/language-features/calls.lua`。
 - 状态：成立。
+
+## 设置函数环境的参数与返回值（2027-01-02）
+
+- 证据：#2503。在 Lua 5.1 和 LuaJIT 中，原声明将栈层级的整数分支解析到回调返回值，传入 1 报参数不匹配。改用整数开头的联合类型后，传入函数或 1 均返回函数，字面量 0 由独立重载提供零个返回值。字符串仍报错。
+- 依据：[Lua 5.1 手册](https://www.lua.org/manual/5.1/manual.html#pdf-setfenv)、[LuaJIT 的实现](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lib_base.c#L151-L175)。
+- 测试：`test/feature/stdlib.lua` 中的返回包与六个目标版本的参数检查。实现见 `meta/template/basic.lua`。
+- 状态：成立。

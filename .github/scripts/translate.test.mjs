@@ -29,7 +29,7 @@ async function replay(t, body, translate) {
         const data = JSON.parse(request.body)
         if (endpoint === 'https://api.deepseek.com/chat/completions') {
             const content = JSON.stringify({ translation: translate(data.messages[1].content) })
-            return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] })
+            return Response.json({ choices: [{ finish_reason: 'stop', message: { content, reasoning_content: 'ignored' } }] })
         }
         assert.equal(endpoint, 'https://api.github.com/repos/example/project/issues/1/comments')
         posts.push(data.body)
@@ -37,6 +37,9 @@ async function replay(t, body, translate) {
     })
     await import('./translate.mjs?event=' + encodeURIComponent(event))
     assert.equal(fetch.mock.callCount(), posts.length + 1)
+    const request = JSON.parse(fetch.mock.calls[0].arguments[1].body)
+    assert.deepEqual(request.thinking, { type: 'enabled' })
+    assert.equal(request.reasoning_effort, 'low')
     return posts
 }
 

@@ -46,7 +46,8 @@ async function post(service, url, token, data) {
 async function translate(source) {
     const response = await post('DeepSeek', 'https://api.deepseek.com/chat/completions', process.env.DEEPSEEK_CHAT_TOKEN, {
         model: 'deepseek-flash',
-        thinking: { type: 'disabled' },
+        thinking: { type: 'enabled' },
+        reasoning_effort: 'low',
         max_tokens: 4096,
         response_format: { type: 'json_object' },
         messages: [

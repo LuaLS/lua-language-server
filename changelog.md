@@ -106,6 +106,7 @@
 * `FIX` Check missing arguments and nil values consistently for `unknown` and other non-nullable built-in types, including their aliases. [#2637](https://github.com/LuaLS/lua-language-server/issues/2637)
 * `FIX` Declare inferred generics when generating function annotations with `---`.
 * `FIX` Show declared class fields when completing aliases and table arguments inferred from another argument. Go to Definition follows those fields. [#911](https://github.com/LuaLS/lua-language-server/issues/911)
+* `FIX` Use the correct read or write type for class index signatures and avoid reporting read-only properties as undeclared fields. [#1930](https://github.com/LuaLS/lua-language-server/issues/1930)
 
 ## 4.0.11 (Preview)
 `2027-01-01`

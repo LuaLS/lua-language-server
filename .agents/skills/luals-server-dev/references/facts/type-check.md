@@ -1217,3 +1217,10 @@
 - 反例：可选字段可以省略。只有字面量索引而没有具名字段时，现有规则仍只检查提供的键。
 - 代码：`script/vm/constructor-check.lua`、`script/vm/type.lua`。
 - 自举：`script/vm/signature-function.lua` 的显示占位表没有返回包必需的 `n`，只在求值成功时追加尾包，失败时直接把占位表记为单个结果。
+
+### 类索引的访问方向
+
+- 断言：`@field (get)` 与 `@field (set)` 可分别声明同一索引的读写类型。读取声明不参与写入类型的联合，仅有读取声明的字段仍是已声明字段。
+- 证据：#1930 在 `5f1b94583` 对相同字符串索引的读取返回类和整数的联合，点号读取退为 `any`。`test/feature/class-index.lua` 检查两种键、继承、固定键读写跳转及只读诊断的数量。
+- 反例：普通字典仍允许写空值删除元素。宽泛只读索引不阻止删除更具体的普通索引。真正缺失的固定键仍有新增字段诊断。
+- 代码：`script/vm/class-field.lua`、`script/vm/field-type.lua`、`script/vm/field.lua`。

@@ -331,3 +331,134 @@ local missing = item.missing
         end
     end)
 end
+
+local tree = [[
+---@class Tree
+---@field (get) [string] Tree
+---@field (set) [string] integer
+---@type Tree
+local t
+---@type string
+local key
+local dynamic = t[key]
+local child = t.branch.next
+t[key] = 1
+t.branch = 2
+t[key] = 'bad'
+t.branch = t
+t.branch = nil
+]]
+
+TEST_FRAME(tree, function (_, uri)
+    for _, name in ipairs { 'dynamic', 'child' } do
+        local offset = assert(tree:find(name .. ' =', 1, true))
+        local label = assert(ls.feature.hover(uri, offset)).value
+        assert(label:find(name .. ': Tree', 1, true) and not label:find('Tree |', 1, true), label)
+    end
+    local function checkTarget(text, expected) ---@async
+        local offset = assert(tree:find(text, 1, true)) + 2
+        local locations = ls.feature.definition(uri, offset)
+        lt.assertEquals(#locations, 1, text)
+        lt.assertEquals(locations[1].range[1], assert(tree:find(expected, 1, true)), text)
+    end
+    checkTarget('t.branch.next', '[string] Tree')
+    checkTarget('t.branch = 2', '[string] integer')
+    local errors = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code:find('^type%-') then errors[diag.start+1] = diag.code end
+    end
+    lt.assertEquals(errors, {
+        [tree:find("'bad'", 1, true)] = 'type-assign-mismatch',
+        [assert(tree:find('= t\nt.branch', 1, true))+2] = 'type-assign-mismatch',
+        [tree:find('nil', 1, true)] = 'type-assign-mismatch',
+    })
+end)
+
+TEST_FRAME([[
+---@class ReadIndex<T>
+---@field (get) [string] T
+---@class BothIndexes: ReadIndex<boolean>
+---@field (set) [string] number
+---@field label string
+---@type BothIndexes
+local t
+---@type string
+local k
+---@type boolean
+local a = t.flag
+---@type string
+local b = t.label
+t.flag = 1
+t.label = 'ok'
+t[k] = 0
+t.flag = <?false?>
+---@type { [string]: number }
+local map
+map[k] = nil
+]], function (marks, uri)
+    local errors = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code:find('^type%-') then
+            errors[#errors+1] = { diag.start, diag.finish }
+        end
+    end
+    lt.assertEquals(errors, marks['?'])
+end)
+
+TEST_FRAME([[
+---@class BaseIndex
+---@field (get) [string] integer
+---@field (set) [string] boolean
+---@class TextIndex: BaseIndex
+---@field (get) [string] string
+---@type TextIndex
+local obj
+---@type string
+local key
+---@type string
+local read = obj[key]
+obj[key] = true
+obj.label = <?1?>
+obj[key] = <?'bad'?>
+]], function (marks, uri)
+    local errors = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code:find('^type%-') then
+            lt.assertEquals(diag.code, 'type-assign-mismatch')
+            errors[#errors+1] = { diag.start, diag.finish }
+        end
+    end
+    lt.assertEquals(errors, marks['?'])
+end)
+
+TEST_FRAME([[
+---@class ReadOnlyIndex
+---@field (get) [string] string
+---@field ['exact'] integer
+---@field [integer] number
+---@type ReadOnlyIndex
+local t
+t.exact = nil
+t[1] = nil
+t.<?name?> = 'abc'
+t[<?false?>] = 1
+---@class ReadOnlyName
+---@field (get) name string
+---@type ReadOnlyName
+local named
+named.<?name?> = 'abc'
+named.<?extra?> = 'abc'
+]], function (marks, uri)
+    local errors = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code:find('^type%-') then
+            errors[#errors+1] = { diag.start, diag.finish, diag.code }
+        end
+    end
+    local expected = {}
+    for i, range in ipairs(marks['?']) do
+        expected[i] = { range[1], range[2], i % 2 == 1 and 'type-assign-mismatch' or 'type-inject-field' }
+    end
+    table.sort(errors, function (a, b) return a[1] < b[1] end)
+    lt.assertEquals(errors, expected)
+end)

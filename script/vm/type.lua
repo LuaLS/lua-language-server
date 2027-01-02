@@ -3,7 +3,7 @@ local fieldOverload = require 'vm.class-overload'
 
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, originalName?: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, factoryArguments?: table<string, string>, classBindings?: table<string, VM.ValuePack>, instanceArguments?: VM.ValuePack }
 ---@alias VM.RecordField { name: string|number, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, sourceUri?: Uri, sourceNode?: integer, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
----@alias VM.IndexField { key: VM.Value?, value: VM.Value?, ambiguous?: true, optional?: true, sources?: VM.Declarations, sourceUri?: Uri, sourceNode?: integer }
+---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, direction?: string, ambiguous?: true, optional?: true, sources?: VM.Declarations, sourceUri?: Uri, sourceNode?: integer }
 
 ---@class VM.Type
 ---@field type string

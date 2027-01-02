@@ -115,6 +115,15 @@ local function fieldEntries(ast, classNode, hidePrivate, permissions)
     return fieldIndex(ast, classNode, hidePrivate, permissions).all
 end
 
+---@param direction string
+---@param options? VM.ClassFieldOptions
+---@return boolean
+local function acceptsDirection(direction, options)
+    if options?.prototype then return direction == 'readonly' end
+    if options?.writing then return direction ~= 'get' end
+    return direction ~= 'set'
+end
+
 ---@param ast LuaParser.Ast
 ---@param classNode integer
 ---@param key string
@@ -143,9 +152,7 @@ local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, o
         local direction = index.directions[entry]
         if direction and direction ~= 'narrow' then
             options?.onDirection?(direction)
-            if options?.prototype and direction ~= 'readonly'
-            or options?.writing and direction == 'get'
-            or not options?.writing and direction == 'set' then
+            if not acceptsDirection(direction, options) then
                 goto continue
             end
         end
@@ -200,6 +207,7 @@ end
 ---@param vm VM
 ---@param target VM.ClassFieldTarget
 ---@param key VM.Value
+---@param options? VM.ClassFieldOptions
 ---@return integer|false|nil field
 ---@return boolean complete
 ---@return boolean? optional
@@ -208,7 +216,7 @@ end
 ---@return table<integer, boolean>? optionalFields
 ---@return VM.IndexField? selected
 ---@return LuaParser.Visibility? visibility
-local function declaredIndex(vm, target, key)
+local function declaredIndex(vm, target, key, options)
     local declaration = target.declaration
     local ast = assert(vm.files[declaration.uri])
     ---@type VM.IndexField[]
@@ -223,16 +231,24 @@ local function declaredIndex(vm, target, key)
             if not keyNode then
                 return nil, false
             end
-            if ast.kind[keyNode] == 'cat-string' and ast.data[keyNode] == key then
-                visibility = index.nonPublic[entry]
-            end
             local indexKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode, nil, target.bindings)
             if not complete then
                 return nil, false
             end
+            local direction = index.directions[entry]
+            if direction == 'narrow' then direction = nil end
+            if direction and not acceptsDirection(direction, options) then
+                if options?.onDirection and ls.vm.canCast(key, indexKey) then
+                    options.onDirection(direction)
+                end
+                goto continue
+            end
+            if ast.kind[keyNode] == 'cat-string' and ast.data[keyNode] == key then
+                visibility = index.nonPublic[entry]
+            end
             local valueNode = ast.next[keyNode]
             fields[#fields+1] = {
-                key = indexKey,
+                key = indexKey, direction = direction,
                 value = valueNode or false,
                 sources = { [declaration.uri] = { keyNode } },
             }
@@ -240,6 +256,7 @@ local function declaredIndex(vm, target, key)
                 optionalFields[valueNode] = mode == 'index-optional'
             end
         end
+        ::continue::
     end
     local field, complete, found, exact, selected = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
     if not complete then
@@ -257,11 +274,13 @@ end
 ---@param target VM.ClassFieldTarget
 ---@param key VM.Value
 ---@param queryStatus? boolean
+---@param options? VM.ClassFieldOptions
+---@param inherited? table<VM.ClassFieldTarget, VM.IndexField[]>
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return boolean found
 ---@return VM.ValuePack keys
-local function declaredDynamicFields(vm, target, key, queryStatus)
+local function declaredDynamicFields(vm, target, key, queryStatus, options, inherited)
     local declaration = target.declaration
     local ast = assert(vm.files[declaration.uri])
     local members = ls.vm.createUnion()
@@ -272,10 +291,37 @@ local function declaredDynamicFields(vm, target, key, queryStatus)
     ---@param value? VM.Value
     ---@param optional? boolean
     ---@param node? integer|false
+    ---@param direction? string
     ---@return boolean
-    local function add(fieldKey, value, optional, node)
+    local function add(fieldKey, value, optional, node, direction)
         local matched = matchesDynamicField(key, fieldKey)
         if matched then
+            local remember = inherited and isDynamicFieldKey(fieldKey)
+            if inherited and remember then
+                local parent = target.parent
+                while parent do
+                    local indexes = inherited[parent]
+                    if indexes then
+                        for _, index in ipairs(indexes) do
+                            if (direction or index.direction) and ls.vm.sameTypeMember(fieldKey, index.key) then
+                                return true
+                            end
+                        end
+                    end
+                    parent = parent.parent
+                end
+            end
+            if direction and direction ~= 'narrow' then
+                if options?.onDirection and ls.vm.isSubtype(key, fieldKey) then
+                    options.onDirection(direction)
+                end
+                if not acceptsDirection(direction, options) then return true end
+            end
+            if inherited and remember then
+                local indexes = inherited[target] or {}
+                indexes[#indexes+1] = { key = fieldKey, direction = direction }
+                inherited[target] = indexes
+            end
             found = true
             keys.n = keys.n + 1
             keys[keys.n] = fieldKey
@@ -314,7 +360,8 @@ local function declaredDynamicFields(vm, target, key, queryStatus)
             end
         end
     else
-        for _, entry in ipairs(fieldEntries(ast, declaration.node)) do
+        local index = fieldIndex(ast, declaration.node, nil, vm.memberPermissions[declaration.uri])
+        for _, entry in ipairs(index.all) do
             local keyNode = ast.first[entry]
             if not keyNode then
                 return nil, false, false, keys
@@ -326,8 +373,8 @@ local function declaredDynamicFields(vm, target, key, queryStatus)
             else
                 fieldKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode, nil, target.bindings)
             end
-            if not complete
-            or not add(fieldKey, nil, mode == 'optional' or mode == 'index-optional', ast.next[keyNode] or false) then
+            local optional = mode == 'optional' or mode == 'index-optional'
+            if not complete or not add(fieldKey, nil, optional, ast.next[keyNode] or false, index.directions[entry]) then
                 return nil, false, false, keys
             end
         end
@@ -1338,6 +1385,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             return findWrites()
         end
     end
+    local inherited = dynamicKey and #pendingIndexes > 1 and {} or nil
     local dynamicValues = ls.vm.createUnion()
     local dynamicKeys = { n = 0 }
     local dynamicFound = false
@@ -1353,7 +1401,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         local declaration = target.declaration
         if dynamicKey then
             assert(key ~= nil)
-            local value, complete, found, keys = declaredDynamicFields(vm, target, key, queryStatus)
+            local value, complete, found, keys = declaredDynamicFields(vm, target, key, queryStatus, options, inherited)
             if not complete then
                 return nil, false, 'unknown'
             end
@@ -1396,7 +1444,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                 optionalFields = {}
             else
                 local permission
-                field, complete, optional, exact, fields, optionalFields, selected, permission = declaredIndex(vm, target, key)
+                field, complete, optional, exact, fields, optionalFields, selected, permission = declaredIndex(vm, target, key, options)
                 if permission and (hideNonPublic
                 or canAccess and not canAccess(target.injectedOwner or declaration, declaration.uri, permission)) then
                     return nil, false, 'found', true
@@ -1407,6 +1455,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                 return nil, false, 'unknown'
             end
             if found and exact then
+                if selected?.direction then options?.onDirection?(selected.direction) end
                 local sources = onDefinitions and ls.vm.fieldSources(selected)
                 if onDefinitions and sources then
                     onDefinitions(sources)
@@ -1498,6 +1547,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         end
 
         if not unresolvedBase then options?.onBroadIndex?() end
+        if selected?.direction then options?.onDirection?(selected.direction) end
         local sources = onDefinitions and ls.vm.fieldSources(selected)
         if onDefinitions and sources then
             onDefinitions(sources)

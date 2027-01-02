@@ -321,6 +321,21 @@ end
 
 ⚠️ 单位转换由计时器自己实现。
 
+索引字段也可以分别声明读写类型。比如，读取一个键得到子节点，写入时传入整数。
+
+```lua
+---@class Tree
+---@field (get) [string] Tree
+---@field (set) [string] integer
+
+---@param tree Tree
+---@param key string
+local function visit(tree, key)
+    tree[key] = 1
+    local child = tree[key] -- child 的类型是 Tree
+end
+```
+
 ### 未声明的实例字段
 
 在方法里给 `self` 的字段赋值，LuaLS 就能推断出这个字段的类型。

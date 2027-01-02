@@ -866,7 +866,10 @@ function M:getFieldWriteStatus(uri, target, key)
         local refined = abstract.refinement?.fields
         if status == 'missing' and refined then
             local _, _, match = fieldType.evaluateRecordField(refined, key, true)
-            return match
+            status = match
+        end
+        if status == 'missing' then
+            return self:getDeclaredClassFieldStatus(expanded, key)
         end
         return status
     end

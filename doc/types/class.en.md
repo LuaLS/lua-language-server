@@ -321,6 +321,21 @@ end
 
 ⚠️ The timer must implement the conversion.
 
+Index signatures also support separate read and write types. Here, reading a key returns a child node and writing to it takes an integer.
+
+```lua
+---@class Tree
+---@field (get) [string] Tree
+---@field (set) [string] integer
+
+---@param tree Tree
+---@param key string
+local function visit(tree, key)
+    tree[key] = 1
+    local child = tree[key] -- child has type Tree
+end
+```
+
 ### Undeclared instance fields
 
 When a method assigns to a field on `self`, LuaLS infers its type.

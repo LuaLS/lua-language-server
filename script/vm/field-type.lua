@@ -495,7 +495,7 @@ local function fieldWriteTarget(vm, uri, nodeId, declarationOnly, onBroadIndex)
             end
         end
         if abstract?.classes then
-            local blocked, directional, element, named
+            local blocked, directional, getter, element, named
             local value, known, status = evaluateClassField(vm, abstract.classes, key, false, abstract.arguments, {
                 source = 'declarations',
                 writing = true,
@@ -508,13 +508,17 @@ local function fieldWriteTarget(vm, uri, nodeId, declarationOnly, onBroadIndex)
                         element = true
                         return
                     end
+                    if direction == 'get' then
+                        getter = true
+                        return
+                    end
                     directional = true
                     if direction == 'readonly' then
                         blocked = true
                     end
                 end,
             })
-            if blocked or directional and status == 'missing' then
+            if blocked or (getter or directional) and status == 'missing' then
                 return nil, false, 'readonly'
             end
             local refined = abstract.refinement?.fields

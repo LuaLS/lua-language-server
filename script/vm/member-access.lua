@@ -1,4 +1,5 @@
 local classField = require 'vm.class-field'
+local classCall = require 'vm.generic-class-call'
 
 ---@class VM
 local VM = Class 'VM'
@@ -19,15 +20,14 @@ local function resolve(context, uri, receiver)
             source, node = factory.uri, factory.node
         end
     end
-    if source and node then
-        local name = assert(vm.files[source]).data[node]
-        return ls.vm.createType(name, vm:getBoundClasses(uri, source, node)), true
+    if not source or not node then
+        local value, complete = ls.vm.evaluateNode(context, uri, receiver)
+        if not complete then return nil, false end
+        source, node = classCall.owner(vm, value)
+        if not source or not node then return ls.vm.expandAliases(value), false end
     end
-    local value, complete = ls.vm.evaluateNode(context, uri, receiver)
-    if complete then
-        return ls.vm.expandAliases(value), false
-    end
-    return nil, false
+    local name = assert(vm.files[source]).data[node]
+    return ls.vm.createType(name, vm:getBoundClasses(uri, source, node)), true
 end
 
 ---@async

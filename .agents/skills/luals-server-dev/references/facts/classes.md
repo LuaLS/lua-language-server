@@ -2,6 +2,13 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 同文件类表别名和泛型实参（2027-01-02）
+
+- 断言：保留原表身份的局部别名和直接转发结果可看到类名与字段。另一形参使用相同裸泛型时，补全和字段跳转可从前后任一侧的类表确定声明。
+- 反例：别名不能访问继承而来的私有成员，配置表不能填写私有成员。别名重绑后只提示新表的字段。完整调用中不相容的输入仍按原规则推断。
+- 证据：`test/feature/completion-key.lua`、`test/feature/constructor-fields.lua`、`test/feature/hover/types.lua`、`test/feature/diagnostic/member-names.lua`。[#911](https://github.com/LuaLS/lua-language-server/issues/911) 的四个空表位置均只给出相应类声明的两个字段。
+- 代码：`script/vm/constructor-fields.lua`、`script/vm/field-receiver.lua`、`script/vm/member-access.lua`、`script/vm/signature-overload.lua`、`script/feature/hover/providers.lua`。
+
 ## 类预览与包内权限（2026-12-30）
 
 - 断言：类名、类表和隐式接收者的悬浮不展示其他文件中仅允许包内访问的字段或方法。

@@ -4,6 +4,7 @@ local docs = require 'feature.documentation'
 local choices = require 'feature.hover.choices'
 local navigation = require 'feature.navigation'
 local generic = require 'vm.generic'
+local classCall = require 'vm.generic-class-call'
 local linkedDescription = require 'feature.hover.linked'
 
 ---@type table<string, true>
@@ -875,7 +876,12 @@ local function nameItems(param, nodeId)
         local preview = vm:getIndexReadPreview(uri, declaration)
         if preview ~= nil then value, complete = preview, true end
     end
+    local classSource = uri
     local classNode = not localWrite and graph.classTypes?[declaration or nodeId]
+    if not classNode and complete and not localWrite and (kind == 'name' or kind == 'read') then
+        local source, owner = classCall.owner(vm, value)
+        if source and owner then classSource, classNode = source, owner end
+    end
     if kind == 'name' and graph.arrayPlans?[nodeId] then
         value = vm:withEvaluation(ls.vm.arrayAtRead, uri, graph, nodeId) or value
     elseif kind == 'name' and complete and not classNode
@@ -883,15 +889,16 @@ local function nameItems(param, nodeId)
         value = vm:withEvaluation(ls.vm.instanceIndex, uri, nodeId, value) or value
     end
     value = ls.vm.displayValue(value)
-    if classNode and complete and graph.implicitMethodReads[nodeId] then
+    local className = classNode and vm.files[classSource]?.data[classNode]
+    if className and complete and graph.implicitMethodReads[nodeId] then
         local instance = ls.vm.asType(value)
-        if instance?.classes and instance.type ~= ast.data[classNode] then
-            classNode = nil
+        if instance?.classes and instance.type ~= className then
+            classNode, className = nil, nil
         end
     end
     local typeText
-    if classNode and ast.data[classNode] then
-        typeText = ast.data[classNode]
+    if className then
+        typeText = className
     elseif kind == 'read' and not graph.globalWrites?[nodeId] and not localWrite
         or kind == 'name' and (not complete or type(value) == 'table' and vm.tableSources[value]?.returns) then
         typeText = param.preview:viewRead(vm, uri, nodeId, value, complete)
@@ -934,10 +941,10 @@ local function nameItems(param, nodeId)
         choices.value(items[1], param, name, uri, source, value, generics)
     end
     if classNode then
-        local binding = kind == 'name' and prefix == 'local' and 'local'
+        local binding = prefix == 'local' and 'local'
                      or prefix == 'global' and (kind == 'name' or graph.globalWrites?[nodeId]) and 'global'
                      or nil
-        pushDeclaredClassView(items, param, uri, uri, classNode, value, binding == 'global', binding)
+        pushDeclaredClassView(items, param, uri, classSource, classNode, value, binding == 'global', binding)
     else
         param.preview:pushClassView(items, param.vm, param.uri, value, true)
         if complete then pushAliasView(items, value, param.preview) end

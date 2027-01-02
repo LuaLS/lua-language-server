@@ -654,8 +654,8 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
                 if entry then
                     local value = entryValue(entry)
                     local constraint = entry.generic and signature.generics[entry.type]
-                    if incompleteArgument and signature.uri and (entry.expression or constraint == true) then
-                        local position = incompleteArgument == argumentIndex and index or incompleteArgument
+                    if signature.uri and (constraint == true or incompleteArgument and entry.expression) then
+                        local position = incompleteArgument and incompleteArgument ~= argumentIndex and incompleteArgument or index
                         local inferred, resolved = ls.vm.inferExpectedParameter(
                             context, uri, ast, signature, entry, inputs, position
                         )

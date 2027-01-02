@@ -42,6 +42,8 @@ local function check(code, expected)
 end
 
 for _, code in ipairs {
+    '---@class Detail\nlocal Detail = {}\n---@type fun<T>(first: T, second: T)\nlocal set\nset(Detail, @here)',
+    '---@class Detail\nlocal Detail = {}\n---@type fun<T>(first: T, second: T)\nlocal set\nset(@here, Detail)',
     'register { data = @here }',
     'register(({ [("data")] = (@here) }))',
     'registerAll { { list = { {}, @here } } }',

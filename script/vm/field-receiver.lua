@@ -2,6 +2,7 @@ local fieldKey = require 'vm.field-key'
 
 local basicTypeClasses = require 'vm.class-field'.basicTypeClasses
 local classInitializer = require 'vm.class-initializer'
+local classCall = require 'vm.generic-class-call'
 
 ---@class VM
 local M = Class 'VM'
@@ -260,9 +261,11 @@ end
 ---@param vm VM
 ---@param uri Uri
 ---@param receiverId integer
+---@param receiver? VM.Value
 ---@return VM.Value?
-local function completionClass(vm, uri, receiverId)
+local function completionClass(vm, uri, receiverId, receiver)
     local source, node = vm:getClassTypeDeclaration(uri, receiverId)
+    if not node then source, node = classCall.owner(vm, receiver) end
     local name = source and node and vm.files[source]?.data[node]
     if source and node and type(name) == 'string' then
         local value, complete = ls.vm.evaluateNamedType(vm, source, name)

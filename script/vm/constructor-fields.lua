@@ -1,4 +1,5 @@
 local classField = require 'vm.class-field'
+local classCall = require 'vm.generic-class-call'
 local fieldKey = require 'vm.field-key'
 local canInitialize = require 'vm.member-access'
 
@@ -46,6 +47,9 @@ end
 ---@return VM.RecordField[]?
 ---@return boolean recordOnly
 return function (vm, expected, uri, node)
+    if type(expected) == 'table' and vm.tableSources[expected] then
+        expected = classCall.argumentClass(vm, expected) or expected
+    end
     local fields, recordOnly = collect(vm, expected)
     if not fields or not uri or not node then return fields, recordOnly end
     local visible

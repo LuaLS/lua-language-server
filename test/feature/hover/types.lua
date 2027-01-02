@@ -279,3 +279,25 @@ local <?item?>
     'local item: Payload<integer> & Tagged',
     '(class) Payload<integer> & Tagged {\n    tag: string,\n    value: integer,\n}',
 })
+
+TEST_FRAME([[
+---@class RowBase
+---@field private hidden boolean
+---@class Row: RowBase
+---@field name string
+local Row = {}
+---@generic T
+---@param value T
+---@return T
+local function identity(value) return value end
+local <?alias?> = Row
+local <?copy?> = identity(alias)
+print(<?copy?>.name)
+]], function (marks, uri)
+    for index, name in ipairs { 'alias', 'copy', 'copy' } do
+        local hover = assert(ls.feature.hover(uri, marks['?'][index][1]))
+        lt.assertEquals(hover.items[1].label, 'local ' .. name .. ': Row')
+        assert(hover.items[2].label:find('name: string', 1, true))
+        assert(not hover.items[2].label:find('hidden', 1, true))
+    end
+end)

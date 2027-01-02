@@ -260,3 +260,45 @@ end
 complete(declarations .. "request['O\\'<??>", function (items)
     lt.assertEquals(items["O\\'Reilly"].textEdit.newText, "O\\'Reilly'")
 end)
+
+local prototype = [[
+---@class BasePrototype
+---@field private hidden integer
+---@class Prototype: BasePrototype
+---@field title string
+---@field enabled? boolean
+---@field private secret integer
+local Prototype = {}
+---@generic T
+---@param first T
+---@param second T
+---@return T
+local function merge(first, second) end
+---@generic T
+---@param value T
+---@return T
+local function identity(value) return value end
+local alias = Prototype
+local copy = identity(Prototype)
+]]
+
+for _, receiver in ipairs { 'alias', 'copy' } do
+    complete(prototype .. receiver .. '.<??>', function (items)
+        assert(items.title and items.enabled and items.secret)
+        assert(not items.hidden)
+    end)
+end
+
+for _, args in ipairs { 'Prototype, {<??>}', '{<??>}, alias', 'copy, {<??>}' } do
+    complete(prototype .. 'merge(' .. args .. ')', function (items)
+        assert(items.title and items['enabled?'])
+        assert(not items.secret and not items.hidden)
+    end)
+end
+
+complete(prototype .. [[
+alias = { other = 1 }
+alias.<??>
+]], function (items)
+    assert(items.other and not items.title and not items.enabled)
+end)

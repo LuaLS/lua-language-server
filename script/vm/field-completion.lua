@@ -473,7 +473,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys, pr
     local returnedReceiver = complete and type(value) == 'table'
                          and fieldReceiver.returnedTablePoints(context, uri, ast, receiverId, value) ~= nil
     if not returnedReceiver then collectSyntaxFields(vm, uri, ast, graph, receiverId, names) end
-    local classValue = fieldReceiver.completionClass(vm, uri, receiverId)
+    local classValue = fieldReceiver.completionClass(vm, uri, receiverId, complete and value)
     if numericKeys then
         collectNumericKeys(vm, numericKeys, complete and value, classValue)
     end
@@ -745,7 +745,7 @@ function M:getNumericFieldCompletionKeys(uri, receiverId)
     return self:withEvaluation(function (context) ---@async
         local keys = {}
         local value, complete = fieldReceiver.completionValue(context, uri, receiverId)
-        collectNumericKeys(self, keys, complete and value, fieldReceiver.completionClass(self, uri, receiverId))
+        collectNumericKeys(self, keys, complete and value, fieldReceiver.completionClass(self, uri, receiverId, complete and value))
         return keys
     end)
 end

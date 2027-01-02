@@ -174,3 +174,20 @@ return obj.<?_a?>, obj.<?_a1?>, obj.<?__a?>, obj.<?__a1?>, obj._visible, obj._en
 ]=], checkInvisible, {
     ['Lua.doc.privateName'] = { '_*[a-zA-Z0-9]' },
 })
+
+TEST_FRAME([[
+---@class BasePrototype
+---@field private hidden string
+local Base = {}
+---@class Prototype: BasePrototype
+---@field private own integer
+local Prototype = {}
+local alias = Prototype
+print(alias.own)
+print(alias.<?hidden?>)
+---@type Prototype
+local obj
+print(obj.<?own?>)
+alias = { hidden = true }
+print(alias.hidden)
+]], checkInvisible)

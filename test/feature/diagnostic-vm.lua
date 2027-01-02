@@ -855,6 +855,21 @@ local _ =<??>
 ]], { 'syntax-expected-expression' }, nil, nil, true)
 
 expectDiagnostics([[
+---@class Pending
+local item = {
+    ---@type number?
+    value = nil,
+}
+---@param n number
+local function use(n) end
+if item and item.value then
+    local n = item.value
+    use(n)
+end
+use(<?item.value?>)
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
 ---@param key string
 ---@return string
 local function lookup(

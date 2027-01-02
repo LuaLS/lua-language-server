@@ -18,6 +18,38 @@ end
 
 do
     local prefix = [[
+---@class Pending
+---@field value number?
+local item = {}
+local alias = item
+]]
+    for _, name in ipairs { 'item', 'alias' } do
+        local field = name .. '.value'
+        local function check(body, expected) ---@async
+            expectFieldReturnType(prefix .. body % { field = field, name = name }, expected)
+        end
+        check('return {field}', 'number | nil')
+        check('{field} = 1; return {field}', 'number | nil')
+        check('if not ({name} and {field}) then return end; return {field}', 'number')
+        check('if {field} == nil then return end; return {field}', 'number')
+        check('if {field} ~= nil then return end; return {field}', 'nil')
+        check('if not {field} then return end; {field} = nil; return {field}', 'number | nil')
+        check('if {field} then end; return {field}', 'number | nil')
+        check('if not {field} then return end; {name}.tag = 1; return {field}', 'number')
+        check('if not {field} then return end; {name}[key] = nil; return {field}', 'number | nil')
+    end
+    expectFieldReturnType(prefix .. 'if not item.value then return end; return alias.value', 'number | nil')
+    local flags = [[
+---@class Flags
+---@field active boolean?
+local flags = {}
+]]
+    expectFieldReturnType(flags .. 'if flags.active == nil then return end; return flags.active', 'boolean')
+    expectFieldReturnType(flags .. 'if not flags.active then return end; return flags.active', 'true')
+end
+
+do
+    local prefix = [[
 ---@type string?
 HostValue = read()
 ]]

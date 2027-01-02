@@ -171,7 +171,7 @@ end
             views[#views+1] = ls.vm.viewValue(value)
         end
     end
-    lt.assertEquals(views, { 'integer', 'string | nil', 'string | nil', 'string | nil', 'string', 'integer', '7' })
+    lt.assertEquals(views, { 'integer', 'string | nil', 'string', 'string | nil', 'string', 'integer', '7' })
 end
 
 do

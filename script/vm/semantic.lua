@@ -76,9 +76,15 @@ end
 ---@return boolean
 local function evaluateFieldRead(context, uri, ast, nodeId)
     local recursion = context.recursionCount
-    local value, complete, status, skip = ls.vm.evaluateField(context, uri, ast, nodeId)
-    if skip then return value, complete end
+    local value, complete, status, conditionOnly = ls.vm.evaluateField(context, uri, ast, nodeId)
     local vm = context.vm
+    if conditionOnly then
+        local graph = assert(vm:getNodeGraph(uri, nodeId))
+        local result, matches = ls.vm.narrowRead(graph, nodeId, value)
+        if matches == nil then return nil, false end
+        if not matches then return ls.vm.typeValue('never'), true end
+        return result, complete
+    end
     if not complete then
         if not context.diagnostic and value == nil and ast.kind[nodeId] == 'field' and recursion == context.recursionCount then
             local receiver = ast.first[nodeId]

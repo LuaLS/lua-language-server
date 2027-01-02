@@ -3898,3 +3898,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 ## 2027-01-02 · 联合字段的回调形参
 
 [#2250](https://github.com/LuaLS/lua-language-server/issues/2250) 的数组示例在单一函数类型下正确，与字符串联合后却丢失输入。表内回调复用直接实参的签名选择，两处都保留未解析分支，见[求值台账](../skills/luals-server-dev/references/facts/eval-context.md#联合字段中的唯一回调签名2027-01-02)。
+
+## 2027-01-02 · 局部类表的字段判空
+
+[#1664](https://github.com/LuaLS/lua-language-server/issues/1664) 的字段在定义所在函数内跳过了有效条件。按确认的边界保留普通赋值后的字段契约，仅叠加当前绑定的读点条件，见[类字段台账](../skills/luals-server-dev/references/facts/classes.md#局部类表在定义处的字段判空2027-01-02)。

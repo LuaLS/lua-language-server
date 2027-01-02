@@ -421,7 +421,7 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
----@return boolean? skipNarrowing
+---@return boolean? conditionOnly
 local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
     local selected = globalAlias.metaMethod(context.vm, uri, ast, nodeId)
     if selected then
@@ -471,7 +471,7 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
     local classes
     if not projected then classes = fieldReceiver.globalClasses(context, uri, ast, receiver) end
     local binding, stable, origin = fieldReceiver.localClass(context, uri, ast, receiver, base)
-    local value, resolved, status, skipNarrowing
+    local value, resolved, status, conditionOnly
     local fixed = fieldKey.fixed(key)
     local declarations = classes or fixed and binding and context.vm:getBoundClasses(uri, uri, binding.node)
     if declarations then
@@ -480,7 +480,7 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
             local graph = assert(context.vm:getNodeGraph(uri, nodeId))
             -- 绑定所在函数内按契约读取。闭包只叠加自身的可达写入和条件。
             if graph.localOwners[origin] == (graph.fieldReadScopes[nodeId] or ast.root) then
-                skipNarrowing = true
+                conditionOnly = true
             else
                 value, resolved = evaluateRawField(context, uri, ast, nodeId, base, key, false, {
                     captured = true,
@@ -545,7 +545,7 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
         if writes then
             for _, write in ipairs(writes) do
                 if write.key == key then
-                    return value, resolved, status, skipNarrowing
+                    return value, resolved, status, conditionOnly
                 end
             end
             local graph = assert(context.vm:getNodeGraph(uri, nodeId))
@@ -605,7 +605,7 @@ local function evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
         members:add(skipped)
         value = members:result()
     end
-    return value, resolved, status, skipNarrowing
+    return value, resolved, status, conditionOnly
 end
 
 --- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
@@ -618,9 +618,9 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
----@return boolean? skipNarrowing
+---@return boolean? conditionOnly
 function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
-    local value, complete, status, skip = evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
+    local value, complete, status, conditionOnly = evaluateVisibleField(context, uri, ast, nodeId, queryStatus)
     if value == nil and status ~= 'found' and (ast.kind[nodeId] == 'field' or ast.kind[nodeId] == 'method') then
         local later, initializer = context.vm:getLaterGlobalField(uri, nodeId)
         if initializer then
@@ -630,7 +630,7 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
         end
         if later and status == 'missing' then status = 'unknown' end
     end
-    return value, complete, status, skip
+    return value, complete, status, conditionOnly
 end
 
 ---@param vm VM
